@@ -31,6 +31,11 @@ def offices() -> Iterator[duckdb.DuckDBPyConnection]:
                 value = {2006: 60 - office, 2016: 6}.get(year, 300)
             _put_office(con, year, "FB", str(office), {"reg_tot": value})
 
+    # A subset cannot exceed the total, even by one and without inactive counts.
+    for place, active in (("Shelburne", 5102), ("one", 5032), ("equal", 5031), ("below", 5030)):
+        _put_office(con, 2012, "VT", place, {"regist_tot": 5031, "regist_actv": active})
+    _put_office(con, 2012, "VT", "missing", {"regist_actv": 5102})
+
     # An independent mail count can fill the gap without an earlier survey or statewide mail use.
     for code, counted in (("yes", 200), ("no", 100)):
         values = {"turnout_tot": 1000, "turnout_ed": 800, "turnout_mail": 0, "mail_count": counted}
@@ -69,6 +74,10 @@ def test_office_candidates_preserve_denominators_peers_and_ties(
         SELECT "State_Abbr", split_part(eavs_row_id, '|', 3), reading, question, number, other_number
         FROM ({sql}) AS readings ORDER BY ALL
     """).fetchall()
+    assert offices.execute(f"""
+        SELECT count(*) FROM ({sql}) WHERE question = 'regist_actv'
+        AND reading = 'above_its_limit' AND clearly_wrong AND NOT answered
+    """).fetchone() == (2,)
     assert rows == [
         ("DL", "91000", "remov_death_above_deaths", "remov_death", 600, 200),
         ("DT", "90000", "remov_death_above_deaths", "remov_death", 600, 200),
@@ -79,6 +88,10 @@ def test_office_candidates_preserve_denominators_peers_and_ties(
         ("PT", "larger", "total_below_a_part", "remov_tot", 300, 340),
         ("PT", "tie", "part_is_the_total", "remov_death", 300, 623),
         ("PT", "tie", "part_is_the_total", "remov_moved", 300, 623),
+        ("VT", "Shelburne", "above_its_limit", "regist_actv", 5102, 5031),
+        ("VT", "Shelburne", "total_below_a_part", "regist_tot", 5031, 5102),
+        ("VT", "one", "above_its_limit", "regist_actv", 5032, 5031),
+        ("VT", "one", "total_below_a_part", "regist_tot", 5031, 5032),
     ]
 
 

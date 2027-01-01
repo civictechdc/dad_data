@@ -15,6 +15,7 @@ test('Every known error is described in words, without column names or row codes
 
 test('The numbers in a description stay as they were', () => {
   assert.equal(plainErratum('Bexar 2012|TX|4802900000: regist_tot=8,995'), 'Bexar: registered voters: 8,995');
+  assert.equal(plainErratum('One town (2012|WI|22450: sent 39). 2012|WI|5509722450. We mark it too.'), 'One town (sent 39). We mark it too.');
 });
 
 test('A place that stands in the list for two reasons reads as one sentence, and says each number once', () => {

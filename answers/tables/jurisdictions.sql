@@ -37,6 +37,9 @@ WITH worker_ratios AS (
   SELECT t.*, m.workers_are_minimum IS TRUE AS workers_are_minimum, b.canonical_geo_id, b.geo_resolution, b.regist_tot_jump_flag,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE coalesce(b.county_fips_2022, c.county_fips_2022) END AS county_fips_2022,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE coalesce(b.county_fips_2020, c.county_fips_2022) END AS county_fips_2020,
+         -- The corrections mark both answers as inconsistent. Keep them here so
+         -- survey_unanswered_numbers can still distinguish them from missing answers.
+         (t.regist_tot >= 0 AND t.regist_actv > t.regist_tot) IS TRUE AS registration_conflict,
          -- The largest number of voters taken off the list for any one reason.
          greatest(t.remov_moved, t.remov_death, t.remov_convic, t.remov_novote) AS removed_most,
          -- The same for mail ballots turned away.
@@ -101,7 +104,7 @@ WITH worker_ratios AS (
          coalesce(greatest(turnout_mail, turnout_ed, turnout_ev, turnout_allmail), 0) <= 0 AS no_kinds
   FROM asked
 ), sized AS (
-  SELECT *, coalesce(regist_tot, regist_actv, turnout_tot) AS own_voters,
+  SELECT *, CASE WHEN registration_conflict THEN turnout_tot ELSE coalesce(regist_tot, regist_actv, turnout_tot) END AS own_voters,
          regexp_replace("Jurisdiction_Name", '^(TOWN|VILLAGE|CITY) OF ', '') AS bare_name
   FROM answered
 ), weighed AS (

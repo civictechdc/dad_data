@@ -7,8 +7,8 @@ produce standardized, zero-PII county voter-roll churn aggregates inside their o
 ## Architectural & Privacy Guarantees
 
 - **Zero `dad_data` Imports & Zero Network Calls:** `export_partner_churn.py` depends strictly on
-  Python stdlib, `duckdb`, `pyarrow`, and `validation.py`, which must sit in the same folder (its
-  `pyproject.toml` and tests are separate from the rest of dad_data). Remote URIs (`http://`,
+  the Python standard library, `duckdb`, `pyarrow`, and the Python modules in this directory.
+  Keep the modules together when copying the kit. Remote URIs (`http://`,
   `https://`, `s3://`, etc.) are explicitly rejected.
 - **Checks Before Any Work:** `validation.py` stops the export with a `ValueError` if the threshold
   is not a whole number of 11 or more, if a count is not a whole number (`NaN` and `True` are not),
@@ -17,7 +17,24 @@ produce standardized, zero-PII county voter-roll churn aggregates inside their o
   enforcing global and `voter_aggregate` PII blocklists prior to every Parquet write.
 - **Utah MN2 & Protected-Voter Guardrail:** Automatically filters out confidential, Safe at Home,
   and `voters_removed_at_risk` records before aggregation without emitting exact small counts of
-  protected voters.
+  protected voters. `cross_snapshot_suppression.py` also shields `protected = 12 (11 + 1)` status
+  and net-flow splits (`ACTIVE`/`INACTIVE`/`REMOVED`/`OTHER`, `t0` -> `t1` registered exits and
+  active/inactive net flows). Note the cohort-local blackout boundary: `t1_entrants` blackouts do
+  not retroactively black out `t0_panel` when `t0` holds zero protected voters (matching existing
+  single-cohort test contracts), and `t0_other` skips blackout only when `other_transition` is
+  absent and `t0_total < min_k`.
+- For a single pair, the exporter checks both snapshot files and any mapping or Reggie
+  configuration file before and after the DuckDB read. If a file changes, the run stops
+  before writing tables or receipts. Rerun with stable inputs.
+- **Multi-Snapshot Series Suppression (`--series-manifest`):** When exporting multiple `(t0, t_i)`
+  cumulative snapshot pairs sharing one baseline `t0_date`, pass `--series-manifest manifest.json`
+  to `export_partner_churn.py` so `cross_snapshot_suppression.py` jointly enforces Wave 1C
+  (`87c77b3`) pairwise cell deltas, `county_t0_total` deltas, Table 1 hidden-delta residuals, and
+  2D-slice hidden-delta residuals across every snapshot pair before writing Parquets.
+  The exporter checks the manifest, configuration and all snapshot files again before writing.
+  If an input changes, rerun with stable files. Once writing starts, each file and its receipt
+  use the aggregates and hashes collected during planning. The exporter holds those aggregates
+  for the whole series in memory and closes each private DuckDB session before writing.
 - **Leak-Proof `k >= 11` Primary + Complementary Suppression:** Outputs independent 1D/2D aggregate
   tables (`county_status_transitions.parquet`, `county_age_transitions.parquet`,
   `county_party_transitions.parquet`, and optional `county_race_transitions.parquet` strictly for

@@ -23,6 +23,7 @@ import { MethodPage } from './pages/MethodPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { SearchPage } from './pages/SearchPage';
 import { TOPICS } from '../server/topics';
+import { trackViewOpen } from './telemetry';
 
 /** Goes to the top of a new page, or to the section a #link names once the page has loaded it. */
 function ScrollToTarget() {
@@ -60,10 +61,20 @@ function QuestionAddress() {
   return <TopicPage kind="question" />;
 }
 
+/** Emits a cookieless SPA view_open beacon strictly on pathname changes (never ?search edits). */
+function RouteTelemetry() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    trackViewOpen(pathname);
+  }, [pathname]);
+  return null;
+}
+
 export function App() {
   return (
     <BrowserRouter>
       <ScrollToTarget />
+      <RouteTelemetry />
       <WorkingNotice />
       <SiteLayout>
         <Routes>

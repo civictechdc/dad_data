@@ -5,16 +5,17 @@ interface ApiLinkProps {
   /** An address under /api. */
   to: string;
   className?: string;
+  onClick?: () => void;
   children: React.ReactNode;
 }
 
 /** Links to raw data. The static site has no server to link to, so it makes the file on the spot. */
-export function ApiLink({ to, className = '', children }: ApiLinkProps) {
+export function ApiLink({ to, className = '', onClick, children }: ApiLinkProps) {
   const [state, setState] = useState<'ready' | 'working' | 'failed'>('ready');
 
   if (!IS_STATIC) {
     return (
-      <a href={to} className={className} download={to.includes('.csv') || undefined}>
+      <a href={to} onClick={onClick} className={className} download={to.includes('.csv') || undefined}>
         {children}
       </a>
     );
@@ -22,6 +23,7 @@ export function ApiLink({ to, className = '', children }: ApiLinkProps) {
 
   const save = () => {
     if (state === 'working') return;
+    onClick?.();
     setState('working');
     saveDownload(to).then(
       () => setState('ready'),

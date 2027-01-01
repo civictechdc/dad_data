@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { computeStateMetric, getMetricFromCounty, getMetricFromVcu } from './core-store.js';
-import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
+import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail, readOffices } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
 import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
-import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
+import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, officeCode, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
 import { kindOf, officeRow, type Missing } from './offices.js';
 import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
@@ -460,7 +460,8 @@ test('An unusual number that nothing contradicts is told and still used', async 
     const offices = [...store.officesByStateYear].filter(([key]) => key.startsWith(`${year}:`)).flatMap(([, list]) => list);
     for (const office of offices) {
       for (const u of ofOffice(all, office)) {
-        assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
+        if (u.count === null) assert.ok(u.question && u.why, 'a separately reviewed question needs its explanation');
+        else assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
         assert.ok(u.why || u.number > 2 * u.others!.highest || 2 * u.number < u.others!.lowest, office.surveyRow);
         told += 1;
       }
@@ -522,8 +523,25 @@ test('A summary never rests on an unusual number, and the measure says so', asyn
   assert.deepEqual([...doubtful], ['mail_rejection_rate']);
   assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');
   assert.equal(measures[1]!.plainSentence, 'High.');
-  assert.equal(notInSummary(measures, doubtful), 'We leave out mail_rejection_rate here, because a number behind it is unusual, not proven wrong.');
+  assert.equal(notInSummary(measures, doubtful), 'Here we leave out the rate of rejected mail ballots, because a number behind it is unusual, not proven wrong.');
   assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], doubtful), '');
+  // Ratio measures never take "the rate of".
+  const ratio = (key: string, label: string) => ({ ...measure(key, 'higher'), label }) as unknown as StateMeasureCompare;
+  assert.equal(
+    notInSummary([ratio('voters_per_pollworker', 'Voters per poll worker')], new Set(['voters_per_pollworker'])),
+    'Here we leave out voters per poll worker, because a number behind it is unusual, not proven wrong.',
+  );
+  assert.equal(
+    notInSummary([ratio('voters_per_polling_place', 'Voters per polling place')], new Set(['voters_per_polling_place'])),
+    'Here we leave out voters per polling place, because a number behind it is unusual, not proven wrong.',
+  );
+  assert.equal(
+    notInSummary(
+      [measure('mail_rejection_rate', 'higher'), ratio('voters_per_pollworker', 'Voters per poll worker')],
+      new Set(['mail_rejection_rate', 'voters_per_pollworker']),
+    ),
+    'Here we leave out the rate of rejected mail ballots and voters per poll worker, because a number behind them is unusual, not proven wrong.',
+  );
 });
 
 test("A state's page explains every rate that it calls inconsistent", async () => {
@@ -532,6 +550,7 @@ test("A state's page explains every rate that it calls inconsistent", async () =
   for (const year of store.availableYears) {
     for (const abbr of store.statesByAbbr.keys()) {
       const state = (await getStateDetail(abbr, year))!;
+      assert.doesNotMatch(JSON.stringify([state.unusual, state.errata]), /[^.]\.\.(?!\.)/, `${abbr} ${year} has two periods in a row`);
       if (!state.measures.some((m) => m.statusLabel === INCONSISTENT)) continue;
       const box = state.inconsistent;
       assert.ok(box?.reasons.length && box.files.length, `${abbr} ${year} has no reason or file`);
@@ -608,4 +627,45 @@ test('heldInCounty and heldInState match split county_total/state_total rows and
 
   // Split state_total row (MS 2014 Issaquena): early_voting stays in heldInState.
   assert.ok(heldBackForOffice(2014, 'MS', '2805500000', '28055').heldInState.has('early_voting'));
+});
+
+test('a row that repeats other numbers says whose they are, and never counts in a rate', () => {
+  // Rock Island filed its voters of 2016 again. Hancock has Gilmer's removals, so those are in the file twice.
+  assert.match(heldBackForCounty(2018, 'IL', '17161', 'Rock Island County')!.note, /^The federal survey file for 2018 repeats numbers that Rock Island County gave in an earlier survey\. /);
+  assert.match(heldBackForCounty(2020, 'WV', '54029', 'Hancock County')!.note, /^The federal survey file for 2020 gives Hancock County the same numbers as another county\. /);
+  assert.ok(heldBackForOffice(2018, 'IL', '1716100000', '17161').heldInState.has('registered'));
+  assert.ok(heldBackForOffice(2020, 'WV', '5402900000', '54029').heldInState.has('removed'));
+  // Two towns that have each other's ballots still add up to the state's.
+  assert.equal(heldBackForOffice(2020, 'RI', '4400977000', '44009').heldInState.has('ballots'), false);
+});
+
+test('literal NA FIPSCode falls back to jurisdiction name without colliding across offices', () => {
+  for (const missing of ['', '   ', 'NA', ' na ', null, undefined]) {
+    assert.equal(officeCode(missing, 'BROWN COUNTY'), 'BROWN COUNTY');
+  }
+  assert.equal(officeCode('5500900000', 'BROWN COUNTY'), '5500900000');
+
+  // All 18 NA-FIPS rows in answers/assets/corrections.csv must key by jurisdiction name, never 'NA'.
+  // WI_2008_SOURCES_DO_NOT_FIT_ALL_FORMS splits across multiple rules because columns differ per county.
+  const wiOffices = HELD_BACK.filter((r) => r.erratumId === 'WI_2008_SOURCES_DO_NOT_FIT_ALL_FORMS').flatMap((r) => r.offices);
+  assert.ok(wiOffices.includes('BROWN COUNTY') && wiOffices.includes('DANE COUNTY'));
+  for (const rule of HELD_BACK) {
+    assert.equal(rule.offices.some((o) => o.trim().toUpperCase() === 'NA'), false, `${rule.erratumId} collided on NA`);
+  }
+  assert.equal(heldBackForOffice(2008, 'WI', 'NA').held.size, 0);
+
+  // readOffices preserves surveyRow YYYY|ST|NA|NAME while isolating code and sameOffice size history.
+  const rows = [
+    { eavs_row_id: '2008|WI|NA|BROWN COUNTY', Year: 2008, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'BROWN COUNTY', county_fips: '55009', regist_tot: 150_000 },
+    { eavs_row_id: '2008|WI|NA|DANE COUNTY', Year: 2008, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'DANE COUNTY', county_fips: '55025', regist_tot: 300_000 },
+    { eavs_row_id: '2010|WI|NA|BROWN COUNTY', Year: 2010, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'BROWN COUNTY', county_fips: '55009', regist_tot: null },
+    { eavs_row_id: '2010|WI|NA|DANE COUNTY', Year: 2010, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'DANE COUNTY', county_fips: '55025', regist_tot: 310_000 },
+  ];
+  const parsed = readOffices(rows, new Map(), []);
+  assert.deepEqual(parsed.map((o) => o.surveyRow), rows.map((r) => r.eavs_row_id));
+  assert.deepEqual(parsed.map((o) => o.code), ['55009', '55025', '55009', '55025']);
+  const brown2010 = parsed.find((o) => o.surveyRow === '2010|WI|NA|BROWN COUNTY')!;
+  const dane2010 = parsed.find((o) => o.surveyRow === '2010|WI|NA|DANE COUNTY')!;
+  assert.equal(brown2010.size, 150_000, 'Brown 2010 inherits Brown 2008, never Dane');
+  assert.equal(dane2010.size, 310_000);
 });

@@ -7,6 +7,7 @@ import { districtPath, STATE_NAME_BY_ABBR } from '../../places';
 import { MATCHED_CONGRESS, SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { trackSearch } from '../telemetry';
 import { roughShare, searchAddress, zipIn } from '../zip';
 
 /** Leads from a ZIP code to its county page. When the ZIP code crosses counties, it asks which one. */
@@ -30,7 +31,45 @@ export function ZipPage({
 
   const load = () => {
     setError(null);
-    if (zip) latest(api.getZip(zip).then((place) => ({ zip, place })), setFound, setError);
+    if (!zip) return;
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : 0;
+    const zipPrefix = `zip:${zip.slice(0, 3)}xx`;
+    latest(
+      api.getZip(zip).then((place) => ({ zip, place })),
+      (res) => {
+        const latencyMs = typeof performance !== 'undefined' ? Math.max(0, Math.round(performance.now() - startedAt)) : 0;
+        const matchedCounties = res.place?.counties ?? [];
+        const itemId =
+          matchedCounties.length === 1
+            ? `${matchedCounties[0]!.stateAbbr.toLowerCase()}/${matchedCounties[0]!.fips}`
+            : res.place?.stateAbbr
+              ? res.place.stateAbbr.toLowerCase()
+              : '';
+        trackSearch({
+          surface: 'places_zip',
+          route_template: '/places/zip',
+          query_norm: zipPrefix,
+          item_id: itemId,
+          engine_path: 'zip-lookup',
+          result_count: matchedCounties.length,
+          latency_ms: latencyMs,
+          status: matchedCounties.length === 0 ? 'zero' : 'ok',
+        });
+        setFound(res);
+      },
+      (msg) => {
+        const latencyMs = typeof performance !== 'undefined' ? Math.max(0, Math.round(performance.now() - startedAt)) : 0;
+        trackSearch({
+          surface: 'places_zip',
+          route_template: '/places/zip',
+          query_norm: zipPrefix,
+          engine_path: 'zip-lookup',
+          latency_ms: latencyMs,
+          status: 'error',
+        });
+        setError(msg);
+      },
+    );
   };
 
   useEffect(() => {

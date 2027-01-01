@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Every answer in words in our federal election survey table that isn't what the government's 2004 to 2024 file has on that row: what the file has, what we show, whose words they are, and how we know. They are comments and descriptions that stood on another office's row.",
-    "limitations": "Made by comparing the two files, so no change is left out. Most words moved together with numbers, which survey_changed_values lists. In Maine in 2010 only the words stood on the wrong row. A text that only says there is no answer, such as N/A, counts as empty."
+    "limitations": "We compare the original words before decoding web punctuation, marking unreadable characters and hiding email addresses and formatted phone numbers on both sides. Most words moved together with numbers, which survey_changed_values lists. In Maine in 2010 only the words stood on the wrong row. A text that only says there is no answer, such as N/A, counts as empty."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
   "schema": [

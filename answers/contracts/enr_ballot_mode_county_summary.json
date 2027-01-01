@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Election night and certified results rolled up by place, election date, contest category, voting method, and source trust.",
-    "limitations": "Covers 22 states across 2020 to 2026 where structured election-results feeds were archived. Votes are summed across contests, so one voter can contribute several votes. Full precinct reporting does not show whether officials certified the results."
+    "limitations": "Covers 20 states across 2020 to 2026 where structured election-results feeds were archived. Votes are summed across contests, so one voter can contribute several votes. Full precinct reporting does not show whether officials certified the results."
   },
   "schema": [
     {
@@ -31,6 +31,8 @@
         {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Name of the county or state.", "required": true},
         {"name": "total_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes summed across contests in this category and voting method.", "required": true},
         {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests included in this row.", "required": true},
+        {"name": "n_contests_all_methods", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Distinct contests in this category across all voting methods. Repeated for each method. Older files omit this count."},
+        {"name": "top_contest_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes across all methods in the largest reported single-vote candidate race. Repeated for each method. Leave out of sums."},
         {"name": "precincts_participating", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Participating precincts in the largest contest with incomplete reporting, or the largest contest if all are complete."},
         {"name": "precincts_reported", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Precincts that reported results for that same contest."},
         {"name": "all_precincts_reported", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every contest in this row reports results from all participating precincts. This flag does not show whether officials certified the results.", "required": true},

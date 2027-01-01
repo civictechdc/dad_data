@@ -143,6 +143,21 @@ test("a county's page and the downloadable tables give the same number", async (
   assert.deepEqual([numerator, denominator, coverage], [12_606, 129_672, 1]);
 });
 
+test("a town's page has every number that the survey has and nothing marks", () => {
+  // The town table is made at a data release, so it still leaves out a number whose mark was taken back since then.
+  const byCode = new Map([...store.officesByStateYear.values()].flat().map((o) => [`${o.year}:${o.stateAbbr}:${o.code}`, o]));
+  let checked = 0;
+  for (const v of store.vcuRows) {
+    const o = byCode.get(`${v.year}:${v.stateAbbr}:${v.canonicalGeoId.replace(/^[A-Z]{2}_/, '')}`);
+    if (!o) continue;
+    checked += 1;
+    for (const [shown, sent, kind] of [[v.registeredVoters, o.registered, 'registered'], [v.turnoutTotal, o.ballots, 'ballots'], [v.removTot, o.removed, 'removed']] as const) {
+      if (sent !== null && !o.held.has(kind)) assert.notEqual(shown, null, `${v.year} ${v.stateAbbr} ${v.jurisdictionName}: ${kind} ${sent}`);
+    }
+  }
+  assert.ok(checked > 25_000, String(checked));
+});
+
 test('a number that an office sent in is never called "not reported"', () => {
   for (const { year, abbr, where } of everyStateYear()) {
     const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
@@ -298,6 +313,13 @@ test('the map, the ranking, the download and the state page give one number', as
       assert.ok(csv.includes(`,${tile.stateAbbr},,2022,${tile.value ?? ''},${tile.formattedValue.includes(',') ? '' : tile.formattedValue}`), `${tile.stateAbbr} ${measure}`);
     }
   }
+});
+
+test('a state that did not answer everything is not shown as 100%, and the legend still reads as a range', async () => {
+  const { tileMap } = await getAllStatesSummary(2020, 'reporting_score');
+  const shown = (abbr: string) => tileMap.states.find((s) => s.stateAbbr === abbr)!.formattedValue;
+  assert.deepEqual([shown('ME'), shown('MT'), shown('ID')], ['100%', 'over 99%', '65%']);
+  for (const { label } of tileMap.legend) assert.doesNotMatch(label, /over|under/, label);
 });
 
 test('rates of ballots from abroad leave out the offices whose counts are inconsistent', async () => {

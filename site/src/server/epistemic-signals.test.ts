@@ -50,12 +50,13 @@ function renderNotice(notice: UnusualNumbers, items = ['Original explanation.'],
   return html.replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ').trim();
 }
 
-test('all eight comparisons agree with the published reason-to-evidence mapping', () => {
+test('all nine comparisons agree with the published reason-to-evidence mapping', () => {
   const mapping = [
     ['far_from_state_count', 'tier_2b_cross_source_divergence', 'state_admin_mail'],
     ['far_from_deaths', 'tier_2b_cross_source_divergence', 'census_deaths'],
     ['checked_one_by_one', 'tier_2c_human_reviewed_unresolved', 'manual_review'],
     ['active_voters_near_ballots', 'tier_2a_single_source_outlier', 'eavs_internal_ratio'],
+    ['contradicted_by_own_answers', 'tier_2a_single_source_outlier', 'eavs_internal_ratio'],
     ['zero_unlike_similar_offices', 'tier_2a_single_source_outlier', 'eavs_peer_size'],
     ['far_from_other_surveys', 'tier_2a_single_source_outlier', 'eavs_longitudinal'],
     ['zero_unlike_other_surveys', 'tier_2a_single_source_outlier', 'eavs_longitudinal'],
@@ -99,7 +100,7 @@ test('both unusual-number schemas render the same counts, comparisons and plain-
   assert.match(before, /Differs from this office's other surveys/);
   assert.match(before, /Differs from the state's own file/);
   assert.match(before, /Differs from Census death estimates/);
-  assert.match(before, /Checked one by one; still unresolved/);
+  assert.match(before, /We looked into it and could not settle it/);
   assert.match(before, /750 to 860/);
   assert.match(before, /305/);
   assert.match(before, /46/);
@@ -126,6 +127,17 @@ test('a death-removal comparison with earlier surveys makes no Census claim', ()
     assert.match(text, /28 in 2012, against 252 to 656 in its five other surveys/);
     assert.doesNotMatch(text, /Census/);
   }
+});
+
+test('a number that other answers of the office do not fit says which, without repeating the usual range', () => {
+  const found = indexUnusual([{
+    ...place, question: 'pollplace_ed_tot', level: 'office', number: 0, lowest_other: 7, highest_other: 18, other_surveys: 8,
+    reason: 'contradicted_by_own_answers',
+    evidence: "The office's 8 other surveys with a usable number have 7 to 18. The office's number of all polling places is 18, but its places for Election Day and for early voting add up to 1. So one of the office's answers is wrong, incomplete or counted in another way.",
+  }]).get('county')!;
+  const text = renderNotice(describe(found, 'Pope County')!, [], 2008);
+  assert.match(text, /number of all polling places is 18, but its places for Election Day and for early voting add up to 1\./);
+  assert.doesNotMatch(text, /usable number/);
 });
 
 test('death-removal anomalies do not flag total purge_rate in place tables and plainEvidence avoids double-s', () => {

@@ -258,3 +258,22 @@ def test_read_reporting_flag_fallback_and_conflict_guards() -> None:
             ENR_ALL_PRECINCTS_REPORTED_COL,
             LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL,
         )
+
+
+def test_count_each_contest_once_before_splitting_methods(tmp_path: Path) -> None:
+    path = tmp_path / "methods.parquet"
+    rows = [
+        _enr_input_row(vote_for=1, vote_type="Election Day", votes=60),
+        _enr_input_row(vote_for=1, vote_type="Mail", votes=40),
+        _enr_input_row(vote_for=1, vote_type="Total", votes=100),
+        _enr_input_row(vote_for=1, contest_name="Mayor", votes=90),
+        _enr_input_row(vote_for=3, contest_name="Council", vote_type="Mail", votes=210),
+    ]
+    pq.write_table(pa.Table.from_pylist(rows, schema=ENR_SCHEMA), path)
+    with duckdb.connect() as con:
+        result, _ = _build_enr_rollup(con, [path])
+    modes = result.to_pylist()
+    assert sorted(r["total_votes"] for r in modes) == [150, 250]
+    assert {r["n_contests"] for r in modes} == {2}
+    assert {r["n_contests_all_methods"] for r in modes} == {3}
+    assert {r["top_contest_votes"] for r in modes} == {100}

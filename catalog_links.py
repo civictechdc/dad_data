@@ -305,8 +305,21 @@ def read_peers(
     return pins, folders
 
 
-def unlinked_tables(descriptor: dict) -> list[str]:
+def remove_links(descriptor: dict, removed_ids: Iterable[str]) -> None:
+    """Drop explicitly retired relationship IDs carried over from an earlier live release."""
+    drop = set(removed_ids)
+    if drop:
+        descriptor["relationships"] = [
+            item for item in descriptor["relationships"] if item["id"] not in drop
+        ]
+
+
+def unlinked_tables(
+    descriptor: dict, *, exempt: Mapping[str, str] | Iterable[str] = ()
+) -> list[str]:
     """Tables that no link reaches. The graph of all our catalogs leaves these out without a word."""
+    exempt_names = set(exempt)
+    exempt_names |= {name.replace("_", "-") for name in exempt_names}
     linked = {
         end["dataset"]
         for item in descriptor["relationships"]
@@ -314,8 +327,25 @@ def unlinked_tables(descriptor: dict) -> list[str]:
         if "catalog" not in end
     }
     return sorted(
-        table["table_name"] for table in descriptor["tables"] if table["table_name"] not in linked
+        table["table_name"]
+        for table in descriptor["tables"]
+        if table["table_name"] not in linked
+        and table["table_name"] not in exempt_names
+        and table.get("contract_object") not in exempt_names
     )
+
+
+def _many_to_many_ids(descriptor: dict, guarded: set[str]) -> set[str]:
+    """Find inherited or new links that multiply rows in a high-volume table."""
+    return {
+        item["id"]
+        for item in descriptor["relationships"]
+        if item.get("cardinality") == "many_to_many"
+        and any(
+            end.get("dataset") in guarded and "catalog" not in end and "external" not in end
+            for end in (item["source"], item["target"])
+        )
+    }
 
 
 def connect_tables(descriptor: dict, settings: dict, pins: dict[str, dict]) -> list[str]:
@@ -323,6 +353,17 @@ def connect_tables(descriptor: dict, settings: dict, pins: dict[str, dict]) -> l
 
     The order matters: a table may have no other link than one to another catalog.
     """
+    removed = set(settings.get("removed_links", ()))
+    guarded = {
+        alias
+        for name, alias in table_aliases(descriptor).items()
+        if name in settings.get("no_many_to_many", ())
+    }
+    remove_links(descriptor, removed | _many_to_many_ids(descriptor, guarded))
     add_links(descriptor, settings["linked"])
     add_peer_links(descriptor, settings["peers"], pins)
-    return unlinked_tables(descriptor)
+    conflicts = removed & {item["id"] for item in descriptor["relationships"]}
+    conflicts |= _many_to_many_ids(descriptor, guarded)
+    if conflicts:
+        raise ValueError(f"Retired or unsafe links are still configured: {sorted(conflicts)}")
+    return unlinked_tables(descriptor, exempt=settings.get("unlinked_exempt", ()))

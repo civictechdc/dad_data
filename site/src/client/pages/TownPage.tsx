@@ -11,6 +11,7 @@ import { MeasureList } from '../components/PlaceSections';
 import { ErrorState, LoadingState, ShowNumbersToggle } from '../components/UiPrimitives';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 
 const linkClass = 'text-[var(--blue)] underline underline-offset-2';
 
@@ -116,7 +117,7 @@ export function TownPage() {
               ['Registered voters', data.shown.registered],
               ['Ballots cast', data.shown.ballots],
               ['Mail ballots sent back', data.shown.mailReturned],
-              ['Reporting score', data.reportingPct !== null ? `${Math.round(data.reportingPct * 100)}%` : 'Not scored'],
+              ['Reporting score', data.reportingPct !== null ? percent(data.reportingPct) : 'Not scored'],
             ].map(([label, value]) => (
               <div key={label} className="dd-card p-4">
                 <dt className="eyebrow">{label}</dt>

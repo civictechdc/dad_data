@@ -118,7 +118,7 @@ def _run_midterm_survey_rules(
         CREATE TABLE counties (county_fips_2022 VARCHAR, "State_Abbr" VARCHAR, county_name VARCHAR);
         CREATE TABLE presidential_votes ("Year" BIGINT, county_fips_2022 VARCHAR, "State_Abbr" VARCHAR, votes BIGINT);
         CREATE TABLE survey_counts (eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, office_name VARCHAR, registered_voters BIGINT, ballots BIGINT);
-        CREATE TABLE survey_place_codes (eavs_row_id VARCHAR, place_id VARCHAR, county_fips_2022 VARCHAR);
+        CREATE TABLE survey_place_codes (eavs_row_id VARCHAR, place_id VARCHAR, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR);
         CREATE TABLE survey_corrections (erratum_id VARCHAR, "Year" BIGINT, place_id VARCHAR, "State_Abbr" VARCHAR, registered_voters_wrong BOOLEAN, ballots_wrong BOOLEAN, survey_row VARCHAR, official_ballots BIGINT, level VARCHAR);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR, place_name VARCHAR, reason VARCHAR);
         CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN, total_is_off BOOLEAN);
@@ -132,7 +132,9 @@ def _run_midterm_survey_rules(
             "INSERT INTO survey_counts VALUES (?, ?, ?, ?, ?, ?)",
             [row_id, year, state, name, reg, ballots],
         )
-        con.execute("INSERT INTO survey_place_codes VALUES (?, ?, ?)", [row_id, fips, fips])
+        con.execute(
+            "INSERT INTO survey_place_codes VALUES (?, ?, ?, ?)", [row_id, fips, fips, fips]
+        )
     con.executemany("INSERT INTO counties VALUES (?, ?, ?)", sorted(seen_counties))
     con.execute(
         'CREATE TABLE census_places AS SELECT county_fips_2022 AS place_id, "State_Abbr", '

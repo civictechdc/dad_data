@@ -5,15 +5,21 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import warnings
 
 import pytest
 
-from publish_catalog import ROOT, SETTINGS
+from publish_catalog import ROOT, SETTINGS, add_sources
 from publisher_discovery import (
     ASSEMBLY,
     DISCOVERY,
+    MAX_DISCOVERY_BYTES,
+    WARNING_RATIO,
+    _check_size,
     apply_review,
     check_disclosure,
+    check_size_budget,
+    discovery_size_bytes,
     reviewed_discovery,
 )
 
@@ -72,6 +78,90 @@ def test_review_restores_all_exceptions_and_holds_without_overwriting_catalog_fi
     assert held[UCS]["terms"][0]["url"] == "https://creativecommons.org/licenses/by-nc/4.0/"
 
 
+def test_licenses_survive_a_refresh_without_duplicating_legacy_credits():
+    data = review()
+    name = "dim_state"
+    current = next(r for r in data["records"] if r["target"]["definition"]["object"] == name)
+    key = current["target"]["datasetId"]
+    previous = {r["target"]["datasetId"]: deepcopy(r) for r in data["records"]}
+    sources = json.loads((ROOT / "publishers.json").read_text())
+    own = sources["licenses"][sources["own"]]
+    previous[key]["cautions"].append({"summary": "Earlier notice."})
+    table = {
+        "contract_object": name,
+        "catalog_id": key,
+        "title": "States",
+        "contract": {"description": {}},
+    }
+    descriptor = {"tables": [table], "extensions": {DISCOVERY: data}}
+    words = json.loads((ROOT / "wording.json").read_text())
+    add_sources(descriptor, words, sources)
+    result = apply_review(data, review(), previous)
+    record = next(r for r in result["records"] if r["target"]["datasetId"] == key)
+    assert "license" not in record
+    assert {"summary": "Earlier notice."} in record["cautions"]
+    assert record["publishers"] == previous[key]["publishers"]
+    assert all(set(p) <= {"name", "url"} for p in record["publishers"])
+    assert record["terms"] == previous[key]["terms"]
+    assert any(t["scope"] == "derivedView" and t["url"] == own["url"] for t in record["terms"])
+    assert own["name"] in record["citation"]["text"] and own["url"] in record["citation"]["text"]
+    for source in current["publishers"]:
+        license = source["license"]
+        line = f"{source['name']} — {license['name']} {license.get('url', '')}".rstrip()
+        notes = [c for c in record["cautions"] if line in c.get("details", "").splitlines()]
+        assert len(notes) == 1
+        assert {"label": source["name"], "url": source["url"]} in notes[0]["evidence"]
+    assert stage(result) == result
+
+
+def test_new_compilation_keeps_default_data_restrictions_and_refuses_changed_terms():
+    data = review()
+    sources = json.loads((ROOT / "publishers.json").read_text())
+    own = sources["licenses"][sources["own"]]
+    record = {"target": {"kind": "dataset", "datasetId": "new"}, "license": own}
+    data["records"].append(record)
+    public = stage(data)["records"][-1]
+    assert "license" not in public
+    assert public["terms"][:-1] == data["defaults"]["terms"]
+    assert public["terms"][-1]["scope"] == "derivedView"
+    assert public["terms"][-1]["url"] == own["url"]
+    # The next refresh reattaches the compilation credit before review.
+    record["terms"] = public["terms"]
+    assert stage(data)["records"][-1] == public
+    record["terms"] = public["terms"][-1:]
+    with pytest.raises(ValueError, match="Review new election terms"):
+        stage(data)
+    record["license"] = {"url": "https://example.org/unreviewed"}
+    with pytest.raises(ValueError, match="Review the compilation license"):
+        stage(data)
+
+
+@pytest.mark.parametrize(
+    ("name", "facts"),
+    [
+        ("ucs_7county_precinct_rejections", ["60 of 6,680", "2024", "exceeds 100%", "Exclude"]),
+        ("ri_2018_ds200_scanner_calibration", ["555", "2 to 49", "no-error"]),
+    ],
+)
+def test_carried_contract_and_discovery_explain_impossible_sums(name, facts):
+    record = {"target": {"datasetId": name}}
+    table = {
+        "contract_object": name,
+        "catalog_id": name,
+        "title": name,
+        "contract": {"description": {}},
+    }
+    descriptor = {"tables": [table], "extensions": {DISCOVERY: {"records": [record]}}}
+    add_sources(
+        descriptor,
+        json.loads((ROOT / "wording.json").read_text()),
+        json.loads((ROOT / "publishers.json").read_text()),
+    )
+    limits = table["contract"]["description"]["limitations"]
+    assert all(fact in limits for fact in facts)
+    assert limits.splitlines() == [c["summary"] for c in record["cautions"]]
+
+
 def test_legacy_credits_and_long_notes_survive_the_viewer_limits():
     data = review()
     record = data["records"][0]
@@ -83,7 +173,7 @@ def test_legacy_credits_and_long_notes_survive_the_viewer_limits():
     record["publishers"] = sources
     record["cautions"] = [{"summary": "w" * 300}]
     out = stage(data)["records"][0]
-    assert len(out["publishers"]) == 20
+    assert out["publishers"] == [{"name": p["name"], "url": p["url"]} for p in sources[:20]]
     assert out["cautions"][0]["details"] == "w" * 300
     assert [e["url"] for c in out["cautions"] for e in c.get("evidence", [])] == [
         p["url"] for p in sources
@@ -247,3 +337,43 @@ def test_pre_d36_catalog_with_rebound_contract_sha256_applies_review():
     before["records"][0]["target"]["definition"] = None
     with pytest.raises(ValueError, match="changed election definition"):
         stage(before)
+
+
+def _payload_of_size(target_bytes: int) -> dict:
+    payload = {"p": ""}
+    overhead = discovery_size_bytes(payload)
+    assert target_bytes >= overhead
+    payload["p"] = "a" * (target_bytes - overhead)
+    assert discovery_size_bytes(payload) == target_bytes
+    return payload
+
+
+def test_size_budget_silent_below_85pct_warns_at_or_above_85pct_and_raises_over_cap():
+    assert MAX_DISCOVERY_BYTES == 512 * 1024
+    assert WARNING_RATIO == 0.85
+    assert discovery_size_bytes({"text": "é"}) == len('{"text":"é"}'.encode())
+
+    # 445,644 / 524,288 = 0.849998... (< 85%, silent); 445,645 / 524,288 = 0.8500003... (>= 85%, warns).
+    below = _payload_of_size(445_644)
+    below_report = check_size_budget(below)
+    assert below_report["bytes"] == 445_644
+    assert below_report["ratio"] < WARNING_RATIO
+    assert below_report["warning"] is False and below_report["exceeded"] is False
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert _check_size(below) == below_report
+    assert caught == []
+
+    for size in (445_645, MAX_DISCOVERY_BYTES):
+        at_warn = _payload_of_size(size)
+        warn_report = check_size_budget(at_warn)
+        assert warn_report["ratio"] >= WARNING_RATIO
+        assert warn_report["warning"] is True and warn_report["exceeded"] is False
+        with pytest.warns(UserWarning, match=r"approaching the 512 KiB viewer metadata limit"):
+            assert _check_size(at_warn) == warn_report
+
+    over = _payload_of_size(MAX_DISCOVERY_BYTES + 1)
+    over_report = check_size_budget(over)
+    assert over_report["warning"] is False and over_report["exceeded"] is True
+    with pytest.raises(ValueError, match="metadata limit"):
+        _check_size(over)

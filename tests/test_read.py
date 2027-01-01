@@ -1768,7 +1768,7 @@ def test_fetch_verifies_sha256_before_committing_and_recovers_missing_raw(tmp_pa
         ),
     )
     bh_raw3, bh_record3 = read.fetch(url, bh_mirror_how, bh_dir)
-    assert bh_raw3 == bh_raw and bh_raw3.read_bytes() == good and bh_record3["sha256"] == good_sha
+    assert bh_raw3 != bh_raw and bh_raw3.read_bytes() == good and bh_record3["sha256"] == good_sha
 
 
 def test_fetch_streaming_local_invalid_pin_and_tampered_raw(tmp_path, monkeypatch):

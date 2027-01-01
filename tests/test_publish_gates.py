@@ -269,17 +269,146 @@ def test_unchecked_survey_freshness_and_failed_dir(tmp_path: Path) -> None:
         assert check() == ["the last run left an unreadable survey_filed.downloads.json"]
 
 
-def test_survey_inputs_digest_tracks_survey_functions(tmp_path: Path) -> None:
-    fn_a = tmp_path / "functions" / "says_no_answer" / "function.json"
-    fn_b = tmp_path / "functions" / "county_key" / "function.json"
-    fn_a.parent.mkdir(parents=True)
-    fn_b.parent.mkdir(parents=True)
-    fn_a.write_text('{"v": 1}', encoding="utf-8")
-    fn_b.write_text('{"v": 1}', encoding="utf-8")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "says_no_answer",
+        "county_key",
+        "without_contacts",
+        "survey_public_text",
+        "survey_comment_key",
+    ],
+)
+def test_survey_inputs_digest_tracks_survey_functions(tmp_path: Path, name: str) -> None:
+    function = tmp_path / "functions" / name / "function.json"
+    function.parent.mkdir(parents=True)
+    function.write_text('{"v": 1}', encoding="utf-8")
     base = publish_gates.survey_inputs_digest("raw", tmp_path)
-    fn_a.write_text('{"v": 2}', encoding="utf-8")
+    function.write_text('{"v": 2}', encoding="utf-8")
     assert publish_gates.survey_inputs_digest("raw", tmp_path) != base
-    fn_a.write_text('{"v": 1}', encoding="utf-8")
+    function.write_text('{"v": 1}', encoding="utf-8")
     assert publish_gates.survey_inputs_digest("raw", tmp_path) == base
-    fn_b.write_text('{"v": 2}', encoding="utf-8")
-    assert publish_gates.survey_inputs_digest("raw", tmp_path) != base
+
+
+def test_key_migration_unfiltered_changes_can_be_explicitly_accepted_and_still_fail_closed(
+    tmp_path: Path,
+) -> None:
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    expected_path = tmp_path / "expected.json"
+    old, new = tmp_path / "online" / "d", tmp_path / "dim_state.parquet"
+    key = publish.field_names(publish.key_fields("dim_state"))
+    pq.write_table(
+        pa.table({"old_id": ["a", "b"], "Year": [2024, 2024], "ballots": [10, 20]}),
+        old,
+    )
+    pq.write_table(
+        pa.table(
+            {name: ["1", "2"] for name in key}
+            | {"old_id": ["a", None], "Year": [2024, 2024], "ballots": [10, 20]}
+        ),
+        new,
+    )
+    expected_path.write_text("{}", encoding="utf-8")
+    err = publish.unexpected_changes(
+        storage,
+        {"dim_state": [{"remote_key": "d"}]},
+        [new],
+        {"dim_state": ["old_id"]},
+        expected_path=expected_path,
+    )
+    assert any("unfiltered group changes" in line for line in err)
+
+    accepted = {
+        "dim_state": {
+            "base": table_sha256(old),
+            "file": table_sha256(new),
+            "accept": [
+                {
+                    "rule": "IMPACT-DATA-BLANK",
+                    "column": "old_id",
+                    "group": {"Year": 2024},
+                    "reason": "PK migration intentionally makes old_id nullable.",
+                },
+                {
+                    "rule": "IMPACT-DATA-KEY-LOST",
+                    "group": {"Year": 2024},
+                    "reason": "Null old_id row moved to new primary key.",
+                },
+                {
+                    "rule": "IMPACT-DATA-ROWS",
+                    "group": {"Year": 2024},
+                    "reason": "Filtered old-key comparison drops the null old_id row.",
+                },
+                {
+                    "rule": "IMPACT-DATA-SHIFT",
+                    "column": "ballots",
+                    "group": {"Year": 2024},
+                    "reason": "Filtered old-key comparison excludes the null old_id row.",
+                },
+            ],
+        }
+    }
+    expected_path.write_text(json.dumps(accepted), encoding="utf-8")
+    assert (
+        publish.unexpected_changes(
+            storage,
+            {"dim_state": [{"remote_key": "d"}]},
+            [new],
+            {"dim_state": ["old_id"]},
+            expected_path=expected_path,
+        )
+        == []
+    )
+
+    def run_check(payload: dict) -> list[str]:
+        expected_path.write_text(json.dumps(payload), encoding="utf-8")
+        return publish.unexpected_changes(
+            storage,
+            {"dim_state": [{"remote_key": "d"}]},
+            [new],
+            {"dim_state": ["old_id"]},
+            expected_path=expected_path,
+        )
+
+    base_entry = accepted["dim_state"]
+
+    # (a) Extra unused acceptance must fail closed.
+    extra_unused = dict(base_entry) | {
+        "accept": [
+            *base_entry["accept"],
+            {
+                "rule": "IMPACT-DATA-ZERO",
+                "column": "ballots",
+                "group": {"Year": 2024},
+                "reason": "Unused extra acceptance.",
+            },
+        ]
+    }
+    assert any(
+        "IMPACT-DATA-ACCEPT-UNUSED" in line for line in run_check({"dim_state": extra_unused})
+    )
+
+    # (b) Duplicate copy of an already-matched acceptance must fail closed (multiset multiplicity).
+    duplicate_rule = dict(base_entry) | {
+        "accept": [*base_entry["accept"], dict(base_entry["accept"][0])]
+    }
+    assert any(
+        "IMPACT-DATA-ACCEPT-UNUSED" in line for line in run_check({"dim_state": duplicate_rule})
+    )
+
+    # (c) Mismatched base SHA-256 must fail closed as expired.
+    wrong_base = dict(base_entry) | {"base": "0" * 64}
+    assert any(
+        "IMPACT-DATA-ACCEPT-EXPIRED" in line for line in run_check({"dim_state": wrong_base})
+    )
+
+    # (d) Mismatched file SHA-256 must fail closed.
+    wrong_file = dict(base_entry) | {"file": "0" * 64}
+    assert any("not for this new file" in line for line in run_check({"dim_state": wrong_file}))
+
+    # (e) Omitting the unfiltered IMPACT-DATA-BLANK acceptance while keeping filtered acceptances
+    # must fail closed on unfiltered group changes.
+    missing_unfiltered = dict(base_entry) | {"accept": list(base_entry["accept"][1:])}
+    assert any(
+        "unfiltered group changes" in line for line in run_check({"dim_state": missing_unfiltered})
+    )

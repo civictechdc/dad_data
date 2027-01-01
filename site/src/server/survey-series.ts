@@ -10,6 +10,7 @@ import { loadOptionalParquetTable } from './sources.js';
 import { MIN_COVERAGE } from './state-rate-math.js';
 import { LOW_REPORTING_THRESHOLD } from './thresholds.js';
 import type { DataPanel } from './types.js';
+import { percent } from '../percent.js';
 
 type Row = Record<string, unknown>;
 
@@ -64,7 +65,6 @@ export interface ReportingTrend {
 
 const count = (v: unknown) => cleanNumeric(v) ?? 0;
 const share = (v: unknown) => cleanNumeric(v, { maxRate: 1 });
-const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 export const loadReportingTrend = (): Promise<Row[]> =>
   loadOptionalParquetTable(REPORTING_TABLE, [
@@ -123,7 +123,7 @@ export function reportingTrendPanels(store: CoreStore): DataPanel[] {
   const added = questionSets(store, NEWER);
   const [[first, then], [latest, now]] = [same[0]!, same.at(-1)!];
   const [newYear, newRows] = added.at(-1)?.[0] ?? [];
-  const lowPct = pct(LOW_REPORTING_THRESHOLD);
+  const lowPct = percent(LOW_REPORTING_THRESHOLD);
   const reference = { value: LOW_REPORTING_THRESHOLD, label: `${lowPct}: a state below this counts as low` };
   const answered = (rows: ReportingTrendRow[]) => typical(rows, (r) => r.answered);
   const inHundred = (rows: ReportingTrendRow[]) => Math.round(answered(rows) * 100);
@@ -179,7 +179,7 @@ export function reportingTrendPanels(store: CoreStore): DataPanel[] {
               .map((r) => ({
                 label: store.statesByAbbr.get(r.stateAbbr)?.name ?? r.stateAbbr,
                 value: r.stoppedShare,
-                formatted: `${pct(r.stoppedShare)} of answers (${r.stopped.toLocaleString('en-US')})`,
+                formatted: `${percent(r.stoppedShare)} of answers (${r.stopped.toLocaleString('en-US')})`,
                 to: `/places/${r.stateAbbr.toLowerCase()}`,
               })),
           },
@@ -227,7 +227,7 @@ export async function motorVehiclePanels(store: CoreStore, load = loadSeries): P
   const splitNote = usable
     .filter(([, s]) => s.splitTotal > 0)
     .map(([year, s]) =>
-      `The ${year} survey asked for automatic registrations on their own. At the offices that gave both numbers, which serve ${pct(s.splitVoters / s.voters)} of registered voters, the share is ${pct(s.splitCombined / s.splitTotal)} with them and ${pct((s.splitCombined - s.apart) / s.splitTotal)} without them.` +
+      `The ${year} survey asked for automatic registrations on their own. At the offices that gave both numbers, which serve ${percent(s.splitVoters / s.voters)} of registered voters, the share is ${percent(s.splitCombined / s.splitTotal)} with them and ${percent((s.splitCombined - s.apart) / s.splitTotal)} without them.` +
       (s.oneNumber > 0 ? ` Another ${countOf(s.oneNumber, 'office')} gave one number for both.` : '') +
       " Compare only the sum with other years. The share never includes Alaska's automatic registrations, because they come from people who apply for the state's yearly dividend.");
   return [
@@ -239,14 +239,14 @@ export async function motorVehiclePanels(store: CoreStore, load = loadSeries): P
       trend: [
         {
           label: 'Share of registrations and updates',
-          text: `Only offices that gave usable numbers count. They serve ${pct(Math.min(...coverages))} to ${pct(Math.max(...coverages))} of registered voters, depending on the year.`,
+          text: `Only offices that gave usable numbers count. They serve ${percent(Math.min(...coverages))} to ${percent(Math.max(...coverages))} of registered voters, depending on the year.`,
           lines: [
             {
               label: 'Motor vehicle offices and automatic programs',
               points: shown.map(([year, s]) => ({
                 year,
                 value: isUsable(year) ? s.combined / s.total : null,
-                detail: `from offices with ${pct(covered(s))} of registered voters`,
+                detail: `from offices with ${percent(covered(s))} of registered voters`,
               })),
             },
           ],

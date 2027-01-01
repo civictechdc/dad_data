@@ -71,4 +71,34 @@ jobs:
           cache-dependency-glob: "uv.lock"
       - run: uv sync --locked
       - uses: ./.github/actions/docspec
+      # The scheduled run asks every publisher for its files again, so a changed file shows within a week. The other
+      # runs start from the files that a run on main kept, and ask only for those that are new. A publisher that turns
+      # a download away then no longer fails the check of a change that has nothing to do with it.
+      - name: Get the publishers' files that a run on main kept
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@v4
+        with:
+          path: out/downloads
+          key: survey-downloads-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            survey-downloads-
+      - run: |
+          rm -f out/downloads/*.parquet
+          ls out/downloads > "$RUNNER_TEMP/had.txt" 2>/dev/null || true
       - run: uv run ddk run project.ddk.json survey_comments survey_places survey_parts survey_two_answers survey_copied_answers survey_contradictions survey_totals survey_differences survey_sums survey_slipped_rows survey_traded_rows survey_mixed_lists survey_traded_questions survey_odd_offices survey_odd_states survey_same_order survey_moved_lists survey_proven_totals survey_own_sums survey_shifted_parts survey_broken_lists survey_missing_rejections survey_filed_again survey_repeated_answers survey_repeated_large_numbers survey_traded_answers survey_confirmed_numbers survey_fixed_shares survey_low_parts survey_ruled_out_zeros survey_state_files survey_state_totals survey_town_votes survey_crossed_answers survey_errata survey_changed_words survey_missing_answers eavs_geo_bridge --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json
+      # The reader names a table's files in out/data once it has all of them. Fewer would push out a complete copy.
+      - name: See whether these files are all there, and new
+        id: files
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        run: |
+          compgen -G 'out/data/*.downloads.json' > /dev/null || exit 0
+          rm -f out/downloads/*.parquet
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || ! ls out/downloads | cmp -s - "$RUNNER_TEMP/had.txt"; then
+            echo "keep=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Keep the publishers' files for the next runs
+        if: ${{ !cancelled() && steps.files.outputs.keep == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: out/downloads
+          key: survey-downloads-${{ github.run_id }}-${{ github.run_attempt }}

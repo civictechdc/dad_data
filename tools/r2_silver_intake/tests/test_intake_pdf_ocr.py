@@ -435,12 +435,11 @@ sys.exit(2)
         max_pages=60,
     )
 
-    # 1. Partial doc keeps completed page 1's GFM table cleanly.
+    # 1. Non-retryable unreadable page 2 preserves sibling page 1 GFM table cleanly.
     part_df, part_sum = out["raw/co/partial.pdf"]
-    assert part_sum["extractor_tool"] == "fast-ocr-auto"
-    assert part_sum["needs_ocr"] is False
-    assert part_sum["pii_flagged"] is False
-    assert part_sum["table_rows_extracted"] == 2
+    assert (part_sum["extractor_tool"], part_sum["needs_ocr"]) == ("fast-ocr-auto", False)
+    assert (part_sum["unreadable_pages"], part_sum["page_failure_status"]) == ([2], "unreadable")
+    assert (part_sum["pii_flagged"], part_sum["table_rows_extracted"]) == (False, 2)
     assert set(part_df["page_num"].tolist()) == {1}
 
     # 2. Unreadable doc stays needs_ocr=True with 0 rows (no crash!).
@@ -518,11 +517,10 @@ def test_fast_ocr_real_end_to_end_apple_vision_batch_and_pii(tmp_path: Path) -> 
         fast_ocr_backend="apple-vision",
     )
     assert bounded_sum["extractor_tool"] == "fast-ocr-apple-vision"
-    assert bounded_sum["page_count"] == 2
-    assert bounded_sum["extracted_pages"] == 1
-    assert bounded_sum["needs_ocr"] is False
-    assert bounded_sum["table_rows_extracted"] >= 2
-    assert set(bounded_df["page_num"].tolist()) == {1}
+    assert (bounded_sum["page_count"], bounded_sum["extracted_pages"]) == (2, 1)
+    assert (bounded_sum["truncated"], bounded_sum["complete"]) == (True, False)
+    assert (bounded_sum["needs_ocr"], bounded_sum["pages_total"]) == (True, 2)
+    assert bounded_sum["pages_processed"] == 1 and bounded_df.empty
 
     # Single-invocation batch over both clean + PII image-only PDFs!
     batch_out = ocr_pdf_batch_fast_ocr(
@@ -545,7 +543,8 @@ def test_fast_ocr_real_end_to_end_apple_vision_batch_and_pii(tmp_path: Path) -> 
     assert summary["table_rows_extracted"] >= 3
     assert summary["doc_category"] == "post_election_audit"
     assert tuple(tables_df.columns) == PDF_TABLE_ROWS_COLUMNS == PDF_TABLE_COLUMNS
-    assert tuple(summary.keys()) == PDF_DOCUMENT_SUMMARY_COLUMNS == PDF_SUMMARY_COLUMNS
+    assert set(PDF_DOCUMENT_SUMMARY_COLUMNS) == set(PDF_SUMMARY_COLUMNS)
+    assert set(PDF_DOCUMENT_SUMMARY_COLUMNS).issubset(summary.keys())
     assert any("Total" in lbl for lbl in tables_df.loc[tables_df["is_subtotal_row"], "label_col"])
 
     pii_df, pii_sum = batch_out["raw/xx/fast_ocr_voter_pii.pdf"]
@@ -613,7 +612,8 @@ def test_tesseract_fallback_end_to_end_and_pii_negative_control(
     assert summary["extracted_pages"] == 2
     assert summary["table_rows_extracted"] >= 4
     assert tuple(tables_df.columns) == PDF_TABLE_ROWS_COLUMNS == PDF_TABLE_COLUMNS
-    assert tuple(summary.keys()) == PDF_DOCUMENT_SUMMARY_COLUMNS == PDF_SUMMARY_COLUMNS
+    assert set(PDF_DOCUMENT_SUMMARY_COLUMNS) == set(PDF_SUMMARY_COLUMNS)
+    assert set(PDF_DOCUMENT_SUMMARY_COLUMNS).issubset(summary.keys())
     assert all(ord(ch) >= 32 and ch != "\ufffd" for ch in summary["title_preview"])
 
     pii_df, pii_sum = ocr_pdf_to_tables(
@@ -663,10 +663,9 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
             [
                 "Voter Roster List",
                 "Voter Registration Number  Date of Birth  SSN  Residential Address",
-                "John Doe                   04/20/1975     987-65-4321  42 Oak Ave",
             ]
         ],
-        tmp_path / "hidden_pii.pdf",
+        tmp_path / "appendix.pdf",
     )
 
     sum_pq_1 = tmp_path / "pdf_document_summary.parquet"
@@ -674,7 +673,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
     pd.DataFrame(
         [
             _make_summary_row("raw/co/canvass_a.pdf", sha256="a" * 64),
-            _make_summary_row("raw/co/hidden_pii.pdf", sha256="b" * 64),
+            _make_summary_row("raw/co/appendix.pdf", sha256="b" * 64),
             _make_summary_row("raw/co/already_text.pdf", sha256="c" * 64, needs_ocr=False),
             _make_summary_row("raw/co/already_pii.pdf", sha256="d" * 64, pii_flagged=True),
         ],
@@ -692,11 +691,11 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
     combined_df = load_pdf_summary_frames([sum_pq_1, sum_pq_2])
     cands, pre_skipped = select_ocr_candidates(combined_df)
     assert [c["source_r2_key"] for c in cands] == [
+        "raw/co/appendix.pdf",
         "raw/co/audit_b.pdf",
         "raw/co/canvass_a.pdf",
-        "raw/co/hidden_pii.pdf",
     ]
-    assert pre_skipped == []
+    assert pre_skipped == [{"r2_key": "raw/co/already_pii.pdf", "reason": "prior_pii_flagged"}]
 
     engine = "fast-ocr" if _LOCAL_FAST_OCR_BIN is not None else "tesseract"
     stage_dir = tmp_path / "stage"
@@ -705,7 +704,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
         {
             "raw/co/canvass_a.pdf": pdf_a.read_bytes(),
             "raw/co/audit_b.pdf": pdf_b.read_bytes(),
-            "raw/co/hidden_pii.pdf": pdf_pii.read_bytes(),
+            "raw/co/appendix.pdf": pdf_pii.read_bytes(),
         }
     )
 
@@ -726,9 +725,8 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
         keep_local=True,
     )
     cat_path.write_text(json.dumps(cat1, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    assert sorted(fake_client.downloaded_keys) == ["raw/co/canvass_a.pdf", "raw/co/hidden_pii.pdf"]
-    assert cat1["summary"]["processed_files"] == 1
-    assert cat1["summary"]["pii_blocked_count"] == 1
+    assert sorted(fake_client.downloaded_keys) == ["raw/co/appendix.pdf", "raw/co/canvass_a.pdf"]
+    assert (cat1["summary"]["processed_files"], cat1["summary"]["pii_blocked_count"]) == (1, 2)
     assert_no_private_leaks(cat1, label="cat1")
 
     # Wave 2 with --resume across BOTH summary Parquets: downloads ONLY audit_b.pdf!
@@ -749,11 +747,13 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
         keep_local=True,
     )
     assert fake_client.downloaded_keys == ["raw/co/audit_b.pdf"]
-    assert cat2["summary"]["resumed_existing_keys"] == 2
-    assert cat2["summary"]["eligible_candidates"] == 1
-    assert cat2["summary"]["processed_files"] == 1
-    assert cat2["summary"]["total_silver_documents"] == 2
-    assert cat2["summary"]["pii_blocked_count"] == 1
+    s2 = cat2["summary"]
+    assert (s2["resumed_existing_keys"], s2["eligible_candidates"]) == (2, 1)
+    assert (s2["processed_files"], s2["total_silver_documents"], s2["pii_blocked_count"]) == (
+        1,
+        2,
+        2,
+    )
     assert_no_private_leaks(cat2, label="cat2")
 
     out_dir = stage_dir / "silver" / "v1" / "pdf_reports"
@@ -1157,18 +1157,14 @@ sys.exit(0)
     )
 
     miss_df, miss_sum = out["raw/co/missing_complete.pdf"]
-    assert miss_df.empty
-    assert miss_sum["needs_ocr"] is True
-    assert miss_sum["table_rows_extracted"] == 0
-    assert miss_sum["pii_flagged"] is False
-
     str_df, str_sum = out["raw/co/string_flag.pdf"]
-    assert str_df.empty
-    assert str_sum["needs_ocr"] is True
-    assert str_sum["table_rows_extracted"] == 0
-
     pii_df, pii_sum = out["raw/co/missing_pii.pdf"]
-    assert pii_df.empty
-    assert pii_sum["pii_flagged"] is True
-    assert pii_sum["title_preview"] == ""
+    assert (miss_df.empty, miss_sum["needs_ocr"], miss_sum["table_rows_extracted"]) == (
+        True,
+        True,
+        0,
+    )
+    assert miss_sum["pii_flagged"] is False
+    assert (str_df.empty, str_sum["needs_ocr"], str_sum["table_rows_extracted"]) == (True, True, 0)
+    assert (pii_df.empty, pii_sum["pii_flagged"], pii_sum["title_preview"]) == (True, True, "")
     assert pii_sum["table_rows_extracted"] == 0

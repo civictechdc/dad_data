@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -23,19 +22,27 @@ from typing import Any
 
 import pandas as pd
 
+from r2_silver_intake.intake.adapters.pdf_integrity import (
+    MAX_PDF_BYTES,
+    assess_pdf_page_completeness,
+    validate_pdf_file,
+)
+from r2_silver_intake.intake.adapters.pdf_ocr_tables import (
+    _scrub_control_chars,
+    extract_ocr_table_rows,
+    parse_gfm_markdown_tables,
+    parse_html_tables,
+)
 from r2_silver_intake.intake.adapters.pdf_tables import (
     _OCR_MIN_CHARS_PER_PAGE,
-    _PAGE_COUNT_RE,
-    _PDF_PII_MARKER_RE,
-    _SUBTOTAL_LABEL_RE,
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
     PDF_DOCUMENT_SUMMARY_COLUMNS,
     PDF_TABLE_ROWS_ARROW_SCHEMA,
     PDF_TABLE_ROWS_COLUMNS,
-    _parse_numeric_cell,
     infer_pdf_doc_category,
-    parse_layout_table_rows,
+    pdf_page_count,
 )
+from r2_silver_intake.intake.adapters.pdf_tables import scan_pages_for_pii as detect_ocr_pii_markers
 from r2_silver_intake.intake.oracle import extract_election_years
 
 # Public aliases matching both pdf_tables.py canonical names and concise OCR names.
@@ -46,16 +53,7 @@ VALID_OCR_ENGINES: tuple[str, ...] = ("auto", "fast-ocr", "tesseract")
 VALID_FAST_OCR_BACKENDS: tuple[str, ...] = ("auto", "apple-vision", "ovis")
 
 _FALLBACK_BIN_DIRS: tuple[str, ...] = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
-_CONTROL_OR_REPL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]")
 _PAGE_SUFFIX_RE = re.compile(r"-(\d+)$")
-_OCR_PII_EXTRA_RE = re.compile(
-    r"\b(?:ssn|voter\s+registration\s+(?:number|no\.?|#)|residential\s+address)\b|"
-    r"\b\d{3}-\d{2}-\d{4}\b",
-    re.IGNORECASE,
-)
-_GFM_SEP_CELL_RE = re.compile(r"^:?-{2,}:?$")
-_MD_WRAPPER_RE = re.compile(r"^\s*(?:\*\*|__|[*_`])+|(?:\*\*|__|[*_`])+\s*$")
-_HTML_TABLE_BLOCK_RE = re.compile(r"<table\b[^>]*>.*?</table>", re.IGNORECASE | re.DOTALL)
 _SENSITIVE_PATH_RE = re.compile(r"(?:/(?:Users|home|private|var|tmp)/[^\s\"'<>]+)")
 
 
@@ -69,55 +67,6 @@ class PdfOcrJob:
     source_group: str = ""
     source_trust: str = "official_or_primary"
     doc_category: str = "official_election_pdf"
-
-
-class _HtmlTableParser(HTMLParser):
-    """Pure-stdlib HTML ``<table><tr><td>`` extractor for hybrid OCR table blocks."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.tables: list[list[list[str]]] = []
-        self._table_depth = 0
-        self._cur_table: list[list[str]] | None = None
-        self._cur_row: list[str] | None = None
-        self._cur_cell_parts: list[str] | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        low = tag.lower()
-        if low == "table":
-            self._table_depth += 1
-            if self._table_depth == 1:
-                self._cur_table = []
-        elif low == "tr" and self._table_depth == 1 and self._cur_table is not None:
-            self._cur_row = []
-        elif low in ("td", "th") and self._table_depth == 1 and self._cur_row is not None:
-            self._cur_cell_parts = []
-        elif low == "br" and self._cur_cell_parts is not None:
-            self._cur_cell_parts.append(" ")
-
-    def handle_endtag(self, tag: str) -> None:
-        low = tag.lower()
-        if low in ("td", "th") and self._table_depth == 1 and self._cur_cell_parts is not None:
-            if self._cur_row is not None:
-                cell_text = " ".join("".join(self._cur_cell_parts).split())
-                self._cur_row.append(cell_text)
-            self._cur_cell_parts = None
-        elif low == "tr" and self._table_depth == 1 and self._cur_row is not None:
-            if self._cur_table is not None and any(c for c in self._cur_row):
-                self._cur_table.append(self._cur_row)
-            self._cur_row = None
-        elif low == "table" and self._table_depth > 0:
-            if self._table_depth == 1 and self._cur_table is not None:
-                if self._cur_table:
-                    self.tables.append(self._cur_table)
-                self._cur_table = None
-                self._cur_row = None
-                self._cur_cell_parts = None
-            self._table_depth -= 1
-
-    def handle_data(self, data: str) -> None:
-        if self._cur_cell_parts is not None:
-            self._cur_cell_parts.append(data)
 
 
 def fast_ocr_extractor_tool(backend: str) -> str:
@@ -195,11 +144,6 @@ def resolve_ocr_engine(
     return "tesseract", None
 
 
-def _scrub_control_chars(text: str) -> str:
-    """Remove ASCII control characters (except standard whitespace) and Unicode U+FFFD."""
-    return _CONTROL_OR_REPL_RE.sub("", text)
-
-
 def _clean_title_preview(text: str, *, max_len: int = 240) -> str:
     """Build a single-line, control-character-free preview string."""
     cleaned = _scrub_control_chars(text)
@@ -218,52 +162,9 @@ def _page_image_sort_key(path: Path) -> tuple[int, str]:
     return (int(match.group(1)), path.name) if match else (0, path.name)
 
 
-def detect_ocr_pii_markers(pages: Sequence[str]) -> bool:
-    """Run fail-closed PII marker detection across all OCR'd page texts.
-
-    Reuses ``pdf_tables._PDF_PII_MARKER_RE`` and extends it with high-signal voter-list
-    markers (``SSN``, ``Voter Registration Number``, ``Residential Address``, and literal
-    ``NNN-NN-NNNN`` SSN patterns) on both raw and whitespace-normalized OCR text.
-    """
-    if not pages:
-        return False
-    combined = "\n".join(pages)
-    normalized = " ".join(combined.split())
-    return bool(
-        _PDF_PII_MARKER_RE.search(combined)
-        or _PDF_PII_MARKER_RE.search(normalized)
-        or _OCR_PII_EXTRA_RE.search(combined)
-        or _OCR_PII_EXTRA_RE.search(normalized)
-    )
-
-
 def get_pdf_page_count(pdf_path: Path, *, timeout: float = 15.0) -> int:
-    """Return total PDF page count via Poppler ``pdfinfo``."""
-    pdfinfo_bin = _find_cli_binary("pdfinfo")
-    proc = subprocess.run(
-        [pdfinfo_bin, str(pdf_path)],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-    match = _PAGE_COUNT_RE.search(proc.stdout or "")
-    if match:
-        return int(match.group(1))
-    if proc.returncode != 0:
-        err = _sanitize_stderr(proc.stderr or "")
-        raise RuntimeError(f"pdfinfo failed for {pdf_path.name} (exit {proc.returncode}): {err}")
-    return 0
-
-
-def _assert_pdf_header(pdf_path: Path) -> None:
-    """Fail fast if input file is missing or lacks a ``%PDF-`` header."""
-    if not pdf_path.is_file():
-        raise FileNotFoundError(f"PDF file not found: {pdf_path.name}")
-    with pdf_path.open("rb") as fh:
-        head = fh.read(1024)
-    if b"%PDF-" not in head:
-        raise ValueError(f"File {pdf_path.name} does not contain a valid %PDF- header.")
+    """Return a verified total page count via Poppler."""
+    return pdf_page_count(pdf_path, binary=_find_cli_binary("pdfinfo"), timeout=timeout)
 
 
 def _trim_pdf_to_max_pages(
@@ -338,284 +239,6 @@ def _trim_pdf_to_max_pages(
     )
 
 
-def _clean_md_cell(cell: str) -> str:
-    """Strip Markdown emphasis wrappers and normalize inner whitespace for one table cell."""
-    text = _scrub_control_chars(cell).replace("\\|", "|").strip()
-    prev = None
-    while text != prev:
-        prev = text
-        text = _MD_WRAPPER_RE.sub("", text).strip()
-    return " ".join(text.split())
-
-
-def _split_gfm_row(line: str) -> list[str]:
-    """Split a Markdown pipe-table row on unescaped ``|`` characters."""
-    stripped = line.strip()
-    if stripped.startswith("|"):
-        stripped = stripped[1:]
-    if stripped.endswith("|") and not stripped.endswith("\\|"):
-        stripped = stripped[:-1]
-    parts = re.split(r"(?<!\\)\|", stripped)
-    return [_clean_md_cell(p) for p in parts]
-
-
-def _is_gfm_separator_cells(cells: Sequence[str]) -> bool:
-    """Return True when every cell is a GFM table alignment separator like ``---`` or ``---:``."""
-    non_empty = [c.strip() for c in cells if c.strip()]
-    return bool(non_empty) and all(_GFM_SEP_CELL_RE.match(c) for c in non_empty)
-
-
-def _cells_to_table_row(
-    raw_cells: Sequence[str],
-    *,
-    source_r2_key: str,
-    source_sha256: str,
-    source_group: str,
-    source_trust: str,
-    doc_category: str,
-    page_num: int,
-    row_index: int,
-) -> dict[str, Any] | None:
-    """Convert cleaned cell values into a ``PDF_TABLE_ROWS_COLUMNS`` dict or ``None``."""
-    cells = [c.strip() for c in raw_cells if c and c.strip()]
-    if len(cells) < 2:
-        return None
-    label = cells[0]
-    if _parse_numeric_cell(label) is not None:
-        return None
-    if label.lower().startswith(("page ", "run date", "printed ")):
-        return None
-    nums = [_parse_numeric_cell(c) for c in cells[1:]]
-    valid_nums = [n for n in nums if n is not None]
-    if not valid_nums:
-        return None
-    return {
-        "source_r2_key": source_r2_key,
-        "source_sha256": source_sha256,
-        "source_group": source_group,
-        "source_trust": source_trust,
-        "doc_category": doc_category,
-        "page_num": int(page_num),
-        "row_index": int(row_index),
-        "label_col": label,
-        "cells_json": json.dumps(cells),
-        "numeric_values_json": json.dumps(valid_nums),
-        "is_subtotal_row": bool(_SUBTOTAL_LABEL_RE.match(label)),
-    }
-
-
-def _extract_gfm_from_page(
-    page_text: str,
-    *,
-    page_num: int,
-    source_r2_key: str,
-    source_sha256: str,
-    source_group: str,
-    source_trust: str,
-    doc_category: str,
-    max_rows: int,
-) -> tuple[list[dict[str, Any]], str]:
-    """Extract GFM pipe-table rows from one page and return ``(rows, remaining_text)``."""
-    lines = page_text.splitlines()
-    consumed: set[int] = set()
-    rows: list[dict[str, Any]] = []
-    n_lines = len(lines)
-    idx = 0
-
-    while idx < n_lines:
-        line = lines[idx]
-        if "|" not in line:
-            idx += 1
-            continue
-        # Detect a GFM table block: either header+separator pair or bordered |...| lines.
-        cells = _split_gfm_row(line)
-        has_sep_next = (
-            idx + 1 < n_lines
-            and "|" in lines[idx + 1]
-            and _is_gfm_separator_cells(_split_gfm_row(lines[idx + 1]))
-        )
-        is_bordered = (
-            line.strip().startswith("|") and line.strip().endswith("|") and len(cells) >= 2
-        )
-        if not (has_sep_next or is_bordered):
-            idx += 1
-            continue
-
-        block_end = idx
-        while block_end < n_lines and "|" in lines[block_end] and lines[block_end].strip():
-            block_end += 1
-
-        for line_i in range(idx, block_end):
-            consumed.add(line_i)
-            row_cells = _split_gfm_row(lines[line_i])
-            if _is_gfm_separator_cells(row_cells):
-                continue
-            row_dict = _cells_to_table_row(
-                row_cells,
-                source_r2_key=source_r2_key,
-                source_sha256=source_sha256,
-                source_group=source_group,
-                source_trust=source_trust,
-                doc_category=doc_category,
-                page_num=page_num,
-                row_index=len(rows) + 1,
-            )
-            if row_dict is not None:
-                rows.append(row_dict)
-                if len(rows) >= max_rows:
-                    remaining = "\n".join(ln for li, ln in enumerate(lines) if li not in consumed)
-                    return rows, remaining
-        idx = block_end
-
-    remaining = "\n".join(ln for li, ln in enumerate(lines) if li not in consumed)
-    return rows, remaining
-
-
-def parse_gfm_markdown_tables(
-    pages: Sequence[str],
-    *,
-    source_r2_key: str,
-    source_sha256: str,
-    source_group: str = "",
-    source_trust: str = "official_or_primary",
-    doc_category: str = "official_election_pdf",
-    max_rows: int = 5000,
-    page_numbers: Sequence[int] | None = None,
-) -> list[dict[str, Any]]:
-    """Parse GFM Markdown pipe tables into canonical ``PDF_TABLE_ROWS_COLUMNS`` dicts."""
-    rows: list[dict[str, Any]] = []
-    nums = list(page_numbers) if page_numbers is not None else list(range(1, len(pages) + 1))
-    for page_num, page_text in zip(nums, pages, strict=True):
-        budget = max_rows - len(rows)
-        if budget <= 0:
-            break
-        page_rows, _ = _extract_gfm_from_page(
-            page_text,
-            page_num=page_num,
-            source_r2_key=source_r2_key,
-            source_sha256=source_sha256,
-            source_group=source_group,
-            source_trust=source_trust,
-            doc_category=doc_category,
-            max_rows=budget,
-        )
-        rows.extend(page_rows)
-    return rows
-
-
-def parse_html_tables(
-    pages: Sequence[str],
-    *,
-    source_r2_key: str,
-    source_sha256: str,
-    source_group: str = "",
-    source_trust: str = "official_or_primary",
-    doc_category: str = "official_election_pdf",
-    max_rows: int = 5000,
-    page_numbers: Sequence[int] | None = None,
-) -> list[dict[str, Any]]:
-    """Parse HTML ``<table><tr><td>`` blocks into canonical ``PDF_TABLE_ROWS_COLUMNS`` dicts."""
-    rows: list[dict[str, Any]] = []
-    nums = list(page_numbers) if page_numbers is not None else list(range(1, len(pages) + 1))
-    for page_num, page_text in zip(nums, pages, strict=True):
-        if "<table" not in page_text.lower():
-            continue
-        parser = _HtmlTableParser()
-        parser.feed(page_text)
-        parser.close()
-        page_row_idx = 0
-        for table in parser.tables:
-            for raw_cells in table:
-                cleaned = [_clean_md_cell(c) for c in raw_cells]
-                row_dict = _cells_to_table_row(
-                    cleaned,
-                    source_r2_key=source_r2_key,
-                    source_sha256=source_sha256,
-                    source_group=source_group,
-                    source_trust=source_trust,
-                    doc_category=doc_category,
-                    page_num=page_num,
-                    row_index=page_row_idx + 1,
-                )
-                if row_dict is not None:
-                    page_row_idx += 1
-                    rows.append(row_dict)
-                    if len(rows) >= max_rows:
-                        return rows
-    return rows
-
-
-def extract_ocr_table_rows(
-    pages: Sequence[str],
-    *,
-    source_r2_key: str,
-    source_sha256: str,
-    source_group: str = "",
-    source_trust: str = "official_or_primary",
-    doc_category: str = "official_election_pdf",
-    max_rows: int = 5000,
-    page_numbers: Sequence[int] | None = None,
-) -> list[dict[str, Any]]:
-    """Extract table rows from OCR pages: GFM pipe tables -> HTML tables -> layout fallback."""
-    rows: list[dict[str, Any]] = []
-    nums = list(page_numbers) if page_numbers is not None else list(range(1, len(pages) + 1))
-
-    for page_num, page_text in zip(nums, pages, strict=True):
-        budget = max_rows - len(rows)
-        if budget <= 0:
-            break
-        page_rows: list[dict[str, Any]] = []
-
-        # 1. GFM Markdown pipe tables first.
-        gfm_rows, remaining = _extract_gfm_from_page(
-            page_text,
-            page_num=page_num,
-            source_r2_key=source_r2_key,
-            source_sha256=source_sha256,
-            source_group=source_group,
-            source_trust=source_trust,
-            doc_category=doc_category,
-            max_rows=budget,
-        )
-        page_rows.extend(gfm_rows)
-
-        # 2. HTML <table> fallback for hybrid/spanned tables.
-        if len(page_rows) < budget and "<table" in remaining.lower():
-            html_rows = parse_html_tables(
-                [remaining],
-                source_r2_key=source_r2_key,
-                source_sha256=source_sha256,
-                source_group=source_group,
-                source_trust=source_trust,
-                doc_category=doc_category,
-                max_rows=budget - len(page_rows),
-                page_numbers=[page_num],
-            )
-            page_rows.extend(html_rows)
-            remaining = _HTML_TABLE_BLOCK_RE.sub("\n", remaining)
-
-        # 3. Layout-aligned multi-space fallback reusing pdf_tables.parse_layout_table_rows.
-        if len(page_rows) < budget and remaining.strip():
-            layout_rows = parse_layout_table_rows(
-                [remaining],
-                source_r2_key=source_r2_key,
-                source_sha256=source_sha256,
-                source_group=source_group,
-                source_trust=source_trust,
-                doc_category=doc_category,
-                max_rows=budget - len(page_rows),
-            )
-            for row in layout_rows:
-                row["page_num"] = int(page_num)
-                page_rows.append(row)
-
-        for idx, row in enumerate(page_rows, start=1):
-            row["row_index"] = idx
-        rows.extend(page_rows)
-
-    return rows[:max_rows]
-
-
 def _build_ocr_document_output(
     *,
     usable_pages: Sequence[tuple[int, str]],
@@ -628,11 +251,26 @@ def _build_ocr_document_output(
     source_trust: str,
     doc_category: str,
     extractor_tool: str,
+    max_pages: int = 0,
+    incomplete_pages: Sequence[int] = (),
+    timed_out_pages: Sequence[int] = (),
+    unreadable_pages: Sequence[int] = (),
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Apply fail-closed PII gate, table extraction, and summary assembly for one PDF."""
+    """Apply fail-closed PII gate, completeness/truncation check, table extract, and summary."""
     total_chars = sum(len(text.strip()) for _, text in usable_pages)
     mean_chars = float(total_chars) / max(extracted_pages, 1)
-    needs_ocr = extracted_pages == 0 or mean_chars < _OCR_MIN_CHARS_PER_PAGE
+    comp = assess_pdf_page_completeness(
+        total_pages=total_pages,
+        extracted_pages=extracted_pages,
+        max_pages=max_pages,
+        mean_chars=mean_chars,
+        min_chars_per_page=_OCR_MIN_CHARS_PER_PAGE,
+        incomplete_pages=incomplete_pages,
+        timed_out_pages=timed_out_pages,
+        unreadable_pages=unreadable_pages,
+        force_needs_ocr_on_truncation=True,
+    )
+    needs_ocr = bool(comp["needs_ocr"])
 
     full_preview = "\n".join(text for _, text in usable_pages[:3])
     pii_flagged = detect_ocr_pii_markers(pii_scan_texts)
@@ -651,10 +289,10 @@ def _build_ocr_document_output(
     else:
         title_preview = _clean_title_preview(full_preview, max_len=240)
         years = extract_election_years("\n".join(text for _, text in usable_pages[:5])[:8192])
-        if needs_ocr:
-            table_rows = []
-        else:
-            table_rows = extract_ocr_table_rows(
+        table_rows = (
+            []
+            if needs_ocr
+            else extract_ocr_table_rows(
                 [text for _, text in usable_pages],
                 source_r2_key=source_r2_key,
                 source_sha256=source_sha256,
@@ -663,13 +301,13 @@ def _build_ocr_document_output(
                 doc_category=eff_doc_category,
                 page_numbers=[pnum for pnum, _ in usable_pages],
             )
+        )
 
     tables_df = (
         pd.DataFrame(table_rows, columns=list(PDF_TABLE_ROWS_COLUMNS))
         if table_rows
         else pd.DataFrame(columns=list(PDF_TABLE_ROWS_COLUMNS))
     )
-
     summary: dict[str, Any] = {
         "source_r2_key": source_r2_key,
         "source_sha256": source_sha256,
@@ -679,12 +317,13 @@ def _build_ocr_document_output(
         "page_count": int(total_pages),
         "extracted_pages": int(extracted_pages),
         "mean_chars_per_page": round(mean_chars, 2),
-        "needs_ocr": bool(needs_ocr),
+        "needs_ocr": needs_ocr,
         "pii_flagged": bool(pii_flagged),
         "detected_years_json": json.dumps(years),
         "table_rows_extracted": int(len(tables_df)),
         "title_preview": title_preview,
         "extractor_tool": extractor_tool,
+        **{k: comp[k] for k in comp if k != "needs_ocr"},
     }
     return tables_df, summary
 
@@ -698,6 +337,7 @@ def ocr_pdf_batch_fast_ocr(
     dpi: int = 180,
     triage_dpi: int = 100,
     timeout_sec: float | None = None,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
 ) -> dict[str, tuple[pd.DataFrame, dict[str, Any]]]:
     """Run a batch of PDFs through a single ``fast-ocr run`` subprocess invocation.
 
@@ -730,7 +370,7 @@ def ocr_pdf_batch_fast_ocr(
 
         for idx, job in enumerate(jobs):
             path = Path(job.pdf_path)
-            _assert_pdf_header(path)
+            validate_pdf_file(path, max_bytes=max_pdf_bytes)
             total_pages = get_pdf_page_count(path)
             if total_pages <= 0:
                 results_by_key[job.source_r2_key] = _build_ocr_document_output(
@@ -744,6 +384,7 @@ def ocr_pdf_batch_fast_ocr(
                     source_trust=job.source_trust,
                     doc_category=job.doc_category,
                     extractor_tool=extractor_tool,
+                    max_pages=int(max_pages),
                 )
                 continue
 
@@ -844,25 +485,59 @@ def ocr_pdf_batch_fast_ocr(
                 grouped_pages[matched_key].append(item)
 
         for job, _, total_pages in active_entries:
+
+            def _safe_page_sort(rec: dict[str, Any]) -> int:
+                raw_idx = rec.get("page_index")
+                if isinstance(raw_idx, bool) or not isinstance(raw_idx, int):
+                    return 10**9
+                return raw_idx
+
             page_items = sorted(
                 grouped_pages.get(job.source_r2_key, []),
-                key=lambda rec: int(rec.get("page_index", 0)),
+                key=_safe_page_sort,
             )[: int(max_pages)]
 
             usable_pages: list[tuple[int, str]] = []
             pii_scan_texts: list[str] = []
+            incomplete_pages: list[int] = []
+            timed_out_pages: list[int] = []
+            unreadable_pages: list[int] = []
 
             for fallback_idx, rec in enumerate(page_items):
-                page_num = int(rec.get("page_index", fallback_idx)) + 1
-                text = _scrub_control_chars(str(rec.get("text") or ""))
-                raw_text = _scrub_control_chars(str(rec.get("raw_text") or ""))
+                raw_idx = rec.get("page_index")
+                valid_idx = isinstance(raw_idx, int) and not isinstance(raw_idx, bool)
+                page_num = (raw_idx + 1) if valid_idx else (fallback_idx + 1)
+                text = str(rec.get("text") or "")
+                raw_text = str(rec.get("raw_text") or "")
                 # Always scan BOTH text and raw_text (even on incomplete pages) for PII!
                 if text:
                     pii_scan_texts.append(text)
                 if raw_text and raw_text != text:
                     pii_scan_texts.append(raw_text)
-                is_complete = rec.get("complete") is True
+                text = _scrub_control_chars(text)
+                is_complete = valid_idx and (rec.get("complete") is True)
+                if not is_complete:
+                    reason_low = str(rec.get("finish_reason") or "").strip().lower()
+                    inc_raw = rec.get("incomplete_reason")
+                    inc_low = None if inc_raw is None else str(inc_raw).strip().lower()
+                    if (
+                        valid_idx
+                        and reason_low == "unreadable"
+                        and not text.strip()
+                        and inc_low in (None, "", "unreadable")
+                    ):
+                        unreadable_pages.append(page_num)
+                    elif "timeout" in reason_low or "timed_out" in reason_low:
+                        timed_out_pages.append(page_num)
+                    else:
+                        incomplete_pages.append(page_num)
                 usable_pages.append((page_num, text if is_complete else ""))
+
+            expected_pages = min(total_pages, int(max_pages))
+            seen_pages = {pnum for pnum, _ in usable_pages}
+            for missing_p in range(1, expected_pages + 1):
+                if missing_p not in seen_pages:
+                    incomplete_pages.append(missing_p)
 
             results_by_key[job.source_r2_key] = _build_ocr_document_output(
                 usable_pages=usable_pages,
@@ -875,6 +550,10 @@ def ocr_pdf_batch_fast_ocr(
                 source_trust=job.source_trust,
                 doc_category=job.doc_category,
                 extractor_tool=extractor_tool,
+                max_pages=int(max_pages),
+                incomplete_pages=incomplete_pages,
+                timed_out_pages=timed_out_pages,
+                unreadable_pages=unreadable_pages,
             )
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -888,8 +567,8 @@ def _ocr_single_png_tesseract(
     tesseract_bin: str,
     ocr_env: dict[str, str],
     page_timeout_sec: float,
-) -> str:
-    """Run ``tesseract <png> stdout --psm 6 -l eng`` with ``OMP_THREAD_LIMIT=1``."""
+) -> tuple[str, bool]:
+    """Run ``tesseract`` with ``OMP_THREAD_LIMIT=1``; return ``(text, timed_out)``."""
     cmd = [
         tesseract_bin,
         str(png_path),
@@ -911,11 +590,11 @@ def _ocr_single_png_tesseract(
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return ""
+        return "", True
     if proc.returncode != 0:
         err = _sanitize_stderr(proc.stderr or "")
         raise RuntimeError(f"tesseract failed on {png_path.name} (exit {proc.returncode}): {err}")
-    return _scrub_control_chars(proc.stdout or "")
+    return proc.stdout or "", False
 
 
 def _ocr_pdf_tesseract(
@@ -929,10 +608,11 @@ def _ocr_pdf_tesseract(
     max_pages: int = 40,
     dpi: int = 180,
     page_timeout_sec: float = 30.0,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Fallback Poppler + Tesseract OCR adapter for hosts without Apple Silicon ``fast-ocr``."""
     path = Path(pdf_path)
-    _assert_pdf_header(path)
+    validate_pdf_file(path, max_bytes=max_pdf_bytes)
 
     pdftoppm_bin = _find_cli_binary("pdftoppm")
     tesseract_bin = _find_cli_binary("tesseract")
@@ -943,6 +623,8 @@ def _ocr_pdf_tesseract(
     ocr_env["OMP_THREAD_LIMIT"] = "1"
 
     pages: list[tuple[int, str]] = []
+    timed_out_pages: list[int] = []
+    incomplete_pages: list[int] = []
     if total_pages > 0:
         tmp_dir = Path(tempfile.mkdtemp(prefix="pdf_ocr_pages_"))
         try:
@@ -975,20 +657,24 @@ def _ocr_pdf_tesseract(
             png_paths = sorted(tmp_dir.glob("page-*.png"), key=_page_image_sort_key)
             for page_idx, png_path in enumerate(png_paths[:page_limit], start=1):
                 try:
-                    page_text = _ocr_single_png_tesseract(
+                    page_text, timed_out = _ocr_single_png_tesseract(
                         png_path,
                         tesseract_bin=tesseract_bin,
                         ocr_env=ocr_env,
                         page_timeout_sec=float(page_timeout_sec),
                     )
-                    pages.append((page_idx, page_text))
+                    if timed_out:
+                        timed_out_pages.append(page_idx)
+                    pages.append((page_idx, "" if timed_out else page_text))
                 finally:
                     png_path.unlink(missing_ok=True)
+            if len(png_paths) < page_limit:
+                incomplete_pages.extend(range(len(png_paths) + 1, page_limit + 1))
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     return _build_ocr_document_output(
-        usable_pages=pages,
+        usable_pages=[(i, _scrub_control_chars(text)) for i, text in pages],
         pii_scan_texts=[text for _, text in pages],
         total_pages=total_pages,
         extracted_pages=len(pages),
@@ -998,6 +684,9 @@ def _ocr_pdf_tesseract(
         source_trust=source_trust,
         doc_category=doc_category,
         extractor_tool=OCR_EXTRACTOR_TOOL,
+        max_pages=int(max_pages),
+        incomplete_pages=incomplete_pages,
+        timed_out_pages=timed_out_pages,
     )
 
 
@@ -1016,6 +705,7 @@ def ocr_pdf_to_tables(
     fast_ocr_bin: Path | str | None = None,
     fast_ocr_backend: str = "auto",
     triage_dpi: int = 100,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """OCR a single scanned PDF into Silver table rows + document summary metadata.
 
@@ -1048,6 +738,7 @@ def ocr_pdf_to_tables(
             dpi=dpi,
             triage_dpi=triage_dpi,
             timeout_sec=max(120.0, float(max_pages) * float(page_timeout_sec)),
+            max_pdf_bytes=max_pdf_bytes,
         )
         return batch_out[source_r2_key]
 
@@ -1061,6 +752,7 @@ def ocr_pdf_to_tables(
         max_pages=max_pages,
         dpi=dpi,
         page_timeout_sec=page_timeout_sec,
+        max_pdf_bytes=max_pdf_bytes,
     )
 
 

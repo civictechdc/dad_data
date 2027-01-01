@@ -134,7 +134,8 @@ const COMMENTS_SHOWN = 3;
 /** So many offices don't write the same sentence by chance. */
 const STATEWIDE = 10;
 
-function Quote({ comment: c, year }: { comment: OfficeComment; year: number }) {
+/** One comment in the office's own words, with the question and the survey it stands in. */
+export function Quote({ comment: c, year }: { comment: OfficeComment; year: number }) {
   const from = c.offices.length > NAMES_SHOWN ? `${c.offices.length} offices here` : c.offices.join(', ');
   return (
     <figure className="m-0 mt-3 max-w-[75ch]">
@@ -262,15 +263,15 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
       </Link>
       {' · '}
       <Link className={LINK} to="/data/survey-unusual-numbers">
-        Every number with this label
+        Published list of unusual numbers
       </Link>
     </p>
   );
-  const box = 'mt-5 border border-dashed border-[var(--ink-muted)] p-4 rounded-[6px] text-[15px] text-[var(--ink)]';
+  const box = 'mt-5 [overflow-wrap:anywhere] border border-dashed border-[var(--ink-muted)] p-4 rounded-[6px] text-[15px] text-[var(--ink)]';
   if (!data.places.length) {
     return (
       <details className={box}>
-        <summary className="cursor-pointer max-w-[80ch]">
+        <summary className="cursor-pointer min-h-11 max-w-[75ch]">
           <strong>{UNUSUAL}:</strong> {data.numbers.map((n) => unusualLine(n, year)).join('; ')}.{' '}
           <span className={LINK}>See why.</span>
         </summary>
@@ -284,8 +285,12 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
   }
   return (
     <details className={box}>
-      <summary className="cursor-pointer max-w-[80ch]">{data.note}</summary>
-      <ul className="m-0 mt-4 pl-5 space-y-1 text-[var(--ink-soft)]">
+      <summary className="cursor-pointer min-h-11 max-w-[75ch]">
+        <strong>{UNUSUAL}</strong> · {data.places.length} {data.places.length === 1 ? 'office' : 'offices'} in {year}.{' '}
+        <span className={LINK}>See why.</span>
+      </summary>
+      <p className="m-0 mt-4 max-w-[75ch]">{data.note}</p>
+      <ul className="m-0 mt-4 pl-5 space-y-1 max-w-[75ch] text-[var(--ink-soft)]">
         {data.places.map((p, i) => (
           <li key={`${p.name}${i}`}>
             {p.path ? (

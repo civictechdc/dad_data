@@ -18,14 +18,14 @@ later build. A reason about one state names it in `group`, so that it can't hide
 which table it is like, its topics, its links and what it was made from. `catalog_links.py` reads the
 rest of it: the links between published tables and to other catalogs, and the columns that share a
 meaning. `wording.json` holds the plain text of each table, and `publishers.json` the publishers and
-licenses that it names. `columns.json` describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in
-R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
+licenses that it names. `columns.json` describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in R2_ENDPOINT, R2_ACCESS_KEY_ID and
+R2_SECRET_ACCESS_KEY (R2_BUCKET_NAME optionally overrides `catalog.json`'s `owned_prefix`).
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -37,7 +37,7 @@ import tempfile
 from threading import Lock
 from typing import Any
 
-from ddk.catalog_access import CatalogError, _norm_etag, _strong_etags_match
+from ddk.catalog_access import CatalogError, _strong_etags_match
 from ddk.platform import (
     CloudflareR2StorageAdapter,
     LocalFilesystemStorageAdapter,
@@ -87,6 +87,7 @@ from publish_catalog import (
     add_texts,
     add_wording,
     ask_plainly,
+    backfill_carried_footers,
     carried_contract,
     describe_columns,
     described_by,
@@ -104,6 +105,7 @@ from publish_catalog import (
     replace_file,
     replace_tables,
     retire_tables,
+    strong_etag,
     use_plain_words,
 )
 from publish_changes import EXPECTED, GROUPS, old_sources, unexpected_changes
@@ -112,6 +114,7 @@ from publish_gates import (
     SCHEMA_COLUMN_RULES,
     SURVEY_TABLES,
     VALUE_RULES,
+    check_mail_disparities,
     check_survey_freshness,
     validate_acceptance_caps,
 )
@@ -197,8 +200,29 @@ __all__ = [
     "wrong_rows",
 ]
 
-BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
-DESTINATION = {"owned_prefix": f"s3://{BUCKET}", **SETTINGS["destination"]}
+
+def _resolve_destination(
+    settings: Mapping[str, Any] = SETTINGS, env: Mapping[str, str] = os.environ
+) -> tuple[str, dict[str, Any]]:
+    configured = dict(settings["destination"])
+    override = env.get("R2_BUCKET_NAME", "").strip()
+    if override:
+        if "/" in override or any(ch.isspace() for ch in override):
+            raise ValueError(f"Invalid R2_BUCKET_NAME override: {override!r}")
+        resolved = {**configured, "owned_prefix": f"s3://{override}"}
+        RemoteDestination(**resolved)
+        return override, resolved
+    owned_prefix = configured.get("owned_prefix")
+    if not isinstance(owned_prefix, str) or not owned_prefix.startswith("s3://"):
+        raise ValueError(f"Invalid destination owned_prefix: {owned_prefix!r}")
+    bucket = owned_prefix.removeprefix("s3://").split("/", 1)[0]
+    if not bucket or any(ch.isspace() for ch in owned_prefix):
+        raise ValueError(f"Invalid destination owned_prefix: {owned_prefix!r}")
+    RemoteDestination(**configured)
+    return bucket, configured
+
+
+BUCKET, DESTINATION = _resolve_destination()
 POINTER = DESTINATION["pointer_key"]
 RELEASES = DESTINATION["release_prefix"]
 _SURVEY_DIR = Path("out") / "data"
@@ -312,15 +336,8 @@ def live_storage() -> R2S3StorageAdapter:
     )
 
 
-def _etag(storage: ObjectStoragePort, key: str) -> str:
-    etag = storage.head_object(key).get("etag")
-    if _norm_etag(etag) is None:
-        raise CatalogError("CATALOG-REMOTE-INTEGRITY", f"{key} has no strong ETag")
-    return etag
-
-
 def _read_version(storage: ObjectStoragePort, key: str) -> tuple[bytes, str]:
-    etag = _etag(storage, key)
+    etag = strong_etag(storage, key)
     return storage.get_bytes(key, if_match=etag), etag
 
 
@@ -489,6 +506,7 @@ def publish_copies(
     if found := inputs.check_rows(folder):
         sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
     retire_tables(descriptor, settings["retired"])
+    check_mail_disparities(descriptor["tables"], new, storage.get_bytes)
     with tempfile.TemporaryDirectory() as copies:
         pins, peers = read_peers(settings["peers"], Path(copies))
         if found := connect_tables(descriptor, settings, pins):
@@ -497,6 +515,7 @@ def publish_copies(
                 "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
             )
         add_texts(descriptor, catalog["concepts"], root=inputs.root, settings=settings)
+        backfill_carried_footers(descriptor, storage)
         shutil.rmtree(output, ignore_errors=True)
         bundle = build_bundle(
             descriptor=descriptor,
@@ -509,6 +528,7 @@ def publish_copies(
             expected_prior_release_id=live["release_id"],
             federation_url=live["federation"]["url"],
             peer_catalogs=peers,
+            synthesize_iceberg=False,
             verify_schema_parity=False,  # verified locally below before uploading any Parquet to R2
         )
     tables_by_key = {
@@ -522,7 +542,7 @@ def publish_copies(
         verify_parquet_schema_parity(
             file, table["contract"], table_name=table["table_name"], check_order=True
         )
-    if not _strong_etags_match(_etag(storage, POINTER), pointer_etag):
+    if not _strong_etags_match(strong_etag(storage, POINTER), pointer_etag):
         raise CatalogError(
             "CATALOG-REMOTE-CONFLICT",
             f"{POINTER} changed before upload. Rebuild from the live release.",
@@ -557,7 +577,10 @@ def restore(storage: ObjectStoragePort, release_id: str) -> None:
     fetch = reader(storage)
     checks = {"expected_release_id": release_id, "verify_member_head": True}
     destination = RemoteDestination(**DESTINATION).to_payload()
-    verify_http_consumer_readback(fetch, destination, staged_pointer_bytes=pointer, **checks)
+    prior = verify_http_consumer_readback(
+        fetch, destination, staged_pointer_bytes=pointer, **checks
+    )
+    check_mail_disparities(prior["manifest"]["logical_tables"], {}, storage.get_bytes)
     put_once(
         storage, saved_pointer(json.loads(replaced)["release_id"]), replaced, "application/json"
     )

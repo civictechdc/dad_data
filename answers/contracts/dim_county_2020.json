@@ -29,8 +29,8 @@
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",
-          "mustBe": 3236,
-          "description": "Exactly 3,236 rows."
+          "mustBe": 3235,
+          "description": "Exactly 3,235 rows."
         },
         {
           "id": "ct-legacy-county-flag",

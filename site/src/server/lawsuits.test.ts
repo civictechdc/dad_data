@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatCourtDetail } from './analytics.js';
 import { getCoreStore, getStateDetail } from './data-service.js';
-import { oncePerLawsuit } from './lawsuits.js';
+import { oncePerLawsuit, shownName } from './lawsuits.js';
 
 const row = (case_uid: string, source_feed: string, case_parties: string, more = {}) => ({
   case_uid, source_feed, case_parties, case_name: case_parties, State_Abbr: 'AZ', court_name: null, date_filed: '2020-08-26', Year: 2020, status: 'Decided', ...more,
@@ -98,4 +98,22 @@ test('the date a state joined ERIC is no more exact than the record', async () =
   const joined = async (abbr: string) => (await getStateDetail(abbr, 2024))!.changeLog.find((c) => c.title.endsWith('joined ERIC'))?.date;
   assert.equal(await joined('CO'), '2012');
   assert.equal(await joined('MN'), '2014-09');
+});
+
+test('a name that the courts cut after 30 characters stands as filed, with a note', () => {
+  const filed = 'KANSAS APPLESEED CENTER, ET AL v. KANSAS SECRETARY OF STA, ET AL';
+  const { name, note } = shownName(row('fjc_idb_441:83:5:2104087:2021-08-17:1', 'fjc_idb_nos_441', filed));
+  assert.equal(name, filed);
+  assert.equal(note, "The courts' list cuts names after 30 characters");
+  assert.equal(shownName(row('fjc_idb_441:69:3:2201234:2022-06-28:1', 'fjc_idb_nos_441', 'LEAGUE OF WOMEN VOTERS , ET AL v. NOEM, ET AL')).name, 'LEAGUE OF WOMEN VOTERS, ET AL v. NOEM, ET AL');
+  assert.equal(shownName(row('fjc_idb_441:70:3:2008222:2020-08-26:1', 'fjc_idb_nos_441', 'YAZZIE, ET AL v. HOBBS')).note, '');
+  assert.equal(shownName(row('fjc_idb_441:70:3:2008222:2020-08-26:2', 'fjc_idb_nos_441', 'SHORT NAME V. OTHER SHORT NAME')).note, '');
+  assert.equal(shownName(row('fjc_idb_441:70:3:2008222:2020-08-26:3', 'fjc_idb_nos_441', 'SHORT NAME VS. OTHER SHORT NAME')).note, '');
+  assert.equal(shownName(row('democracy_docket:1', 'democracy_docket', 'Ziccarelli v. Allegheny County Board of Elections')).note, '');
+});
+
+test("no name in the courts' list is longer than the space it has", async () => {
+  const sides = (await getCoreStore()).purcellCases.filter((c) => String(c.case_uid).startsWith('fjc_idb_441:')).flatMap((c) => String(c.case_name).split(' v. '));
+  assert.ok(sides.length > 5_000);
+  assert.equal(Math.max(...sides.map((side) => side.length)), 30);
 });

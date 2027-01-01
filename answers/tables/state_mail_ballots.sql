@@ -1,7 +1,7 @@
 -- Mail ballots from the states' own files: sent, returned, accepted, rejected and fixed by the
 -- voter. Primaries are left out when the file also has the general election.
 WITH north_carolina AS (
-  SELECT "Year", county_fips_2022, coalesce(ballots, 0.0) AS ballots, upper(coalesce(status, '')) AS status
+  SELECT "Year", county_fips_2022, ballots, upper(coalesce(status, '')) AS status
   FROM nc_mail
   WHERE upper(request) = 'MAIL'
 ), wisconsin AS (
@@ -14,7 +14,11 @@ WITH north_carolina AS (
          vbm_accepted AS accepted, vbm_rejected AS rejected, CAST(NULL AS DOUBLE) AS cured
   FROM california_mail_ballots
   UNION ALL
-  SELECT 'pa_dos_mail', 'pa_dos_mail', "Year", county_fips_2022, election, total_ballots, returned_ballots, recorded_ballots, NULL, NULL
+  -- Carry a missing sent count into hidden_status only for the affected election.
+  SELECT 'pa_dos_mail', 'pa_dos_mail', "Year", county_fips_2022, election,
+         CASE WHEN cancelled_ballots IS NULL OR cancelled_ballots BETWEEN 1 AND 10
+                OR returned_ballots - recorded_ballots BETWEEN 1 AND 10 THEN NULL ELSE total_ballots END,
+         returned_ballots, recorded_ballots, NULL, NULL
   FROM pennsylvania_mail_totals
   UNION ALL
   -- Pennsylvania's other file, for the years that its results file doesn't have. It counts requests
@@ -33,7 +37,6 @@ WITH north_carolina AS (
          CASE WHEN is_accepted AND status LIKE '%CURED%' THEN ballots ELSE 0.0 END
   FROM (
     SELECT *, status LIKE 'ACCEPTED%' AS is_accepted,
-           is_returned_flag AS is_returned,
            -- Exclude pending/cure-pending/review rows rather than treating every non-accepted return as rejected.
            is_returned_flag AND NOT (status LIKE 'ACCEPTED%')
              AND NOT regexp_like(status, 'PENDING|UNDER REVIEW|SPOILED-EV|SPOILED - EV|^(BALLOT )?RECEIVED(\s*-\s*(PENDING|UNDER REVIEW))?$')
@@ -85,12 +88,42 @@ WITH north_carolina AS (
   -- New Jersey says how many votes came by mail, not how many ballots it sent or rejected.
   UNION ALL SELECT 'nj_vote_by_mail', 'vbm_historical_chart', "Year", county_fips_2022, election, NULL, NULL, accepted, NULL, NULL
   FROM nj_mail WHERE accepted IS NOT NULL
+), sensitive_counties AS (
+  SELECT DISTINCT "Year", county_fips_2022, 'ga_absentee' AS source
+  FROM georgia_mail_ballots
+  WHERE upper(ballot_style) IN ('ABSENTEE BY MAIL', 'ELECTRONIC BALLOT DELIVERY')
+    AND (voter_count IS NULL OR voter_count BETWEEN 1 AND 10)
+  UNION ALL
+  SELECT DISTINCT "Year", county_fips_2022, 'me_absentee'
+  FROM maine_ballots_by_county
+  WHERE ballot_count IS NULL OR ballot_count BETWEEN 1 AND 10
 ), ranked AS (
   SELECT *, election_kind(election) AS kind, min(election_kind(election)) OVER (PARTITION BY source, "Year") AS best FROM files
+), totals AS (
+  SELECT r."Year", r.county_fips_2022, r.source, r.channel, s.source IS NOT NULL AS hidden_county,
+         bool_or(r.sent IS NULL OR r.sent BETWEEN 1 AND 10) AS hidden_status,
+         sum(sent) AS sent, sum(returned) AS returned, sum(accepted) AS accepted,
+         sum(rejected) AS rejected, sum(cured) AS cured
+  FROM ranked r
+  LEFT JOIN sensitive_counties s ON s."Year" = r."Year" AND s.county_fips_2022 = r.county_fips_2022 AND s.source = r.source
+  WHERE kind = best
+  GROUP BY r."Year", r.county_fips_2022, r.source, r.channel, s.source
+), sensitive AS (
+  -- North Carolina sent is the raw count for each mail status. Check it
+  -- before summing, then protect the published totals and their differences.
+  SELECT *, hidden_county OR (source = 'pa_dos_mail' AND hidden_status) OR (source = 'nc_absentee' AND (
+           hidden_status OR sent BETWEEN 1 AND 10 OR returned BETWEEN 1 AND 10
+           OR accepted BETWEEN 1 AND 10 OR rejected BETWEEN 1 AND 10 OR cured BETWEEN 1 AND 10
+           OR sent - returned BETWEEN 1 AND 10 OR accepted - cured BETWEEN 1 AND 10
+           OR returned - accepted - rejected BETWEEN 1 AND 10
+         )) AS hide
+  FROM totals
 )
+-- An alternate county total can undo suppression in the status funnel.
 SELECT "Year", county_fips_2022, source AS state_admin_mail_source, channel AS state_admin_mail_channel,
-       sum(sent) AS state_admin_mail_sent, sum(returned) AS state_admin_mail_returned, sum(accepted) AS state_admin_mail_accepted,
-       sum(rejected) AS state_admin_mail_rejected, sum(cured) AS state_admin_mail_cured
-FROM ranked
-WHERE kind = best
-GROUP BY "Year", county_fips_2022, source, channel
+       CASE WHEN NOT hide THEN sent END AS state_admin_mail_sent,
+       CASE WHEN NOT hide THEN returned END AS state_admin_mail_returned,
+       CASE WHEN NOT hide THEN accepted END AS state_admin_mail_accepted,
+       CASE WHEN NOT hide THEN rejected END AS state_admin_mail_rejected,
+       CASE WHEN NOT hide THEN cured END AS state_admin_mail_cured
+FROM sensitive

@@ -3,11 +3,12 @@
 // The comments are the public table survey_office_comments, which also says which numbers each one is about.
 
 import { cleanNumeric, str } from './analytics.js';
+import { doubtfulForYear } from './doubtful-numbers.js';
 import { covers } from './errata-match.js';
 import { columnsBehind, type HeldCount } from './held-back.js';
 import { officeRow, type Office } from './offices.js';
 import { loadOptionalParquetTable } from './sources.js';
-import type { OfficeComment } from './types.js';
+import type { OfficeComment, StateComment } from './types.js';
 
 type Row = Record<string, unknown>;
 
@@ -35,7 +36,7 @@ export async function loadComments(year: number): Promise<Map<string, Comment[]>
   const unusual = await loadOptionalParquetTable('survey-unusual-numbers', ['eavs_row_id', 'question'], { year });
   const rows = await loadOptionalParquetTable('survey-office-comments', COLUMNS, {
     year,
-    only: { name: 'next to a marked or unusual number', needs: ['eavs_row_id', 'numbers', 'numbers_marked'], keeps: isNeeded(unusual) },
+    only: { name: 'next to a marked or unusual number', needs: ['eavs_row_id', 'numbers', 'numbers_marked'], keeps: isNeeded([...unusual, ...doubtfulForYear(year)]) },
   });
   const last = read.get(rows);
   if (last) return last;
@@ -48,6 +49,34 @@ export async function loadComments(year: number): Promise<Map<string, Comment[]>
   }
   read.set(rows, byOffice);
   return byOffice;
+}
+
+/** What states wrote about these columns for the whole state: words that more than half of a state's offices filed. */
+export async function commentsOfStates(
+  year: number,
+  officesByState: ReadonlyMap<string, number>,
+  columns: readonly string[],
+  load: typeof loadOptionalParquetTable = loadOptionalParquetTable,
+): Promise<Map<string, StateComment[]>> {
+  const found = new Map<string, StateComment[]>();
+  if (!officesByState.size) return found;
+  const states = [...officesByState.keys()].sort();
+  const rows = await load<Row>('survey-office-comments', ['State_Abbr', ...COLUMNS], {
+    year,
+    only: {
+      name: `about ${columns.join(', ')} in ${states.join(', ')}`,
+      needs: ['State_Abbr', 'numbers'],
+      keeps: (r) => officesByState.has(str(r.State_Abbr)) && isAbout(patternsOf(r), columns),
+    },
+  });
+  for (const r of rows) {
+    const comment = { questions: str(r.questions), topic: str(r.topic), words: str(r.comment), offices: [], alike: cleanNumeric(r.offices_with_same_comment) ?? 1, year };
+    const state = str(r.State_Abbr);
+    if (!comment.words || 2 * comment.alike <= (officesByState.get(state) ?? Infinity)) continue;
+    const before = found.get(state) ?? [];
+    if (!before.some((c) => c.questions === comment.questions && c.words === comment.words)) found.set(state, [...before, comment]);
+  }
+  return found;
 }
 
 /** An office and the survey columns of its marked numbers. */

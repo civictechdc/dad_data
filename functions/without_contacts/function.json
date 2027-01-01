@@ -1,0 +1,47 @@
+{
+  "name": "without_contacts",
+  "version": "1",
+  "kind": "scalar",
+  "description": "Replace email addresses and formatted North American phone numbers with a notice. Keep counts on separate lines distinct. A second phone pass catches adjacent numbers that share a separator.",
+  "expression": "regexp_replace(regexp_replace(regexp_replace(words, '[[:alnum:]._+-]+@[[:alnum:]-]+([.][[:alnum:]-]+)+', '[e-mail address left out]', 'g'), '(^|[^0-9])([+]?1[-. \\t/]?)?([(][0-9]{3}[)][-. \\t/]*|[0-9]{3}[-. \\t/]+)[0-9]{3}[-. \\t/]+[0-9]{4}([^0-9]|$)', '\\1[phone number left out]\\4', 'g'), '(^|[^0-9])([+]?1[-. \\t/]?)?([(][0-9]{3}[)][-. \\t/]*|[0-9]{3}[-. \\t/]+)[0-9]{3}[-. \\t/]+[0-9]{4}([^0-9]|$)', '\\1[phone number left out]\\4', 'g')",
+  "arguments": [
+    {
+      "name": "words",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Utf8",
+  "tests": [
+    {
+      "name": "public_text",
+      "arguments": [
+        [
+          null
+        ],
+        [
+          "desk@example.invalid"
+        ],
+        [
+          "555-123-4567/555-123-4568"
+        ],
+        [
+          "11,234 votes"
+        ],
+        [
+          "Counts:\n101\n202\n2024"
+        ],
+        [
+          "555\t123\t4567"
+        ]
+      ],
+      "expected": [
+        null,
+        "[e-mail address left out]",
+        "[phone number left out]/[phone number left out]",
+        "11,234 votes",
+        "Counts:\n101\n202\n2024",
+        "[phone number left out]"
+      ]
+    }
+  ]
+}

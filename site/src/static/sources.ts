@@ -2,6 +2,7 @@
 // Replaces src/server/sources.ts and has the same exports.
 
 import answersTableCorrectionsCsv from '../../../answers/assets/table_corrections.csv?raw';
+import doubtfulCsv from '../../../answers/assets/doubtful_numbers.csv?raw';
 import correctionsCsv from '../../../answers/assets/corrections.csv?raw';
 import checkTestsCsv from '../../../answers/assets/check_tests.csv?raw';
 import stateFilesCsv from '../../../answers/assets/state_files.csv?raw';
@@ -24,6 +25,7 @@ declare const __BUILD_ID__: string;
 
 export { mockStore } from '../mock-storage';
 export const FEED_REGISTRY = feeds as unknown as FeedRegistry;
+export const loadDoubtfulRows = () => parseCsv(doubtfulCsv);
 export const loadErrata = () => parseCsv(errataCsv);
 export const loadCorrections = () => parseCsv(correctionsCsv);
 /** The browser never needs the whole list: every group of ZIP codes has a saved answer. */

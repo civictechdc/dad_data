@@ -64,7 +64,7 @@ function isTownExcludedInCounty(t: { heldBack: HeldBack | null; year?: number; s
   const countyWrong = new Set((HELD_BY_COUNTY_TOTAL.get(`${t.year}:${t.stateAbbr}:${t.countyFips}`) ?? []).flatMap(allCounts));
   const rules = rulesFor(t.year, t.stateAbbr).filter((r) => t.heldBack!.erratumIds.includes(r.erratumId));
   if (!rules.length) return true;
-  return rules.some((r) => allCounts(r).some((c) => wrong.has(c) && (r.cause === 'size' || countyWrong.has(c))));
+  return rules.some((r) => allCounts(r).some((c) => wrong.has(c) && (r.cause !== 'rows' || countyWrong.has(c))));
 }
 
 /** A local error can leave an answer out without spoiling the whole county total. */
@@ -89,8 +89,11 @@ interface HeldBackRule {
   erratumId: string;
   stateAbbr: string;
   year: number;
-  /** "rows": the row holds another place's numbers. "size": the number itself is wrong. */
-  cause: 'rows' | 'size';
+  /**
+   * "rows": places have each other's numbers, so a total that holds all of them is right. "copied": the row repeats
+   * another place's numbers. "old_year": it repeats the place's own earlier survey. "size": the number itself is wrong.
+   */
+  cause: 'rows' | 'copied' | 'old_year' | 'size';
   counts: HeldCount[];
   /** Wrong counts that no place's page has to mark. The rates still leave them out. */
   stateOnly: HeldCount[];
@@ -148,6 +151,12 @@ function countsIn(patterns: string[]): HeldCount[] {
   );
 }
 
+/** Treats empty, whitespace-only, and literal 'NA' FIPS codes as missing, falling back to jurisdiction name. */
+export const officeCode = (fips: unknown, name: string): string => {
+  const cleaned = typeof fips === 'string' ? fips.trim() : fips == null ? '' : String(fips).trim();
+  return cleaned && cleaned.toUpperCase() !== 'NA' ? cleaned : name;
+};
+
 /** The table has one line per place. Lines for one error that hold back the same counts belong together. */
 function readRules(): HeldBackRule[] {
   const rules = new Map<string, HeldBackRule>();
@@ -175,7 +184,7 @@ function readRules(): HeldBackRule[] {
     if (line.action === 'set') rule.official.set(line.canonical_geo_id!, Number(line.correct_value));
     if (line.level === 'row') {
       rule.places.push(line.canonical_geo_id!);
-      const office = line.FIPSCode || line.Jurisdiction_Name!;
+      const office = officeCode(line.FIPSCode, line.Jurisdiction_Name!);
       rule.offices.push(office);
       rule.names.push(line.Jurisdiction_Name!);
       if (line.action === 'set') rule.official.set(office, Number(line.correct_value));
@@ -314,8 +323,8 @@ export function heldBackForOffice(
     new Set(rules.flatMap((r) => allCounts(r).filter((count) => !(count in official) && keep(r, count))));
   return {
     held: countsWhere(() => true),
-    heldInCounty: countsWhere((r, count) => r.cause === 'size' || !countyWrong || countyWrong.has(count)),
-    heldInState: countsWhere((r, count) => r.cause === 'size' || stateWrong.has(count)),
+    heldInCounty: countsWhere((r, count) => r.cause !== 'rows' || !countyWrong || countyWrong.has(count)),
+    heldInState: countsWhere((r, count) => r.cause !== 'rows' || stateWrong.has(count)),
     official,
   };
 }
@@ -365,9 +374,12 @@ function combine(id: string, all: Array<{ rule: HeldBackRule; problem: string }>
 }
 
 function rowProblem(rule: HeldBackRule, kind: 'town' | 'county', name: string): string {
-  return rule.cause === 'rows'
-    ? `The federal survey file for ${rule.year} puts another ${kind}'s numbers on ${name}'s row.`
-    : `The federal survey file has numbers for ${name} in ${rule.year} that conflict with other records.`;
+  return {
+    rows: `The federal survey file for ${rule.year} puts another ${kind}'s numbers on ${name}'s row.`,
+    copied: `The federal survey file for ${rule.year} gives ${name} the same numbers as another ${kind}.`,
+    old_year: `The federal survey file for ${rule.year} repeats numbers that ${name} gave in an earlier survey.`,
+    size: `The federal survey file has numbers for ${name} in ${rule.year} that conflict with other records.`,
+  }[rule.cause];
 }
 
 /** The inconsistent numbers of one town, or null when there are none. */
@@ -445,7 +457,7 @@ const WORTH_TELLING = 0.1;
 export function withRatesOfState(totals: HeldBack | null, year: number, stateAbbr: string, stateName: string, kinds: ReadonlySet<HeldCount>, lookUp: FiledLookup, share: (codes: readonly string[]) => number): HeldBack | null {
   const more = (Object.keys(COUNT_COLUMNS) as HeldCount[]).filter((count) => kinds.has(count) && !totals?.counts.includes(count));
   if (!more.length) return totals;
-  const all = rulesFor(year, stateAbbr).filter((r) => (r.cause === 'size' || r.stateTotalWrong) && more.some((count) => r.counts.includes(count) || r.stateOnly.includes(count)));
+  const all = rulesFor(year, stateAbbr).filter((r) => (r.cause !== 'rows' || r.stateTotalWrong) && more.some((count) => r.counts.includes(count) || r.stateOnly.includes(count)));
   // An error in a few small offices isn't why the state has no rate. Their own pages tell it.
   const large = all.filter((r) => r.stateTotalWrong || share(r.offices) >= WORTH_TELLING);
   const rules = large.length ? large : all;

@@ -245,9 +245,12 @@ def test_healthy_courts_use_only_the_reported_court(cases: pa.Table) -> None:
     assert {r["court_name"]: r["court_level"] for r in rows} == COURTS
     for r in rows:
         if r["court_name"] is None:
+            assert r["date_filed"] == "2020-08-12"
             assert r["date_decided"] == "2020-07-01"
+            assert r["decision_before_filing"] is True
             assert r["end_date"] is r["ends_kind"] is None
         else:
+            assert r["decision_before_filing"] is False
             assert (r["end_date"], r["ends_kind"]) == ("2020-09-23", "last_order")
 
 
@@ -262,6 +265,7 @@ def test_decisions_and_docket_text_are_distinct(cases: pa.Table) -> None:
     assert decided["purcell_mentioned_flag"] and decided["emergency_relief_flag"]
     assert not pending["purcell_mentioned_flag"]
     assert (decided["end_date"], decided["ends_kind"]) == ("2020-09-23", "decided")
+    assert pending["decision_before_filing"] is None
     assert pending["end_date"] is pending["ends_kind"] is None
 
 

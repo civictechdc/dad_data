@@ -1,17 +1,17 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
 - **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_read_privacy.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`, `tests/test_midterm_votes.py`, `tests/test_tier1_federal_companions.py`, `tests/test_spicygov_civic_context.py`, `tests/test_legiscan_gold.py`, `tests/test_federated_rollups.py`, `tests/test_wave_s2s3_stitch.py`
-- **Last verified commit:** `8b31d4b` (2026-12-29)
+- **Last verified commit:** `e2def899` (2026-12-31)
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 
 ## Mental Model
 
 `ddk run` orchestrates source ingestion from `project.ddk.json` (`305L`, `279` artifacts) and invokes `read.py` to download raw files and emit plain-text Arrow tables.
-`read.py` (`1,496L`) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, `264` total: `203` non-survey / `61` survey; `224` non-survey files + `114` `survey_*` files = `338` total).
+`read.py` (`1,494L`) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, `264` total: `203` non-survey / `61` survey; `224` non-survey files + `114` `survey_*` files = `338` total).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
-Custom table functions live in `functions/` (`56` function subdirs + shared `functions/_eavs_core/` helper package); **`0` `eavs` imports remain anywhere in `dad_data`** and `pyproject.toml` dropped the `eavs` pin (`data-design-kit` pinned at `a941c7dd`; MIT-derived attributions stay in `LICENSES/eavs_clc-MIT.txt`).
+Custom table functions live in `functions/` (`60` function subdirs + shared `functions/_eavs_core/` helper package); **`0` `eavs` imports remain anywhere in `dad_data`** and `pyproject.toml` dropped the `eavs` pin (`data-design-kit` pinned at `a941c7dd`; MIT-derived attributions stay in `LICENSES/eavs_clc-MIT.txt`).
 Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps ingestion at `compute_threads: 4` and 8 GiB memory/scratch, and `28` newly pinned Wave 2/3 mirror contracts (`6.88 MiB`) sit staged locally awaiting Wave 4C authorized R2 upload.
 
 ## Architecture & Key Anchors
@@ -37,6 +37,14 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
 
 ## Invariants & Gotchas
 
+- `sources/eric_exit_registration.json` keeps active, inactive and total registration as filed. `registration_parts_disagree` is empty when any count is absent. In November 2026 all 64 Colorado counties have a larger total than the sum of both parts. Exclude those totals from rates.
+- Connecticut presidential returns use former counties. Alaska reports one statewide total in the 2020 and 2024 files. Keep the original reporting area in `presidential_votes`. The shared county rules reject the retired Valdez-Cordova code `02261` in either modern vintage.
+- `read.py:raw_table` fills missing `optional_columns` with nulls after checking the actual file. Older election result mirrors lack the contest count and top-race votes across voting methods. Never estimate either from the method totals.
+- The Utah panel reader maps the old `ALL_SUPPRESSED` date to null. `snapshot_key` keeps the pooled row identifiable and `is_all_suppressed` marks it.
+- `functions/office_fips/function.json` selects a ten-digit geography code for joins. Corrections in `answers/assets/historical_geo_overrides.csv` take precedence over the filed code.
+- `functions/election_day/function.json` calculates the November day before calling `make_date`. This avoids a date-to-integer cast that DuckDB rejects. The judicial timing tests run the same expression as DocSpec.
+- `sources/pa_mail_ballots_by_status.json` requires server-side grouping. It groups county names regardless of letter case and surrounding spaces before choosing companions by year. It hides counts below 11 and the smallest eligible companion, including ties. Retain the status keys and null counts through the answer build. `tests/test_mail_answers.py` exercises the source through DocSpec.
+- `answers/sources.json` records external builders `companions/state_admin/direct_sw_ga_local.py` and `companions/state_admin/direct_em_me.py`. Their summaries still derive from individual ballots. Enforce suppression on read even for older extracts.
 - **Zero value mutation in `read.py`:** Never add statistical cleaning, sentinel mapping, or type coercion inside `read.py`; encode cleaning in contract SQL.
 - **Ballot privacy:** A [method](../../sources/silver_cvr_ballot_method_rollup.json) total of zero is a reported value. A hidden total stays null, as do its agreement grades in the [ballot records](../../sources/silver_cvr_county_forensics_rollup.json) and [coverage](../../sources/silver_coverage_rollup.json) mirrors. The reader converts an empty `suppression_reason` to null.
 - **Fail-closed PII stop:** `refuse_private_file` normalizes incoming names with `column_name()` and refuses the entire file even when a contract selects only non-PII columns (or when keys appear in inactive `ranked_votes` `Original`/`Modified` dicts). Do not weaken `read.py:PRIVATE`.
@@ -54,7 +62,7 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
   - `uv run pytest tests/test_read.py tests/test_read_privacy.py tests/test_contracts.py tests/test_midterm_votes.py tests/test_tier1_federal_companions.py tests/test_spicygov_civic_context.py tests/test_legiscan_gold.py tests/test_federated_rollups.py tests/test_wave_s2s3_stitch.py`
   - `uv run pytest tests/test_eric_membership.py tests/test_precinct_towns.py tests/test_notice_reason_shares.py tests/test_state_survey_ratios.py`
   - `uv run ddk check project.ddk.json && uv run ddk check answers.ddk.json`
-  - `uv run docspec --limits limits.json test-functions --catalog functions` (all 56/56 functions tested & passing; requires `docspec` binary).
+  - `uv run docspec --limits limits.json test-functions --catalog functions` (requires the `docspec` binary).
 - Cross-pod check: changes to `read.py:survey_inputs_digest` require `tests/test_publish.py`; changes to `functions/state_survey_ratios/run.py` re-exports require `tests/test_answer_tables.py`.
 
 ## Prior Decisions & Tradeoffs
@@ -68,7 +76,7 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
 
 ## Refactor Backlog
 
-- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (`1,496L`) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
+- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (`1,494L`) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
 - **Wave 4C staged mirror uploads (`serc3dd-7x9s`, `dd-3pnb`, `dd-bn95`, `dd-vcjs`, `dd-gi9y`):** Upload the `28` locally staged Wave 2/3 mirrors (`6.88 MiB`) to `r2://dad-spicygov-raw/raw/dad_data_mirrors/` under explicit authorization, then verify full `ddk run` parity.
 - **Tier-2 federal companions (`dd-qf60`):** Acquire DOJ CRT Voting Section cases/consent decrees, EAC HAVA grants/expenditures, PRC `N2024-1`/ACD, USPS `IMb` reports, full 2017/2022 ALFIN Census of Governments, and longitudinal `cisa-dotgov` delta.
 - **ERIC timeline unification (with `expert-site`) & deferred `dd-wy4b`:** Reconcile `functions/eric_membership/eric_membership_timeline.csv` (`MN` `2014-08-01`) vs `site/src/data/eric_membership_timeline.csv` (`MN` `2014-09-01`), and keep `dd-wy4b` (House 101st–107th term dates) deferred pending Mike's PR-scope choice (`15`-edit vs `52`-edit) + pre-PR `STATUS.md:11` sanitization.

@@ -1,9 +1,11 @@
 -- Every number that a state, a survey or a tax filing gives for a town or city, one row each, with
 -- the place as that source writes it. `towns` finds the office.
 WITH maine AS (
-  SELECT "Year", municipality, ballot_count AS ballots, upper(ballot_status) AS status
+  -- Suppress the county's town breakdown together with the county balance.
+  SELECT "Year", municipality, ballot_count AS ballots, upper(ballot_status) AS status,
+         bool_or(ballot_count IS NULL OR ballot_count BETWEEN 1 AND 10)
+           OVER (PARTITION BY "Year", county_fips_2022) AS hide
   FROM maine_ballots_by_county
-  WHERE municipality IS NOT NULL
 ), mohr AS (
   -- The survey lists some towns twice.
   SELECT "Year", "State_Abbr", max(county_fips_2022) AS county_fips_2022, code, max(jurisdiction_name) AS name, max(kind) AS kind,
@@ -52,9 +54,10 @@ WITH maine AS (
   FROM rhode_island_audits WHERE NOT is_sum
   UNION ALL
   SELECT "Year", 'ME', NULL, NULL, municipality, NULL, make_array(
-    named_struct('measure', 'me_absentee_ballots_accepted', 'value', CASE WHEN status IN ('ACT', 'ACU', 'ACH') THEN coalesce(ballots, 0.0) ELSE 0.0 END),
-    named_struct('measure', 'me_absentee_ballots_rejected', 'value', CASE WHEN status = 'REJ' THEN coalesce(ballots, 0.0) ELSE 0.0 END))
+    named_struct('measure', 'me_absentee_ballots_accepted', 'value', CASE WHEN hide THEN NULL WHEN status IN ('ACT', 'ACU', 'ACH') THEN ballots ELSE 0.0 END),
+    named_struct('measure', 'me_absentee_ballots_rejected', 'value', CASE WHEN hide THEN NULL WHEN status = 'REJ' THEN ballots ELSE 0.0 END))
   FROM maine
+  WHERE municipality IS NOT NULL
   UNION ALL
   -- Wisconsin's names start with the county, as in ADAMS | CITY OF WISCONSIN DELLS.
   SELECT "Year", "State_Abbr", NULL, NULL, regexp_replace(jurisdiction_name, '^(.*) \| (.*)$', '$2 - $1 COUNTY'), NULL, make_array(

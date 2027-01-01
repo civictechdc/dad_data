@@ -11,6 +11,7 @@ import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { searchAddress } from '../zip';
 import { getStateGrainBadge } from '../../server/analytics';
+import { percent } from '../../percent';
 
 export function PlacesIndexPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -256,7 +257,7 @@ export function PlacesIndexPage() {
                       {s.shown.purge_rate}
                     </td>
                     <td className="font-mono-data font-semibold">
-                      {s.reportingPct !== null ? `${Math.round(s.reportingPct * 100)}%` : 'Not scored'}
+                      {s.reportingPct !== null ? percent(s.reportingPct) : 'Not scored'}
                     </td>
                   </tr>
                 );

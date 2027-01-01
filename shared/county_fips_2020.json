@@ -10,9 +10,16 @@
     {
       "id": "county_fips_2020:connecticut",
       "type": "sql",
-      "query": "SELECT COUNT(*) FROM ${object} WHERE (\"county_fips_2020\" IN ('09110', '09120', '09130', '09140', '09150', '09160', '09170', '09180', '09190')) OR (\"county_fips_2022\" IN ('09110', '09130', '09140', '09150', '09160', '09180', '09190') AND \"county_fips_2020\" IS NOT NULL)",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE (\"county_fips_2020\" IN ('09110', '09120', '09130', '09140', '09150', '09160', '09170', '09180', '09190')) OR (\"county_fips_2022\" IN ('09110', '09130', '09140', '09150', '09160', '09180', '09190') AND \"county_fips_2020\" IS NOT NULL) OR (county_fips_2022 = '09120' AND county_fips_2020 IS DISTINCT FROM '09001') OR (county_fips_2022 = '09170' AND county_fips_2020 IS DISTINCT FROM '09009')",
       "mustBe": 0,
-      "description": "A Connecticut planning region that holds parts of several old counties has no 2020 county code, and a planning region's code is never used as one."
+      "description": "Only Greater Bridgeport and South Central lie within one former county each. They carry Fairfield and New Haven codes respectively. The other seven planning regions have no single 2020 county code."
+    },
+    {
+      "id": "county_fips_2020:alaska",
+      "type": "sql",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE county_fips_2020 = '02261' OR county_fips_2022 = '02261' OR (county_fips_2022 IN ('02063', '02066') AND county_fips_2020 IS DISTINCT FROM county_fips_2022)",
+      "mustBe": 0,
+      "description": "Valdez-Cordova split before 2020. Chugach and Copper River each have the same code in both years."
     }
   ]
 }

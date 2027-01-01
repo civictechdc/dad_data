@@ -4,7 +4,7 @@ from conftest import source
 import duckdb
 import pandas as pd
 import pytest
-from test_answer_tables import add_functions, duck_sql
+from test_answer_tables import add_functions, answer_sql, answer_tables, duck_sql
 
 import answers
 
@@ -123,6 +123,7 @@ def add_counties(con: duckdb.DuckDBPyConnection, offices: list[dict]) -> None:
     survey = answers.SOURCES["timeseries"]["columns"].items()
     columns = ", ".join(f'"{c}" {kinds.get(k, "VARCHAR")}' for c, k in survey)
     con.execute(f"""{NO_ERRORS}
+        CREATE TABLE ct_county_shares (county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, counties BIGINT);
         CREATE TABLE county_rows ({columns}, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, voters DOUBLE,
           regist_tot_filed DOUBLE, geo_resolution VARCHAR, has_town_code BOOLEAN, any_error BOOLEAN DEFAULT false,
           registration_error BOOLEAN DEFAULT false,
@@ -507,6 +508,25 @@ def test_voters_per_poll_worker_leave_out_a_towns_marked_answer():
     assert results == [(2000, 2000, 2034, False), (2000, 1000, 10, True)]
 
 
+def test_a_states_turnout_leaves_out_an_offices_marked_ballots_and_its_total_keeps_them():
+    """Two New Mexico counties filed ballots in 2010 that don't fit the votes: turnout read 54.9%, not 53.3%."""
+    con = answer_tables(
+        [
+            {"place": "01001", "turnout_tot": 500, "regist_tot": 1000},
+            {"place": "01003", "turnout_tot": 95, "regist_tot": 100},
+        ]
+    )
+    state = "SELECT turnout_tot, regist_tot, round(turnout_rate, 4) FROM state_totals"
+    con.execute("INSERT INTO state_rates VALUES (2022, 'AL', 2000, 0.5, 0.5, 1, 0.5, 1, 0.5)")
+    marked = "2022, 'AL', NULL, '01003', '01003', 'row', 'size', 'blank', 'turnout_tot', NULL, 'X'"
+    for corrections, rate in (([], 595 / 1100), ([marked], 0.5)):
+        for row in corrections:
+            con.execute(f"INSERT INTO corrections VALUES ({row})")
+        for name in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
+            con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
+        assert con.execute(state).fetchone() == (595, 1100, round(rate, 4))
+
+
 def test_a_share_of_the_returned_ballots_needs_mail_counts_that_agree():
     """Both counties got 40 of 100 ballots back from drop boxes. The second one counted all 100 and rejected 20 of them."""
     from_boxes = {"mail_ret_dropbox_tot": 40, "mail_cure_count": 10}
@@ -712,30 +732,7 @@ def test_jurisdictions_keeps_only_same_county_swaps_out_of_wrong_answer():
     """).fetchall() == [(800.0, 1000.0, True)]
 
 
-def test_mart3_drops_nonvoting_rate_above_removed_rate():
-    """Blanking `remov_tot` on one town must not let `eavs_a12e_nonvoting_removal_rate` exceed `eavs_purge_rate_tot`."""
-    import json
-
-    offices = [
-        {
-            "county_fips_2022": "55001",
-            "eavs_row_id": "2024-a",
-            "voters": 9500,
-            "regist_tot": 9500,
-            "remov_tot": 95,
-            "remov_novote": 10,
-        },
-        {
-            "county_fips_2022": "55001",
-            "eavs_row_id": "2024-b",
-            "voters": 500,
-            "regist_tot": 500,
-            "remov_tot": 300,
-            "remov_novote": 300,
-            "wrong_answer": "^(remov_tot)$",
-        },
-    ]
-    con = with_counties(offices)
+def add_list_maintenance_tables(con: duckdb.DuckDBPyConnection) -> None:
     key = '"Year" BIGINT, county_fips_2022 VARCHAR'
     st = '"Year" BIGINT, "State_Abbr" VARCHAR'
     con.execute(f"""
@@ -763,6 +760,59 @@ def test_mart3_drops_nonvoting_rate_above_removed_rate():
         CREATE TABLE eric_panel_county ({key}, county_status VARCHAR);
         CREATE TABLE eric_exit_registration ({key}, "State_Abbr" VARCHAR, eric_status VARCHAR);
     """)
+
+
+def test_state_notices_withhold_excess_and_map_uses_signed_fraction():
+    con = with_counties(
+        [
+            {"State_Abbr": "MT", "county_fips_2022": "30001", "voters": 100, "confnotc_tot": 104},
+            {"State_Abbr": "OK", "county_fips_2022": "40001", "voters": 100},
+            {"State_Abbr": "MS", "county_fips_2022": "28001", "voters": 100},
+        ]
+    )
+    add_list_maintenance_tables(con)
+    con.execute("""
+        INSERT INTO state_survey_ratios ("Year", "State_Abbr", confnotc_rate_of_registered)
+        VALUES (2024, 'MT', 1.03424796989), (2024, 'OK', 1.0);
+        INSERT INTO map_policy_scores VALUES ('MT', 8, 0, 2026), ('OK', 20, 40, 2026), ('MS', -1, 40, 2026);
+    """)
+    rows = con.sql(f"""
+        SELECT "State_Abbr", eavs_confnotc_tot, state_confnotc_rate_of_registered,
+               state_confnotc_rate_exceeds_one_flag, map_overall_score, map_overall_score_pct
+        FROM ({sql_of("mart_3_list_maintenance_policy")}) ORDER BY 1
+    """).fetchall()
+    assert rows == [
+        ("MS", None, None, None, -1, -0.025),
+        ("MT", 104, None, True, 8, None),
+        ("OK", None, 1.0, False, 20, 0.5),
+    ]
+
+
+def test_mart3_drops_nonvoting_rate_above_removed_rate():
+    """Blanking `remov_tot` on one town must not let `eavs_a12e_nonvoting_removal_rate` exceed `eavs_purge_rate_tot`."""
+    import json
+
+    offices = [
+        {
+            "county_fips_2022": "55001",
+            "eavs_row_id": "2024-a",
+            "voters": 9500,
+            "regist_tot": 9500,
+            "remov_tot": 95,
+            "remov_novote": 10,
+        },
+        {
+            "county_fips_2022": "55001",
+            "eavs_row_id": "2024-b",
+            "voters": 500,
+            "regist_tot": 500,
+            "remov_tot": 300,
+            "remov_novote": 300,
+            "wrong_answer": "^(remov_tot)$",
+        },
+    ]
+    con = with_counties(offices)
+    add_list_maintenance_tables(con)
     con.execute(f"CREATE TABLE mart AS {sql_of('mart_3_list_maintenance_policy')}")
     assert con.sql(
         "SELECT eavs_remov_tot, eavs_remov_novote, eavs_purge_rate_tot, eavs_a12e_nonvoting_removal_rate FROM mart"
@@ -778,3 +828,37 @@ def test_mart3_drops_nonvoting_rate_above_removed_rate():
     )
     query = check["query"].replace("${object}", "mart")
     assert con.sql(query).fetchall() == [(0,)]
+
+
+def test_state_totals_turnout_rate_requires_80pct_paired_voters():
+    """Row-marked ballots covering >20% of voters drop turnout_rate while keeping turnout_tot."""
+    con = duckdb.connect(config={"threads": 1})
+    con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+    add_functions(con, "unless", "share", "few_answered")
+    con.execute("""
+        CREATE TABLE state_rows (
+          "Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, voters DOUBLE,
+          regist_tot DOUBLE, turnout_tot DOUBLE, regist_actv DOUBLE,
+          filed_no_ballots BOOLEAN, filed_no_voters BOOLEAN, wrong_state VARCHAR,
+          drenovvpat_use DOUBLE, epb_use DOUBLE);
+        INSERT INTO state_rows VALUES
+          (2024, 'TX', '48001', 790, 790, 474, 790, false, false, '^other$', 1, 1),
+          (2024, 'TX', '48003', 210, 210, 105, 210, false, false, '^other$', 1, 1),
+          (2022, 'TX', '48001', 800, 800, 480, 800, false, false, '^other$', 1, 1),
+          (2022, 'TX', '48003', 200, 200, 100, 200, false, false, '^other$', 1, 1);
+        CREATE TABLE jurisdictions AS SELECT * FROM state_rows;
+        CREATE TABLE state_unmarked_rows AS SELECT * FROM state_rows;
+        UPDATE state_unmarked_rows SET turnout_tot = NULL
+          WHERE ("Year" = 2024 AND county_fips_2022 = '48003') OR ("Year" = 2022 AND county_fips_2022 = '48003');
+        CREATE TABLE state_rates ("Year" BIGINT, "State_Abbr" VARCHAR, cvap_est DOUBLE,
+          registration_rate DOUBLE, turnout_rate DOUBLE, turnout_rate_coverage_share DOUBLE,
+          turnout_rate_cvap DOUBLE, turnout_rate_cvap_coverage_share DOUBLE, active_registration_rate DOUBLE);
+        CREATE TABLE corrections ("Year" BIGINT, "State_Abbr" VARCHAR, level VARCHAR, action VARCHAR, columns VARCHAR, correct_value DOUBLE);
+    """)
+    con.execute(f"CREATE TABLE state_totals AS {sql_of('state_totals')}")
+    rows = {
+        r[0]: r[1:]
+        for r in con.sql('SELECT "Year", turnout_tot, turnout_rate FROM state_totals').fetchall()
+    }
+    assert rows[2024] == (579.0, None)
+    assert rows[2022] == (580.0, pytest.approx(0.6))

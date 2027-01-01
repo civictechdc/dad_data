@@ -1,16 +1,32 @@
 // Office-to-county lookup and cross-election county matching for the address-check comparison.
 import { normalizeFips, str } from './core-store.js';
+import { officeCode } from './held-back.js';
 
-export const TRACKED_NOTICE_FIELDS = [
-  'regist_tot',
-  'confnotc_tot',
-  'confnotc_unret',
-  'remov_moved',
+/** What became of a notice, apart from nobody replying (`confnotc_unret`) and the post office sending it back (`confnotc_udeliv`). */
+const OTHER_OUTCOMES = [
+  'confnotc_nochange', 'confnotc_update', 'confnotc_invalid', 'confnotc_oth1', 'confnotc_oth2', 'confnotc_oth3',
 ] as const;
 
-/** Key an office by year, state, FIPS code, and uppercased name so shared codes never collide. */
+export const TRACKED_NOTICE_FIELDS = [
+  'regist_tot', 'confnotc_tot', 'confnotc_unret', 'confnotc_udeliv', ...OTHER_OUTCOMES, 'remov_moved',
+] as const;
+
+/**
+ * Notices nobody replied to, together with those the post office sent back. Offices split the two differently, so only
+ * the sum compares. An office that left the second number out has it inside the first when its answers account for every
+ * notice it sent (599 of 698 such offices in 2020, to the notice). Otherwise we can't tell, and it has no count.
+ */
+export function unansweredNotices(field: (name: (typeof TRACKED_NOTICE_FIELDS)[number]) => number | null): number | null {
+  const nobody = field('confnotc_unret');
+  const sentBack = field('confnotc_udeliv');
+  if (nobody === null || sentBack !== null) return nobody === null ? null : nobody + sentBack!;
+  const accounted = OTHER_OUTCOMES.reduce((sum, name) => sum + (field(name) ?? 0), nobody);
+  return accounted >= (field('confnotc_tot') ?? Infinity) ? nobody : null;
+}
+
+/** Key an office by year, state, FIPS code (treating 'NA' as empty), and uppercased name so shared codes never collide. */
 export const officeCountyKey = (year: number | string, stateAbbr: string, fips: string, name: string): string =>
-  `${year}:${stateAbbr.trim().toUpperCase()}:${fips.trim()}:${name.trim().toUpperCase()}`;
+  `${year}:${stateAbbr.trim().toUpperCase()}:${officeCode(fips, '')}:${name.trim().toUpperCase()}`;
 
 /** Resolve 2020/2024 row corrections carrying a 5-digit county FIPS (incl. CT planning regions). */
 export function buildOfficeCountyMap(corrections: readonly Record<string, string>[]): Map<string, string> {

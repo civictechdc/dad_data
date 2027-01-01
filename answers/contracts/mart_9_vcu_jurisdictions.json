@@ -21,7 +21,7 @@
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/survey_year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "canonical_geo_id", "logicalType": "string", "physicalType": "Utf8", "description": "Bitemporal EAVS jurisdiction key bridged across historical splits/renames (unit/scale: identifier).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
-        {"name": "fips_10_digit", "logicalType": "string", "physicalType": "Utf8", "description": "10-digit zero-padded EAC EAVS reporting jurisdiction FIPSCode (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^([0-9]{2}|[0-9]{5}|[0-9]{10})$"}},
+        {"name": "fips_10_digit", "logicalType": "string", "physicalType": "Utf8", "description": "Ten-digit office code from the survey or its matched place. Short state and town codes stay empty.", "logicalTypeOptions": {"pattern": "^[0-9]{10}$"}},
         {"name": "Jurisdiction_Name", "logicalType": "string", "physicalType": "Utf8", "description": "EAC EAVS reporting jurisdiction name.", "required": true},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}]},
         {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit zero-padded Census 2020 vintage county or county-equivalent FIPS GEOID (STATE + COUNTY), e.g. 01001, 09001, 48201 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}},

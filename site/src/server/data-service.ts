@@ -1,7 +1,7 @@
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
 import { MART7_BASE_COLUMNS, MART7_FJC_OPTIONAL_COLUMNS } from './bench-context.js';
 import { buildStateReportingSummary } from './reporting.js';
-import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, officeCode, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
 import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
@@ -18,10 +18,10 @@ import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams 
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
-import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
+import { finishTown, giveBackUnmarked, moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
-import { oncePerLawsuit } from './lawsuits.js';
+import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { MAIL_REASON_COLUMNS, mailReasonsByCounty } from './mail-reasons.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
@@ -29,7 +29,6 @@ import {
   MUNICIPALITY_EAVS_STATES,
   STATEWIDE_EAVS_STATES,
   cleanNumeric,
-  formatCourtDetail,
   formatMeasureValue,
   formatPolicyName,
   formatPolicyRuleValue,
@@ -90,8 +89,6 @@ import {
   type MeasureSpec,
   type StateMeta,
   MIN_TOWN_BASE,
-  townCounts,
-  TOWN_RATES,
   wordsFor,
 } from './core-store.js';
 import { plainErratum, withBasis } from './errata-text.js';
@@ -524,9 +521,9 @@ export function readOffices(
     if (!year || !stateAbbr) return [];
     const inCounty = normalizeFips(r.county_fips) || null;
     const name = str(r.Jurisdiction_Name);
-    const code = str(r.FIPSCode) || (inCounty ?? '');
+    const code = officeCode(r.FIPSCode, inCounty ?? '');
     const townCounty = townCounties.get(`${year}:${stateAbbr}:${code}`);
-    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name, townCounty);
+    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, officeCode(r.FIPSCode, name), townCounty);
     const surveyRow = officeRow(r);
     const survey = readCounts(r, codes.get(surveyRow));
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
@@ -568,7 +565,7 @@ export function readOffices(
       size: counts.registered ?? counts.ballots ?? 0,
     };
     // Offices without a code of their own have their county's in `code`, so those go by name.
-    const id = `${stateAbbr}:${str(r.FIPSCode) || name}`;
+    const id = `${stateAbbr}:${officeCode(r.FIPSCode, name)}`;
     let idList = sameOffice.get(id);
     if (!idList) {
       idList = [];
@@ -625,30 +622,6 @@ function rejectWithTables(offices: readonly Office[], rates: TableRates | undefi
       if (!RATES[key].uses.some((count) => o.official.has(count)) && whyUnusable(o, key, o.held) === null) o.rejected.add(key);
     }
   }
-}
-
-/** Takes the wrong numbers off a town, and works its rates out from the rest. `ruledOut` has the rates that its own counts contradict. */
-function finishTown(v: VcuJurisdictionRow, tables: TableRates, ruledOut?: ReadonlySet<RateKey>): void {
-  const official = v.heldBack?.official;
-  v.turnoutTotal = official?.ballots ?? v.turnoutTotal;
-  v.mailRej = official?.mail_rejected ?? v.mailRej;
-  const held = wrongCounts(v.heldBack);
-  for (const [key, field] of Object.entries(TOWN_RATES) as Array<[keyof typeof TOWN_RATES, (typeof TOWN_RATES)[keyof typeof TOWN_RATES]]>) {
-    const [counts, { part, whole, scale }] = [townCounts(v), RATES[key]];
-    // The tables may not have the state's own count yet.
-    const isOurs = RATES[key].uses.some((count) => official?.[count as keyof OfficialCounts] !== undefined);
-    const spoiled = !isOurs && tables[key === 'nonvoting_removal_rate' ? 'purge_rate' : key] === null && !whyUnusable(counts, key === 'nonvoting_removal_rate' ? 'purge_rate' : key, held);
-    const usable = !spoiled && !ruledOut?.has(key) && !whyUnusable(counts, key, held) && counts[whole]! >= MIN_TOWN_BASE;
-    v[field] = usable ? (counts[part]! / counts[whole]!) * scale : null;
-  }
-  if (held.has('registered')) v.registeredVoters = null;
-  if (held.has('removed')) v.removTot = null;
-  if (held.has('removed_not_voting')) v.removA12e = null;
-  if (held.has('ballots')) v.turnoutTotal = v.votersPerPollworker = null;
-  if (held.has('mail_sent')) v.mailTrans = null;
-  if (held.has('mail_returned')) v.mailRet = null;
-  if (held.has('mail_rejected')) v.mailRej = null;
-  if (held.has('election_day') || held.has('early_voting') || held.has('poll_workers')) v.votersPerPollworker = null;
 }
 
 /** Takes the wrong numbers off a county, with every rate worked out from them. */
@@ -1262,6 +1235,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const byCode = officeByCode.get(`${row.year}:${row.stateAbbr}:${code}`);
     // The survey gives some offices no code, so those go by name. Their rates stay as the town table has them.
     const office = byCode ?? officeByName.get(`${row.year}:${row.stateAbbr}:${row.jurisdictionName.toUpperCase()}`);
+    if (office) giveBackUnmarked(row, rates, office);
     finishTown(row, rates, office?.rejected);
     if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, row.jurisdictionName, (kinds) => (office ? filedCounts([office], kinds) : {}));
     if (!office) return;
@@ -2065,14 +2039,7 @@ export async function getStateDetail(
     }
   }
   const stateCases = store.purcellCases.filter((x) => str(x.State_Abbr).toUpperCase() === abbr);
-  for (const pc of stateCases.slice(0, CASES_LISTED)) {
-    changeLog.push({
-      date: str(pc.date_filed) || `${pc.Year ?? ''}`,
-      category: 'court',
-      title: str(pc.case_name),
-      detail: formatCourtDetail(pc.court_name, pc.status),
-    });
-  }
+  for (const pc of stateCases.slice(0, CASES_LISTED)) changeLog.push(courtChangeEvent(pc));
   changeLog.sort((a, b) => b.date.localeCompare(a.date));
 
   const heldBack = stateHeldBack(store, abbr, year);

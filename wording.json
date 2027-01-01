@@ -8,7 +8,7 @@
       "The Census Bureau asks every local government only in 2012, 2017 and 2022. In the years between it asks a sample, so totals for those years aren't comparable.",
       "In sample years, the population covers only the governments that were asked, not the whole county.",
       "New York City's five boroughs are one row, listed under Manhattan (New York County).",
-      "Connecticut appears by planning region, not by its old counties."
+      "Connecticut appears by planning region, not by its old counties. In Alaska, the former Valdez-Cordova area (02261) split into Chugach (02063) and Copper River (02066). Earlier totals cannot be assigned to either area alone."
     ],
     "publishers": [
       "census_finances"
@@ -119,8 +119,8 @@
   "county_election_budgets_harmonized": {
     "limitations": [
       "Counties don't report the same costs. For a fair comparison, use only the rows marked as comparable (is_headline_comparable).",
-      "A county can have several rows for one year, from different sources. Don't add them up.",
-      "Spending jumps in years when a county buys equipment, so look at four years together.",
+      "A county can have several rows for one year, from different sources. Don't add them up. Connecticut uses planning regions. Only regions entirely within one former county have a 2020 county code.",
+      "Spending jumps in years when a county buys equipment, so look at four years together. We treat four-year capital totals smaller than a billionth of a dollar in either direction as rounding noise.",
       "In Michigan, cities and townships pay for much of the work. One row covers the county alone and another covers everyone.",
       "Dollar amounts aren't adjusted for inflation."
     ],
@@ -188,7 +188,7 @@
     "description": "Ballot records show the count and share for each voting method, such as mail or early in-person voting.",
     "row_meaning": "One voting method in one place, for one year, type of election and kind of source.",
     "limitations": [
-      "Records from 38 states and D.C. include voting methods for some elections. They do not represent the whole country.",
+      "Records from 35 states include voting methods for some elections. They do not represent the whole country.",
       "Groups under 11 ballots are hidden, along with other counts or totals that could reveal them by subtraction. Visible counts may not add up to the total.",
       "We leave shares blank for totals below 100 ballots.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots."
@@ -200,7 +200,7 @@
     "description": "How often a ballot showed no choice or too many choices in eligible single-winner contests (multi-seat contests excluded). For ranked-choice contests with labeled ranks, only the first choice counts. Each contest on a ballot counts separately.",
     "row_meaning": "One county, city or state, for one year, type of election and kind of source.",
     "limitations": [
-      "Ballot records from 38 states and D.C. do not represent the whole country. Voters may choose to skip a race farther down the ballot. Mail voters may get no scanner warning about too many marks.",
+      "Ballot records from 35 states do not represent the whole country. Voters may choose to skip a race farther down the ballot. Mail voters may get no scanner warning about too many marks.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots.",
       "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked. When the voting-method table hides a total for privacy, we also hide related counts, rates, benchmarks and agreement grades here.",
       "Check for incomplete records and differences from official vote totals. Unlabeled files that add ranks together are excluded when their ballot counts run more than 10% above official totals (or 15% above the common contest count without one). We flag rates or leave them blank when the counts disagree. For hidden totals, a false agreement flag protects privacy and does not indicate a mismatch."
@@ -225,7 +225,7 @@
     "description": "What North Carolina counties spent on elections, and which party controlled local government, from 1994 to 2014. From a study by Pope, Kropf, Shepherd and Mohr (2019).",
     "row_meaning": "One county in one year.",
     "limitations": [
-      "The data covers only North Carolina and ends in 2014.",
+      "The data covers only North Carolina and ends in 2014. The column votepct counts voting precincts. A county can have more than 100.",
       "Buying new equipment can make one year's spending much higher than the next.",
       "The publisher sets its own terms of use. Read them on the download page before you republish the data."
     ],
@@ -241,7 +241,7 @@
       "The scores reflect the researchers' choices about what good election administration is.",
       "The measures rest on what election offices reported, so a gap in reporting can move a score.",
       "Alaska has one score for the whole state.",
-      "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
+      "Connecticut appears under its eight old counties, which planning regions replaced in 2022. A county score cannot be assigned to each region it overlaps."
     ],
     "publishers": [
       "ritter"
@@ -354,8 +354,8 @@
     "description": "Election results show how many votes each type of contest received by mail, in person and by other methods.",
     "row_meaning": "One type of contest and voting method in one place, for one election and kind of source.",
     "limitations": [
-      "Covers 22 states where structured election-results feeds are archived, not the whole country. It includes unofficial election-night results.",
-      "Total votes sum across contests in each category rather than counting unique voters. One voter can cast votes in several contests.",
+      "Covers 20 states where structured election-results feeds are archived, not the whole country. It includes unofficial election-night results.",
+      "One voter can vote in several contests. The total for each method counts votes across contests. The distinct race count and top-race votes across all methods repeat on each row. Use them only once.",
       "Complete reporting means every participating precinct reported results for each contest in this row. The election-night reporting flag does not show whether officials certified the results after the canvass.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same votes."
     ],
@@ -368,7 +368,7 @@
     "limitations": [
       "The states count different things. Virginia's numbers are for the whole state and a year, while Florida's are by county and month.",
       "A change after a state left ERIC doesn't prove that leaving caused it.",
-      "The name says 2009, but the data starts in 2017.",
+      "The name says 2009, but the data starts in 2017. In November 2026, all 64 Colorado counties report more registered voters than the active and inactive counts combined. The file does not explain the difference. Avoid using those totals for shares.",
       "Virginia left partway through its 2023 reporting year, so that year is part before and part after."
     ],
     "publishers": [
@@ -568,7 +568,7 @@
     "limitations": [
       "Only North Carolina, Florida and South Carolina are covered, because voters there report their race when they register.",
       "No modeled race estimates (such as BISG or BIRDiE) are included; every group uses self-reported race from state voter files.",
-      "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
+      "Groups under 11 people are hidden. We also leave out a measure for a place and year when the total would reveal a single hidden group.",
       "North Carolina's figures leave out drop boxes, and the other two states' don't.",
       "Florida's figures are from the presidential primaries of 2016 and 2020, not from a general election.",
       "South Carolina's 2026 figures are early counts.",
@@ -582,10 +582,11 @@
   },
   "mail_lifecycle_funnel_7state": {
     "limitations": [
-      "The states count steps differently, so compare elections within a state before you compare states.",
+      "The states count steps differently, so compare elections within a state first. When domestic or overseas mail counts could reveal a group of 1 to 10, we hide both. We also hide Pennsylvania returns that could reveal small cancellation counts.",
       "California, Pennsylvania and Florida count drop box ballots with mailed ones. The others leave drop boxes out where they can.",
       "The time from sending to return includes the days the ballot lay at the voter's home. It doesn't measure the mail.",
-      "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected."
+      "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
+      "For Nevada, the table has Washoe County only. The county's file for 2026 gives no number of rejected ballots, though some that came back weren't counted. So that number is empty there."
     ],
     "publishers": [
       "nc_ballots",
@@ -604,8 +605,8 @@
       "Ballots with no valid vote for president include voters who skipped that race on purpose.",
       "In years without a race for president, the comparison uses votes for Congress, which can be lower than the ballots cast.",
       "In some early years, a zero from a state means the number is missing. Those rows are marked.",
-      "Rates are left out where the reported numbers conflict with other records.",
-      "The state's rates for military and overseas ballots and for registration on the day of voting are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ.",
+      "Rates are left out where the reported numbers conflict with other records. For same-day registration, a share above 100% leaves a warning and an empty share. The counts stay visible.",
+      "The state's rates for military and overseas ballots, for registration on the day of voting and for turnout of registered voters are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
     "publishers": [
@@ -658,7 +659,7 @@
       "Many removals don't mean something went wrong. Offices must take people off the list when they move or die.",
       "Some people who don't answer a mailed notice still live at their address, so removal numbers don't show how accurate a list is.",
       "The scores for unusual changes are estimates. They are a reason to look closer, not evidence of wrongdoing.",
-      "State figures are repeated on every county's row. Don't add them up.",
+      "State figures are repeated on every county's row. Don't add them up. One voter can get several notices, and reasons can overlap. We leave rates above 100% empty and omit the top reason when the shares add to more than 100%.",
       "Rates are left out where the reported numbers conflict with other records. Where they come from only one of a county's offices, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
@@ -719,7 +720,8 @@
       "A zero or blank does not mean the state skipped an audit or canvass.",
       "Some questions were added to the federal survey later. Their columns are empty before that.",
       "State rates are left out when the offices that answered cover too few voters.",
-      "The rates on poll workers are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ."
+      "The rates on poll workers are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ.",
+      "The page of a state also leaves out counties or towns where fewer than 2 in 100 voters voted in person, so its number of voters per poll worker can differ from the one here."
     ],
     "publishers": [
       "eavs",
@@ -884,7 +886,7 @@
     "description": "Votes for president by county in 2020 and 2024, from the MIT Election Data and Science Lab. Tidied for use with the other datasets here.",
     "row_meaning": "One county in one election.",
     "limitations": [
-      "Only 2020 and 2024 are included.",
+      "Only 2020 and 2024 are included. Both elections use Connecticut’s eight former counties. Use town records to compare them with the nine planning regions. Alaska reports a statewide total.",
       "In 2020, blank ballots in Maine and Massachusetts are counted with votes for other candidates."
     ],
     "publishers": [
@@ -1073,7 +1075,8 @@
       "The trackers choose cases in their own way. Democracy Docket was founded by a lawyer whose firm brings many of these cases.",
       "The state is empty when a case covers several states or the whole country.",
       "Democracy Docket doesn't allow its work to be republished without permission.",
-      "The Federal Judicial Center's site asks programs not to read its case file, so we use a copy that we saved on December 24, 2026. Later cases from it are missing."
+      "The Federal Judicial Center's site asks programs not to read its case file, so we use a copy that we saved on December 24, 2026. Later cases from it are missing.",
+      "That file cuts the name of each side after 30 characters, so long names end early."
     ],
     "publishers": [
       "democracy_docket",
@@ -1088,7 +1091,7 @@
     "row_meaning": "One ballot scanner in one precinct.",
     "limitations": [
       "The times show how long a scanner took with a ballot, not how long voters waited.",
-      "It covers one state, one election and one scanner model."
+      "It covers one state, one election and one scanner model. On all 555 scanners, adding successful scans, jams and other errors exceeds total scans by 2 to 49. Use the no-error count with jams and other errors. Those three counts sum to the total."
     ],
     "publishers": [
       "ri_scanners"
@@ -1385,7 +1388,7 @@
     "description": "Turnout and rejected ballots by precinct in seven counties in closely fought states, for 2016, 2020 and 2024. From the Union of Concerned Scientists.",
     "row_meaning": "One precinct in one election.",
     "limitations": [
-      "Seven counties can't stand for the whole country.",
+      "Seven counties can't stand for the whole country. In 60 of 6,680 rows for 2024, at least one reported racial or ethnic share exceeds 100%. We show the filed values. Exclude those shares from calculations and comparisons.",
       "The Wisconsin county has no 2024 rows.",
       "Precinct lines change between elections, so the same name can cover another area.",
       "The license doesn't allow commercial use."
@@ -1511,7 +1514,7 @@
     "description": "Find places with archived ballot records, election results or official reports on audits and the final count (the canvass).",
     "row_meaning": "One county, city or state for one type of election in one year.",
     "limitations": [
-      "Covers 42 U.S. states and D.C. where election archives have been indexed so far.",
+      "Covers 41 U.S. states where election archives have been indexed so far.",
       "Absence from this table means an archive has not been ingested yet, not that the election office published no public record.",
       "Official, civic/academic reference, and third-party ballot records appear here. Civic and academic records share a column with third-party copies. They may cover the same ballots.",
       "The election-night reporting flag shows whether all participating precincts reported results for every archived contest. It does not show whether officials certified the results after the canvass."
@@ -1523,8 +1526,8 @@
     "description": "Compare reported votes with ballot counts for the most widely voted race or across all races, and with turnout from the federal election survey. A ratio of 1 means the two counts agree.",
     "row_meaning": "One kind of contest in a county, city or state for one election date, election type and kind of source.",
     "limitations": [
-      "The archive covers some elections in 22 states and includes unofficial election-night results. Never add rows across sources or contest types. They can cover the same ballots.",
-      "We compare one candidate race with the top race or survey turnout only for a general election with one known date. We leave comparisons blank when voting methods could cover different races or when ballot totals are hidden for privacy.",
+      "The archive covers some elections in 20 states and includes unofficial election-night results. Never add rows across sources or contest types. They can cover the same ballots.",
+      "For general elections with one known date, we use the largest single-choice candidate race. Ballot records may cover a different top race. We omit comparisons when we cannot isolate one race or when ballot totals are hidden.",
       "Equal numbers of contests do not prove the races match. A voter can skip a race, and ballot records can cover only part of an election. A gap above 5% calls for review.",
       "North Carolina adds small random changes to precinct reports to protect voters. The flag alone cannot explain a particular gap."
     ],
@@ -1532,7 +1535,7 @@
   },
   "ut_nvra_panel_cohorts": {
     "limitations": [
-      "Covers Utah only, split by snapshot date and voter-removal reason.",
+      "Covers Utah only, split by snapshot date and voter-removal reason. A blank date marks a group whose dates we withheld for privacy.",
       "Never add these counts to Utah's official monthly voter-removal totals, because both track the same removals.",
       "Groups under 11 removals are hidden, along with other cells that could reveal them by subtraction. Visible counts may not add up to a county total."
     ],

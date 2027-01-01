@@ -45,6 +45,7 @@ import { capitalize, countOf, countStates, fractionWords, joinWithLimit, perHund
 import { QUESTION_BY_SLUG, QUESTIONS } from './questions.js';
 import type { FindingDetail, QuestionDetailResponse, QuestionOverview } from './types.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
+import { percent } from '../percent.js';
 
 export type Kpis = QuestionDetailResponse['kpis'];
 
@@ -317,7 +318,7 @@ function headlineFor(slug: string, t: Totals): string {
     case 'equipment':
       return `${countOf(t.dre.standaloneTotal, 'election office')} without a paper record`;
     default:
-      return t.reporting.median !== null ? `Typical state answered ${Math.round(t.reporting.median * 100)}%` : none;
+      return t.reporting.median !== null ? `Typical state answered ${percent(t.reporting.median)}` : none;
   }
 }
 
@@ -345,7 +346,7 @@ export function buildQuestionOverviews(store: CoreStore): QuestionOverview[] {
 
 function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
   const n = (v: number | null) => v?.toLocaleString('en-US') ?? 'No number';
-  const pct = (v: number | null) => (v !== null ? `${Math.round(v * 100)}%` : 'No usable number');
+  const pct = (v: number | null) => (v !== null ? percent(v) : 'No usable number');
   const withRule = (rule: (r: Record<string, any>) => boolean) => countStates(t.laws.filter(rule).map((r) => str(r.State_Abbr)));
 
   if (slug === 'mail') {

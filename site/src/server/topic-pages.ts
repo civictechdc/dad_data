@@ -55,6 +55,7 @@ import {
 } from './topic-essays.js';
 import { toCardSummary } from './views.js';
 import type { DataPanel, StateReportingBar, TopicCardData, TopicDetailResponse } from './types.js';
+import { percent } from '../percent.js';
 
 type Totals = ReturnType<typeof nationalTotals>;
 
@@ -340,15 +341,18 @@ export async function waysPeopleVoted(
   });
   const counted = complete.reduce((total, r) => total + count(r, ...everyWay), 0);
   const inStates = new Set(complete.map((r) => str(r.State_Abbr)));
+  const withEarly = new Set(complete.filter((r) => count(r, 'turnout_ev') > 0).map((r) => str(r.State_Abbr)));
+  const names = (abbrs: Iterable<string>) => [...abbrs].map((s) => store.statesByAbbr.get(s)?.name ?? s).sort();
   const bars = ways
     .map((w) => ({ label: w.label, value: counted > 0 ? complete.reduce((total, r) => total + count(r, ...w.keys), 0) / counted : 0 }))
     .filter((w) => w.value > 0)
     .sort((a, b) => b.value - a.value)
-    .map((w) => ({ ...w, formatted: `${Math.round(w.value * 100)}%` }));
+    .map((w) => ({ ...w, formatted: percent(w.value) }));
   return {
     bars: counted > 0 ? bars : [],
     covered: all > 0 ? complete.reduce((total, r) => total + totalOf(r), 0) / all : 0,
-    leftOut: [...new Set(rows.map((r) => str(r.State_Abbr)))].filter((s) => !inStates.has(s)).map((s) => store.statesByAbbr.get(s)?.name ?? s).sort(),
+    leftOut: names([...new Set(rows.map((r) => str(r.State_Abbr)))].filter((s) => !inStates.has(s))),
+    noEarly: names([...inStates].filter((s) => !withEarly.has(s))),
   };
 }
 
@@ -636,7 +640,7 @@ export function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: s
   ]
     .filter((r) => r.value >= 0.005)
     .sort((a, b) => b.value - a.value)
-    .map((r) => ({ ...r, formatted: `${Math.round(r.value * 100)}%` }));
+    .map((r) => ({ ...r, formatted: percent(r.value) }));
 }
 
 async function panelsFor(
@@ -648,7 +652,7 @@ async function panelsFor(
   const shares = (items: Array<{ label: string; of: (c: CountyYearRecord) => number | null }>, whole: (c: CountyYearRecord) => number | null) =>
     items
       .map((i) => ({ label: i.label, ...sumPairedRatio(t.counties, i.of, whole) }))
-      .flatMap((r) => (r.rate === null ? [] : [{ label: r.label, value: r.rate, formatted: `${Math.round(r.rate * 100)}%` }]))
+      .flatMap((r) => (r.rate === null ? [] : [{ label: r.label, value: r.rate, formatted: percent(r.rate) }]))
       .sort((a, b) => b.value - a.value);
 
   switch (slug) {
@@ -744,9 +748,12 @@ async function panelsFor(
           text: 'The share of ballots cast each way.',
           bars: ways.bars,
           note:
-            `This covers ${Math.round(ways.covered * 100)}% of ballots, from offices whose numbers add up.` +
+            `This covers ${percent(ways.covered)} of ballots, from offices whose numbers add up.` +
             (ways.leftOut.length > 0 ? ` It leaves out ${joinWords(ways.leftOut)}, which did not count every way or counted some ballots twice.` : '') +
-            ' Mail includes places that send every voter a ballot.',
+            ' Mail includes places that send every voter a ballot.' +
+            (ways.noEarly.length > 0
+              ? ` ${joinWords(ways.noEarly)} reported no votes cast in person before Election Day. If voters there filled in a ballot at an election office, it is in another bar, such as mail.`
+              : ''),
         },
       ];
     }

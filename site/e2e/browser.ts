@@ -126,7 +126,9 @@ export async function withCleanPage(fn: (page: PwPage) => Promise<void>): Promis
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const failedApiCalls: string[] = [];
+  const blockedTelemetryCalls: string[] = [];
   const openedAddresses = new Set<string>();
+  const isProdHost = new URL(BASE_URL).hostname === 'vote.civictechdc.org';
 
   page.on('console', (msg: { type(): string; text(): string; location(): { url: string } }) => {
     if (msg.type() === 'error') {
@@ -141,7 +143,11 @@ export async function withCleanPage(fn: (page: PwPage) => Promise<void>): Promis
     pageErrors.push(err.message || String(err));
   });
   page.on('request', (req: { url(): string; isNavigationRequest(): boolean }) => {
-    if (req.isNavigationRequest()) openedAddresses.add(req.url());
+    const url = req.url();
+    if (req.isNavigationRequest()) openedAddresses.add(url);
+    if (!isProdHost && /^https?:\/\/spicygov\.ai\/api\/e(?:[/?#]|$)/i.test(url)) {
+      blockedTelemetryCalls.push(url);
+    }
   });
   page.on('response', (res: { url(): string; status(): number }) => {
     const url = res.url();
@@ -155,6 +161,11 @@ export async function withCleanPage(fn: (page: PwPage) => Promise<void>): Promis
     assert.deepEqual(pageErrors, [], `Uncaught page errors detected: ${pageErrors.join(' | ')}`);
     assert.deepEqual(consoleErrors, [], `Console errors detected: ${consoleErrors.join(' | ')}`);
     assert.deepEqual(failedApiCalls, [], `Failed API requests detected: ${failedApiCalls.join(' | ')}`);
+    assert.deepEqual(
+      blockedTelemetryCalls,
+      [],
+      `Unexpected telemetry beacons fired off-production: ${blockedTelemetryCalls.join(' | ')}`,
+    );
   } finally {
     await ctx.close();
   }

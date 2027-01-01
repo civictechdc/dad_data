@@ -4,7 +4,7 @@ WITH renamed AS (
   SELECT DISTINCT county_fips_2020 AS code FROM historical_places
   WHERE county_fips_2020 <> county_fips_2022 AND length(county_fips_2020) = 5 AND length(county_fips_2022) = 5
 ), connecticut AS (
-  SELECT column1 AS code, column2 AS name, column1 < '09110' AS is_2020
+  SELECT code, name, code < '09110' AS is_2020
   FROM (VALUES
     ('09001', 'Fairfield County'), ('09003', 'Hartford County'), ('09005', 'Litchfield County'),
     ('09007', 'Middlesex County'), ('09009', 'New Haven County'), ('09011', 'New London County'),
@@ -14,7 +14,7 @@ WITH renamed AS (
     ('09150', 'Northeastern Connecticut Planning Region'), ('09160', 'Northwest Hills Planning Region'),
     ('09170', 'South Central Connecticut Planning Region'), ('09180', 'Southeastern Connecticut Planning Region'),
     ('09190', 'Western Connecticut Planning Region')
-  ) v
+  ) v (code, name)
 ), listed AS (
   SELECT county_fips_2022 AS code, CAST(NULL AS VARCHAR) AS name, 9 AS list FROM county_cvap
   UNION ALL SELECT county_fips_2022, name, 2 FROM usda_rucc
@@ -22,7 +22,7 @@ WITH renamed AS (
   UNION ALL SELECT county_fips_2022, NULL, 9 FROM county_district_people
 ), codes AS (
   SELECT code, name, is_2020 AS in_2020, NOT is_2020 AS in_2022, 0 AS list FROM connecticut
-  UNION ALL SELECT county_fips_2020, CASE WHEN geo_resolution = 'county' THEN initcap(jurisdiction_name) END, true, false, 1 FROM historical_places
+  UNION ALL SELECT county_fips_2020, CASE WHEN geo_resolution = 'county' AND county_fips_2020 <> county_fips_2022 THEN initcap(jurisdiction_name) END, true, false, 1 FROM historical_places
   UNION ALL SELECT county_fips_2022, NULL, false, true, 9 FROM historical_places
   UNION ALL SELECT county_fips_2020, NULL, true, false, 9 FROM eavs_geo_bridge
   UNION ALL SELECT county_fips_2022, NULL, false, true, 9 FROM eavs_geo_bridge
@@ -35,5 +35,7 @@ FROM codes c
 JOIN (VALUES (2020), (2022)) v (version) ON CASE v.version WHEN 2020 THEN c.in_2020 ELSE c.in_2022 END
 JOIN dim_state s ON s.state_fips = left(c.code, 2)
 LEFT JOIN renamed r ON r.code = c.code
-WHERE length(c.code) = 5
+-- The town crosswalk supplies the Connecticut pairs. Valdez-Cordova retired before 2020.
+WHERE length(c.code) = 5 AND c.code <> '02261'
+  AND (c.code NOT LIKE '09%' OR c.list = 0)
 GROUP BY c.code, v.version

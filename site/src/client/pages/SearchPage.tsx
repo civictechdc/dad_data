@@ -7,6 +7,7 @@ import { useLatest } from '../use-latest';
 import { searchAddress, zipIn } from '../zip';
 import { SearchResultsView } from '../components/SearchResultsView';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
+import { newSearchId, scrubVoteQuery, trackSearch } from '../telemetry';
 
 export function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -15,13 +16,54 @@ export function SearchPage() {
   const navigate = useNavigate();
   const [input, setInput] = useState(initialQ);
   const [data, setData] = useState<SearchResponse | null>(null);
+  const [searchMeta, setSearchMeta] = useState<{ searchId: string; latencyMs: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
 
   const load = () => {
     setData(null);
+    setSearchMeta(null);
     setError(null);
-    latest(api.search(initialQ), setData, setError);
+    const trimmed = initialQ.trim();
+    const searchId = trimmed ? newSearchId() : '';
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : 0;
+    latest(
+      api.search(initialQ),
+      (res) => {
+        const latencyMs = typeof performance !== 'undefined' ? Math.max(0, Math.round(performance.now() - startedAt)) : 0;
+        setData(res);
+        if (trimmed) {
+          const liveCount = res.liveRows?.rows.length ?? 0;
+          const resultCount = res.totalCount + liveCount;
+          setSearchMeta({ searchId, latencyMs });
+          trackSearch({
+            surface: 'search',
+            route_template: '/search',
+            query_norm: scrubVoteQuery(trimmed),
+            engine_path: res.liveRows ? 'ddk-search' : 'static-index',
+            status: resultCount === 0 ? 'zero' : 'ok',
+            result_count: resultCount,
+            latency_ms: latencyMs,
+            search_id: searchId,
+          });
+        }
+      },
+      (msg) => {
+        if (trimmed) {
+          const latencyMs = typeof performance !== 'undefined' ? Math.max(0, Math.round(performance.now() - startedAt)) : 0;
+          trackSearch({
+            surface: 'search',
+            route_template: '/search',
+            query_norm: scrubVoteQuery(trimmed),
+            engine_path: 'static-index',
+            status: 'error',
+            latency_ms: latencyMs,
+            search_id: searchId,
+          });
+        }
+        setError(msg);
+      },
+    );
   };
 
   useEffect(() => {
@@ -72,7 +114,7 @@ export function SearchPage() {
         {error && <ErrorState message={error} onRetry={load} />}
         {!data && !error && <LoadingState message="Searching..." />}
 
-        {data && <SearchResultsView data={data} />}
+        {data && <SearchResultsView data={data} searchId={searchMeta?.searchId} searchLatencyMs={searchMeta?.latencyMs} />}
       </div>
     </div>
   );

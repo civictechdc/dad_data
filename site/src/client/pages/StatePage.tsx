@@ -22,6 +22,7 @@ import { UNUSUAL } from '../../inconsistent';
 import { SHOW_LIVE_WAIT_TIMES, TERRITORIES, TOPIC_BY_SLUG } from '../../server/topics';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 
 const placeKind = (abbr: string) => (abbr === 'DC' ? 'Federal district' : TERRITORIES.includes(abbr) ? 'Territory' : 'State');
 
@@ -124,7 +125,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             <div className="dd-card p-4">
               <div className="eyebrow">Reporting score</div>
               <div className="font-serif text-[28px] font-semibold text-[var(--ink)] mt-1">
-                {data.kpis.reportingPct !== null ? `${Math.round(data.kpis.reportingPct * 100)}%` : 'Not scored'}
+                {data.kpis.reportingPct !== null ? percent(data.kpis.reportingPct) : 'Not scored'}
               </div>
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
                 Share of the survey's main questions answered

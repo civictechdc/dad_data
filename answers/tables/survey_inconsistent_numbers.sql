@@ -7,7 +7,7 @@ WITH marked AS (
   SELECT c."Year", c."State_Abbr", c.level, c."FIPSCode", c."Jurisdiction_Name", c.canonical_geo_id, c.erratum_id,
          '^(' || replace(replace(c.columns, '*', '.*'), ';', '|') || ')$' AS names,
          CASE WHEN c.action = 'set' THEN c.correct_value END AS official,
-         CASE WHEN c.action = 'set' THEN 'official_count' WHEN c.cause = 'rows' THEN 'other_row' ELSE 'conflicts' END AS reason,
+         CASE WHEN c.action = 'set' THEN 'official_count' WHEN c.cause IN ('rows', 'copied', 'old_year') THEN 'other_row' ELSE 'conflicts' END AS reason,
          e.basis, e.evidence_summary AS evidence
   FROM corrections c
   JOIN upstream_errata e ON e.erratum_id = c.erratum_id

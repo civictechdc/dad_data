@@ -37,21 +37,19 @@ WITH offices AS (
   WHERE place_type <> 'county'
   GROUP BY place_id
 ), named AS (
-  SELECT l.*, s.state_fips,
+  SELECT l.*, s.state_fips, office_fips(l.canonical_geo_id, l.fips) AS office_code,
          l.geo_resolution IN ('municipality_single_county', 'multi_county', 'municipal_board') AS is_sub_county
   FROM listed l
   JOIN dim_state s ON s."State_Abbr" = l."State_Abbr"
 )
 SELECT n.canonical_geo_id, n."State_Abbr", n.name AS "Jurisdiction_Name", place_name(n.name) AS normalized_muni_name,
-       n.fips AS fips_10_digit,
-       CASE WHEN n.geo_resolution <> 'municipality_single_county' THEN NULL
-            WHEN regexp_like(n.fips, '^\d{10}$') AND left(n.fips, 2) = n.state_fips AND left(n.fips, 5) <> '23099' AND right(n.fips, 5) <> '00000' THEN n.fips
-            WHEN regexp_like(n.canonical_geo_id, '^\d{10}$') AND left(n.canonical_geo_id, 2) = n.state_fips
-                 AND left(n.canonical_geo_id, 5) <> '23099' AND right(n.canonical_geo_id, 5) <> '00000' THEN n.canonical_geo_id
-            END AS cousub_geoid_10,
+       n.office_code AS fips_10_digit,
+       CASE WHEN n.geo_resolution = 'municipality_single_county' AND left(n.office_code, 2) = n.state_fips
+                 AND left(n.office_code, 5) <> '23099' AND right(n.office_code, 5) <> '00000'
+            THEN n.office_code END AS cousub_geoid_10,
        d.county_fips_2022, n.county_2020 AS county_fips_2020, n.geo_resolution,
        coalesce(n.kind, vcu_admin_grain(n."State_Abbr", n.name, n.geo_resolution)) AS vcu_admin_grain,
        n.geo_resolution = 'multi_county' AS is_multi_county_vcu, n.is_sub_county AS is_sub_county_vcu,
-       n.years[1] AS first_eavs_year, n.years[-1] AS last_eavs_year, coalesce(array_to_string(n.years, ','), '') AS reporting_years_csv
+       n.years[1] AS first_eavs_year, n.years[-1] AS last_eavs_year, nullif(array_to_string(n.years, ','), '') AS reporting_years_csv
 FROM named n
 LEFT JOIN dim_county_2022 d ON d.county_fips_2022 = n.county_2022

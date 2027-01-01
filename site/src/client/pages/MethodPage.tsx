@@ -11,6 +11,7 @@ import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_COVERAGE, MIN_FULL_STA
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { CONTACT_EMAIL, ERRATA_EDIT_URL, SITE_NAME, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 
 /** The list of known errors is over a thousand lines long, so the page opens with the first few. */
 const FIRST_ERRATA = 10;
@@ -54,7 +55,6 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
   if (!data) return <LoadingState message="Loading how we know..." />;
 
   const n = (v: number) => v.toLocaleString('en-US');
-  const percent = (share: number) => `${Math.round(share * 100)}%`;
   const r = data.rules;
 
   const steps = [
@@ -108,7 +108,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     {
       name: UNUSUAL,
       table: 'survey-unusual-numbers',
-      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing we found proves it wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office contradicts a number, it doesn't get this label by itself. We read some of those one by one. Where we couldn't tell which answer is wrong, the label stands with what we compared. A number also gets this label if the state's own file has a very different count of mail ballots, or if the office itself called it an estimate. So does a 0 if the office gave at least 20 in the surveys before and after, or if at most one in a hundred offices with about as many voters gave 0. A state's total gets it if it is more than 5 times above or below all of the state's other surveys.",
+      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing we found proves it wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office doesn't fit such a number either, the page names that answer too. Some parts that are above their own total get this label too, where we can't tell which of the two is wrong. We also read some numbers one by one. Where we couldn't tell which of two answers is wrong, the label stands with what we compared. A number also gets this label if the state's own file has a very different count of mail ballots, or if the office itself called it an estimate. So does a 0 if the office gave at least 20 in the surveys before and after, or if at most one in a hundred offices with about as many voters gave 0. A state's total gets it if it is more than 5 times above or below all of the state's other surveys.",
     },
   ];
 

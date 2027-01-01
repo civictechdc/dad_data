@@ -468,7 +468,8 @@ def test_441_cd_delegate_preservation_in_district_rates_and_mart8(tmp_path: Path
         CREATE TABLE district_precincts (
             "Year" BIGINT, congress BIGINT, cd_geoid VARCHAR, weight_basis VARCHAR,
             join_level VARCHAR, is_covered BOOLEAN, precincts INTEGER, votes DOUBLE,
-            other_votes DOUBLE, adults DOUBLE, small_precincts INTEGER, race_vintage VARCHAR
+            other_votes DOUBLE, adults DOUBLE, small_precincts INTEGER, race_vintage VARCHAR,
+            county_allocated DOUBLE, geo_min DOUBLE, geo_max DOUBLE, other_min DOUBLE, other_max DOUBLE
         );
         CREATE TABLE precinct_quality ("State_Abbr" VARCHAR, status VARCHAR);
         CREATE TABLE district_ballot_records (
@@ -480,7 +481,8 @@ def test_441_cd_delegate_preservation_in_district_rates_and_mart8(tmp_path: Path
             cvr_ballot_contest_evaluations DOUBLE, cvr_undervotes DOUBLE, cvr_overvotes DOUBLE,
             cvr_residual_votes DOUBLE, cvr_residual_vote_rate DOUBLE,
             cvr_rcv_ballots_cast DOUBLE, cvr_rcv_exhausted_ballots DOUBLE,
-            cvr_rcv_exhaustion_rate DOUBLE, cvr_sources VARCHAR, cvr_contest_scope VARCHAR
+            cvr_rcv_exhaustion_rate DOUBLE, cvr_sources VARCHAR, cvr_contest_scope VARCHAR,
+            has_hidden_overvotes BOOLEAN
         );
     """)
     con.execute(f"CREATE TABLE district_rates AS {_duck_sql('district_rates')}")
@@ -535,11 +537,11 @@ def test_441_cd_delegate_preservation_in_district_rates_and_mart8(tmp_path: Path
         CREATE TABLE ballot_records (
             kind VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, place VARCHAR,
             ballots DOUBLE, under DOUBLE, over DOUBLE, residual DOUBLE,
-            ranked_ballots DOUBLE, exhausted DOUBLE, sources VARCHAR[], scopes VARCHAR[]
+            ranked_ballots DOUBLE, exhausted DOUBLE, sources VARCHAR[], scopes VARCHAR[], has_hidden_overvotes BOOLEAN
         );
         INSERT INTO ballot_records VALUES
-            ('state', 2024, 'PR', 'PR', 10000.0, 50.0, 10.0, 60.0, NULL, NULL, ['pr_cvr'], ['all_contests']),
-            ('state', 2024, 'AK', 'AK', 10000.0, 50.0, 10.0, 60.0, NULL, NULL, ['ak_cvr'], ['all_contests']);
+            ('state', 2024, 'PR', 'PR', 10000.0, 50.0, 10.0, 60.0, NULL, NULL, ['pr_cvr'], ['all_contests'], false),
+            ('state', 2024, 'AK', 'AK', 10000.0, 50.0, 10.0, 60.0, NULL, NULL, ['ak_cvr'], ['all_contests'], false);
     """)
     fb = {
         r[0]: r[1]

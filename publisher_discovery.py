@@ -6,10 +6,13 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
+import warnings
 
 DISCOVERY = "urn:ddk:publisher:discovery"
 ASSEMBLY = "urn:ddk:catalog:assembly"
 TECHNICAL = "Publisher technical notes, part "
+MAX_DISCOVERY_BYTES = 512 * 1024
+WARNING_RATIO = 0.85
 
 
 def reviewed_discovery(root: Path, project: dict, expected_sha256: str) -> dict:
@@ -35,15 +38,17 @@ def technical_notes(record: dict) -> str:
 
 
 def _source_notes(publishers: list[dict]) -> list[dict]:
-    """D36 permits 20 credits and no nested licenses. Keep every source and URL in evidence."""
+    """Keep source terms readable, including credits beyond the first 20."""
     notes = []
     for start in range(0, len(publishers), 10):
         group = publishers[start : start + 10]
         lines, links = [], []
         for source in group:
-            license = source["license"]
-            url = " " + license["url"] if "url" in license else ""
-            lines.append(f"{source['name']} — {license['name']}{url}")
+            license = source.get("license")
+            terms = f" — {license['name']}" if license else ""
+            if license and "url" in license:
+                terms += " " + license["url"]
+            lines.append(source["name"] + terms)
             if "url" in source:
                 links.append({"label": source["name"], "url": source["url"]})
         summary = (
@@ -73,13 +78,14 @@ def _public_record(record: dict) -> dict:
             }
         cautions.append(warning)
     publishers = record.get("publishers", [])
-    if any("license" in p for p in publishers):
+    # D36 accepts only names and URLs on a credit. The site reads the licenses
+    # and overflow credits from these notes. add_sources also cites our license.
+    result.pop("license", None)
+    if len(publishers) > 20 or any("license" in p for p in publishers):
         result["publishers"] = [
             {k: v for k, v in p.items() if k != "license"} for p in publishers[:20]
         ]
-        cautions.extend(_source_notes(publishers))
-    # add_sources also records the compilation license in the citation.
-    result.pop("license", None)
+        cautions.extend(note for note in _source_notes(publishers) if note not in cautions)
     text = result.pop("technicalNotes", "")
     if text.strip():
         for start in range(0, len(text), 3900):
@@ -128,6 +134,12 @@ def apply_review(discovery: dict, review: dict, previous: dict[str, dict]) -> di
     if "terms" in defaults and defaults["terms"] != terms:
         raise ValueError("Election default terms changed. Review before publishing.")
     remaining = {r["target"]["datasetId"]: r for r in review["records"]}
+    compilations = {
+        term["url"]: term
+        for item in review["records"]
+        for term in item.get("terms", [])
+        if term["scope"] == "derivedView" and "url" in term
+    }
     records = []
     seen = set()
     for current in discovery["records"]:
@@ -166,6 +178,16 @@ def apply_review(discovery: dict, review: dict, previous: dict[str, dict]) -> di
             for notice in approved.get("unknowns", []):
                 if notice not in record.setdefault("unknowns", []):
                     record["unknowns"].append(notice)
+        elif "license" in current:
+            # New compilations inherit the restrictive data default. D36 replaces
+            # the entire list on override, so retain it alongside the reviewed license.
+            compiled = compilations.get(current["license"].get("url"))
+            if compiled is None:
+                raise ValueError(f"Review the compilation license for {key}")
+            expected_terms = [*terms, compiled]
+            if "terms" in current and current["terms"] != expected_terms:
+                raise ValueError(f"Review new election terms for {key}")
+            record["terms"] = expected_terms
         elif "terms" in current:
             raise ValueError(f"Review new election terms for {key}")
         _carry_forward(record, previous[key])
@@ -177,10 +199,40 @@ def apply_review(discovery: dict, review: dict, previous: dict[str, dict]) -> di
     return result
 
 
-def _check_size(discovery: dict) -> None:
+def discovery_size_bytes(discovery: dict) -> int:
     # D1 measures compact JSON in UTF-8. DDK can add bindings after the first check.
-    if len(json.dumps(discovery, ensure_ascii=False, separators=(",", ":")).encode()) > 512 * 1024:
+    return len(json.dumps(discovery, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def check_size_budget(
+    discovery: dict, *, limit: int = MAX_DISCOVERY_BYTES, warning_ratio: float = WARNING_RATIO
+) -> dict[str, int | float | bool]:
+    if limit <= 0:
+        raise ValueError(f"Invalid discovery size limit: {limit}")
+    size = discovery_size_bytes(discovery)
+    ratio = size / limit
+    exceeded = size > limit
+    return {
+        "bytes": size,
+        "limit": limit,
+        "ratio": ratio,
+        "warning": not exceeded and ratio >= warning_ratio,
+        "exceeded": exceeded,
+    }
+
+
+def _check_size(discovery: dict) -> dict[str, int | float | bool]:
+    report = check_size_budget(discovery)
+    if report["exceeded"]:
         raise ValueError("Election discovery exceeds the viewer's metadata limit")
+    if report["warning"]:
+        warnings.warn(
+            f"Election discovery is at {report['bytes']:,} / {report['limit']:,} bytes "
+            f"({report['ratio'] * 100:.1f}%); approaching the 512 KiB viewer metadata limit.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return report
 
 
 def check_disclosure(catalog_dir: Path, descriptor: dict) -> None:

@@ -24,10 +24,14 @@ VALID_SUPPRESSION_REASONS = frozenset({"", _SUPPRESSED, _SMALL_DENOMINATOR})
 
 # One eligible contest can repeat the top total. Several can repeat it once
 # per contest. Keep the numerators, denominators and rates private together.
+CVR_RESIDUAL_PAIRS = (
+    ("top_contest_residual_votes", "top_contest_residual_vote_rate"),
+    ("all_contests_residual_votes", "all_contests_residual_vote_rate"),
+)
+
 CVR_TOTAL_MASK_COLUMNS = (
+    *(name for pair in CVR_RESIDUAL_PAIRS for name in pair),
     "top_contest_ballots_evaluated",
-    "top_contest_residual_votes",
-    "top_contest_residual_vote_rate",
     "writein_votes",
     "cvr_vs_official_ratio",
     # The benchmark is public elsewhere. Even a grade alone can bound the total.
@@ -37,8 +41,6 @@ CVR_TOTAL_MASK_COLUMNS = (
     "all_contests_ballot_evaluations",
     "all_contests_undervotes",
     "all_contests_overvotes",
-    "all_contests_residual_votes",
-    "all_contests_residual_vote_rate",
 )
 
 CVR_FORENSICS_PK: tuple[str, ...] = (
@@ -408,6 +410,9 @@ def _forensics_privacy_errors(
     columns = ["writein_votes", top]
     if hidden_totals or (top in table.column_names and table[top].null_count):
         columns = [*CVR_TOTAL_MASK_COLUMNS, "reconciled_vs_official"]
+    if "all_contests_overvotes" in table.column_names and "all_contests_overvotes" not in columns:
+        columns.extend(["all_contests_overvotes", "all_contests_undervotes"])
+        columns.extend(name for pair in CVR_RESIDUAL_PAIRS for name in pair)
     if hidden_totals:
         columns.extend(group_cols)
     missing = [c for c in columns if c not in table.column_names]
@@ -425,6 +430,19 @@ def _forensics_privacy_errors(
             if leaks:
                 return [f"forensics row {idx} leaks {leaks} for hidden total"]
             continue
+        over = row.get("all_contests_overvotes")
+        if over is not None and (not math.isfinite(over) or (over != 0 and over < min_k)):
+            return [f"forensics row {idx} has unmasked all_contests_overvotes"]
+        if over is None and "all_contests_overvotes" in row:
+            if row["all_contests_undervotes"] is not None:
+                return [f"forensics row {idx} exposes the all_contests_overvotes complement"]
+            for count, rate in CVR_RESIDUAL_PAIRS:
+                votes = row[count]
+                if votes is None:
+                    if row[rate] is not None:
+                        return [f"forensics row {idx} exposes {rate} without {count}"]
+                elif not math.isfinite(votes) or (votes != 0 and votes < min_k):
+                    return [f"forensics row {idx} has unmasked {count}"]
         wi = row["writein_votes"]
         if wi is not None and mask_writein_votes_k11(wi, row[top], min_k=min_k) is None:
             return [f"forensics row {idx} unmasked writein_votes={wi} vs denom={row[top]}"]

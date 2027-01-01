@@ -475,6 +475,75 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   );
   assert.equal(washoePanel.table!.rows.at(-1)![2]!.missing, true);
 
+  // One county's ballots never stand as the state's, and an unknown number of rejected ballots never as 0.
+  const funnelRow = (abbr: string, fips: string, counted: number, rejected: number | null) => ({
+    Year: 2026, election_id: '2026_general', State_Abbr: abbr, county_fips_2022: fips, mail_channel: 'domestic_mail',
+    stage_4_returned: 1000, stage_7_counted: counted, stage_8_rejected_total: rejected, funnel_identity_ok: true,
+  });
+  for (const unknown of [0, null]) {
+    const [funnelPanel] = await darkGoldMailPanels(store, async (alias) =>
+      alias === 'mail-lifecycle-funnel-7state'
+        ? [funnelRow('ME', '23005', 990, 10), funnelRow('ME', '23001', 1000, 0), funnelRow('NV', '32031', 995, unknown)]
+        : [],
+    );
+    assert.match(funnelPanel!.text, /tracked for 1 state and Washoe County, Nevada,/);
+    assert.deepEqual(
+      funnelPanel!.table!.rows.map((r) => [r[0]!.text, r[0]!.to, r[2]!.text, r[3]!.text, r[4]!.text]),
+      [
+        ['Maine', '/places/me', '2,000', '10', '0.50%'],
+        ['Washoe County, Nevada', '/places/nv/32031', '1,000', 'Not given', 'Not given'],
+      ],
+    );
+    assert.match(funnelPanel!.note!, /doesn’t say how many were rejected\. 5 of the returned ballots there weren’t counted\./);
+  }
+  // Suppressed null rejected when counted === returned must stay unknown (never 0 / 0.00%), and county-only omits "0 states".
+  const [suppressedOnlyPanel] = await darkGoldMailPanels(store, async (alias) =>
+    alias === 'mail-lifecycle-funnel-7state' ? [funnelRow('NV', '32031', 1000, null)] : [],
+  );
+  assert.match(suppressedOnlyPanel!.text, /tracked for Washoe County, Nevada,/);
+  assert.doesNotMatch(suppressedOnlyPanel!.text, /0 states/);
+  assert.deepEqual(
+    suppressedOnlyPanel!.table!.rows.map((r) => [r[0]!.text, r[3]!.text, r[4]!.text]),
+    [['Washoe County, Nevada', 'Not given', 'Not given']],
+  );
+  assert.match(suppressedOnlyPanel!.note!, /doesn’t say how many were rejected\./);
+  assert.doesNotMatch(suppressedOnlyPanel!.note!, /0 of the returned ballots/);
+
+  // A flagged county or a stale flag on contradictory counts invalidates the state aggregate.
+  for (const bad of [
+    { ...funnelRow('ME', '23001', 980, 20), funnel_identity_ok: false },
+    funnelRow('ME', '23001', 990, 20),
+    funnelRow('ME', '23001', 1001, null),
+  ]) {
+    const [panel] = await darkGoldMailPanels(store, async (alias) =>
+      alias === 'mail-lifecycle-funnel-7state' ? [funnelRow('ME', '23005', 950, 20), bad] : [],
+    );
+    assert.deepEqual(panel!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), ['Inconsistent', 'Inconsistent', 'Inconsistent']);
+    assert.match(panel!.note!, /Maine/);
+    assert.doesNotMatch(panel!.note!, /weren’t counted/);
+  }
+
+  // One missing county must not turn the other county into a statewide total.
+  for (const [missing, returned, rejected, rate] of [
+    ['stage_4_returned', 'Not given', 'Not given', 'Not given'],
+    ['stage_7_counted', '2,000', '40', '2.00%'],
+  ] as const) {
+    const [panel] = await darkGoldMailPanels(store, async (alias) =>
+      alias === 'mail-lifecycle-funnel-7state'
+        ? [funnelRow('ME', '23005', 980, 20), { ...funnelRow('ME', '23001', 980, 20), [missing]: null }]
+        : [],
+    );
+    assert.deepEqual(panel!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), [returned, rejected, rate]);
+    if (missing === 'stage_4_returned') assert.equal(panel!.table!.rows[0]![2]!.missing, true);
+  }
+  const [partial] = await darkGoldMailPanels(store, async (alias) =>
+    alias === 'mail-lifecycle-funnel-7state'
+      ? [funnelRow('ME', '23005', 980, 20), { ...funnelRow('ME', '23001', 1000, null), stage_7_counted: null }]
+      : [],
+  );
+  assert.doesNotMatch(partial!.note!, /weren’t counted/);
+  assert.deepEqual(partial!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), ['2,000', 'Not given', 'Not given']);
+
   // Primary-only fallback prints plain English "primary" in eyebrow
   const washoePrimaryOnly = await darkGoldMailPanels(store, async (alias) =>
     alias === 'nv-washoe-mail-cure-transit'

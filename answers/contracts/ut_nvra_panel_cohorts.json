@@ -21,7 +21,9 @@
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
-        {"name": "snapshot_date", "logicalType": "string", "physicalType": "Utf8", "description": "Panel snapshot date (YYYY-MM-DD or ALL_SUPPRESSED).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "snapshot_date", "logicalType": "string", "physicalType": "Utf8", "description": "File date in YYYY-MM-DD format. Empty when the dates are pooled for privacy.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
+        {"name": "snapshot_key", "logicalType": "string", "physicalType": "Utf8", "description": "File date or withheld for the pooled row.", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "is_all_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for a row that pools hidden dates and reasons.", "required": true},
         {"name": "removal_reason", "logicalType": "string", "physicalType": "Utf8", "description": "NVRA voter-removal reason category (or ALL_SUPPRESSED).", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
         {"name": "panel_removal_records", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of voter-removal panel records in this cohort cell, left empty when k_suppressed is true."},
         {"name": "k_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the cell count is hidden under k >= 11 primary or complementary disclosure control.", "required": true},
@@ -37,6 +39,20 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE (k_suppressed = TRUE AND panel_removal_records IS NOT NULL) OR (k_suppressed = FALSE AND panel_removal_records > 0 AND panel_removal_records < 11)",
           "mustBe": 0,
           "description": "Suppressed cells stay empty and published counts satisfy k >= 11."
+        },
+        {
+          "id": "ut_no_single_suppressed_county_month",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", county_fips_2022, snapshot_date FROM ${object} GROUP BY 1, 2, 3, 4 HAVING COUNT(*) > 1 AND COUNT(*) FILTER (WHERE k_suppressed) = 1) AS leaky",
+          "mustBe": 0,
+          "description": "No multi-cell county-month may leave exactly one cell suppressed (recoverable against Utah's published monthly county total)."
+        },
+        {
+          "id": "ut_snapshot_dates",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE is_all_suppressed IS DISTINCT FROM (snapshot_date IS NULL) OR snapshot_key IS DISTINCT FROM coalesce(snapshot_date, 'withheld') OR (is_all_suppressed AND k_suppressed IS NOT TRUE) OR snapshot_date IS DISTINCT FROM CAST(TRY_CAST(snapshot_date AS DATE) AS VARCHAR)",
+          "mustBe": 0,
+          "description": "Dates must be real calendar dates. Only a hidden, pooled row can have a blank date."
         },
         {
           "id": "ut_overlap_guard_intact",

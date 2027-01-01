@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "The comments in the federal Election Administration and Voting Survey, one row for each comment that an office gave with a group of questions or, at the end, on the election as a whole. The survey tells offices to use them to explain numbers that don't add up.",
-    "limitations": "The comments of 2010 and 2012 about military and overseas voters are missing, and so are those from before 2010. A comment that only holds a code, a number or a word such as 'none' is left out. Phone numbers and e-mail addresses are replaced with a note that says so. In 2016 most comments are in capital letters, since 2018 all are, because the government's file has them so. Many states wrote one text for all their offices."
+    "limitations": "The comments of 2010 and 2012 about military and overseas voters are missing, and so are those from before 2010. A comment that only holds a code, a number or a word such as 'none' is left out. Public text decodes web punctuation, marks unreadable characters and hides email addresses and formatted phone numbers. In 2016 most comments are in capital letters, since 2018 all are, because the government's file has them so. Many states wrote one text for all their offices."
   },
   "authoritativeDefinitions": [
     {
@@ -509,7 +509,7 @@
           "property": "build",
           "value": {
             "group": true,
-            "where": "raw.value IS NOT NULL AND NOT regexp_like(trim(regexp_replace(raw.value, '\\s+', ' ', 'g')), '^\\W*(n/?a|dna|none|yes|no|true|false|done|no comments?( to be made| needed| at this time)?|comments not provided|(does )?not? appl(y|icable)( ?- ?no comments)?|valid skip|(dna ?[-(]* ?)?data not available|n/a [(]not applicable)?[\\W\\d]*$|^22Other: ; B18_22Comments:$', 'i')"
+            "where": "raw.value IS NOT NULL AND NOT regexp_like(raw.value, '^\\s*null\\s*$', 'i') AND NOT regexp_like(trim(regexp_replace(raw.value, '\\s+', ' ', 'g')), '^\\W*(n/?a|dna|none|yes|no|true|false|done|no comments?( to be made| needed| at this time)?|comments not provided|(does )?not? appl(y|icable)( ?- ?no comments)?|valid skip|(dna ?[-(]* ?)?data not available|n/a [(]not applicable)?[\\W\\d]*$|^22Other: ; B18_22Comments:$', 'i')"
           }
         }
       ],
@@ -563,7 +563,7 @@
           "physicalType": "Utf8",
           "description": "What the office, or the state on its behalf, wrote. Where two rows of the file share one code, such as a Wisconsin town and the village it became, both texts, with a line between them.",
           "required": true,
-          "transformLogic": "string_agg(DISTINCT regexp_replace(regexp_replace(regexp_replace(trim(regexp_replace(raw.value, '\\s+', ' ', 'g')), '[[:alnum:]._+-]+@[[:alnum:]-]+([.][[:alnum:]-]+)+', '[e-mail address left out]', 'g'), '(^|[^0-9])([+]?1[-. /]?)?([(][0-9]{3}[)][-. /]*|[0-9]{3}[-. /]+)[0-9]{3}[-. /]+[0-9]{4}([^0-9]|$)', '\\1[phone number left out]\\4', 'g'), '(^|[^0-9])([+]?1[-. /]?)?([(][0-9]{3}[)][-. /]*|[0-9]{3}[-. /]+)[0-9]{3}[-. /]+[0-9]{4}([^0-9]|$)', '\\1[phone number left out]\\4', 'g'), ' | ' ORDER BY regexp_replace(regexp_replace(regexp_replace(trim(regexp_replace(raw.value, '\\s+', ' ', 'g')), '[[:alnum:]._+-]+@[[:alnum:]-]+([.][[:alnum:]-]+)+', '[e-mail address left out]', 'g'), '(^|[^0-9])([+]?1[-. /]?)?([(][0-9]{3}[)][-. /]*|[0-9]{3}[-. /]+)[0-9]{3}[-. /]+[0-9]{4}([^0-9]|$)', '\\1[phone number left out]\\4', 'g'), '(^|[^0-9])([+]?1[-. /]?)?([(][0-9]{3}[)][-. /]*|[0-9]{3}[-. /]+)[0-9]{3}[-. /]+[0-9]{4}([^0-9]|$)', '\\1[phone number left out]\\4', 'g'))"
+          "transformLogic": "string_agg(DISTINCT trim(regexp_replace(survey_public_text(raw.value), '\\s+', ' ', 'g')), ' | ' ORDER BY trim(regexp_replace(survey_public_text(raw.value), '\\s+', ' ', 'g')))"
         }
       ],
       "quality": [

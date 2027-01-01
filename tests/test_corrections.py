@@ -119,10 +119,23 @@ def test_each_place_that_the_evidence_names_is_listed():
         assert set(named) <= set(row["places"].split(";")), row["erratum_id"]
 
 
+def test_a_repeated_row_is_not_taken_for_an_exchanged_one():
+    # Exchanged numbers still add up to a state's total. A copy or an earlier survey's numbers don't.
+    evidence = {row["erratum_id"]: row["evidence_summary"] for row in read("upstream_errata.csv")}
+    for row in read("corrections.csv"):
+        if row["cause"] != "size":
+            repeated = "number for number" in evidence[row["erratum_id"]]
+            assert repeated == (row["cause"] in {"copied", "old_year"}), row["erratum_id"]
+        if row["cause"] == "old_year":
+            assert re.search(r"an earlier survey|filed for \d{4}", evidence[row["erratum_id"]]), (
+                row["erratum_id"]
+            )
+
+
 def test_each_correction_says_what_to_do_and_where():
     for row in read("corrections.csv"):
         assert re.fullmatch(PLACE[row["level"]], row["canonical_geo_id"]), row
-        assert row["cause"] in {"rows", "size"}, row
+        assert row["cause"] in {"rows", "copied", "old_year", "size"}, row
         # A survey row is found by its code and name, because some rows have no code.
         assert bool(row["Jurisdiction_Name"]) == (row["level"] == "row"), row
         if row["action"] == "set":
@@ -228,6 +241,29 @@ def test_a_state_total_is_marked_by_the_error_that_marks_its_offices():
         # An error without offices is about the state's number itself.
         if marking and any(name == error for name, _ in offices[key]):
             assert error in marking, (key, error, column, marking)
+
+
+def test_registration_conflicts_over_one_percent_withhold_the_affected_state_counts():
+    # EAVS 2004-2024 v2.0. Compare each conflict sum with its own statewide
+    # denominator. George County crosses 1% for active voters only.
+    both = {"regist_actv", "regist_tot"}
+    expected = {
+        ("2008", "CA"): both,
+        ("2008", "NC"): both,
+        ("2008", "WI"): both,
+        ("2008", "WV"): both,
+        ("2010", "OH"): both,
+        ("2012", "CA"): both,
+        ("2012", "VT"): both,
+        ("2014", "MS"): {"regist_actv"},
+    }
+    held = defaultdict(set)
+    for row in read("corrections.csv"):
+        key = row["Year"], row["State_Abbr"]
+        if key in expected and row["level"] == "state_total" and row["action"] == "blank":
+            patterns = row["columns"].split(";")
+            held[key].update(c for c in both if any(fnmatch(c, p) for p in patterns))
+    assert held == expected
 
 
 def test_each_column_is_one_of_the_survey_or_names_a_group():
@@ -485,3 +521,72 @@ def test_vendored_geo_assets_schema_and_integrity():
     }
     assert ("OLD TOWN", "2301955225", "23019") in me_pairs
     assert ("OLD ORCHARD BEACH", "2303155085", "23031") in me_pairs
+    [shannon] = [
+        r for r in ov_rows if r["state_abbr"] == "SD" and r["jurisdiction_name"] == "SHANNON COUNTY"
+    ]
+    assert (shannon["county_fips_2020"], shannon["county_fips_2022"]) == ("46102", "46102")
+    [bedford] = [
+        r for r in ov_rows if r["state_abbr"] == "VA" and r["jurisdiction_name"] == "BEDFORD CITY"
+    ]
+    assert (bedford["county_fips_2020"], bedford["county_fips_2022"]) == ("51515", "51019")
+
+
+def test_county_codes_keeps_oglala_lakota_name_and_drops_46113():
+    with (ASSETS / "historical_geo_overrides.csv").open(newline="", encoding="utf-8") as handle:
+        hist_rows = [
+            (
+                r["county_fips_2020"] or None,
+                r["county_fips_2022"] or None,
+                r["geo_resolution"],
+                r["jurisdiction_name"],
+            )
+            for r in csv.DictReader(handle)
+        ]
+    with duckdb.connect() as con:
+        con.execute(
+            "CREATE TABLE historical_places (county_fips_2020 VARCHAR, county_fips_2022 VARCHAR, "
+            "geo_resolution VARCHAR, jurisdiction_name VARCHAR)"
+        )
+        con.executemany("INSERT INTO historical_places VALUES (?, ?, ?, ?)", hist_rows)
+        con.execute(
+            "CREATE TABLE eavs_geo_bridge (county_fips_2020 VARCHAR, county_fips_2022 VARCHAR)"
+        )
+        con.execute("CREATE TABLE county_cvap (county_fips_2022 VARCHAR)")
+        con.execute("CREATE TABLE county_district_people (county_fips_2022 VARCHAR)")
+        con.execute("CREATE TABLE usda_rucc (county_fips_2022 VARCHAR, name VARCHAR)")
+        con.execute("CREATE TABLE usda_uic (county_fips_2022 VARCHAR, name VARCHAR)")
+        con.execute(
+            "INSERT INTO usda_rucc VALUES ('46102', 'OGLALA LAKOTA COUNTY'), ('51019', 'BEDFORD COUNTY')"
+        )
+        con.execute(
+            'CREATE TABLE dim_state (state_fips VARCHAR, "State_Abbr" VARCHAR); '
+            "INSERT INTO dim_state VALUES ('09','CT'),('23','ME'),('25','MA'),"
+            "('33','NH'),('44','RI'),('46','SD'),('50','VT'),('51','VA');"
+        )
+        con.create_function(
+            "initcap",
+            lambda s: s.title() if s is not None else None,
+            parameters=["VARCHAR"],
+            return_type="VARCHAR",
+        )
+        county_codes_sql = (
+            (ROOT / "answers" / "tables" / "county_codes.sql")
+            .read_text(encoding="utf-8")
+            .replace(") v\n", ") v (column1, column2)\n")
+            .replace("first_value(", "first(")
+        )
+        con.execute("CREATE VIEW county_codes AS " + county_codes_sql)
+        con.execute(
+            "CREATE VIEW dim_county_2020 AS "
+            + (ROOT / "answers" / "tables" / "dim_county_2020.sql").read_text(encoding="utf-8")
+        )
+        rows = {
+            r[0]: (r[1], r[2])
+            for r in con.execute(
+                "SELECT county_fips_2020, county_name, is_historical_override FROM dim_county_2020"
+            ).fetchall()
+        }
+    assert "46113" not in rows
+    assert rows["46102"] == ("OGLALA LAKOTA COUNTY", False)
+    assert rows["51515"] == ("Bedford City", True)
+    assert rows["09001"] == ("Fairfield County", False)

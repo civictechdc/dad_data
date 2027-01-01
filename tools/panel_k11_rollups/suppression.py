@@ -490,18 +490,16 @@ def suppress_2d_k11(
                     leaky = _leaky_measure_for_vals(vals_map, is_rollover_present=has_rollover)
                     if leaky is None:
                         continue
-                    # Pick smallest visible row adding positive mass to the leaky measure, else
-                    # smallest visible row overall.
-                    pos_cands = [
-                        (_measure_val(leaky, i), raw_counts[primary_col][i], i)
-                        for i in vis_idxs
-                        if _measure_val(leaky, i) > 0
-                    ]
-                    if pos_cands:
-                        chosen = min(pos_cands)[2]
-                    else:
-                        chosen = min((raw_counts[primary_col][i], i) for i in vis_idxs)[1]
-                    suppressed[chosen] = True
+                    # Prefer positive contributions, then the smallest primary count.
+                    # Row order must never distinguish tied companions.
+                    candidates = {
+                        i: (_measure_val(leaky, i), raw_counts[primary_col][i]) for i in vis_idxs
+                    }
+                    positive = [key for key in candidates.values() if key[0] > 0]
+                    minimum = min(positive or candidates.values())
+                    for i, key in candidates.items():
+                        if key == minimum:
+                            suppressed[i] = True
                     step_changed = True
             if not step_changed:
                 break
