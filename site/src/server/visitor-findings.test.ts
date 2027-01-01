@@ -18,6 +18,7 @@ import {
 } from './data-service.js';
 import { rulesNoLongerInForce } from './law-status.js';
 import { mailReasonsByCounty } from './mail-reasons.js';
+import { REPEATS_LEFT_OUT, statesHighByRepeats } from './repeat-ballots.js';
 import { TOPICS } from './topics.js';
 import type { ExploreLevel, ExploreResponse } from './types.js';
 
@@ -272,4 +273,32 @@ test('the voter list headline does not suggest that leaving ERIC came first', as
 test('a sudden fall in polling places comes with a caution', async () => {
   const banks = (await getCountyDetail('13011', 2024))!;
   assert.match((banks.unknowns ?? []).join(' '), /reported 1 polling place in 2024, down from 6 in 2020/);
+});
+
+test('Michigan in 2024: typical among states once such ballots are left out, and county repeat rates use (N - R) / (D - R)', async () => {
+  const michigan = (await getStateDetail('MI', 2024))!;
+  const m = michigan.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.equal(m.status, 'higher');
+  assert.equal(m.onlyByRepeats, true);
+  assert.match(m.plainSentence, /Of these [\d,]+ rejected ballots, [\d,]+ were from voters who already had another ballot accepted\./);
+  assert.ok(michigan.summarySentence.includes(REPEATS_LEFT_OUT));
+  assert.match(await statesHighByRepeats(await getCoreStore(), 2024), /the share rejected would be typical in .*Michigan \(about 1\.1 in every 100, not 3\.1\)/);
+
+  // Kent County DE (10001): (531 - 364) / (5485 - 364) = 3.26% ("about 3.3 in every 100", not old 3.04%).
+  const kent = (await getCountyDetail('10001', 2024))!;
+  const kentMail = kent.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.equal(kentMail.onlyByRepeats, true);
+  assert.match(kentMail.plainSentence, /Without those, about 3\.3 in every 100 were rejected\.$/);
+  assert.match(kent.summarySentence, /typical .* on everything else\. Here we leave out the rate of rejected mail ballots\./);
+
+  // Dallas County TX (48113): (2567 - 1286) / (34035 - 1286) = 3.91% ("about 3.9 in every 100"), still higher without repeats.
+  const dallas = (await getCountyDetail('48113', 2024))!;
+  const dallasMail = dallas.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.equal(dallasMail.onlyByRepeats, undefined);
+  assert.match(dallasMail.plainSentence, /Without those, about 3\.9 in every 100 were rejected\.$/);
+
+  // Albany County NY 2010 (36001): C9n (445) > C9a (429) must fail closed, never clamp or mention repeats.
+  const albany = (await getCountyDetail('36001', 2010))!;
+  const albanyMail = albany.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.doesNotMatch(albanyMail.plainSentence, /already had another ballot accepted/);
 });
