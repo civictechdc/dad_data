@@ -33,11 +33,8 @@ export const OFFICE_COLUMNS = {
   pollWorkers: 'pworker_tot',
 } as const;
 
-/**
- * Answers with no line of their own on a page. Two tell whether an office's mail ballots contradict each other, `drop-boxes.ts`
- * uses the third, and the last tells whether the registered voters leave anyone out.
- */
-export const CHECK_COLUMNS = { mailCounted: 'mail_count', mailVoters: 'turnout_mail', dropBoxesEarly: 'dropbox_ev_tot', inactive: 'regist_inctv' } as const;
+/** Answers with no line of their own on a page. Two tell whether an office's mail ballots contradict each other, and `drop-boxes.ts` uses the third. */
+export const CHECK_COLUMNS = { mailCounted: 'mail_count', mailVoters: 'turnout_mail', dropBoxesEarly: 'dropbox_ev_tot' } as const;
 
 /** The survey's counts, and two that are worked out: `provisionalOutcomes` in `state-rate-math.ts` and `dropBoxesCompared` in `drop-boxes.ts`. */
 export type Count = keyof typeof OFFICE_COLUMNS | keyof typeof CHECK_COLUMNS | 'provisionalOutcomes' | 'dropBoxesCompared';
@@ -154,6 +151,8 @@ export interface Metric extends WithBasis {
 export const officeRow = (r: Record<string, unknown>) => String(r.eavs_row_id);
 
 export interface Office extends OfficeCounts {
+  /** Inactive voters. Only for telling whether the registered voters leave them out, so no page shows or marks this number. */
+  inactive?: number | null;
   year: number;
   stateAbbr: string;
   /** The survey's code for the office. */
@@ -195,7 +194,7 @@ const NEVER_ZERO = ['registered', 'active', 'ballots'] as const;
  * or that it has no number (-99). The survey table holds numbers only, so `codes` is the office's row of `survey_answer_codes`.
  * No office has zero voters or zero ballots: those were left blank.
  */
-export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'zeros' | 'notApplicable' | 'notAvailable'> {
+export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'inactive' | 'zeros' | 'notApplicable' | 'notAvailable'> {
   const counts: OfficeCounts = {};
   const notApplicable = new Set<Count>();
   const notAvailable = new Set<Count>();
@@ -221,7 +220,7 @@ export function readCounts(row: Record<string, unknown>, codes?: Record<string, 
   counts.registered ||= null;
   counts.active ||= null;
   counts.ballots ||= null;
-  return { ...counts, zeros: new Set(zeros), notApplicable, notAvailable };
+  return { ...counts, inactive: cleanNumeric(row.regist_inctv), zeros: new Set(zeros), notApplicable, notAvailable };
 }
 
 /** True when an office row covers the whole state for this rate (including Maine's UOCAVA-only office 23). */

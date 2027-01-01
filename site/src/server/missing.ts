@@ -180,7 +180,7 @@ const MIN_LEFT_OUT = 0.01;
 export function activeOnlyNote(offices: readonly Office[]): string | null {
   const counted = offices.filter((o) => o.registered && !o.held.has('registered'));
   const activeOnly = counted.filter((o) => o.registered === o.active && o.inactive);
-  const add = (of: readonly Office[], count: Count) => of.reduce((sum, o) => sum + (o[count] ?? 0), 0);
+  const add = (of: readonly Office[], count: 'inactive' | 'registered') => of.reduce((sum, o) => sum + (o[count] ?? 0), 0);
   if (!activeOnly.length || add(activeOnly, 'inactive') < MIN_LEFT_OUT * add(counted, 'registered')) return null;
   const where = activeOnly.length === counted.length ? '' : ` at ${activeOnly.length} of ${counted.length} offices`;
   return `Active voters only${where}. Inactive voters, who can still vote, were counted apart, so shares of registered voters come out higher.`;

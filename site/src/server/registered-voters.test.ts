@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
 import { ActiveOnlyYears } from '../client/components/ActiveOnly.js';
+import { COUNT_OF, label } from './changed-numbers.js';
 import type { HeldCount } from './held-back.js';
 import { activeOnlyNote, shownTotals } from './missing.js';
 import { readCounts, type Office } from './offices.js';
@@ -35,4 +36,9 @@ test('the table of elections names the years that cannot be compared with the ot
   assert.match(years(2010, 2008), /In 2008 and 2010, offices here gave only active voters as registered/);
   assert.equal(years(), '');
   assert.equal(years(2008, 2010, 2016), '', 'every year counts the same voters');
+});
+
+test('every answer that a page can mark has a name', () => {
+  for (const count of COUNT_OF.values()) assert.match(label(count), /^[A-Z]/, count);
+  assert.ok(!COUNT_OF.has('regist_inctv'), 'the inactive voters stand on no page');
 });
