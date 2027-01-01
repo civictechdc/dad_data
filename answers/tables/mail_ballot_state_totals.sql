@@ -44,7 +44,7 @@ WITH whole_states AS (
          count(CASE WHEN stage_3_mailed IS NULL AND stage_4_returned IS NULL THEN 1 END) AS n_d,
          coalesce(sum(CASE WHEN stage_7_counted IS NULL THEN stage_6a_cured_accepted END), 0) AS cured_in_hidden_c,
          count(CASE WHEN stage_8_rejected_total IS NULL AND stage_5_flagged_defect IS NOT NULL THEN 1 END) AS flagged_without_rejected,
-         count(CASE WHEN stage_3_mailed IS NOT NULL AND (stage_4_returned IS NULL OR stage_7_counted IS NULL OR stage_8_rejected_total IS NULL) AND stage_3_mailed - coalesce(stage_6b_substituted_in_person, 0) - coalesce(stage_6a_cured_accepted, 0) < 11 THEN 1 END) AS tight_mailed_hidden_outcome,
+         count(CASE WHEN (stage_3_mailed IS NOT NULL AND (stage_4_returned IS NULL OR stage_7_counted IS NULL OR stage_8_rejected_total IS NULL) AND stage_3_mailed - coalesce(stage_6b_substituted_in_person, 0) - greatest(coalesce(stage_7_counted, 0), coalesce(stage_6a_cured_accepted, 0)) - coalesce(stage_8_rejected_total, 0) < 11) OR (stage_4_returned IS NOT NULL AND (stage_7_counted IS NULL OR stage_8_rejected_total IS NULL) AND stage_4_returned - greatest(coalesce(stage_7_counted, 0), coalesce(stage_6a_cured_accepted, 0)) - coalesce(stage_8_rejected_total, 0) < 11) THEN 1 END) AS tight_mailed_hidden_outcome,
          coalesce(sum(stage_3_mailed), 0) AS mailed, coalesce(sum(stage_4_returned), 0) AS returned,
          coalesce(sum(stage_7_counted), 0) AS counted, coalesce(sum(stage_8_rejected_total), 0) AS rejected,
          coalesce(sum(stage_3_mailed - stage_4_returned), 0) AS not_back,

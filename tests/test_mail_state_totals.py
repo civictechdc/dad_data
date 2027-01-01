@@ -895,3 +895,53 @@ def test_r3_blocker_tight_b_county_cannot_unmask_lone_d_county() -> None:
             (None, None, None, whole[3]),
         ):
             assert _rule_violations("no_total_gives_a_hidden_count_away", counties, forced) == 1
+
+
+def test_tight_returned_partial_null_outcome_withholds_hidden_outcomes() -> None:
+    """Defense-in-depth: tight visible returned with partial-NULL counted/rejected never unmasks hidden outcomes."""
+    cases = (
+        # c1 has r=0 with (c=NULL, j=NULL) -> pins c1=(0,0) and unmasks c2=(40,20) if outcomes publish
+        (
+            [
+                (1000, 800, 750, 50, None, 0, 0, True),
+                (100, 0, None, None, None, 0, 0, True),
+                (100, 80, None, None, None, 0, 0, True),
+            ],
+            (1200, 880, 790, 70),
+            [1200, 880, None, None],
+        ),
+        # c1 has r=20, cured=20 with (c=NULL, j=NULL) -> r - cured = 0 < 11
+        (
+            [
+                (1000, 800, 750, 50, None, 0, 0, True),
+                (100, 20, None, None, None, 20, 0, True),
+                (100, 80, None, None, None, 0, 0, True),
+            ],
+            (1200, 900, 810, 70),
+            [1200, 900, None, None],
+        ),
+        # c1 has r=25, c=25, j=NULL -> r - c = 0 < 11 unmasks j_1=0 and j_2 (counted is all-visible, rejected withheld)
+        (
+            [
+                (1000, 800, 750, 50, None, 0, 0, True),
+                (100, 25, 25, None, None, 0, 0, True),
+                (100, 80, 60, None, None, 0, 0, True),
+            ],
+            (1200, 905, 835, 70),
+            [1200, 905, 835, None],
+        ),
+        # c1 has r=25, c=NULL, j=25 -> r - j = 0 < 11 unmasks c_1=0 and c_2 (rejected is all-visible, counted withheld)
+        (
+            [
+                (1000, 800, 750, 50, None, 0, 0, True),
+                (100, 25, None, 25, None, 0, 0, True),
+                (100, 80, None, 20, None, 0, 0, True),
+            ],
+            (1200, 905, 790, 95),
+            [1200, 905, None, 95],
+        ),
+    )
+    for counties, whole, expected in cases:
+        row = totals(whole, counties, state="NC")
+        assert [row[name] for name in COUNTS] == expected
+        assert _rule_violations("no_total_gives_a_hidden_count_away", counties, whole) == 1

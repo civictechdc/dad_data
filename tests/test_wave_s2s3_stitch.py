@@ -74,6 +74,12 @@ def test_new_2026_companions_do_not_break_eavs_newest_year_or_county_rules(tmp_p
         CREATE TABLE nv_washoe_mail_cure_transit AS SELECT 2026 AS "Year", 'NV' AS "State_Abbr",
             '32031' AS county_fips_2022, '2026_general' AS election_id, 'cure_status' AS metric_kind,
             'CURED' AS metric_value, 50 AS ballot_records;
+        CREATE TABLE mail_ballot_state_totals AS
+            SELECT 2024 AS "Year", 'NC' AS "State_Abbr", '2024_general' AS election_id,
+                   'domestic_mail' AS mail_channel, 1000.0 AS ballots_sent, 800.0 AS ballots_returned,
+                   750.0 AS ballots_counted, 50.0 AS ballots_rejected
+            UNION ALL
+            SELECT 2026, 'NC', '2026_general', 'domestic_mail', 900.0, 720.0, 680.0, 40.0;
     """)
     table_names = [
         "mart_1_turnout_residual_votes",
@@ -82,6 +88,7 @@ def test_new_2026_companions_do_not_break_eavs_newest_year_or_county_rules(tmp_p
         "me_absentee_panel_cohorts",
         "ut_nvra_panel_cohorts",
         "nv_washoe_mail_cure_transit",
+        "mail_ballot_state_totals",
     ]
     tables = {}
     for name in table_names:
