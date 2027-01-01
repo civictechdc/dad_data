@@ -123,8 +123,21 @@ jobs:
         with:
           path: out/data
           key: survey-tables-${{ hashFiles('sources/**', 'shared/**', 'functions/**', 'answers/assets/**', 'read.py', 'read_http.py', 'publish_gates.py', 'project.ddk.json', 'limits.json', 'uv.lock', '.github/actions/docspec/action.yml') }}
+      # The files behind them, as the survey check on main last kept them (survey.yml asks every publisher again once a
+      # week). Without them, one publisher that turns this download away fails a change that has nothing to do with it.
+      - name: Get the publishers' files that the survey check on main kept
+        if: steps.survey.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: out/downloads
+          key: survey-downloads-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            survey-downloads-
       - if: steps.survey.outputs.cache-hit != 'true'
-        run: uv run ddk run project.ddk.json timeseries eavs_geo_bridge survey_missing_answers --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json
+        run: |
+          rm -f out/downloads/*.parquet
+          uv run ddk run project.ddk.json timeseries eavs_geo_bridge survey_missing_answers --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json
+          rm -rf out/downloads
       - name: Build public answer tables
         shell: bash # stops at an error before the pipe too
         run: uv run python answers.py --allow-missing | tee after.txt
