@@ -97,7 +97,7 @@ test('a state with hidden counties shows its own totals, one for each kind of ma
     ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
     ['California', '2,000', '40', '2.00%', 'Mail and drop box combined'],
     ['Maine (without military and overseas)', '5,000', '30', '0.60%', 'Mail only (drop box separated)'],
-    ['Maine (military and overseas)', 'Hidden', 'Hidden', 'Hidden', 'Military and overseas only'],
+    ['Maine (military and overseas)', 'Hidden', 'Hidden', 'Cannot calculate', 'Military and overseas only'],
   ]);
   assert.match(shown.text, /tracked for 3 states,/);
   assert.match(
@@ -107,7 +107,7 @@ test('a state with hidden counties shows its own totals, one for each kind of ma
 });
 
 test('without a total the state stays hidden, and contradicting counts stay marked', async () => {
-  const hidden = ['Georgia', 'Hidden', 'Hidden', 'Hidden', 'Mail incl. military/overseas; drop box separated'];
+  const hidden = ['Georgia', 'Hidden', 'Hidden', 'Cannot calculate', 'Mail incl. military/overseas; drop box separated'];
   const georgia = COUNTIES.filter((r) => r.State_Abbr === 'GA');
   for (const totals of [[], [total('GA', 'domestic_mail', null, null), total('GA', 'uocava_mail', null, null)]]) {
     assert.deepEqual(cells(await panel(georgia, totals)), [hidden]);
@@ -116,7 +116,7 @@ test('without a total the state stays hidden, and contradicting counts stay mark
     [{ ...georgia[0]!, funnel_identity_ok: false }, ...georgia.slice(1)],
     [total('GA', 'domestic_mail', 10_000, 200)],
   );
-  assert.deepEqual(cells(wrong)[0]!.slice(1, 4), ['Inconsistent', 'Inconsistent', 'Inconsistent']);
+  assert.deepEqual(cells(wrong)[0]!.slice(1, 4), ['Inconsistent', 'Inconsistent', 'Cannot calculate']);
 });
 
 test('Rule-3 counts_fit=false, missing counts_fit, arithmetic overflow, and negative counts render Inconsistent, never Hidden', async () => {
@@ -128,7 +128,7 @@ test('Rule-3 counts_fit=false, missing counts_fit, arithmetic overflow, and nega
     total('GA', 'uocava_mail', null, null, '2026_general', { counts_fit: false }),
   ]);
   assert.deepEqual(cells(allBad), [
-    ['Georgia', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Mail incl. military/overseas; drop box separated'],
+    ['Georgia', 'Inconsistent', 'Inconsistent', 'Cannot calculate', 'Mail incl. military/overseas; drop box separated'],
   ]);
   assert.match(allBad.note!, /Some counts for Georgia conflict\./);
   assert.doesNotMatch(allBad.note!, /We hide some counts/);
@@ -137,7 +137,7 @@ test('Rule-3 counts_fit=false, missing counts_fit, arithmetic overflow, and nega
   const nullFit = await panel(georgia, [
     total('GA', 'domestic_mail', 10_000, 200, '2026_general', { counts_fit: null }),
   ]);
-  assert.deepEqual(cells(nullFit)[0]!.slice(1, 4), ['Inconsistent', 'Inconsistent', 'Inconsistent']);
+  assert.deepEqual(cells(nullFit)[0]!.slice(1, 4), ['Inconsistent', 'Inconsistent', 'Cannot calculate']);
 
   // One-channel counts_fit=false beside a valid sibling channel keeps the valid channel and marks only the bad one Inconsistent.
   const oneBad = await panel(georgia, [
@@ -146,7 +146,7 @@ test('Rule-3 counts_fit=false, missing counts_fit, arithmetic overflow, and nega
   ]);
   assert.deepEqual(cells(oneBad), [
     ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
-    ['Georgia (military and overseas)', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Military and overseas only'],
+    ['Georgia (military and overseas)', 'Inconsistent', 'Inconsistent', 'Cannot calculate', 'Military and overseas only'],
   ]);
   assert.match(oneBad.note!, /Some counts for Georgia \(military and overseas\) conflict\./);
   assert.doesNotMatch(oneBad.note!, /We hide some counts/);
@@ -158,7 +158,7 @@ test('Rule-3 counts_fit=false, missing counts_fit, arithmetic overflow, and nega
   ]);
   assert.deepEqual(cells(overflow), [
     ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
-    ['Georgia (military and overseas)', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Military and overseas only'],
+    ['Georgia (military and overseas)', 'Inconsistent', 'Inconsistent', 'Cannot calculate', 'Military and overseas only'],
   ]);
   assert.match(overflow.note!, /Some counts for Georgia \(military and overseas\) conflict\./);
 
@@ -166,7 +166,7 @@ test('Rule-3 counts_fit=false, missing counts_fit, arithmetic overflow, and nega
     total('GA', 'domestic_mail', 10_000, -5, '2026_general', { ballots_counted: 9000 }),
   ]);
   assert.deepEqual(cells(negative), [
-    ['Georgia', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Mail incl. military/overseas; drop box separated'],
+    ['Georgia', 'Inconsistent', 'Inconsistent', 'Cannot calculate', 'Mail incl. military/overseas; drop box separated'],
   ]);
   assert.match(negative.note!, /Some counts for Georgia conflict\./);
   assert.doesNotMatch(negative.note!, /We hide some counts/);
@@ -177,7 +177,7 @@ test('Rule-3 counts_fit=false, missing counts_fit, arithmetic overflow, and nega
     total('CA', 'mail_combined_unsplit', null, null, '2026_general', { counts_fit: false }),
   ]);
   assert.deepEqual(cells(badNonHidden), [
-    ['California', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Mail and drop box combined'],
+    ['California', 'Inconsistent', 'Inconsistent', 'Cannot calculate', 'Mail and drop box combined'],
   ]);
   assert.match(badNonHidden.note!, /Some counts for California conflict\./);
 });
@@ -192,7 +192,7 @@ test('partial-NULL returned > 0 && rejected === null preserves privacy-hidden vs
     total('ME', 'domestic_mail', 5000, null, '2026_general', { ballots_counted: 4950 }),
   ]);
   assert.deepEqual(cells(hiddenRej), [
-    ['Maine', '5,000', 'Hidden', 'Hidden', 'Mail only (drop box separated)'],
+    ['Maine', '5,000', 'Hidden', 'Cannot calculate', 'Mail only (drop box separated)'],
   ]);
   assert.match(hiddenRej.note!, /We hide some counts for Maine/);
   assert.doesNotMatch(hiddenRej.note!, /The file of Maine/);
@@ -214,7 +214,7 @@ test('partial-NULL returned > 0 && rejected === null preserves privacy-hidden vs
     total('PA', 'mail_combined_unsplit', 50_000, null, '2026_general', { ballots_counted: 49_500 }),
   ]);
   assert.deepEqual(cells(missingRej), [
-    ['Pennsylvania', '50,000', 'Not given', 'Not given', 'Mail and drop box combined'],
+    ['Pennsylvania', '50,000', 'Not given', 'Cannot calculate', 'Mail and drop box combined'],
   ]);
   assert.doesNotMatch(missingRej.note!, /We hide some counts/);
   assert.match(
@@ -242,7 +242,7 @@ test('mixed hiddenReturned + missingReturned channel keeps both privacy and inco
   ]);
   assert.deepEqual(cells(shown), [
     ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
-    ['Georgia (military and overseas)', 'Hidden', 'Hidden', 'Hidden', 'Military and overseas only'],
+    ['Georgia (military and overseas)', 'Hidden', 'Hidden', 'Cannot calculate', 'Military and overseas only'],
   ]);
   assert.match(shown.note!, /We hide some counts for Georgia \(military and overseas\)/);
   assert.match(shown.note!, /The file of Georgia \(military and overseas\) doesn’t give a complete return count\./);
@@ -276,7 +276,7 @@ test('electronic_accessible_other channel gets a distinct suffix and badge witho
   ]);
   assert.deepEqual(cells(shown), [
     ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
-    ['Georgia (electronic and accessible)', '400', '4', '1.00%', 'Electronic and accessible only'],
+    ['Georgia (electronic/accessible delivery (statutory subset))', '400', '4', '1.00%', 'Electronic/accessible delivery (statutory subset, not all mail)'],
   ]);
 });
 
@@ -287,7 +287,7 @@ test('ballots_returned === 0 sibling channel does not trigger an orphaned split'
     total('GA', 'uocava_mail', 0, 0),
   ]);
   assert.deepEqual(cells(shown), [
-    ['Georgia', 'Hidden', 'Hidden', 'Hidden', 'Mail incl. military/overseas; drop box separated'],
+    ['Georgia', 'Hidden', 'Hidden', 'Cannot calculate', 'Mail incl. military/overseas; drop box separated'],
   ]);
 });
 
@@ -308,7 +308,7 @@ test('non-general 2026_primary totals are ignored and Washoe County NV remains c
   assert.deepEqual(cells(shown), [
     ['Georgia (military and overseas)', '1,000', '80', '8.00%', 'Military and overseas only'],
     ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
-    ['Washoe County, Nevada', 'Hidden', 'Not given', 'Not given', 'Mail only (drop box separated)'],
+    ['Washoe County, Nevada', 'Hidden', 'Not given', 'Cannot calculate', 'Mail only (drop box separated)'],
   ]);
   assert.match(shown.text, /tracked for 1 state and Washoe County, Nevada,/);
   assert.match(shown.note!, /We hide some counts for Washoe County, Nevada/);
@@ -322,7 +322,7 @@ test('blank or duplicate mail_channel rows fail closed as Inconsistent even with
   // Blank mail_channel as sole stateTotals row on hidden state.
   const blankOnly = await panel(georgia, [total('GA', '', 10_000, 200, '2026_general', { counts_fit: true })]);
   assert.deepEqual(cells(blankOnly), [
-    ['Georgia', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Mail incl. military/overseas; drop box separated'],
+    ['Georgia', 'Inconsistent', 'Inconsistent', 'Cannot calculate', 'Mail incl. military/overseas; drop box separated'],
   ]);
   assert.match(blankOnly.note!, /Some counts for Georgia conflict/);
   assert.doesNotMatch(blankOnly.note!, /We hide some counts/);
@@ -333,13 +333,13 @@ test('blank or duplicate mail_channel rows fail closed as Inconsistent even with
     { ...total('GA', 'uocava_mail', 1000, 80), mail_channel: null },
   ]);
   assert.deepEqual(cells(nullWithSibling), [
-    ['Georgia', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Mail incl. military/overseas; drop box separated'],
+    ['Georgia', 'Inconsistent', 'Inconsistent', 'Cannot calculate', 'Mail incl. military/overseas; drop box separated'],
   ]);
 
   // Blank mail_channel on a non-hidden state fails closed.
   const blankNonHidden = await panel(california, [total('CA', '', 30_000, 300)]);
   assert.deepEqual(cells(blankNonHidden), [
-    ['California', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Mail and drop box combined'],
+    ['California', 'Inconsistent', 'Inconsistent', 'Cannot calculate', 'Mail and drop box combined'],
   ]);
 
   // Duplicate mail_channel fails closed for that channel (and non-split state when only duplicate exists).
@@ -350,7 +350,7 @@ test('blank or duplicate mail_channel rows fail closed as Inconsistent even with
   ]);
   assert.deepEqual(cells(dupSplit), [
     ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
-    ['Georgia (military and overseas)', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Military and overseas only'],
+    ['Georgia (military and overseas)', 'Inconsistent', 'Inconsistent', 'Cannot calculate', 'Military and overseas only'],
   ]);
   assert.match(dupSplit.note!, /Some counts for Georgia \(military and overseas\) conflict/);
 });
@@ -376,7 +376,7 @@ test('split channel with pa_dos_mail_summary null/null keeps Hidden return and N
   ]);
   assert.deepEqual(cells(shown), [
     ['Pennsylvania (without military and overseas)', '50,000', '500', '1.00%', 'Mail only (drop box separated)'],
-    ['Pennsylvania (military and overseas)', 'Hidden', 'Not given', 'Not given', 'Military and overseas only'],
+    ['Pennsylvania (military and overseas)', 'Hidden', 'Not given', 'Cannot calculate', 'Military and overseas only'],
   ]);
   assert.match(shown.note!, /We hide some counts for Pennsylvania \(military and overseas\)/);
   assert.match(shown.note!, /The file of Pennsylvania \(military and overseas\) doesn’t say how many were rejected\./);
@@ -390,7 +390,7 @@ test('split channel unexplainedZeroRejected renders Not given instead of 0.00%',
   ]);
   assert.deepEqual(cells(shown), [
     ['Georgia (military and overseas)', '1,000', '80', '8.00%', 'Military and overseas only'],
-    ['Georgia (without military and overseas)', '10,000', 'Not given', 'Not given', 'Mail only (drop box separated)'],
+    ['Georgia (without military and overseas)', '10,000', 'Not given', 'Cannot calculate', 'Mail only (drop box separated)'],
   ]);
   assert.match(
     shown.note!,

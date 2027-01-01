@@ -72,14 +72,27 @@ export function mailingEveryone(store: CoreStore, year: number): ReadonlySet<str
 const isAlike = (measureKey: string, mailed: boolean | null | undefined, otherMailed: boolean | null | undefined): boolean =>
   measureKey !== 'mail_return_rate' || (mailed != null && mailed === otherMailed);
 
-/** One comparison for every page that shows a county, so no two pages label the same number differently. Or for another value that it could have had. */
-export function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string, value?: number): PeerComparison {
+/**
+ * One comparison for every page that shows a county, so no two pages label the same number differently. Or for another
+ * `value` that it could have had.
+ */
+export function compareWithSimilar(
+  store: CoreStore,
+  rec: CountyYearRecord,
+  measureKey: string,
+  excludeFips?: ReadonlySet<string>,
+  value?: number,
+): PeerComparison {
   const unit = MEASURE_SPECS[measureKey]!.unit;
   const own = getMetricFromCounty(rec, measureKey);
   const metric = { ...own, value: value ?? own.value };
   const tooFew = unit === 'percent' && metric.value !== null && metric.denominator !== null && metric.denominator < MIN_TOWN_BASE;
   // Most counties show their state's average wait, so comparing counties would compare states.
-  const peers = tooFew || measureKey === 'wait_minutes' ? [] : similarCounties(store, rec).filter((p) => isAlike(measureKey, rec.lifAllMail, p.lifAllMail));
+  const peers = tooFew || measureKey === 'wait_minutes'
+    ? []
+    : similarCounties(store, rec).filter(
+        (p) => isAlike(measureKey, rec.lifAllMail, p.lifAllMail) && !excludeFips?.has(p.fips),
+      );
   return classifyVsPeers(
     metric.value,
     peers.map((p) => getMetricFromCounty(p, measureKey).value),

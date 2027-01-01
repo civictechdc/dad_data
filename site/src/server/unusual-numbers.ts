@@ -7,6 +7,8 @@ import { blankedNumbers } from './blanked-numbers.js';
 import { evidenceSignal, plainEvidence, possibleExplanations, type CorroborationAnchor } from './epistemic-signals.js';
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import { loadDoubtful, mergeDoubtful } from './doubtful-numbers.js';
+import { loadPostReleaseReviewKeys, postReleaseCellKey, postReleaseMeta } from './post-release-reviews.js';
+import { qualifyUnusualMeasure } from './site-integrity.js';
 import { surveyColumnWords } from './errata-text.js';
 import { capitalize } from './narrative.js';
 import { comparedFiles } from './compared.js';
@@ -31,6 +33,8 @@ type Unusual = ({ count: Count; question?: 'remov_death' } | { count: null; ques
   isAgainstSurveys: boolean;
   /** What we found when we compared it with something else, such as the office's other answers. */
   why: string | null;
+  /** True when this note came from post-release manual reviews overlaid on top of the published release table. */
+  postRelease?: boolean;
 }
 
 const stateRow = (stateAbbr: string) => `state|${stateAbbr}`;
@@ -52,7 +56,12 @@ export async function loadUnusual(year: number): Promise<UnusualByOffice> {
     { questions: UNUSUAL_QUESTIONS, year, optionalColumns: [...OPTIONAL] });
   const cached = filed.get(published);
   if (cached) return cached;
-  const rows = mergeDoubtful(published, await loadDoubtful(year));
+  const [reviewed, postReleaseKeys] = await Promise.all([loadDoubtful(year), loadPostReleaseReviewKeys()]);
+  const rows = mergeDoubtful(published, reviewed).map((row) =>
+    postReleaseKeys.has(postReleaseCellKey(row))
+      ? { ...row, _postRelease: true }
+      : row,
+  );
   const deaths = rows.some((row) => row.question === 'remov_death')
     ? await loadOptionalParquetTable('timeseries', ['Year', 'eavs_row_id', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'remov_death'], { year })
     : [];
@@ -88,6 +97,7 @@ export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Ro
       others,
       isAgainstSurveys: signal?.anchor === 'eavs_longitudinal',
       why: r.reason === 'far_from_other_surveys' && lowest !== null && highest !== null && surveys ? null : plainEvidence(evidence).trim() || null,
+      ...(r._postRelease ? { postRelease: true } : {}),
     };
     const row = r.level === 'state' ? stateRow(str(r.State_Abbr)) : officeRow(r);
     const previous = byOffice.get(row);
@@ -115,12 +125,25 @@ export function measureUses(key: string, matches: (count: Count) => boolean): bo
   return key === 'voters_per_pollworker' && (['pollWorkers', 'electionDay', 'earlyVoting', 'ballots'] as const).some(matches);
 }
 
-/** Adds a line to each measure that rests on an unusual number, and lists those that would stand out because of it. */
-export function tellUnusual(measures: StateMeasureCompare[], unusual: UnusualNumbers | null): { measures: StateMeasureCompare[]; doubtful: Set<string> } {
-  const doubtful = new Set(measures.filter((m) => m.value !== null && unusual && measureUses(m.key, (count) => unusual.counts.includes(count))).map((m) => m.key));
+/** Applies Decision A2 to measures resting on unusual counts, preserving visibility while removing unqualified extreme badges. */
+export function tellUnusual(
+  measures: StateMeasureCompare[],
+  unusual: UnusualNumbers | null,
+): { measures: StateMeasureCompare[]; doubtful: Set<string>; stoodOut: Set<string> } {
+  const doubtful = new Set(
+    measures
+      .filter((m) => m.value !== null && unusual && measureUses(m.key, (count) => unusual.counts.includes(count)))
+      .map((m) => m.key),
+  );
+  const stoodOut = new Set(
+    measures
+      .filter((m) => doubtful.has(m.key) && (m.status === 'higher' || m.status === 'lower'))
+      .map((m) => m.key),
+  );
   return {
-    measures: measures.map((m) => (doubtful.has(m.key) ? { ...m, plainSentence: `${m.plainSentence} It uses a number that is ${QUIET}.` } : m)),
+    measures: measures.map((m) => qualifyUnusualMeasure(m, doubtful.has(m.key))),
     doubtful,
+    stoodOut,
   };
 }
 
@@ -158,13 +181,13 @@ export async function placesWithUnusual(store: CoreStore, level: 'county' | 'sta
 
 const RATE_UNITS: ReadonlySet<string> = new Set(['percent', 'per1k']);
 
-/** The sentences of a page's summary about what would stand out because of an unusual number, or of repeated ballots alone. */
-export function notInSummary(measures: StateMeasureCompare[], doubtful: ReadonlySet<string>): string {
-  const wouldStandOut = measures.filter((m) => m.status === 'higher' || m.status === 'lower');
-  return [
-    sayUnusual(wouldStandOut.filter((m) => doubtful.has(m.key))),
-    wouldStandOut.some((m) => m.onlyByRepeats && !doubtful.has(m.key)) ? REPEATS_LEFT_OUT : '',
-  ].filter(Boolean).join(' ');
+/**
+ * The sentences of a page's summary about measures that stay visible below without an extreme badge (Decision A2), and
+ * about a rate that would stand out because of repeated ballots alone.
+ */
+export function notInSummary(measures: StateMeasureCompare[], stoodOut: ReadonlySet<string>): string {
+  const repeats = measures.some((m) => m.onlyByRepeats && m.status === 'higher' && !stoodOut.has(m.key)) ? REPEATS_LEFT_OUT : '';
+  return [sayUnusual(measures.filter((m) => stoodOut.has(m.key))), repeats].filter(Boolean).join(' ');
 }
 
 function sayUnusual(picked: StateMeasureCompare[]): string {
@@ -176,7 +199,8 @@ function sayUnusual(picked: StateMeasureCompare[]): string {
     ...(rates.length ? [`the ${rates.length === 1 ? 'rate' : 'rates'} of ${joinMeasures(rates)}`] : []),
     ...other,
   ];
-  return `Here we leave out ${joinMeasures(parts)}, because a number behind ${picked.length === 1 ? 'it' : 'them'} is ${QUIET}.`;
+  const pronoun = picked.length === 1 ? 'it' : 'them';
+  return `We show ${joinMeasures(parts)} below so you can examine ${pronoun}, but we do not badge ${pronoun} as standing out or use ${pronoun} to select findings because a number behind ${pronoun} is ${QUIET}.`;
 }
 const say = (n: number) => n.toLocaleString('en-US');
 
@@ -210,8 +234,10 @@ export function describe(found: Unusual[], name: string, files: ComparedFile[] =
   const one = found.length === 1;
   // Next to a number with a range, one without would look as if we had nothing to compare it with.
   const mixed = found.some((u) => u.others) && found.some((u) => u.why && !u.others);
+  const postReleaseCount = found.filter((u) => u.postRelease).length;
+  const postReleaseReviews = postReleaseMeta(postReleaseCount);
   return {
-    note: `${one ? 'One number' : `${found.length} numbers`} that ${name} reported ${one ? 'is' : 'are'} ${QUIET}. ${found.every((u) => u.others && u.isAgainstSurveys) ? `${one ? 'It is' : 'They are'} far from its other surveys` : `${one ? 'It looks' : 'They look'} odd next to ${found.every((u) => u.isAgainstSurveys) ? 'other surveys' : `what we compared ${one ? 'it' : 'them'} with`}`}, but nothing we found proves ${one ? 'it' : 'them'} wrong. So we keep ${one ? 'it' : 'them'} as reported.`,
+    note: `${one ? 'One number' : `${found.length} numbers`} that ${name} reported ${one ? 'is' : 'are'} ${QUIET}. ${found.every((u) => u.others && u.isAgainstSurveys) ? `${one ? 'It is' : 'They are'} far from its other surveys` : `${one ? 'It looks' : 'They look'} odd next to ${found.every((u) => u.isAgainstSurveys) ? 'other surveys' : `what we compared ${one ? 'it' : 'them'} with`}`}, without enough proof to declare ${one ? 'it' : 'them'} wrong. We keep ${one ? 'it' : 'them'} visible so you can examine ${one ? 'it' : 'them'}, and do not use ${one ? 'it' : 'them'} to select findings.`,
     counts: countsOf(found),
     explanations: explanationOf(found),
     numbers: found.map((u) => ({
@@ -229,6 +255,7 @@ export function describe(found: Unusual[], name: string, files: ComparedFile[] =
     reasons: found.flatMap((u) => (u.why ? [`${nameOf(u)}: ${u.why}`] : [])),
     places: [],
     files,
+    ...(postReleaseReviews && { postReleaseReviews }),
   };
 }
 
@@ -249,14 +276,17 @@ function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[]
       return `${nameOf(u)}, ${say(u.number)}${comparison ? ` — ${comparison}` : ''}`.replace(/\.?$/, '.');
     }).join(' '),
   }));
+  const postReleaseCount = told.filter((u) => u.postRelease).length;
+  const postReleaseReviews = postReleaseMeta(postReleaseCount);
   return {
-    note: `${one ? 'One office' : `${say(places.length)} offices`} in ${name} reported numbers that are ${QUIET}. They look odd next to ${told.every((u) => u.isAgainstSurveys) ? "the same office's other surveys" : `what we compared them with${told.some((u) => u.isAgainstSurveys) ? ", such as the same office's other surveys" : ''}`}, but nothing we found proves them wrong. So we keep them as reported.`,
+    note: `${one ? 'One office' : `${say(places.length)} offices`} in ${name} reported numbers that are ${QUIET}. They look odd next to ${told.every((u) => u.isAgainstSurveys) ? "the same office's other surveys" : `what we compared them with${told.some((u) => u.isAgainstSurveys) ? ", such as the same office's other surveys" : ''}`}, without enough proof to declare them wrong. We keep them visible so you can examine them, and do not use them to select findings.`,
     counts: countsOf(told),
     explanations: explanationOf(told),
     numbers: [],
     reasons: [],
     places: places.sort((a, b) => a.name.localeCompare(b.name)),
     files,
+    ...(postReleaseReviews && { postReleaseReviews }),
   };
 }
 
