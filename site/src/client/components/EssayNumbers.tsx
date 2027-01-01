@@ -64,6 +64,7 @@ export function ExitNumbers({ rows }: { rows: readonly EricExitStateSparkline[] 
         { label: 'Year', value: r => r.year },
         { label: 'Registered voters', value: r => r.registeredVoters },
         { label: 'Notices sent', value: r => r.confnotcTot },
+        { label: 'At least this many because a voter may have moved or hadn’t voted', value: r => r.movedOrNotVotedNotices ?? null },
         { label: 'Unanswered notices', value: r => r.pairedUnretNum ?? null },
         { label: 'Sent by offices reporting both counts', value: r => r.pairedUnretDen ?? null },
         { label: 'Taken off after moving', value: r => r.movedRemovals },
@@ -74,6 +75,7 @@ export function ExitNumbers({ rows }: { rows: readonly EricExitStateSparkline[] 
           <tr key={`${r.year}-${r.stateAbbr}`}>
             <th scope="row"><Link className="text-[var(--blue)] underline underline-offset-2" to={statePath(r.stateAbbr)}>{r.stateName}</Link></th>
             <td>{r.year}</td><td>{count(r.registeredVoters)}</td><td>{count(r.confnotcTot)}</td>
+            <td>{count(r.movedOrNotVotedNotices ?? null)}</td>
             <td>{count(r.pairedUnretNum ?? null)}</td><td>{count(r.pairedUnretDen ?? null)}</td>
             <td>{count(r.movedRemovals)}</td><td>{count(r.movedMatchedCountyCount ?? null)}</td>
             <td>{count(r.movedTotalCountyCount ?? null)}</td>
