@@ -247,6 +247,18 @@ test('North Carolina drop boxes match state law, and no page gives a number of e
   assert.equal(rules.get('Early in-person voting'), 'Available');
 });
 
+test('the money page gives each state its own typical spending, and says that they count different costs', async () => {
+  const money = (await getTopicDetail('money'))!;
+  const bars = money.panels.find((p) => p.id === 'state-spending')!.bars!;
+  const [most, least] = [bars[0]!, bars.at(-1)!];
+  assert.ok(bars.length > 1 && most.value > least.value);
+  for (const text of [money.plainIntro, money.kpis[0]!.value]) {
+    assert.ok(text.includes(most.formatted) && text.includes(least.formatted), text);
+  }
+  assert.match(money.plainIntro, /Each state counts different costs/);
+  assert.ok(money.about.limitations.some((l) => /Smaller counties typically spend more per voter/i.test(l)));
+});
+
 test('only a real license column is called one', async () => {
   assert.equal((await getTableDetail('law-in-force-events'))?.hasLicenseColumn, true);
   assert.equal((await getTableDetail('timeseries'))?.hasLicenseColumn, false);

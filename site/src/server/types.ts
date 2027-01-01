@@ -302,6 +302,8 @@ export interface StateTileMapData {
   unit: string;
   legend: Array<{ level: number; label: string }>;
   states: StateTileDatum[];
+  /** Optional guidance note shown above the map (e.g. why a measure is not ranked across states). */
+  note?: string;
 }
 
 /** One extra look at a topic: a short text with bars, a table, or both. */

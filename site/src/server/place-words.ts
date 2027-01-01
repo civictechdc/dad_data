@@ -1,6 +1,7 @@
 // Opening words of a place's page. They are built from the same measures that the page shows, and touch no files.
 
 import { LOW_REPORTING_THRESHOLD, MEASURE_SPECS, MIN_TOWN_BASE, type CoreStore, type CountyYearRecord, getMetricFromCounty } from './core-store.js';
+import { isWithinState, WITHIN_STATE_PEERS } from '../within-state.js';
 import { capitalize } from './narrative.js';
 import { joinMeasures } from './place-notes.js';
 import type { Metric } from './offices.js';
@@ -23,6 +24,7 @@ const IN_A_SENTENCE: Record<string, string> = {
   reporting_score: 'survey questions answered',
   turnout_rate: 'turnout',
   dropboxes_per_100k: 'drop boxes open before Election Day',
+  spending_per_voter: 'election spending per voter',
 };
 export const inSentence = (m: StateMeasureCompare) => IN_A_SENTENCE[m.key] ?? m.label.toLowerCase();
 
@@ -42,10 +44,29 @@ export function standsOutIn(name: string, year: number, peers: string, measures:
   if (out.length === 0) return '';
   const small = out.filter(isSmall);
   const caution = small.length ? `In a small place, a few ${small.every((m) => m.key.startsWith('mail_')) ? 'ballots' : 'voters'} can move a rate a lot.` : '';
-  if (out.length === 1) return [`In ${year}, ${name} was ${out[0]!.status} than most ${peers} on ${SAYS_WHAT.has(out[0]!.unit) ? 'one measure' : inSentence(out[0]!)}: ${sayWithTypical(out[0]!)}`, caution].filter(Boolean).join(' ');
-  const list = (status: PeerStatus) => joinMeasures(out.filter((m) => m.status === status).map((m) => `${inSentence(m)}${countsOf(m)}`));
-  const [higher, lower] = [list('higher'), list('lower')];
-  const said = higher ? `was higher than most ${peers} on ${higher}.${lower ? ` It was lower than most on ${lower}.` : ''}` : `was lower than most ${peers} on ${lower}.`;
+  const inState = (m: StateMeasureCompare) => peers !== 'states' && isWithinState(m.key);
+  if (out.length === 1) {
+    const only = out[0]!;
+    return [
+      `In ${year}, ${name} was ${only.status} than most ${inState(only) ? WITHIN_STATE_PEERS : peers} on ${SAYS_WHAT.has(only.unit) ? 'one measure' : inSentence(only)}: ${sayWithTypical(only)}`,
+      caution,
+    ].filter(Boolean).join(' ');
+  }
+  const byDir = (status: PeerStatus) => {
+    const items = out.filter((m) => m.status === status);
+    const allInState = items.length > 0 && items.every(inState);
+    const text = joinMeasures(
+      items.map((m) => `${inSentence(m)}${countsOf(m)}${!allInState && inState(m) ? ` (next to ${WITHIN_STATE_PEERS})` : ''}`),
+    );
+    return { text, allInState, peers: allInState ? WITHIN_STATE_PEERS : peers };
+  };
+  const [higher, lower] = [byDir('higher'), byDir('lower')];
+  const lowerClause = lower.text
+    ? ` It was lower than most${lower.allInState !== higher.allInState ? ` ${lower.peers}` : ''} on ${lower.text}.`
+    : '';
+  const said = higher.text
+    ? `was higher than most ${higher.peers} on ${higher.text}.${lowerClause}`
+    : `was lower than most ${lower.peers} on ${lower.text}.`;
   return [`In ${year}, ${name} ${said}`, caution].filter(Boolean).join(' ');
 }
 
@@ -53,7 +74,10 @@ export function standsOutIn(name: string, year: number, peers: string, measures:
 export function summaryOf(name: string, year: number, peers: string, measures: readonly StateMeasureCompare[], doubtful: ReadonlySet<string>, setAside: string): string {
   const said = standsOutIn(name, year, peers, measures, doubtful);
   if (said) return [said, setAside].filter(Boolean).join(' ');
-  return `In ${year}, ${name} looked typical next to ${peers === 'states' ? 'other states' : peers} on everything ${setAside ? `else. ${setAside}` : 'we could compare.'}`;
+  const compared = measures.filter((m) => m.value !== null && m.peerMedian !== null && !doubtful.has(m.key));
+  const onlyInState = peers !== 'states' && compared.length > 0 && compared.every((m) => isWithinState(m.key));
+  const peerLabel = onlyInState ? WITHIN_STATE_PEERS : peers === 'states' ? 'other states' : peers;
+  return `In ${year}, ${name} looked typical next to ${peerLabel} on everything ${setAside ? `else. ${setAside}` : 'we could compare.'}`;
 }
 
 /**

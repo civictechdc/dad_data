@@ -16,7 +16,7 @@ import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
 import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type OtherYears } from './compared.js';
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
-import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
+import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, peerWords, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
 import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
@@ -1903,7 +1903,7 @@ export async function getStateDetail(
     return applyStateSensitivity(line, sensitivity);
   });
 
-  // County grid for the chosen measure. Each county is compared with clean similar counties in every state.
+  // County grid for the chosen measure. `peerWords` says which counties each is compared with.
   const stateErrata = store.errataByState.get(abbr) ?? [];
   const usesUnusual = countiesWithUnusual(store, allUnusual, measureKey, year);
   const gridRows = stateCounties.map((c) => ({ c, cmp: compareWithSimilar(store, c, measureKey, usesUnusual) }));
@@ -1937,7 +1937,7 @@ export async function getStateDetail(
   const gridSentence =
     reportedCounties === 0
       ? `No county in ${st.name} has a usable number for this measure in ${year}.`
-      : `Compared with ${measureKey === 'mail_return_rate' ? 'similar counties that send mail ballots the same way' : 'similar counties in every state'}, ${joinWords(
+      : `Compared with ${peerWords(measureKey)}, ${joinWords(
           [
             `${countStatus('higher')} of the ${reportedCounties} with a number ${countStatus('higher') === 1 ? 'was' : 'were'} higher than most`,
             `${countStatus('lower')} lower than most`,
