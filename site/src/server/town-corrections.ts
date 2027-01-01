@@ -24,6 +24,7 @@ export const TOWN_NUMBERS = {
   mailTrans: 'mailSent',
   mailRet: 'mailReturned',
   mailRej: 'mailRejected',
+  provTot: 'provisionalCast',
 } as const;
 
 /**
@@ -37,9 +38,18 @@ export function giveBackUnmarked(
 ): void {
   for (const [field, count] of Object.entries(TOWN_NUMBERS) as Array<[keyof typeof TOWN_NUMBERS, (typeof TOWN_NUMBERS)[keyof typeof TOWN_NUMBERS]]>) {
     const kind = kindOf(count);
-    if (v[field] !== null || office[count] == null || office.held.has(kind)) continue;
+    if (v[field] != null || office[count] == null || office.held.has(kind)) continue;
     v[field] = office[count];
     for (const key of Object.keys(tables) as RateKey[]) if (tables[key] === null && RATES[key].uses.includes(kind)) delete tables[key];
+  }
+  if (v.provCounted == null && office.provisionalCounted != null && !office.held.has('provisional_counted')) {
+    v.provCounted = office.provisionalCounted;
+  }
+  if (v.provCountedInPart == null && office.provisionalCountedInPart != null && !office.held.has('provisional_counted_in_part')) {
+    v.provCountedInPart = office.provisionalCountedInPart;
+  }
+  if (v.provOther == null && office.provisionalOther != null && !office.held.has('provisional_other')) {
+    v.provOther = office.provisionalOther;
   }
 }
 
@@ -68,5 +78,6 @@ export function finishTown(
   if (held.has('mail_sent')) v.mailTrans = null;
   if (held.has('mail_returned')) v.mailRet = null;
   if (held.has('mail_rejected')) v.mailRej = null;
+  if (held.has('provisional_cast')) v.provTot = null;
   if (held.has('election_day') || held.has('early_voting') || held.has('poll_workers')) v.votersPerPollworker = null;
 }

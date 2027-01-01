@@ -36,7 +36,7 @@ export type HeldCount =
  * Ballots from military and overseas voters, and what became of provisional ballots. Only rates of a state, the country
  * or a finding use them, so no county's or town's page shows these. The last two are only for checking mail ballots.
  */
-const STATE_ONLY = ['abroad_sent', 'abroad_returned', 'abroad_rejected', 'provisional_counted', 'provisional_counted_in_part', 'provisional_other', 'mail_counted', 'mail_voters'] as const;
+const STATE_ONLY = ['abroad_sent', 'abroad_returned', 'abroad_rejected', 'provisional_cast', 'provisional_counted', 'provisional_counted_in_part', 'provisional_other', 'mail_counted', 'mail_voters'] as const;
 type StateOnly = (typeof STATE_ONLY)[number];
 
 export interface HeldBack {
@@ -130,6 +130,7 @@ const COUNT_COLUMNS: Record<HeldCount, string[]> = {
   drop_boxes: ['dropbox_tot'],
   drop_boxes_early: ['dropbox_ev_tot'],
   provisional: ['prov_rej'],
+  provisional_cast: ['prov_tot'],
   abroad_sent: ['trans_tot'],
   abroad_returned: ['retrn_tot'],
   abroad_rejected: ['rej_tot'],
@@ -301,6 +302,7 @@ export const COUNT_WORDS: Record<HeldCount, string> = {
   drop_boxes: 'drop boxes',
   drop_boxes_early: 'drop boxes before Election Day',
   provisional: 'rejected provisional ballots',
+  provisional_cast: 'provisional ballots cast',
   election_day: 'people who voted in person on Election Day',
   early_voting: 'people who voted early in person',
   mail_returned: 'mail ballots sent back',

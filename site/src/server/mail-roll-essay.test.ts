@@ -739,11 +739,11 @@ test('The eight matched never-ERIC states reverse direction without Montana in b
   assertPlainEnglishEssayCopy(text);
 
   // Next to the state that turns the change around stands what it wrote itself, and nobody else's words.
-  assert.doesNotMatch(html, /<blockquote|wrote about these notices/);
+  assert.doesNotMatch(html, /<blockquote|Office notes filed in/);
   const wrote = (words: string) => [{ questions: 'A10', topic: 'Address check notices', words, offices: [], alike: 56, year: 2024 }];
   const quoted = renderNotices(rows, { MT: wrote('Most counties sent a new card to every voter.'), NC: wrote('No remarks.') });
-  assert.match(quoted.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /What offices in Montana wrote about these notices\. We haven’t checked it\. “Most counties sent a new card to every voter\.” On question A10 \(Address check notices\), 2024 survey\. 56 offices of the state filed the same words, so the state may have written them\./);
-  assert.doesNotMatch(quoted, /No remarks/);
+  assert.match(quoted.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /Office notes filed in Montana about this section of the survey: “Most counties sent a new card to every voter\.” On question A10 \(Address check notices\), 2024 survey\. This response appears in 56 Montana records\./);
+  assert.doesNotMatch(quoted, /No remarks|haven’t checked|so the state may have written them/);
 });
 
 test('Next to the number of notices sent stands the state that turns its change around', () => {

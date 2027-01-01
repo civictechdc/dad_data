@@ -177,8 +177,8 @@ export function FindingDetailPage({
                 <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
                   {finding.wilsonCI
                     ? finding.zScore !== null
-                      ? `95% Wilson interval, robust z = ${finding.zScore.toFixed(2)}`
-                      : '95% Wilson interval'
+                      ? `95% Wilson interval (sampling range only; does not measure reporting error), robust z = ${finding.zScore.toFixed(2)}`
+                      : '95% Wilson interval (sampling range only; does not measure reporting error)'
                     : finding.zScore !== null
                       ? 'Robust z score vs. peer group'
                       : finding.groupComparison

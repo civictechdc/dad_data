@@ -269,8 +269,8 @@ function RateState({ state: s }: { state: NoticeRateState }) {
           In {y.year}, the {s.stateName} offices counted here reported {count(y.sent)} notices sent and {count(y.registered)} registered voters. <em>{UNUSUAL}.</em>
         </p>
       ))}
-      {s.comments.length > 0 && <p className={detail}>What offices in {s.stateName} wrote about these notices. We haven’t checked it.</p>}
-      {s.comments.map(c => <Quote key={`${c.year}|${c.questions}|${c.words}`} comment={c} year={c.year} />)}
+      {s.comments.length > 0 && <p className={detail}>Office notes filed in {s.stateName} about this section of the survey:</p>}
+      {s.comments.map(c => <Quote key={`${c.year}|${c.questions}|${c.words}`} comment={c} year={c.year} stateName={s.stateName} />)}
     </div>
   );
 }

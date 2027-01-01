@@ -91,6 +91,7 @@ export interface MethodPayload {
     columnCount: number;
   }>;
   errata: Array<Record<string, string>>;
+  postReleaseReviews?: import('../server/post-release-reviews').PostReleaseReviewsPayload | null;
   tableCorrections?: TableCorrectionSummary[];
   ericTimeline: Array<Record<string, string>>;
   measures: Array<{

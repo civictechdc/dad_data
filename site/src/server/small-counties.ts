@@ -3,9 +3,10 @@
 // store. functions/prior_weight and functions/adjusted_rate have the same rules in SQL, and small-counties.test.ts runs
 // their cases on the code below. An adjusted rate is for ranking. It never replaces the counts that a county filed.
 
-import { isShareUnit, wilsonInterval } from './analytics.js';
-import { getMetricFromCounty, is50StateOrDc, MEASURE_SPECS, type CoreStore } from './core-store.js';
+import { wilsonInterval } from './analytics.js';
+import { getMetricFromCounty, is50StateOrDc, type CoreStore } from './core-store.js';
 import { isRateKey, RATES, type Metric } from './offices.js';
+import { isGenuineSubsetMeasure } from './site-integrity.js';
 
 /** A county with fewer cases than this doesn't say how much counties differ. */
 export const MIN_CASES = 30;
@@ -54,17 +55,23 @@ export function fitTypical(counties: readonly Cases[]): Typical | null {
   return weight === null ? null : { rate: parts / wholes, weight };
 }
 
-/** A share of cases can be adjusted. Voters for each polling place, or drop boxes for each voter, can't. */
-export const isAdjustable = (key: string): boolean => isRateKey(key) && isShareUnit(MEASURE_SPECS[key]!.unit);
+/** Only genuine subset proportions can be adjusted with beta-binomial EB shrinkage (M10). */
+export const isAdjustable = (key: string): boolean => isRateKey(key) && isGenuineSubsetMeasure(key);
 
 const casesOf = ({ value, numerator, denominator }: Metric): Cases | null =>
   value === null || numerator === null || denominator === null ? null : { part: numerator, whole: denominator };
 
 const fits = new WeakMap<CoreStore, Map<string, Typical | null>>();
 
-/** The typical rate of a year's counties, from the ones with a rate that the site shows. */
-export function typicalCounty(store: CoreStore, key: string, year: number): Typical | null {
+/** The typical rate of a year's counties, from the clean ones with a rate that the site shows. */
+export function typicalCounty(store: CoreStore, key: string, year: number, excludeFips?: ReadonlySet<string>): Typical | null {
   if (!isAdjustable(key)) return null;
+  if (excludeFips && excludeFips.size > 0) {
+    const counties = (store.countiesByYear.get(year) ?? []).filter(
+      (c) => is50StateOrDc(store, c.stateAbbr) && !excludeFips.has(c.fips),
+    );
+    return fitTypical(counties.flatMap((c) => casesOf(getMetricFromCounty(c, key)) ?? []));
+  }
   const known = fits.get(store) ?? new Map<string, Typical | null>();
   fits.set(store, known);
   const id = `${key}:${year}`;

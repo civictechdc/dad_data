@@ -75,7 +75,7 @@ test('giveBackUnmarked does not restore a held or missing survey value', () => {
   assert.equal(row.turnoutTotal, null);
   assert.equal(row.mailRet, null);
   assert.deepEqual(tables, { turnout_of_registered: null, mail_return_rate: null });
-  assert.equal(Object.keys(TOWN_NUMBERS).length, 7);
+  assert.equal(Object.keys(TOWN_NUMBERS).length, 8);
 });
 
 test('two towns that the survey lists under each other\'s code match by their own, whichever code a table has', () => {

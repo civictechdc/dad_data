@@ -57,7 +57,6 @@ function makeOffice(overrides: Partial<Office> = {}): Office {
     official: new Set(),
     replaced: {},
     rejected: new Set(),
-    zeros: new Set(),
     notApplicable: new Set(),
     notAvailable: new Set(),
     size: 50000,
