@@ -168,7 +168,7 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
     }
   }
 
-  // In the seven states' files only a count that we hide, or one marked as wrong, is missing. So none of them "doesn't give" it.
+  // In the seven states' files only a count that we hide, or one marked as wrong, is missing for returns.
   assert.doesNotMatch(funnelPanel.note!, /doesn’t give a complete return count/);
   const hiddenRows = funnelPanel.table.rows.filter((r) => r[2]!.text === 'Hidden');
   assert.ok(hiddenRows.length > 0, 'expected live mail panel to include at least one privacy-hidden place');
@@ -177,6 +177,10 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
   for (const row of hiddenRows) {
     assert.ok(hiddenSentence.includes(row[0]!.text), `the hidden-counts sentence names ${row[0]!.text}`);
   }
+  const washoeRow = funnelPanel.table.rows.find((r) => r[0]!.text === 'Washoe County, Nevada');
+  assert.ok(washoeRow, 'expected live mail panel to include Washoe County, Nevada');
+  assert.deepEqual(washoeRow.slice(2, 5).map((c) => c.text), ['Hidden', 'Not given', 'Not given']);
+  assert.match(funnelPanel.note!, /The file of Washoe County, Nevada doesn’t say how many were rejected\./);
 
   const spmPanel = mail.panels.find((p) => p.id === 'usps-spm-delivery')!;
   assert.ok(spmPanel.table);

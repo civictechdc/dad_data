@@ -130,17 +130,20 @@ const MAINE_STATUS: Record<string, string> = {
  * In these rows of the mail ballot table, a blank returned count is one we hide ourselves
  * (`answers/tables/mail_ballot_totals.sql`).
  */
+const NO_REJECTED_COUNT_DATASETS = new Set(['nv_washoe_mail_k11_2026_general']);
 const isPanelHidden = (r: Row) =>
   ['ballot_level_panel', 'county_k11_aggregate'].includes(str(r.source_granularity));
 const returnedBlankIsHidden = (r: Row) =>
   isPanelHidden(r) || str(r.source_dataset_id).startsWith('pa_dos_mail_summary');
 /**
- * `pa_dos_mail_summary` never reports rejected ballots (`CAST(NULL AS DOUBLE)`), and in
- * `ballot_level_panel` / `county_k11_aggregate`, `returned` and `rejected` share `hidden_outcome` /
- * `hide_outcome`: if `returned` is present on a row, a blank `rejected` count was not hidden with it.
+ * `pa_dos_mail_summary` never reports rejected ballots (`CAST(NULL AS DOUBLE)`),
+ * `nv_washoe_mail_k11_2026_general` omits rejected counts upstream (`wording.json`,
+ * `answers/tables/mail_ballots_by_status.sql`), and in `ballot_level_panel` /
+ * `county_k11_aggregate`, `returned` and `rejected` share `hidden_outcome` / `hide_outcome`:
+ * if `returned` is present on a row, a blank `rejected` count was not hidden with it.
  */
 const rejectedBlankIsHidden = (r: Row, returned: number | null) =>
-  isPanelHidden(r) && returned === null;
+  isPanelHidden(r) && !NO_REJECTED_COUNT_DATASETS.has(str(r.source_dataset_id)) && returned === null;
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HIDDEN_GROUP_LABEL = 'Small groups, put together';
@@ -338,19 +341,29 @@ export async function darkGoldMailPanels(
         // Only one county of the state is in the file (Washoe in Nevada), so its numbers aren't the state's.
         const isCounty = s.counties.size === 1;
         const county = isCounty ? store.countiesByFips.get([...s.counties][0]!) : undefined;
-        // No ballot is listed as rejected, and some that came back weren't counted (or rejected is missing/suppressed): the file doesn't say.
+        // No ballot is listed as rejected, and some that came back weren't counted (or counted is missing): the file doesn't say.
+        const unexplainedZeroRejected =
+          !s.hiddenReturned &&
+          !s.missingReturned &&
+          !s.hiddenRejected &&
+          !s.missingRejected &&
+          s.rejected === 0 &&
+          (s.missingCounted || s.counted < s.returned);
         const rejectedKnown =
           !s.hiddenRejected &&
           !s.missingRejected &&
-          (s.rejected > 0 || (!s.hiddenReturned && !s.missingReturned && !s.missingCounted && s.counted >= s.returned));
+          !s.hiddenReturned &&
+          !s.missingReturned &&
+          !unexplainedZeroRejected;
         return {
           ...s,
           name: `${isCounty ? `${county?.name ?? 'One county'}, ` : ''}${nameOf(store, s.abbr)}`,
           to: county ? countyPath(s.abbr, county.fips) : statePath(s.abbr),
           isCounty,
+          unexplainedZeroRejected,
           rejectedKnown,
           rate:
-            s.badIdentity === 0 && !s.hiddenReturned && !s.missingReturned && rejectedKnown && s.returned > 0
+            s.badIdentity === 0 && rejectedKnown && s.returned > 0
               ? s.rejected / s.returned
               : null,
         };
@@ -375,7 +388,7 @@ export async function darkGoldMailPanels(
         if (s.missingReturned) {
           return [` The file of ${s.name} doesn’t give a complete return count.`];
         }
-        if (s.missingRejected || (!s.hiddenReturned && !s.hiddenRejected && !s.rejectedKnown)) {
+        if (s.missingRejected || s.unexplainedZeroRejected) {
           const gap = !s.hiddenReturned && !s.missingCounted && s.returned > s.counted
             ? ` ${n(s.returned - s.counted)} of the returned ballots there weren’t counted.`
             : '';
@@ -404,7 +417,7 @@ export async function darkGoldMailPanels(
               ? INCONSISTENT_CELL
               : s.hiddenRejected
                 ? HIDDEN_CELL
-                : s.missingRejected || !s.rejectedKnown || s.missingReturned
+                : s.missingRejected || s.unexplainedZeroRejected || s.missingReturned
                   ? NOT_SAID_CELL
                   : HIDDEN_CELL;
             const channelText = s.channels.has('mail_combined_unsplit')

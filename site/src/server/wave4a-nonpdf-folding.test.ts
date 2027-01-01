@@ -546,7 +546,8 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
 
   // A count that we hide to protect voters is never blamed on the state's file, and only a real gap is.
   // Realistic `pa_dos_mail_summary` rows never report rejected ballots (`stage_8_rejected_total: null` on all PA rows),
-  // so PA renders Returned='Hidden' while Rejected and Rejected share stay 'Not given' and PA stays in the non-reporting note.
+  // and `nv_washoe_mail_k11_2026_general` omits rejected counts upstream (`wording.json`), so both render
+  // Returned='Hidden' while Rejected and Rejected share stay 'Not given' and both stay in the non-reporting note.
   const gapIn = (abbr: string, granularity: string, dataset: string) => ({
     ...funnelRow(abbr, abbr === 'NV' ? '32031' : '23001', 980, 20), stage_4_returned: null, stage_8_rejected_total: null,
     source_granularity: granularity, source_dataset_id: dataset,
@@ -573,17 +574,18 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
       : [],
   );
   const cells = new Map(withHidden!.table!.rows.map((r) => [r[0]!.text, r.slice(2, 5).map((c) => c.text)]));
-  for (const place of ['Maine', 'Washoe County, Nevada']) {
-    assert.deepEqual(cells.get(place), ['Hidden', 'Hidden', 'Hidden'], place);
+  assert.deepEqual(cells.get('Maine'), ['Hidden', 'Hidden', 'Hidden']);
+  for (const place of ['PA', 'Washoe County, Nevada']) {
+    assert.deepEqual(cells.get(place), ['Hidden', 'Not given', 'Not given'], place);
   }
-  assert.deepEqual(cells.get('PA'), ['Hidden', 'Not given', 'Not given']);
   assert.deepEqual(cells.get('California'), ['Not given', 'Not given', 'Not given']);
   assert.match(
     withHidden!.note!,
     /We hide some counts for Maine, PA and Washoe County, Nevada, because they could reveal groups of 1 to 10 ballots\. So we can’t add up their totals here\./,
   );
-  assert.equal(withHidden!.note!.match(/The file of/g)?.length, 2);
+  assert.equal(withHidden!.note!.match(/The file of/g)?.length, 3);
   assert.match(withHidden!.note!, /The file of PA doesn’t say how many were rejected\./);
+  assert.match(withHidden!.note!, /The file of Washoe County, Nevada doesn’t say how many were rejected\./);
   assert.doesNotMatch(withHidden!.note!, /weren’t counted/);
   assert.match(withHidden!.note!, /The file of California doesn’t give a complete return count\./);
 
@@ -668,7 +670,8 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
     /The file of Washoe County, Nevada doesn’t say how many were rejected\. 20 of the returned ballots there weren’t counted\./,
   );
 
-  // Planted negative control 4: singular hidden place uses "its total" rather than "their totals".
+  // Planted negative control 4: singular hidden place uses "its total" rather than "their totals",
+  // and hiddenReturned with explicit 0 rejected (no missing/hidden rejected) still renders Hidden rather than Not given.
   const [singleHidden] = await darkGoldMailPanels(store, async (alias) =>
     alias === 'mail-lifecycle-funnel-7state'
       ? [
@@ -683,6 +686,26 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
     /We hide some counts for Maine, because they could reveal groups of 1 to 10 ballots\. So we can’t add up its total here\./,
   );
   assert.doesNotMatch(singleHidden!.note!, /their totals/);
+
+  const [hiddenReturnedZeroRej] = await darkGoldMailPanels(store, async (alias) =>
+    alias === 'mail-lifecycle-funnel-7state'
+      ? [
+          {
+            ...funnelRow('ME', '23001', 0, 0),
+            stage_4_returned: null,
+            stage_7_counted: null,
+            stage_8_rejected_total: 0,
+            source_granularity: 'ballot_level_panel',
+            source_dataset_id: 'me_absentee_summary_2026g',
+          },
+        ]
+      : [],
+  );
+  assert.deepEqual(
+    hiddenReturnedZeroRej!.table!.rows[0]!.slice(2, 5).map((c) => c.text),
+    ['Hidden', 'Hidden', 'Hidden'],
+  );
+  assert.doesNotMatch(hiddenReturnedZeroRej!.note!, /The file of/);
 
   // Primary-only fallback prints plain English "primary" in eyebrow
   const washoePrimaryOnly = await darkGoldMailPanels(store, async (alias) =>
