@@ -18,7 +18,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     sha256_and_md5_file,
 )
-from r2_silver_intake.cli._h1_pre_normalized import _is_pre_agg_public_summary
+from r2_silver_intake.cli._release_clearance import pre_normalized_entry_denial
 from r2_silver_intake.cli._release_common import DERIVED_FAMILY_NAMES, _fetch_live_catalog, _utc_now
 from r2_silver_intake.cli._release_lineage import (
     _build_silver_lineage_sidecar,
@@ -35,8 +35,7 @@ from r2_silver_intake.cli._release_provenance import (
     _validate_pre_normalized_payload,
     compute_catalog_provenance_coverage,
 )
-from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
-from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
+from r2_silver_intake.cli._ring0_clearance import catalog_by_key
 from r2_silver_intake.intake.path_safety import safe_files
 
 
@@ -86,6 +85,7 @@ def build_final_silver_catalog(
     wave_catalogs: Sequence[Path] = (),
     bucket: str = DEFAULT_RAW_BUCKET,
     lineage_entries_out: dict[str, dict[str, Any]] | None = None,
+    manifest_lookup: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble leak-free ``silver_catalog.v1.json`` directly from verified disk artifacts."""
     sc_sha, sc_md5, sc_bytes = sha256_and_md5_file(schema_catalog_path)
@@ -237,19 +237,20 @@ def build_final_silver_catalog(
             pre_normalized_parquets, label="silver_catalog.pre_normalized_parquets"
         )
         lookup = catalog_by_key(sc_df.to_dict("records"))
+        combined_catalog: Mapping[str, Mapping[str, Any]] = lookup
+        if manifest_lookup:
+            merged_cat: dict[str, Mapping[str, Any]] = dict(lookup)
+            for key, record in manifest_lookup.items():
+                merged_cat[key] = {**record, "schema_record": merged_cat.get(key)}
+            combined_catalog = merged_cat
         for item in validated_pre["entries"]:
-            try:
-                item_key = item["r2_key"]
-                item_is_pre_agg = _is_pre_agg_public_summary(item_key)
-                for source in sorted({item_key} | referenced_keys(item)):
-                    if reason := promotion_block(
-                        source,
-                        lookup.get(source_id(source)),
-                        allow_hard_blocked_path=item_is_pre_agg and source == item_key,
-                    ):
-                        raise ValueError(f"Missing Ring-0 source clearance: {reason}")
-            except InvalidSourceKey as exc:
-                raise ValueError("Missing Ring-0 source clearance: quarantine_unreviewed") from exc
+            if reason := pre_normalized_entry_denial(
+                item,
+                schema_lookup=lookup,
+                manifest_lookup=manifest_lookup,
+                combined_catalog=combined_catalog,
+            ):
+                raise ValueError(f"Missing Ring-0 source clearance: {reason}")
         catalog["pre_normalized_parquets"] = validated_pre
         catalog["summary"]["pre_normalized_parquet_count"] = int(
             validated_pre["summary"]["admitted_count"]
@@ -316,28 +317,20 @@ def _build_catalog_with_optional_live_merge(
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[str], list[str]]:
     """Build catalog + lineage map, optionally carrying forward verified live state (read-only)."""
     effective_pre_normalized = pre_normalized_payload
-    if (
-        effective_pre_normalized is None
-        and merge_live
-        and isinstance(live_catalog, Mapping)
-        and live_catalog.get("pre_normalized_parquets") is not None
-    ):
-        effective_pre_normalized = _validate_pre_normalized_payload(
-            live_catalog["pre_normalized_parquets"],
-            label="live_catalog.pre_normalized_parquets",
-        )
-
     carry = LiveCarryForward(artifacts={}, lineage={}, exclusions={})
     merged_indexes: list[str] = []
+    manifest_lookup: dict[str, dict[str, Any]] | None = None
     if merge_live and live_catalog is not None:
         prior_lineage_map = _fetch_live_lineage_entries(client, lineage_key, pre_manifests)
-        sources = catalog_by_key(pd.read_parquet(schema_catalog_path).to_dict("records"))
+        schema_lookup = catalog_by_key(pd.read_parquet(schema_catalog_path).to_dict("records"))
+        sources = dict(schema_lookup)
         # A neutral filename can have a permanent hold in the raw inventory.
         manifest, _ = _fetch_live_catalog(
             client, "manifests/raw_archive_manifest.v1.json", pre_manifests
         )
         if manifest is not None:
-            for key, record in catalog_by_key(manifest["objects"]).items():
+            manifest_lookup = catalog_by_key(manifest["objects"])
+            for key, record in manifest_lookup.items():
                 sources[key] = {**record, "schema_record": sources.get(key)}
         carry = prepare_live_carry_forward(
             live_catalog=live_catalog,
@@ -351,14 +344,24 @@ def _build_catalog_with_optional_live_merge(
             visibility="public",
             source_catalog=sources,
             prior_lineage_map=prior_lineage_map,
+            schema_catalog=schema_lookup,
+            manifest_catalog=manifest_lookup,
+            include_pre_normalized=effective_pre_normalized is None,
         )
+        if effective_pre_normalized is None:
+            effective_pre_normalized = carry.pre_normalized_parquets
+        stale_index_keys = {
+            k for k, exc in carry.exclusions.items() if exc.get("reason") == "stale_cluster_index"
+        }
         merged_indexes = _merge_live_cluster_indexes(
             effective_root,
             client=client,
             existing_objects=existing_objects,
             carried_keys=set(carry.artifacts),
             staged_keys=staged_keys,
+            stale_index_keys=stale_index_keys,
         )
+        carry = carry.without_rebuilt_indexes(merged_indexes)
 
     lineage_entries: dict[str, dict[str, Any]] = {}
     catalog = build_final_silver_catalog(
@@ -370,6 +373,7 @@ def _build_catalog_with_optional_live_merge(
         wave_catalogs=wave_catalogs,
         bucket=bucket,
         lineage_entries_out=lineage_entries,
+        manifest_lookup=manifest_lookup,
     )
     catalog["release_ordinal"] = release_ordinal
     if merge_live and live_catalog is not None:

@@ -15,6 +15,7 @@ from r2_silver_intake.cli._source_keys import (
     canonical_source_key,
     classify_uri_scheme,
     fold_security_text,
+    has_bucket_uri_scheme,
     inspect_non_bucket_url,
     is_non_bucket_url,
     matches_ring1_prefix,
@@ -43,6 +44,7 @@ _URL_FIELDS = (
 # Only reviewed public catalog classes qualify. Never infer permission from a filename.
 PUBLIC_LICENSE_CLASSES = frozenset(
     {
+        "cc_by_4_0",
         "open_academic_civic",
         "open_public_gov",
         "public_domain",
@@ -315,9 +317,11 @@ def referenced_urls(*records: Mapping[str, Any] | None) -> set[str]:
     }
 
 
-def referenced_keys(*records: Mapping[str, Any] | None, include_silver: bool = False) -> set[str]:
-    """Collect canonical inputs. Public Silver dependencies are needed during release merge."""
-    keys: set[str] = set()
+def referenced_keys_with_origin(
+    *records: Mapping[str, Any] | None, include_silver: bool = False
+) -> dict[str, bool]:
+    """Collect canonical inputs mapped to whether any reference used an R2/S3 bucket URI."""
+    keys: dict[str, bool] = {}
     for entry, source in _metadata(*records):
         fields = (
             "source_r2_key",
@@ -337,7 +341,13 @@ def referenced_keys(*records: Mapping[str, Any] | None, include_silver: bool = F
             for value in _source_values(entry, field):
                 if not value or is_non_bucket_url(value):
                     continue
+                bucket_uri = has_bucket_uri_scheme(value)
                 key = canonical_source_key(value)
                 if include_silver or not key.lower().startswith("silver/v1/"):
-                    keys.add(key)
+                    keys[key] = keys.get(key, False) or bucket_uri
     return keys
+
+
+def referenced_keys(*records: Mapping[str, Any] | None, include_silver: bool = False) -> set[str]:
+    """Collect canonical inputs. Public Silver dependencies are needed during release merge."""
+    return set(referenced_keys_with_origin(*records, include_silver=include_silver))

@@ -253,6 +253,15 @@ def _strip_bucket_prefix(segment: str) -> str:
     return rest
 
 
+def has_bucket_uri_scheme(value: str) -> bool:
+    """Return True if ``value`` (or any archive segment) uses an ``r2://`` or ``s3://`` URI."""
+    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value)):
+        cleaned = segment.replace("\\", "/").strip().lower()
+        if cleaned.startswith(_BUCKET_SCHEMES):
+            return True
+    return False
+
+
 def canonical_source_key(value: str) -> str:
     """Resolve each archive member separately so '..' cannot escape an archive or bucket."""
     parts = []
