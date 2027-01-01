@@ -2,7 +2,7 @@
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
   "id": "urn:dad-data:contract:cps_voting_state",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Voters and nonvoters in the Current Population Survey, 2008 to 2024",
   "status": "active",
   "description": {
@@ -37,7 +37,11 @@
         {"name": "disability_voters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The voters who have a disability.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '1' AND raw.disability = '1') / 10000.0"},
         {"name": "disability_nonvoters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The nonvoters who have a disability.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '2' AND raw.disability = '1') / 10000.0"},
         {"name": "nondisability_voters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The voters with no disability.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '1' AND raw.disability = '2') / 10000.0"},
-        {"name": "nondisability_nonvoters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The nonvoters with no disability.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '2' AND raw.disability = '2') / 10000.0"}
+        {"name": "nondisability_nonvoters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The nonvoters with no disability.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '2' AND raw.disability = '2') / 10000.0"},
+        {"name": "disability_people", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "How many people with a disability said whether they voted.", "transformLogic": "count(*) FILTER (WHERE raw.voted IN ('1', '2') AND raw.disability = '1')"},
+        {"name": "disability_effective_people", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "How many equally weighted people would give as exact a share. Lower than the number of people, because some stand for more citizens than others.", "transformLogic": "power(sum(whole(raw.weight) / 10000.0) FILTER (WHERE raw.voted IN ('1', '2') AND raw.disability = '1'), 2) / sum(power(whole(raw.weight) / 10000.0, 2)) FILTER (WHERE raw.voted IN ('1', '2') AND raw.disability = '1')"},
+        {"name": "nondisability_people", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "How many people with no disability said whether they voted.", "transformLogic": "count(*) FILTER (WHERE raw.voted IN ('1', '2') AND raw.disability = '2')"},
+        {"name": "nondisability_effective_people", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The same for people with no disability.", "transformLogic": "power(sum(whole(raw.weight) / 10000.0) FILTER (WHERE raw.voted IN ('1', '2') AND raw.disability = '2'), 2) / sum(power(whole(raw.weight) / 10000.0, 2)) FILTER (WHERE raw.voted IN ('1', '2') AND raw.disability = '2')"}
       ]
     }
   ]

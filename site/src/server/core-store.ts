@@ -313,7 +313,8 @@ export interface CountyYearRecord extends RegistryMetrics {
   pollWorkersMissing: Missing | null;
   dropboxShare: number | null;
   siteLoadSpikePct: number | null;
-  waitMinutes: number | null;
+  /** Null where too few voters answered, undefined in years that the survey of waits doesn't cover. */
+  waitMinutes: number | null | undefined;
   // Mart 7
   provRej: number | null;
   ruralPct: number | null;
@@ -694,7 +695,7 @@ export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
   if (isRateKey(key)) return r.rates[key] ?? noMetric('not_reported');
   switch (key) {
     case 'wait_minutes':
-      return one(r.waitMinutes, 'few_answers');
+      return r.waitMinutes === undefined ? noMetric('not_reported') : one(r.waitMinutes, 'few_answers');
     case 'voters_per_pollworker':
       return ratioOf(r.votersPerPollworker, r.workersWithVoters, whyNoWorkerRate(r));
     case 'spending_per_voter':
@@ -781,7 +782,7 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
     const sc = store.scoreStateByStateYear.get(`${year}:${stateAbbr}`);
     return published(cleanNumeric(sc?.reported_of_applicable_share), cleanNumeric(sc?.reported), cleanNumeric(sc?.applicable_cells));
   }
-  if (key === 'wait_minutes') return one(year === store.waitYear ? (store.waitsByState.get(stateAbbr)?.minutes ?? null) : null, 'few_answers');
+  if (key === 'wait_minutes') return year === store.waitYear ? one(store.waitsByState.get(stateAbbr)?.minutes ?? null, 'few_answers') : noMetric('not_reported');
   const ratio = ratioPlaces(store, stateAbbr, year, key);
   return ratio ? weightedRatio(ratio.places, ratio.unit) : noMetric('not_reported');
 }
@@ -894,7 +895,7 @@ export function buildSyntheticCountyRecord(
     pollWorkersMissing: null,
     dropboxShare: null,
     siteLoadSpikePct: null,
-    waitMinutes: year === store.waitYear ? (store.waitsByFips.get(meta.fips)?.minutes ?? null) : null,
+    waitMinutes: year === store.waitYear ? (store.waitsByFips.get(meta.fips)?.minutes ?? null) : undefined,
     provRej: null,
     ruralPct: null,
     sviThemes: null,

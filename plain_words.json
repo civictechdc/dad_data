@@ -506,6 +506,8 @@
     "Hur-Achen raked CPS state-year turnout rate among voters with disabilities.": "The same share for people with a disability.",
     "Hur-Achen raked CPS state-year turnout rate among voters without disabilities.": "The same share for people without a disability.",
     "Signed Hur-Achen raked CPS disability minus non-disability turnout gap.": "The share for people with a disability minus the share for people without one. Below zero means that people with a disability voted less.",
+    "Half-width of the 95% confidence interval of the raked CPS disability turnout gap, from Kish effective sample sizes (household and area clustering left out).": "How far off that difference can be, because the survey asks only some people. In 95 of 100 such surveys, the difference among all citizens would lie within this distance of it. The survey picks whole households in sampled neighborhoods, so the true distance is a little wider.",
+    "Unweighted CPS respondents with a disability and a valid turnout answer in the state-year.": "How many people with a disability in the state told the survey whether they voted. The fewer there are, the rougher the numbers.",
     "Nullable indicator that CPS November Voting Supplement estimates were Hur-Achen raked to official turnout (boolean; NULL when CPS estimates are absent).": "Whether those shares were adjusted to match the official count of voters. More people say in surveys that they voted than did.",
     "True when county overlaps a Census AIANNH tribal area (2020+; nullable).": "Whether part of the county is tribal land.",
     "Share of county land area overlapping Census AIANNH tribal lands (2020+).": "Share of the county's land that is tribal land, from 0 to 1.",
