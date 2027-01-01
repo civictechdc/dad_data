@@ -46,6 +46,8 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
       newly_marked: '381',
       retracted_to_clean: '94',
       reattributed_or_set: '117',
+      blank_to_set: '52',
+      reattributed_erratum_id: '65',
     },
     catalogVersion: 'test12345678',
     activeReleaseId: 'test1234567890',
@@ -77,21 +79,27 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
     },
   };
   const html = renderAt(<MethodPage initialData={payload} />, '/how-we-know', '/how-we-know');
+  assert.match(html, /El Dorado County, California/);
+  assert.match(html, /2,269/);
+  assert.match(html, /864/);
   assert.match(html, /17,236/);
   assert.match(html, /16,696/);
   assert.match(html, /159/);
   assert.match(html, /381/);
-  assert.match(html, /remove 94 marks/);
-  assert.match(html, /correct 117 others using official counts/);
+  assert.match(html, /remove 94 of our own marks/);
+  assert.match(html, /replace 52 with official counts/);
+  assert.match(html, /update 65 others with clearer explanations while keeping them out of rates/);
+  assert.match(html, /dated synthetic-check test on December 26, 2026 \(testing our check rules, not current-release accuracy\), our checks caught 39 of 50 planted mistakes/);
   assert.match(html, /we put 50 made-up mistakes into a copy of the survey\. In the newest test \(December 26, 2026\), the checks caught 39\./);
-  assert.match(html, /But some are, without a mark\./);
+  assert.match(html, /Documented issues in the records/);
+  assert.match(html, /Have another record or an explanation\? Send it to us\./);
   assert.match(html, /Why it is marked/);
   assert.match(html, />Basis</);
   assert.match(html, /Contradiction/);
   assert.match(html, /Judgment call/);
   assert.match(html, /kept separate from both zero/);
   assert.match(html, /not modeled estimates/);
-  assert.doesNotMatch(html, /What is wrong/);
+  assert.doesNotMatch(html, /What is wrong|correct 117 others using official counts/);
   assert.doesNotMatch(html, /\bNaN\b/);
 });
 

@@ -128,8 +128,8 @@ export function TownPage() {
             ))}
           </dl>
 
-          {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
-          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
+          {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} stateName={data.stateName} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} stateName={data.stateName} />}
           {data.changed && <ChangedBox data={data.changed} year={data.year} />}
         </div>
       </header>

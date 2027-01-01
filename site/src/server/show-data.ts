@@ -26,7 +26,8 @@ const ofVoters = (share: number) => `${percent(share, 1)} of voters`;
  */
 const REASON: Partial<Record<Missing, string>> = {
   not_available: 'Office has no number for this (−99)',
-  not_applicable: 'Does not apply to the office (−88 or −77)',
+  not_applicable: 'Does not apply or valid skip (−88 or −77)',
+  not_asked: 'Question not asked in this survey (−66)',
   not_reported: 'Left blank in the survey file',
 };
 
