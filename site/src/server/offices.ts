@@ -33,8 +33,11 @@ export const OFFICE_COLUMNS = {
   pollWorkers: 'pworker_tot',
 } as const;
 
-/** Answers with no line of their own on a page. Two tell whether an office's mail ballots contradict each other, and `drop-boxes.ts` uses the third. */
-export const CHECK_COLUMNS = { mailCounted: 'mail_count', mailVoters: 'turnout_mail', dropBoxesEarly: 'dropbox_ev_tot' } as const;
+/**
+ * Answers with no line of their own on a page. Two tell whether an office's mail ballots contradict each other, `drop-boxes.ts`
+ * uses the third, and the last tells whether the registered voters leave anyone out.
+ */
+export const CHECK_COLUMNS = { mailCounted: 'mail_count', mailVoters: 'turnout_mail', dropBoxesEarly: 'dropbox_ev_tot', inactive: 'regist_inctv' } as const;
 
 /** The survey's counts, and two that are worked out: `provisionalOutcomes` in `state-rate-math.ts` and `dropBoxesCompared` in `drop-boxes.ts`. */
 export type Count = keyof typeof OFFICE_COLUMNS | keyof typeof CHECK_COLUMNS | 'provisionalOutcomes' | 'dropBoxesCompared';

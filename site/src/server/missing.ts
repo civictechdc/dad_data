@@ -170,15 +170,33 @@ export function isNoRegistrationRule(
   return earliestRule?.value === 'no_registration' && year < earliestRule.year;
 }
 
+/** From this share of a place's registered voters on, a page says that its inactive voters are left out. */
+const MIN_LEFT_OUT = 0.01;
+
+/**
+ * Said where offices gave their active voters as all of their registered voters, and counted the inactive ones apart. From 2010
+ * to 2016 the survey asked which of the two an office does (question A2), so a list can look far larger from one election to the next.
+ */
+export function activeOnlyNote(offices: readonly Office[]): string | null {
+  const counted = offices.filter((o) => o.registered && !o.held.has('registered'));
+  const activeOnly = counted.filter((o) => o.registered === o.active && o.inactive);
+  const add = (of: readonly Office[], count: Count) => of.reduce((sum, o) => sum + (o[count] ?? 0), 0);
+  if (!activeOnly.length || add(activeOnly, 'inactive') < MIN_LEFT_OUT * add(counted, 'registered')) return null;
+  const where = activeOnly.length === counted.length ? '' : ` at ${activeOnly.length} of ${counted.length} offices`;
+  return `Active voters only${where}. Inactive voters, who can still vote, were counted apart, so shares of registered voters come out higher.`;
+}
+
 /** The totals as tables write them, preserving sentinel reasons when every office agrees. */
 export function shownTotals(
   registered: number | null,
   ballots: number | null,
   held: Pick<HeldBack, 'filed'> | null,
   offices: readonly Office[] = [],
-): { registered: string; ballots: string } {
+): { registered: string; activeOnly?: string; ballots: string } {
+  const activeOnly = registered === null ? null : activeOnlyNote(offices);
   return {
     registered: showCount(registered, held?.filed?.registered, countMissingReason(offices, 'registered')),
+    ...(activeOnly && { activeOnly }),
     ballots: showCount(ballots, held?.filed?.ballots, countMissingReason(offices, 'ballots')),
   };
 }

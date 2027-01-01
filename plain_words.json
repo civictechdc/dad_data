@@ -779,7 +779,7 @@
     "VRA Section 203 limited-English-proficient voting-age citizen percentage (percentage points [0, 100]).": "Those citizens as a percent of all citizens of voting age in the place.",
     "Census VRA Section 203 coverage flag indicator code.": "Whether the place must offer help to this language group. It is 1 on every row.",
     "Federal Register VRA Section 203 determination year.": "The year that the Census Bureau decided which places must offer help.",
-    "EAC EAVS Section A: Registration totals reported count (regist tot).": "All people registered and eligible to vote in the general election, both active and inactive.",
+    "EAC EAVS Section A: Registration totals reported count (regist tot).": "People registered to vote in the general election, as the office counts them. Most offices count active and inactive voters. Some count only the active ones, such as most of California's from 2008 to 2014 and all of South Carolina's from 2008 to 2018. So those numbers are too low next to other years and states.",
     "EAC EAVS Section A: Registration totals reported count (regist actv).": "Registered voters with active status, who can vote with no further steps.",
     "EAC EAVS Section A: Registration totals reported count (regist inctv).": "Registered voters with inactive status, who can still vote but may have to confirm their address first.",
     "EAC EAVS Section A (Voter registration totals) free-text description/model label (regist_oth_str).": "The office's own words for that group. From 2024 on.",

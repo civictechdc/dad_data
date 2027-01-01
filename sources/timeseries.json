@@ -30,7 +30,7 @@
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
         {"name": "Jurisdiction_Name", "logicalType": "string", "physicalType": "Utf8", "description": "The election office's area, such as a county, city or town.", "required": true},
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true},
-        {"name": "regist_tot", "logicalType": "integer", "physicalType": "Int64", "description": "All people registered and eligible to vote in the general election, both active and inactive."},
+        {"name": "regist_tot", "logicalType": "integer", "physicalType": "Int64", "description": "People registered to vote in the general election, as the office counts them. Most offices count active and inactive voters. Some count only the active ones, such as most of California's from 2008 to 2014 and all of South Carolina's from 2008 to 2018. So those numbers are too low next to other years and states."},
         {"name": "regist_actv", "logicalType": "integer", "physicalType": "Int64", "description": "Registered voters with active status, who can vote with no further steps."},
         {"name": "regist_inctv", "logicalType": "number", "physicalType": "Float64", "description": "Registered voters with inactive status, who can still vote but may have to confirm their address first."},
         {"name": "regist_oth_str", "logicalType": "string", "physicalType": "Utf8", "description": "The office's own words for that group. From 2024 on."},

@@ -141,7 +141,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                   ? 'No voter registration in this state'
                   : data.kpis.shown.registered === EAVS_SENTINEL_LABELS.not_available
                     ? `Marked “not available” in ${data.year}`
-                    : `On the list in ${data.year}, with inactive voters where offices count them`}
+                    : data.kpis.shown.activeOnly ?? `On the list in ${data.year}, with inactive voters where offices count them`}
               </div>
             </div>
             <div className="dd-card p-4">
