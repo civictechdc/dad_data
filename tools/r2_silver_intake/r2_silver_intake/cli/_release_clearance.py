@@ -20,13 +20,13 @@ from r2_silver_intake.cli._ring0_clearance import (
 from r2_silver_intake.cli._source_keys import (
     InvalidSourceKey,
     canonical_source_key,
+    decode_source,
     extract_embedded_bucket_uris,
     extract_raw_subpath,
     extract_raw_subpaths,
     extract_silver_v1_keys,
     fold_security_text,
     inspect_non_bucket_url,
-    is_non_bucket_url,
     is_silver_namespace_key,
     source_id,
     text_contains_silver_private,
@@ -130,18 +130,15 @@ def carry_forward_denial(
         paths: set[str] = set()
         for record in records:
             if record and (remap := record.get("remapped_from_r2_key")):
-                remap_str = str(remap)
+                decoded_remap = decode_source(str(remap))
                 remap_parts = (
-                    [p.strip() for p in remap_str.split(";")]
-                    if ";" in remap_str
-                    else [remap_str.strip()]
+                    [p.strip() for p in decoded_remap.split(";")]
+                    if ";" in decoded_remap
+                    else [decoded_remap.strip()]
                 )
                 if any(not p for p in remap_parts):
                     return "quarantine_unreviewed"
                 for remap_part in remap_parts:
-                    if is_non_bucket_url(remap_part):
-                        urls.add(remap_part)
-                        continue
                     keys.add(canonical_source_key(remap_part))
                     for emb_uri in extract_embedded_bucket_uris(remap_part):
                         paths.add(canonical_source_key(emb_uri))

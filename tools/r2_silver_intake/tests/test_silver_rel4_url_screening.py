@@ -652,3 +652,48 @@ def test_r6_raw_disposition_screens_embedded_bucket_uris() -> None:
     disp = classify_raw_object_disposition("a/b/../../r2://d6_voter_panel/report.csv")
     assert disp.disposition == "ring1_enclave_permanent"
     assert disp.allow_public_silver is False
+
+
+@pytest.mark.parametrize(
+    ("remap_val", "expected_reason"),
+    [
+        ("raw/tx/counts.csv%3braw/fetched-tier-bc/pa_voter_file/r.csv", "ring1_enclave_permanent"),
+        (
+            "raw/tx/counts.csv\uff1braw/fetched-tier-bc/pa_voter_file/r.csv",
+            "ring1_enclave_permanent",
+        ),
+        ("https://example.org/a?x=1;y=2", "quarantine_unreviewed"),
+        ("https://example.org/clean.csv", "quarantine_unreviewed"),
+    ],
+)
+def test_r7_remapped_from_r2_key_decodes_semicolon_and_rejects_urls(
+    remap_val: str, expected_reason: str
+) -> None:
+    """R7: remapped_from_r2_key decodes %3b / fullwidth semicolon and rejects non-bucket URLs."""
+    assert (
+        carry_forward_denial(
+            {"raw_r2_keys": ["raw/tx/counts.csv"], "remapped_from_r2_key": remap_val},
+            None,
+            None,
+            source_catalog=None,
+        )
+        == expected_reason
+    )
+
+
+@pytest.mark.parametrize(
+    ("malformed_key", "expected_disposition"),
+    [
+        ("a/b/r2://", "quarantine_unreviewed"),
+        ("a/b/r2://bucket/../../escape.csv", "quarantine_unreviewed"),
+        ("a/b/r2://silver_private/x.parquet", "ring1_enclave_permanent"),
+        ("a/b/s3://d6_voter_panel/../../safe.csv", "quarantine_unreviewed"),
+    ],
+)
+def test_r7_raw_disposition_handles_malformed_embedded_bucket_uris_fail_closed(
+    malformed_key: str, expected_disposition: str
+) -> None:
+    """R7: malformed/escaping embedded bucket URIs return fail-closed disposition without crash."""
+    disp = classify_raw_object_disposition(malformed_key)
+    assert disp.disposition == expected_disposition
+    assert disp.allow_public_silver is False

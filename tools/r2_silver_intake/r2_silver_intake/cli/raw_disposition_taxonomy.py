@@ -294,11 +294,15 @@ def classify_raw_object_disposition(
         if url_disp is not None:
             return url_disp
         norm = canonical_source_key(r2_key)
-        embedded_buckets = extract_embedded_bucket_uris(r2_key)
+        emb_norms = [canonical_source_key(u) for u in extract_embedded_bucket_uris(r2_key)]
     except InvalidSourceKey:
+        if text_contains_silver_private(r2_key):
+            return RawDisposition(
+                r2_key, "ring1_enclave_permanent", "silver_private_provenance", False
+            )
         return RawDisposition(r2_key, "quarantine_unreviewed", "invalid_source_key", False)
-    for emb_uri in embedded_buckets:
-        if (emb_norm := canonical_source_key(emb_uri)) != norm:
+    for emb_norm in emb_norms:
+        if emb_norm != norm:
             emb_disp = classify_raw_object_disposition(
                 emb_norm,
                 pii_markers=pii_markers,
