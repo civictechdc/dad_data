@@ -195,11 +195,27 @@ function plainWashoeElectionLabel(electionId: string | undefined, year: number):
 
 export type OptionalPanelLoader = (tableName: string, columns?: string[]) => Promise<Row[]>;
 
+interface StateMail {
+  abbr: string;
+  year: number;
+  returned: number;
+  counted: number;
+  rejected: number;
+  hiddenReturned: boolean;
+  hiddenRejected: boolean;
+  missingReturned: boolean;
+  missingCounted: boolean;
+  missingRejected: boolean;
+  badIdentity: number;
+  channels: Set<string>;
+  counties: Set<string>;
+}
+
 export async function darkGoldMailPanels(
   store: CoreStore,
   loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
 ): Promise<DataPanel[]> {
-  const [funnel, spm, rto, meCohorts, washoe] = await Promise.all([
+  const [funnel, stateTotals, spm, rto, meCohorts, washoe] = await Promise.all([
     loadOptional('mail-lifecycle-funnel-7state', [
       'Year',
       'election_id',
@@ -212,6 +228,15 @@ export async function darkGoldMailPanels(
       'stage_7_counted',
       'stage_8_rejected_total',
       'funnel_identity_ok',
+    ]),
+    loadOptional('mail-ballot-state-totals', [
+      'Year',
+      'election_id',
+      'State_Abbr',
+      'mail_channel',
+      'ballots_returned',
+      'ballots_counted',
+      'ballots_rejected',
     ]),
     loadOptional('usps-spm-county-rollup', [
       'Year',
@@ -270,24 +295,7 @@ export async function darkGoldMailPanels(
               eid > cur.electionId)));
       if (wins) chosenElection.set(abbr, { year: yr, electionId: eid });
     }
-    const byState = new Map<
-      string,
-      {
-        abbr: string;
-        year: number;
-        returned: number;
-        counted: number;
-        rejected: number;
-        hiddenReturned: boolean;
-        hiddenRejected: boolean;
-        missingReturned: boolean;
-        missingCounted: boolean;
-        missingRejected: boolean;
-        badIdentity: number;
-        channels: Set<string>;
-        counties: Set<string>;
-      }
-    >();
+    const byState = new Map<string, StateMail>();
     for (const r of funnel) {
       const abbr = str(r.State_Abbr).toUpperCase();
       const chosen = chosenElection.get(abbr);
@@ -335,7 +343,38 @@ export async function darkGoldMailPanels(
       if (fips) target.counties.add(fips);
       byState.set(abbr, target);
     }
+    // Counties that we hide don't add up to the state. Its own totals then take their place, one for each kind of mail ballot.
+    const withStateTotals = (s: StateMail): (StateMail & { kind?: string })[] => {
+      const own = stateTotals.filter(
+        (t) =>
+          str(t.State_Abbr).toUpperCase() === s.abbr &&
+          cleanNumeric(t.Year) === s.year &&
+          str(t.election_id) === chosenElection.get(s.abbr)!.electionId,
+      );
+      if (s.badIdentity > 0 || !(s.hiddenReturned || s.hiddenRejected)) return [s];
+      if (!own.some((t) => cleanNumeric(t.ballots_returned) !== null)) return [s];
+      return own.map((t) => {
+        const channel = str(t.mail_channel);
+        const returned = cleanNumeric(t.ballots_returned);
+        const counted = cleanNumeric(t.ballots_counted);
+        const rejected = cleanNumeric(t.ballots_rejected);
+        return {
+          ...s,
+          kind: own.length > 1 ? (channel === 'uocava_mail' ? 'military and overseas' : 'without military and overseas') : undefined,
+          channels: new Set([channel]),
+          returned: returned ?? 0,
+          counted: counted ?? 0,
+          rejected: rejected ?? 0,
+          hiddenReturned: returned === null,
+          hiddenRejected: rejected === null,
+          missingReturned: false,
+          missingCounted: counted === null,
+          missingRejected: false,
+        };
+      });
+    };
     const rows = [...byState.values()]
+      .flatMap(withStateTotals)
       .filter((s) => s.badIdentity > 0 || s.hiddenReturned || s.hiddenRejected || s.missingReturned || s.returned > 0)
       .map((s) => {
         // Only one county of the state is in the file (Washoe in Nevada), so its numbers aren't the state's.
@@ -357,7 +396,7 @@ export async function darkGoldMailPanels(
           !unexplainedZeroRejected;
         return {
           ...s,
-          name: `${isCounty ? `${county?.name ?? 'One county'}, ` : ''}${nameOf(store, s.abbr)}`,
+          name: `${isCounty ? `${county?.name ?? 'One county'}, ` : ''}${nameOf(store, s.abbr)}${s.kind ? ` (${s.kind})` : ''}`,
           to: county ? countyPath(s.abbr, county.fips) : statePath(s.abbr),
           isCounty,
           unexplainedZeroRejected,
@@ -369,7 +408,7 @@ export async function darkGoldMailPanels(
         };
       })
       .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
-    const stateCount = rows.filter((s) => !s.isCounty).length;
+    const stateCount = new Set(rows.filter((s) => !s.isCounty).map((s) => s.abbr)).size;
     const places = [
       ...(stateCount > 0 ? [countOf(stateCount, 'state')] : []),
       ...rows.filter((s) => s.isCounty).map((s) => s.name),
@@ -378,7 +417,7 @@ export async function darkGoldMailPanels(
     // States first, so that "Washoe County, Nevada" ends the list and its comma can't split it.
     const hiddenNames = [...withHidden.filter((s) => !s.isCounty), ...withHidden.filter((s) => s.isCounty)].map((s) => s.name);
     const hiddenNote = hiddenNames.length > 0
-      ? ` We hide some counts for ${joinWords(hiddenNames)}, because they could reveal groups of 1 to 10 ballots. So we can’t add up ${hiddenNames.length === 1 ? 'its total' : 'their totals'} here.`
+      ? ` We hide some counts for ${joinWords(hiddenNames)}, because they could reveal groups of 1 to 10 ballots. So we can’t give ${hiddenNames.length === 1 ? 'its total' : 'their totals'} here.`
       : '';
     const unsaid = rows
       .flatMap((s) => {
@@ -423,7 +462,9 @@ export async function darkGoldMailPanels(
             const channelText = s.channels.has('mail_combined_unsplit')
               ? 'Mail and drop box combined'
               : s.channels.has('uocava_mail')
-                ? 'Mail incl. military/overseas; drop box separated'
+                ? s.channels.size > 1
+                  ? 'Mail incl. military/overseas; drop box separated'
+                  : 'Military and overseas only'
                 : 'Mail only (drop box separated)';
             return [
               { text: s.name, to: s.to },

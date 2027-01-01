@@ -581,7 +581,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   assert.deepEqual(cells.get('California'), ['Not given', 'Not given', 'Not given']);
   assert.match(
     withHidden!.note!,
-    /We hide some counts for Maine, PA and Washoe County, Nevada, because they could reveal groups of 1 to 10 ballots\. So we can’t add up their totals here\./,
+    /We hide some counts for Maine, PA and Washoe County, Nevada, because they could reveal groups of 1 to 10 ballots\. So we can’t give their totals here\./,
   );
   assert.equal(withHidden!.note!.match(/The file of/g)?.length, 3);
   assert.match(withHidden!.note!, /The file of PA doesn’t say how many were rejected\./);
@@ -627,7 +627,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   );
   assert.match(
     mixedHiddenAndMissing!.note!,
-    /We hide some counts for California, because they could reveal groups of 1 to 10 ballots\. So we can’t add up its total here\./,
+    /We hide some counts for California, because they could reveal groups of 1 to 10 ballots\. So we can’t give its total here\./,
   );
   assert.match(mixedHiddenAndMissing!.note!, /The file of California doesn’t give a complete return count\./);
 
@@ -683,7 +683,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   );
   assert.match(
     singleHidden!.note!,
-    /We hide some counts for Maine, because they could reveal groups of 1 to 10 ballots\. So we can’t add up its total here\./,
+    /We hide some counts for Maine, because they could reveal groups of 1 to 10 ballots\. So we can’t give its total here\./,
   );
   assert.doesNotMatch(singleHidden!.note!, /their totals/);
 

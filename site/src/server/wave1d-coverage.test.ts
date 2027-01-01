@@ -161,7 +161,11 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
     assert.ok(!seenStates.has(stateName), `duplicate state row ${stateName}`);
     seenStates.add(stateName);
     assert.notEqual(stateName, 'Nevada', 'only Washoe County is in the file');
-    if (['North Carolina', 'Georgia', 'Maine', 'Washoe County, Nevada'].includes(stateName)) {
+    if (stateName.endsWith(' (military and overseas)')) {
+      assert.equal(row[5]!.text, 'Military and overseas only', stateName);
+    } else if (stateName.endsWith(' (without military and overseas)')) {
+      assert.equal(row[5]!.text, 'Mail only (drop box separated)', stateName);
+    } else if (['North Carolina', 'Georgia', 'Maine', 'Washoe County, Nevada'].includes(stateName)) {
       assert.equal(row[5]!.text, 'Mail incl. military/overseas; drop box separated', stateName);
     } else {
       assert.equal(row[5]!.text, 'Mail and drop box combined', stateName);
