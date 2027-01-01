@@ -496,7 +496,7 @@ test('Inline links inside muted text blocks carry default underlines (WCAG 1.4.1
   const exitNumbersHtml = renderAt(
     <ExitNumbers
       rows={[{
-        stateAbbr: 'OH', stateName: 'Ohio', noticeRate2020: 0.1, noticeRate2024: 0.2, deltaPp: 10,
+        stateAbbr: 'OH', stateName: 'Ohio', noticeRate2020: 0.1, noticeRate2024: 0.2, likeForLikeRate2024: null, deltaPp: 10,
         movedRemovalChangePct: -10, movedMatchedCountyCount: 1, movedTotalCountyCount: 1,
         hasImpossibleFiling: false,
         before: { year: 2020, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit', registeredVoters: 1000, confnotcTot: 100, confnotcUnret: 50, movedRemovals: 20 },
