@@ -79,6 +79,18 @@ def test_matching_mail_counts_do_not_escalate_but_a_planted_difference_does(run_
         floats="number usual_number lowest_other highest_other",
         strs="eavs_row_id question State_Abbr place_id place_name reason evidence",
     )
+    plain_signals = office_signals.select(
+        [
+            "eavs_row_id",
+            "question",
+            "Year",
+            "State_Abbr",
+            "place_id",
+            "place_name",
+            "number",
+            "evidence",
+        ]
+    )
     tables = {
         "timeseries": surveys,
         "timeseries_details": source(
@@ -88,18 +100,8 @@ def test_matching_mail_counts_do_not_escalate_but_a_planted_difference_does(run_
         "county_deaths": _empty(ints="Year", floats="deaths", strs="county_fips"),
         "survey_totals": duckdb.sql(duck_sql("survey_totals")).to_arrow_table(),
         "odd_numbers": office_signals,
-        "few_active_voters": office_signals.select(
-            [
-                "eavs_row_id",
-                "question",
-                "Year",
-                "State_Abbr",
-                "place_id",
-                "place_name",
-                "number",
-                "evidence",
-            ]
-        ),
+        "few_active_voters": plain_signals,
+        "lists_not_adding_up": plain_signals,
         "unusual_states": _empty(ints="Year", floats="number", strs="question State_Abbr evidence"),
         "state_mail_ballots": pa.table(
             {

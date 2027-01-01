@@ -165,6 +165,8 @@ WITH died AS (
   SELECT *, 'far_from_state_count' FROM state_counts
   UNION ALL
   SELECT *, 'active_voters_near_ballots' FROM few_active_voters
+  UNION ALL
+  SELECT *, 'contradicted_by_own_answers' FROM lists_not_adding_up
 ), by_rule AS (
   SELECT coalesce(d.eavs_row_id, f.eavs_row_id) AS eavs_row_id, coalesce(d.question, f.question) AS question, coalesce(d."Year", f."Year") AS "Year",
          coalesce(d."State_Abbr", f."State_Abbr") AS "State_Abbr", coalesce(d.place_id, f.place_id) AS place_id, coalesce(d.place_name, f.place_name) AS place_name,

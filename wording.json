@@ -1296,9 +1296,9 @@
   "survey_unusual_numbers": {
     "limitations": [
       "A number here isn't a mistake that we found. It can be real, for example after a new law or a one-time cleanup of the voter list. We didn't ask the offices.",
-      "The list isn't complete. It leaves out offices with fewer than five other surveys to compare with, small numbers, and questions about \"other\" kinds.",
+      "The list isn't complete. Most comparisons leave out offices with fewer than five other surveys, small numbers, and questions about \"other\" kinds.",
       "Where several offices of a state are far from their other surveys in the same year, none of them is here for that question, because the state probably did something else that year.",
-      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here. Neither are numbers that another answer of the same office contradicts, such as fewer mail ballots sent back than counted. We read some of those one by one. Where we couldn't tell which answer is wrong, the number is here with what we compared.",
+      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here. Some numbers here don't fit another answer of the same office, or its list of voters doesn't add up. Then one of its answers is off, but we can't prove which one. Each has what we compared.",
       "The signal, comparison, and evidence-grade columns show what each row was compared against; one-by-one review entries do not separate human from automated checks."
     ],
     "publishers": [
