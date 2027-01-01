@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadCsvFile } from '../csv-data.js';
+import { loadErrata } from './sources.js';
 import { plainErratum, withBasis } from './errata-text.js';
 
-const said = loadCsvFile('upstream_errata.csv').map((e) => plainErratum(e.evidence_summary || e.pipeline_handling || ''));
+const said = loadErrata().map((e) => plainErratum(e.evidence_summary || e.pipeline_handling || ''));
 
 test('Every known error is described in words, without column names or row codes', () => {
   assert.ok(said.length > 1000);
   for (const text of said) {
     assert.ok(text.trim(), 'a known error needs a description');
-    assert.doesNotMatch(text, /\b[a-z]+_(tot|count|rej|ret|ed|ev)\b|\b(turnout|remov|mail|pworker|pollplace|dropbox|reg|regist|regtot|regnew|regdup|regupd|regrej|trans|retrn|prov|provrsn|confnotc|confrsn)_\w+|\b\d{4}\|[A-Z]{2}\||\bNULL\b|= ?-(99|88)\b/, text);
+    assert.doesNotMatch(text, /\b[a-z]\w*_\w+|\b\d{4}\|[A-Z]{2}\||\bNULL\b|= ?-?\d/, text);
   }
 });
 

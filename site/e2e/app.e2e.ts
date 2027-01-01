@@ -31,10 +31,14 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     assert.equal(await alaska.getAttribute('aria-label'), 'AK 1.76% — Alaska', 'Alaska files one statewide row');
     const alabama = await page.locator('main a.state-tile[href="/places/al"]').getAttribute('aria-label');
     assert.equal(alabama, 'AL — Alabama: Not reported in full', 'Its counties filed the rejected mail ballots, but not the ones sent back');
-    const background = (state: string) =>
-      page.locator(`main a.state-tile[href="/places/${state}"]`).evaluateAll(([tile]) => getComputedStyle(tile!).backgroundImage);
-    assert.ok((await background('al')).includes('gradient'), 'A state without a number is hatched');
-    assert.equal(await background('tx'), 'none', 'A state with a number is not hatched');
+    const plain = await alaska.evaluateAll(([t]) => getComputedStyle(t!).backgroundImage);
+    const hatched = await page
+      .locator('main a.state-tile[href="/places/al"]')
+      .evaluateAll(([t]) => getComputedStyle(t!).backgroundImage);
+    assert.ok(hatched.includes('gradient') && plain === 'none', 'Only a state without a number is hatched');
+    const vtTile = page.locator('main a.state-tile[href="/places/vt"]');
+    assert.equal(await vtTile.getAttribute('aria-label'), "VT — Vermont: Doesn't add up", 'Strict mail check withholds Vermont');
+    assert.ok((await vtTile.evaluateAll(([t]) => getComputedStyle(t!).backgroundImage)).includes('gradient'), 'Withheld Vermont tile is hatched');
     const rejected = await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label');
     await page.locator('#home-map-measure').selectOption('turnout_rate');
     await page.locator('main a.state-tile[href="/places/al"][aria-label$="% — Alabama"]').waitFor({ timeout: 10_000 });
