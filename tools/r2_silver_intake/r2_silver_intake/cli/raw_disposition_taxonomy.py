@@ -39,6 +39,7 @@ from r2_silver_intake.cli._source_keys import (
     RING1_PERMANENT_RAW_PREFIXES,
     InvalidSourceKey,
     canonical_source_key,
+    extract_embedded_bucket_uris,
     fold_security_text,
     inspect_non_bucket_url,
     matches_ring1_prefix,
@@ -280,6 +281,7 @@ def classify_raw_object_disposition(
     pii_markers: Iterable[str] = (),
     entry_metadata: Mapping[str, Any] | None = None,
     report_metadata: Mapping[str, Any] | None = None,
+    allow_hard_blocked_path: bool = False,
 ) -> RawDisposition:
     """Classify the key using evidence from both the manifest and the fetch report."""
     try:
@@ -292,8 +294,24 @@ def classify_raw_object_disposition(
         if url_disp is not None:
             return url_disp
         norm = canonical_source_key(r2_key)
+        emb_norms = [canonical_source_key(u) for u in extract_embedded_bucket_uris(r2_key)]
     except InvalidSourceKey:
+        if text_contains_silver_private(r2_key):
+            return RawDisposition(
+                r2_key, "ring1_enclave_permanent", "silver_private_provenance", False
+            )
         return RawDisposition(r2_key, "quarantine_unreviewed", "invalid_source_key", False)
+    for emb_norm in emb_norms:
+        if emb_norm != norm:
+            emb_disp = classify_raw_object_disposition(
+                emb_norm,
+                pii_markers=pii_markers,
+                entry_metadata=entry_metadata,
+                report_metadata=report_metadata,
+                allow_hard_blocked_path=False,
+            )
+            if not emb_disp.allow_public_silver:
+                return emb_disp
     base_norm = strip_part_suffix(norm)
     norm_lower = fold_security_text(norm)
     base_lower = fold_security_text(base_norm)
@@ -323,7 +341,7 @@ def classify_raw_object_disposition(
                 allow_public_silver=False,
                 evidence="Verified Ring-1 individual voter/absentee/roster PII prefix.",
             )
-    hard_block = is_path_hard_blocked(norm_lower)
+    hard_block = None if allow_hard_blocked_path else is_path_hard_blocked(norm_lower)
     if hard_block is not None:
         return RawDisposition(
             r2_key=norm,

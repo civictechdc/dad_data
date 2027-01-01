@@ -21,12 +21,17 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     verify_etag_and_size,
 )
-from r2_silver_intake.cli._release_clearance import carry_forward_denial, incomplete_keys
+from r2_silver_intake.cli._release_clearance import (
+    carry_forward_denial,
+    incomplete_keys,
+    pre_normalized_entry_denial,
+)
 from r2_silver_intake.cli._release_common import (
     CLUSTER_INDEX_ADAPTER_ID,
     CLUSTER_INDEX_PARSER_VERSION,
     DERIVED_FAMILY_NAMES,
     LIVE_RECEIPT_CAPTURE_MAX_BYTES,
+    PRE_NORMALIZED_SCHEMA_VERSION,
     _base_unsharded_key,
 )
 from r2_silver_intake.cli._release_lineage import (
@@ -35,7 +40,11 @@ from r2_silver_intake.cli._release_lineage import (
     _lineage_entry_from_parts,
 )
 from r2_silver_intake.cli._release_provenance import _recompute_catalog_totals
-from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
+from r2_silver_intake.cli._source_keys import (
+    InvalidSourceKey,
+    source_id,
+    text_contains_silver_private,
+)
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -114,6 +123,26 @@ class LiveCarryForward:
     artifacts: dict[str, dict[str, Any]]
     lineage: dict[str, dict[str, Any]]
     exclusions: dict[str, dict[str, Any]]
+    pre_normalized_parquets: dict[str, Any] | None = None
+
+    def without_rebuilt_indexes(self, rebuilt_families: Sequence[str]) -> LiveCarryForward:
+        """Drop ``stale_cluster_index`` exclusions for families whose index was rebuilt."""
+        rebuilt_keys = {f"silver/v1/{fam}/_{fam}_cluster_index.parquet" for fam in rebuilt_families}
+        if not any(
+            k in rebuilt_keys and v.get("reason") == "stale_cluster_index"
+            for k, v in self.exclusions.items()
+        ):
+            return self
+        return LiveCarryForward(
+            artifacts=self.artifacts,
+            lineage=self.lineage,
+            exclusions={
+                k: v
+                for k, v in self.exclusions.items()
+                if not (k in rebuilt_keys and v.get("reason") == "stale_cluster_index")
+            },
+            pre_normalized_parquets=self.pre_normalized_parquets,
+        )
 
     def apply_to(self, catalog: dict[str, Any], live_catalog: Mapping[str, Any]) -> None:
         _append_live_families(catalog, live_catalog, self.artifacts)
@@ -123,6 +152,88 @@ class LiveCarryForward:
             ]
         _recompute_catalog_totals(catalog)
         assert_no_private_leaks(catalog, label="merged silver catalog")
+
+
+def filter_live_pre_normalized_parquets(
+    raw_doc: Any,
+    *,
+    schema_lookup: Mapping[str, Mapping[str, Any]],
+    manifest_lookup: Mapping[str, Mapping[str, Any]] | None = None,
+    combined_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    excluded_silver_keys: set[str] | frozenset[str] = frozenset(),
+    label: str = "live_catalog.pre_normalized_parquets",
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Filter live carried ``pre_normalized_parquets`` entries that fail Ring-0 clearance."""
+    if not isinstance(raw_doc, Mapping):
+        raise ValueError(f"Invalid {label}: expected a JSON object.")
+    schema_ver = str(raw_doc.get("schema_version") or "").strip()
+    if schema_ver != PRE_NORMALIZED_SCHEMA_VERSION:
+        raise ValueError(
+            f"Invalid {label}: schema_version={schema_ver!r} != {PRE_NORMALIZED_SCHEMA_VERSION!r}"
+        )
+    assert_no_private_leaks(raw_doc, label=label)
+
+    raw_entries = raw_doc.get("entries") if "entries" in raw_doc else raw_doc.get("admitted")
+    if not isinstance(raw_entries, list):
+        raise ValueError(f"Invalid {label}: expected 'admitted' or 'entries' list.")
+
+    if combined_catalog is None:
+        if manifest_lookup:
+            merged: dict[str, Mapping[str, Any]] = dict(schema_lookup)
+            for key, record in manifest_lookup.items():
+                merged[key] = {**record, "schema_record": merged.get(key)}
+            combined_catalog = merged
+        else:
+            combined_catalog = schema_lookup
+
+    kept: list[dict[str, Any]] = []
+    exclusions: dict[str, dict[str, Any]] = {}
+    raw_summary = raw_doc.get("summary") if isinstance(raw_doc.get("summary"), Mapping) else {}
+    raw_excl_by = raw_summary.get("excluded_by_reason")
+    excluded_by_reason = (
+        {str(k): int(v) for k, v in raw_excl_by.items()} if isinstance(raw_excl_by, Mapping) else {}
+    )
+
+    for idx, item in enumerate(raw_entries):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"Invalid {label}: entry must be an object.")
+        reason = pre_normalized_entry_denial(
+            item,
+            schema_lookup=schema_lookup,
+            manifest_lookup=manifest_lookup,
+            combined_catalog=combined_catalog,
+            excluded_silver_keys=excluded_silver_keys,
+        )
+        if reason is not None:
+            rk = str(item.get("r2_key") or "").strip()
+            safe_key = "[redacted_private_enclave_key]" if text_contains_silver_private(rk) else rk
+            base_id = safe_key if safe_key else f"entry#{idx}"
+            excl_key = f"pre_normalized:{base_id}"
+            if excl_key in exclusions:
+                excl_key = f"pre_normalized:{base_id}#{idx}"
+            exclusions[excl_key] = {
+                "r2_key": safe_key,
+                "family": "pre_normalized_parquets",
+                "row_count": int(item.get("row_count") or 0),
+                "reason": reason,
+            }
+            excluded_by_reason[reason] = excluded_by_reason.get(reason, 0) + 1
+            continue
+        kept.append(dict(item))
+
+    filtered_doc: dict[str, Any] = {
+        "schema_version": PRE_NORMALIZED_SCHEMA_VERSION,
+        "generated_at_utc": str(raw_doc.get("generated_at_utc") or ""),
+        "summary": {
+            "admitted_count": len(kept),
+            "admitted_rows": sum(int(e.get("row_count") or 0) for e in kept),
+            "admitted_bytes": sum(int(e.get("parquet_bytes") or 0) for e in kept),
+            "excluded_count": int(raw_summary.get("excluded_count") or 0) + len(exclusions),
+            "excluded_by_reason": dict(sorted(excluded_by_reason.items())),
+        },
+        "entries": kept,
+    }
+    return filtered_doc, exclusions
 
 
 def _merge_live_catalog_entries(
@@ -173,6 +284,9 @@ def prepare_live_carry_forward(
     visibility: str = "public",
     source_catalog: Mapping[str, Mapping[str, Any]] | None = None,
     prior_lineage_map: Mapping[str, Mapping[str, Any]] | None = None,
+    schema_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    manifest_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    include_pre_normalized: bool = False,
 ) -> LiveCarryForward:
     """Verify candidate objects and complete their source lists before merging indexes."""
     if visibility not in {"public", "private"}:
@@ -334,10 +448,26 @@ def prepare_live_carry_forward(
         }
         for ark, reason in reasons.items()
     }
+    filtered_pre_normalized: dict[str, Any] | None = None
+    if (
+        include_pre_normalized
+        and visibility == "public"
+        and live_catalog.get("pre_normalized_parquets") is not None
+    ):
+        filtered_pre_normalized, pre_exclusions = filter_live_pre_normalized_parquets(
+            live_catalog["pre_normalized_parquets"],
+            schema_lookup=schema_catalog if schema_catalog is not None else (source_catalog or {}),
+            manifest_lookup=manifest_catalog,
+            combined_catalog=source_catalog,
+            excluded_silver_keys=set(reasons.keys()) | set(explicit_prune_keys),
+            label="live_catalog.pre_normalized_parquets",
+        )
+        exclusions.update(pre_exclusions)
     return LiveCarryForward(
-        artifacts={k: art for k, (_, art) in candidates.items() if k not in exclusions},
-        lineage={k: v for k, v in verified.items() if k not in exclusions},
+        artifacts={k: art for k, (_, art) in candidates.items() if k not in reasons},
+        lineage={k: v for k, v in verified.items() if k not in reasons},
         exclusions=exclusions,
+        pre_normalized_parquets=filtered_pre_normalized,
     )
 
 
@@ -446,6 +576,59 @@ def _pick_family_readback_artifact(
     return artifacts[0]
 
 
+def _write_merged_cluster_index(
+    combined: pd.DataFrame,
+    *,
+    idx_pq: Path,
+    idx_key: str,
+    family: str,
+    bucket_name: str,
+) -> None:
+    """Sort, deduplicate, write, and verify one merged family cluster index Parquet."""
+    if "silver_r2_key" in combined.columns:
+        combined = combined.drop_duplicates(subset=["silver_r2_key"], keep="last")
+        combined = combined.sort_values("silver_r2_key", kind="mergesort").reset_index(drop=True)
+    combined = combined.reindex(columns=list(TABULAR_INDEX_COLUMNS))
+    write_silver_parquet(
+        combined,
+        idx_pq,
+        expected_columns=TABULAR_INDEX_COLUMNS,
+        arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
+        source_urls=[f"r2://{bucket_name}/manifests/schema_catalog.parquet"],
+        entity_grain="voter_aggregate",
+        adapter_id=CLUSTER_INDEX_ADAPTER_ID,
+        parser_version=CLUSTER_INDEX_PARSER_VERSION,
+        silver_r2_key=idx_key,
+        extra_meta={
+            "family": family,
+            "cluster_count": int(len(combined)),
+            "source_r2_keys": ["manifests/schema_catalog.parquet"],
+        },
+    )
+    _verify_cluster_index_parquet(idx_pq, family=family)
+
+
+def _download_filtered_live_cluster_index(
+    *,
+    client: R2Client,
+    idx_key: str,
+    idx_name: str,
+    live_obj: Any,
+    carried_keys: set[str],
+) -> pd.DataFrame:
+    """Download one live cluster index and keep only rows in ``carried_keys``."""
+    with tempfile.TemporaryDirectory() as td:
+        live_idx_path = Path(td) / idx_name
+        client.download_to_file(
+            idx_key,
+            live_idx_path,
+            expected_size=live_obj.size,
+            expected_etag=live_obj.etag,
+        )
+        live_df = pd.read_parquet(live_idx_path)
+    return live_df[live_df["silver_r2_key"].isin(carried_keys)]
+
+
 def _merge_live_cluster_indexes(
     silver_v1_root: Path,
     *,
@@ -453,18 +636,53 @@ def _merge_live_cluster_indexes(
     existing_objects: dict[str, Any],
     carried_keys: set[str],
     staged_keys: set[str],
+    stale_index_keys: set[str] | frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Preserve untouched cluster rows from live ``_<family>_cluster_index.parquet`` files."""
+    """Preserve untouched cluster rows from live ``_<family>_cluster_index.parquet`` files.
+
+    Also rebuilds a filtered cluster index from live R2 when a family has no newly staged local
+    Parquets, its live cluster index was invalidated as ``stale_cluster_index`` due to
+    carry-forward exclusions, and surviving carried artifacts remain for that family.
+    """
     merged_families: list[str] = []
+    bucket_name = getattr(client, "bucket", DEFAULT_RAW_BUCKET)
     for family in ("tabular", "excel", "tar_bundle"):
         fdir = silver_v1_root / family
-        if not is_safe_dir(fdir):
-            continue
         idx_pq = fdir / f"_{family}_cluster_index.parquet"
         idx_key = f"silver/v1/{family}/_{family}_cluster_index.parquet"
-        parquets = safe_files(fdir, "*.parquet", recursive=False)
+        if fdir.is_symlink() or (fdir.exists() and not is_safe_dir(fdir)):
+            continue
+        parquets = safe_files(fdir, "*.parquet", recursive=False) if is_safe_dir(fdir) else []
+        if not parquets:
+            if idx_key not in stale_index_keys or idx_key not in existing_objects:
+                continue
+            fam_prefix = f"silver/v1/{family}/"
+            if not any(
+                k.startswith(fam_prefix) and not Path(k).name.startswith("_") for k in carried_keys
+            ):
+                continue
+            kept_live = _download_filtered_live_cluster_index(
+                client=client,
+                idx_key=idx_key,
+                idx_name=idx_pq.name,
+                live_obj=existing_objects[idx_key],
+                carried_keys=carried_keys,
+            )
+            if kept_live.empty:
+                continue
+            fdir.mkdir(parents=True, exist_ok=True)
+            _write_merged_cluster_index(
+                kept_live,
+                idx_pq=idx_pq,
+                idx_key=idx_key,
+                family=family,
+                bucket_name=bucket_name,
+            )
+            merged_families.append(family)
+            continue
+
         if idx_pq not in parquets:
-            if parquets and idx_key in existing_objects:
+            if idx_key in existing_objects:
                 raise ValueError(
                     f"Cannot merge live cluster index for {family}: staged Parquets exist "
                     f"and {idx_key} is live, but local {idx_pq.name} is missing."
@@ -475,45 +693,24 @@ def _merge_live_cluster_indexes(
         staged = local_df["silver_r2_key"].isin(staged_keys)
         kept_live = local_df.iloc[0:0]
         if idx_key in existing_objects:
-            with tempfile.TemporaryDirectory() as td:
-                live_idx_path = Path(td) / idx_pq.name
-                live_obj = existing_objects[idx_key]
-                client.download_to_file(
-                    idx_key,
-                    live_idx_path,
-                    expected_size=live_obj.size,
-                    expected_etag=live_obj.etag,
-                )
-                live_df = pd.read_parquet(live_idx_path)
-            kept_live = live_df[live_df["silver_r2_key"].isin(carried_keys)]
+            kept_live = _download_filtered_live_cluster_index(
+                client=client,
+                idx_key=idx_key,
+                idx_name=idx_pq.name,
+                live_obj=existing_objects[idx_key],
+                carried_keys=carried_keys,
+            )
         if kept_live.empty and staged.all():
             _verify_cluster_index_parquet(idx_pq, family=family)
             continue
         local_df = local_df[staged]
         combined = pd.concat([kept_live, local_df], ignore_index=True)
-        if "silver_r2_key" in combined.columns:
-            combined = combined.drop_duplicates(subset=["silver_r2_key"], keep="last")
-            combined = combined.sort_values("silver_r2_key", kind="mergesort").reset_index(
-                drop=True
-            )
-        combined = combined.reindex(columns=list(TABULAR_INDEX_COLUMNS))
-        bucket_name = getattr(client, "bucket", DEFAULT_RAW_BUCKET)
-        write_silver_parquet(
+        _write_merged_cluster_index(
             combined,
-            idx_pq,
-            expected_columns=TABULAR_INDEX_COLUMNS,
-            arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
-            source_urls=[f"r2://{bucket_name}/manifests/schema_catalog.parquet"],
-            entity_grain="voter_aggregate",
-            adapter_id=CLUSTER_INDEX_ADAPTER_ID,
-            parser_version=CLUSTER_INDEX_PARSER_VERSION,
-            silver_r2_key=idx_key,
-            extra_meta={
-                "family": family,
-                "cluster_count": int(len(combined)),
-                "source_r2_keys": ["manifests/schema_catalog.parquet"],
-            },
+            idx_pq=idx_pq,
+            idx_key=idx_key,
+            family=family,
+            bucket_name=bucket_name,
         )
-        _verify_cluster_index_parquet(idx_pq, family=family)
         merged_families.append(family)
     return merged_families

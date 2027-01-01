@@ -13,6 +13,9 @@ from r2_silver_intake.intake.pii_policy import is_path_hard_blocked
 
 _BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
 _URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+_EMBEDDED_BUCKET_URI_RE = re.compile(r"(?:^|[^a-zA-Z0-9+.-])((?:r2|s3)://)", re.IGNORECASE)
+_EMBEDDED_FILE_URI_RE = re.compile(r"(?:^|[^a-zA-Z0-9+.-])file://", re.IGNORECASE)
+_LEADING_PREFIX_RE = re.compile(r"^(?:[\s/]+|\.(?:/+|$))+")
 _ARCHIVE_MEMBER_DELIM_RE = re.compile(r"::|!/")
 _BUCKET_SCHEMES: tuple[str, ...] = ("r2://", "s3://")
 _MAX_DECODE_ROUNDS = 16
@@ -77,6 +80,8 @@ class ParsedSourceUrl:
     silver_v1_keys: frozenset[str]
     nested_texts: tuple[str, ...] = ()
     has_invalid_nested_url: bool = False
+    non_path_candidates: tuple[str, ...] = ()
+    bucket_uri_candidates: frozenset[str] = frozenset()
 
 
 def fold_security_text(text: str) -> str:
@@ -143,21 +148,23 @@ def extract_silver_v1_keys(text: str) -> set[str]:
     return set()
 
 
+def extract_raw_subpaths(path: str) -> tuple[str, ...]:
+    """Extract every ``raw/...`` subpath across archive segments and nested ``/raw/`` offsets."""
+    found: list[str] = []
+    for segment in path.split("::"):
+        folded = fold_security_text(segment)
+        parts = segment.split("/")
+        folded_parts = folded.split("/")
+        for pos, seg in enumerate(folded_parts):
+            if seg == "raw" and pos > 0 and pos + 1 < len(parts):
+                found.append("/".join(parts[pos:]))
+    return tuple(dict.fromkeys(found))
+
+
 def extract_raw_subpath(path: str) -> str | None:
-    """Extract ``raw/...`` subpath from a bucket- or mount-prefixed path when present."""
-    folded = fold_security_text(path)
-    if folded.startswith("raw/"):
-        return None
-    idx = folded.find("/raw/")
-    if idx < 0:
-        return None
-    # Slice the normalized slash path at the matching segment offset.
-    parts = path.split("/")
-    folded_parts = folded.split("/")
-    for pos, seg in enumerate(folded_parts):
-        if seg == "raw" and pos + 1 < len(parts):
-            return "/".join(parts[pos:])
-    return None
+    """Extract the first ``raw/...`` subpath from a bucket- or mount-prefixed path."""
+    subs = extract_raw_subpaths(path)
+    return subs[0] if subs else None
 
 
 def decode_source(value: str) -> str:
@@ -253,14 +260,41 @@ def _strip_bucket_prefix(segment: str) -> str:
     return rest
 
 
+def extract_embedded_bucket_uris(value: str) -> tuple[str, ...]:
+    """Extract every ``r2://...`` or ``s3://...`` suffix at a segment start or scheme boundary."""
+    found: list[str] = []
+    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value).replace("\\", "/")):
+        cleaned = segment.strip()
+        for match in _EMBEDDED_BUCKET_URI_RE.finditer(cleaned):
+            found.append(cleaned[match.start(1) :])
+    return tuple(dict.fromkeys(found))
+
+
+def _has_embedded_file_uri(value: str) -> bool:
+    """Return True if ``value`` contains a ``file://`` URI at a segment start or scheme boundary."""
+    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value).replace("\\", "/")):
+        cleaned = segment.strip()
+        if _EMBEDDED_FILE_URI_RE.search(cleaned):
+            return True
+    return False
+
+
+def has_bucket_uri_scheme(value: str) -> bool:
+    """Return True if ``value`` (or any archive segment) uses an ``r2://`` or ``s3://`` URI."""
+    return bool(extract_embedded_bucket_uris(value))
+
+
 def canonical_source_key(value: str) -> str:
     """Resolve each archive member separately so '..' cannot escape an archive or bucket."""
     parts = []
-    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value)):
-        segment = segment.replace("\\", "/").strip()
-        if _URL_SCHEME_RE.match(segment):
-            if segment.lower().startswith(_BUCKET_SCHEMES):
-                segment = _strip_bucket_prefix(segment)
+    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value).replace("\\", "/")):
+        segment = segment.strip()
+        if _has_embedded_file_uri(segment):
+            raise InvalidSourceKey("Embedded file:// URI cannot be canonicalized as an object key")
+        stripped = _LEADING_PREFIX_RE.sub("", segment)
+        if _URL_SCHEME_RE.match(stripped):
+            if stripped.lower().startswith(_BUCKET_SCHEMES):
+                segment = _strip_bucket_prefix(stripped)
             else:
                 raise InvalidSourceKey("Non-bucket URL cannot be canonicalized as an object key")
         raw = normalize_r2_key_path(segment)
@@ -271,6 +305,22 @@ def canonical_source_key(value: str) -> str:
             raise InvalidSourceKey("Empty source or path outside source root")
         parts.append(path)
     return "::".join(parts)
+
+
+def _parse_param_pairs(text: str, *, decode: bool) -> list[tuple[str, str]]:
+    """Parse both ``&``- and ``;``-delimited query/fragment key-value parameters."""
+    if not text:
+        return []
+    variants = (text, text.replace(";", "&")) if ";" in text else (text,)
+    pairs: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for variant in variants:
+        for raw_k, raw_v in parse_qsl(variant, keep_blank_values=True):
+            pair = (decode_source(raw_k), decode_source(raw_v)) if decode else (raw_k, raw_v)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+    return pairs
 
 
 def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | None:
@@ -290,27 +340,44 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
         else (hostname or canonical_path)
     )
 
-    # Parse query strings both before and after full decoding so %26/%3D and %3F are all captured.
+    # Parse query strings both before and after full decoding so %26/%3D/%3B and %3F are captured.
     raw_norm = unicodedata.normalize("NFKC", value).replace("\\", "/").strip()
     raw_parsed = urlsplit(raw_norm)
     query_pairs: list[tuple[str, str]] = []
     seen_pairs: set[tuple[str, str]] = set()
-    for qk, qv in parse_qsl(raw_parsed.query, keep_blank_values=True):
-        pair = (decode_source(qk), decode_source(qv))
-        if pair not in seen_pairs:
-            seen_pairs.add(pair)
-            query_pairs.append(pair)
-    for qk, qv in parse_qsl(parsed.query, keep_blank_values=True):
-        pair = (qk, qv)
+    for pair in (
+        *_parse_param_pairs(raw_parsed.query, decode=True),
+        *_parse_param_pairs(parsed.query, decode=False),
+    ):
         if pair not in seen_pairs:
             seen_pairs.add(pair)
             query_pairs.append(pair)
 
     catalog_candidates: list[str] = []
+    bucket_uri_candidates: set[str] = set()
+    non_path_candidates: list[str] = []
+    has_invalid_nested_url = bool(parsed.path.strip("/")) and _has_embedded_file_uri(parsed.path)
+    path_embedded_buckets = (
+        extract_embedded_bucket_uris(parsed.path) if parsed.path.strip("/") else ()
+    )
+    path_is_bucket_uri = bool(path_embedded_buckets)
     if canonical_path:
         catalog_candidates.append(canonical_path)
-        if raw_sub := extract_raw_subpath(canonical_path):
+        if path_is_bucket_uri:
+            bucket_uri_candidates.add(canonical_path)
+        for raw_sub in extract_raw_subpaths(canonical_path):
             catalog_candidates.append(raw_sub)
+            if path_is_bucket_uri:
+                bucket_uri_candidates.add(raw_sub)
+        for embedded_uri in path_embedded_buckets:
+            emb_cand = canonical_source_key(embedded_uri)
+            catalog_candidates.append(emb_cand)
+            non_path_candidates.append(emb_cand)
+            bucket_uri_candidates.add(emb_cand)
+            for raw_sub in extract_raw_subpaths(emb_cand):
+                catalog_candidates.append(raw_sub)
+                non_path_candidates.append(raw_sub)
+                bucket_uri_candidates.add(raw_sub)
     if scheme not in {"http", "https"} and host_and_path and host_and_path != canonical_path:
         try:
             catalog_candidates.append(canonical_source_key(host_and_path))
@@ -322,10 +389,20 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
         silver_v1_keys.update(extract_silver_v1_keys(canonical_path))
     if host_and_path:
         silver_v1_keys.update(extract_silver_v1_keys(host_and_path))
+    for emb_cand in non_path_candidates:
+        silver_v1_keys.update(extract_silver_v1_keys(emb_cand))
 
     nested_texts: list[str] = []
-    has_invalid_nested_url = False
-    inspect_tokens = (*(item for pair in query_pairs for item in pair), parsed.fragment)
+    fragment_tokens: list[str] = []
+    if parsed.fragment:
+        fragment_tokens.append(parsed.fragment)
+    for frag_text, needs_decode in ((raw_parsed.fragment, True), (parsed.fragment, False)):
+        if not frag_text or not any(sep in frag_text for sep in ("=", ";", "&")):
+            continue
+        for fk, fv in _parse_param_pairs(frag_text, decode=needs_decode):
+            fragment_tokens.extend((fk, fv))
+
+    inspect_tokens = (*(item for pair in query_pairs for item in pair), *fragment_tokens)
     for token in inspect_tokens:
         tok_clean = token.strip()
         if not tok_clean:
@@ -336,6 +413,8 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
                 if nested.scheme == "file" or not nested.hostname or nested.has_invalid_nested_url:
                     has_invalid_nested_url = True
                 catalog_candidates.extend(nested.catalog_candidates)
+                non_path_candidates.extend(nested.catalog_candidates)
+                bucket_uri_candidates.update(nested.bucket_uri_candidates)
                 silver_v1_keys.update(nested.silver_v1_keys)
                 nested_texts.extend(
                     t
@@ -349,12 +428,37 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
                     )
                     if t
                 )
-        elif "/" in tok_clean.replace("\\", "/"):
+        else:
+            if _has_embedded_file_uri(tok_clean):
+                has_invalid_nested_url = True
+            has_struct = (
+                "/" in tok_clean.replace("\\", "/") or "::" in tok_clean or "!/" in tok_clean
+            )
+            if not has_struct and tok_clean in {".", ".."}:
+                continue
+            tok_embedded_buckets = extract_embedded_bucket_uris(tok_clean)
+            is_bucket_uri = bool(tok_embedded_buckets)
             cand = canonical_source_key(tok_clean)
             catalog_candidates.append(cand)
+            non_path_candidates.append(cand)
+            if is_bucket_uri:
+                bucket_uri_candidates.add(cand)
             silver_v1_keys.update(extract_silver_v1_keys(cand))
-            if raw_sub := extract_raw_subpath(cand):
+            for raw_sub in extract_raw_subpaths(cand):
                 catalog_candidates.append(raw_sub)
+                non_path_candidates.append(raw_sub)
+                if is_bucket_uri:
+                    bucket_uri_candidates.add(raw_sub)
+            for embedded_uri in tok_embedded_buckets:
+                emb_cand = canonical_source_key(embedded_uri)
+                catalog_candidates.append(emb_cand)
+                non_path_candidates.append(emb_cand)
+                bucket_uri_candidates.add(emb_cand)
+                silver_v1_keys.update(extract_silver_v1_keys(emb_cand))
+                for raw_sub in extract_raw_subpaths(emb_cand):
+                    catalog_candidates.append(raw_sub)
+                    non_path_candidates.append(raw_sub)
+                    bucket_uri_candidates.add(raw_sub)
 
     return ParsedSourceUrl(
         scheme=scheme,
@@ -368,6 +472,8 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
         silver_v1_keys=frozenset(silver_v1_keys),
         nested_texts=tuple(dict.fromkeys(nested_texts)),
         has_invalid_nested_url=has_invalid_nested_url,
+        non_path_candidates=tuple(dict.fromkeys(non_path_candidates)),
+        bucket_uri_candidates=frozenset(bucket_uri_candidates),
     )
 
 

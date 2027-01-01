@@ -14,6 +14,7 @@ from r2_silver_intake.cli._source_keys import (
     ParsedSourceUrl,
     canonical_source_key,
     classify_uri_scheme,
+    extract_embedded_bucket_uris,
     fold_security_text,
     inspect_non_bucket_url,
     is_non_bucket_url,
@@ -43,6 +44,7 @@ _URL_FIELDS = (
 # Only reviewed public catalog classes qualify. Never infer permission from a filename.
 PUBLIC_LICENSE_CLASSES = frozenset(
     {
+        "cc_by_4_0",
         "open_academic_civic",
         "open_public_gov",
         "public_domain",
@@ -231,6 +233,7 @@ def public_raw_denial(
     record: Mapping[str, Any] | None = None,
     *,
     source_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    allow_hard_blocked_path: bool = False,
 ) -> str | None:
     """A hold on any individual member, enclosing archive, or URL target blocks the source."""
     try:
@@ -249,16 +252,30 @@ def public_raw_denial(
         return None
 
     try:
-        parts = canonical_source_key(key).split("::")
+        embedded_bucket_uris = extract_embedded_bucket_uris(key)
+        canonical_full = canonical_source_key(key)
     except InvalidSourceKey:
         return "quarantine_unreviewed"
+    parts = canonical_full.split("::")
     checks = dict.fromkeys(parts)
     for depth in range(2, len(parts) + 1):
         checks["::".join(parts[:depth])] = None
+    for emb_uri in embedded_bucket_uris:
+        try:
+            emb_key = canonical_source_key(emb_uri)
+        except InvalidSourceKey:
+            return "quarantine_unreviewed"
+        checks[emb_key] = None
+        for sub in emb_key.split("::"):
+            checks[sub] = None
     for source in checks:
+        allow_this_hard = allow_hard_blocked_path and source == canonical_full and len(parts) == 1
         metadata = source_catalog.get(fold_security_text(source)) if source_catalog else None
         decision = classify_raw_object_disposition(
-            source, entry_metadata=metadata, report_metadata=record
+            source,
+            entry_metadata=metadata,
+            report_metadata=record,
+            allow_hard_blocked_path=allow_this_hard,
         )
         if not decision.allow_public_silver:
             # A reviewed geographic correction can resolve only a misfiling. The
@@ -268,7 +285,9 @@ def public_raw_denial(
                 or not lookup_mirror_quarantine_or_remap(source)[1]
             ):
                 return decision.disposition
-        if reason := public_denial(source, metadata, record):
+        if reason := public_denial(
+            source, metadata, record, allow_hard_blocked_path=allow_this_hard
+        ):
             return reason
     return None
 
@@ -315,9 +334,11 @@ def referenced_urls(*records: Mapping[str, Any] | None) -> set[str]:
     }
 
 
-def referenced_keys(*records: Mapping[str, Any] | None, include_silver: bool = False) -> set[str]:
-    """Collect canonical inputs. Public Silver dependencies are needed during release merge."""
-    keys: set[str] = set()
+def referenced_keys_with_origin(
+    *records: Mapping[str, Any] | None, include_silver: bool = False
+) -> dict[str, bool]:
+    """Collect canonical inputs mapped to whether any reference used an R2/S3 bucket URI."""
+    keys: dict[str, bool] = {}
     for entry, source in _metadata(*records):
         fields = (
             "source_r2_key",
@@ -337,7 +358,20 @@ def referenced_keys(*records: Mapping[str, Any] | None, include_silver: bool = F
             for value in _source_values(entry, field):
                 if not value or is_non_bucket_url(value):
                     continue
+                embedded_uris = extract_embedded_bucket_uris(value)
+                bucket_uri = bool(embedded_uris)
                 key = canonical_source_key(value)
                 if include_silver or not key.lower().startswith("silver/v1/"):
-                    keys.add(key)
+                    keys[key] = keys.get(key, False) or bucket_uri
+                for emb_uri in embedded_uris:
+                    emb_key = canonical_source_key(emb_uri)
+                    if emb_key != key and (
+                        include_silver or not emb_key.lower().startswith("silver/v1/")
+                    ):
+                        keys[emb_key] = True
     return keys
+
+
+def referenced_keys(*records: Mapping[str, Any] | None, include_silver: bool = False) -> set[str]:
+    """Collect canonical inputs. Public Silver dependencies are needed during release merge."""
+    return set(referenced_keys_with_origin(*records, include_silver=include_silver))
