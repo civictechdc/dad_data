@@ -97,7 +97,7 @@
               "url": "../../shared/answer_code.json"
             }
           ],
-          "description": "The code given for voters taken off the list for not voting."
+          "description": "The code given for voters taken off the list after they didn't answer a notice and didn't vote. In 2006 the survey asked only about not voting."
         },
         {
           "name": "turnout_tot",

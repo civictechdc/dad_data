@@ -214,7 +214,7 @@ test('A2: Clark County qualification, TX Henderson exclusion from furthest/Explo
   assert.ok(measures[0]!.plainSentence.includes(UNUSUAL_RATE_QUALIFICATION));
   const intro = notInSummary(measures, stoodOut);
   assert.doesNotMatch(intro, /Here we leave out/);
-  assert.match(intro, /We show .* below so you can examine/);
+  assert.match(intro, /We also show .* below\. We don't call/);
 
   const listHtml = render(React.createElement(MeasureList, {
     measures, showNumbers: true, typicalLabel: 'Typical similar county', view: { level: 'county', state: 'NV', year: 2024 },
@@ -452,11 +452,11 @@ test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, Abo
     year: 2024,
     data: {
       note: 'Two numbers are unusual.', counts: ['removed'], numbers: [], reasons: [], places: [], files: [],
-      postReleaseReviews: { count: 2, updatedDate: '2026-12-27', jsonPath: '/api/post-release-reviews.json', csvPath: '/api/post-release-reviews.csv' },
+      postReleaseReviews: { count: 2, jsonPath: '/api/post-release-reviews.json', csvPath: '/api/post-release-reviews.csv' },
     },
   }));
   assert.match(unusualHtml, /id="unusual-numbers"/);
-  assert.match(unusualHtml, /Post-release review supplement · December 27, 2026/);
+  assert.match(unusualHtml, /On this page, 2 explanations are newer than the published list:/);
   assert.match(unusualHtml, /href="\/api\/post-release-reviews\.json"/);
   assert.match(unusualHtml, /href="\/api\/post-release-reviews\.csv"/);
 
@@ -516,7 +516,7 @@ test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, Abo
   const methodPayload: MethodPayload = {
     checkTest: { date: '2026-12-26', planted: '50', caught: '39' },
     stateFiles: { date: '2026-12-27', states: '12 states', first_year: '2004', last_year: '2024', compared: '17236', fit: '16696', reviewed_kept: '159', newly_marked: '381', retracted_to_clean: '94', blank_to_set: '52', reattributed_erratum_id: '65' },
-    postReleaseReviews: { releaseId: 'r1', updatedDate: '2026-12-27', count: 2, jsonPath: '/api/post-release-reviews.json', csvPath: '/api/post-release-reviews.csv', rows: diff },
+    postReleaseReviews: { releaseId: 'r1', count: 2, jsonPath: '/api/post-release-reviews.json', csvPath: '/api/post-release-reviews.csv', rows: diff },
     catalogVersion: 'v1', activeReleaseId: 'r1', releaseManifestUrl: 'https://example.invalid/m.json',
     datasetCount: 1, layerCounts: [], datasets: [], errata: [], ericTimeline: [], measures: [],
     yearSpan: '2004–2024', latestYear: 2024, equipmentYear: 2024, waitYear: 2024,
@@ -526,7 +526,7 @@ test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, Abo
   assert.match(methodHtml, /id="errata-filter-place"/);
   assert.match(methodHtml, /id="errata-filter-year"/);
   assert.match(methodHtml, /id="errata-filter-item"/);
-  assert.match(methodHtml, /Post-release manual reviews · December 27, 2026/);
+  assert.match(methodHtml, /2 explanations are newer than the published list:/);
 });
 
 test('N3 & M6 findings: polling headline says "On average, polling places..." and ownPast excludes active-only mismatch years', () => {

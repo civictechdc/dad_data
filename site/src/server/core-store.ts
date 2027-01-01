@@ -93,7 +93,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Removed after no reply and no vote',
     unit: 'percent',
     topicSlug: 'voter-rolls',
-    description: 'Of the people on the voter list, the share taken off after not answering a mailed address check and not voting in two federal general elections.',
+    description: 'Of the people on the voter list, the share taken off after not answering a mailed address check and not voting in two federal general elections. In 2006 the survey asked only about not voting in two such elections in a row.',
     formula: 'Failure-to-respond removals ÷ Total registered voters (A12e ÷ A1a)',
     eavsItems: 'A1a, A12e, A10a',
     source: 'Federal election survey (EAVS)',

@@ -132,11 +132,6 @@ function FiledNumbers({ data, why, line }: { data: Pick<InconsistentNumbers, 'nu
 
 const COMMENTS_SHOWN = 3;
 
-const formatSupplementDate = (day: string) =>
-  /^\d{4}-\d{2}-\d{2}$/.test(day)
-    ? new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' })
-    : day;
-
 /** One comment in the office's own words, with the question and the survey it stands in. */
 export function Quote({ comment: c, year, stateName }: { comment: OfficeComment; year: number; stateName?: string }) {
   const from = c.offices.length > NAMES_SHOWN ? `${c.offices.length} offices here` : c.offices.join(', ');
@@ -257,6 +252,10 @@ export function ChangedBox({ data, year }: { data: ChangedNumbers; year: number 
 const unusualLine = (n: UnusualNumbers['numbers'][number], year: number) =>
   `${n.label}, ${n.filed} in ${year}${n.range ? `, against ${n.range.value} in its ${n.range.surveys} other surveys` : ''}`;
 
+/** "2 explanations are newer than the published list". Each is new, or says the same number's reason in other words. */
+export const newerExplanations = (count: number) =>
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'explanation is' : 'explanations are'} newer than the published list`;
+
 /** Numbers that are far from the office's other surveys, and still used: what is unusual, and where to read how we tell. */
 export function UnusualBox({ data, year, stateName, id = 'unusual-numbers' }: { data: UnusualNumbers; year: number; stateName?: string; id?: string }) {
   const supplement = data.postReleaseReviews;
@@ -273,12 +272,7 @@ export function UnusualBox({ data, year, stateName, id = 'unusual-numbers' }: { 
       </p>
       {supplement && (
         <p className="m-0 text-[13px] flex flex-wrap items-center gap-x-1.5 gap-y-1">
-          <span className="inline-block font-mono-data text-[12px] bg-[var(--paper-sunk)] border border-[var(--line)] rounded px-1.5 py-0.5 text-[var(--ink)]">
-            Post-release review supplement · {formatSupplementDate(supplement.updatedDate)}
-          </span>
-          <span>
-            Added after the live release table ({supplement.count} {supplement.count === 1 ? 'review' : 'reviews'} here):
-          </span>
+          <span>On this page, {newerExplanations(supplement.count)}:</span>
           <a className={`${LINK} inline-flex items-center py-1 px-1`} href={supplement.jsonPath}>
             JSON
           </a>
