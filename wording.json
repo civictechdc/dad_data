@@ -379,6 +379,44 @@
       "eric"
     ]
   },
+  "ers_county_typology_2025": {
+    "title": "County economy and policy labels, 2025",
+    "description": "The Agriculture Department's 2025 economic and policy labels for each county, listed one label per row across farming, mining, manufacturing, government, recreation, education, employment, housing, population loss, retirement and lasting poverty.",
+    "row_meaning": "One county and one economic or policy label.",
+    "limitations": [
+      "Connecticut is listed twice, under its eight old counties and its nine planning regions. Filter to one list before you count.",
+      "Values the Agriculture Department marked as unavailable or unmeasured stay empty, with the original code kept alongside them rather than turned into zero.",
+      "Covers the 50 states and D.C. only, not U.S. territories."
+    ],
+    "publishers": [
+      "usda_typology"
+    ]
+  },
+  "ers_far_2020_zip": {
+    "title": "How remote each ZIP code is from cities and towns",
+    "description": "The Agriculture Department's 2020 Frontier and Remote area codes by ZIP code. Four levels measure how long residents must travel by road or ferry to reach cities and towns of different sizes.",
+    "row_meaning": "One ZIP code area.",
+    "limitations": [
+      "Covers the 50 states and D.C. only, not U.S. territories.",
+      "ZIP code areas come from third-party postal boundaries and do not match Census ZIP code areas one-to-one.",
+      "Two ZIP codes with no population grid points inside their borders have empty area and density values."
+    ],
+    "publishers": [
+      "usda_far"
+    ]
+  },
+  "ers_ruca_2020_zip": {
+    "title": "How urban or rural each ZIP code is, by commuting",
+    "description": "The Agriculture Department's 2020 rural-urban commuting codes by ZIP code. They sort ZIP codes from 1 for a major metro core to 10 for a rural area, using population density and daily commuting flows.",
+    "row_meaning": "One ZIP code.",
+    "limitations": [
+      "Includes both geographic ZIP code areas and post office or large-volume customer codes.",
+      "Commuting groups reflect 2020 census patterns and postal ZIP boundaries can change over time."
+    ],
+    "publishers": [
+      "usda_ruca"
+    ]
+  },
   "federal_election_authority_anchors": {
     "title": "Federal election laws, agencies and survey approvals",
     "description": "Reference list linking election datasets here to verified federal laws, regulations, agencies and Paperwork Reduction Act survey approval numbers.",

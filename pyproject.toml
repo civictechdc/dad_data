@@ -13,6 +13,7 @@ dependencies = [
     "protego",
     "pyarrow",
     "python-calamine",
+    "truststore",
 ]
 
 [dependency-groups]

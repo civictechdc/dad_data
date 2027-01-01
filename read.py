@@ -8,7 +8,7 @@ program changes no values. Cleaning is SQL, in the contract's columns.
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import csv
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 import random
 import re
+import ssl
 import sys
 import tempfile
 import threading
@@ -43,6 +44,11 @@ import pyarrow.parquet as pq
 import python_calamine
 
 from publish_gates import SURVEY_FILE_TABLE, survey_inputs_digest
+
+try:
+    import truststore
+except ImportError:  # pragma: no cover - declared dependency
+    truststore = None
 
 # Some public files list single voters. A name like these stops the build. A count of a place's births
 # in a year, such as `births2020`, is not about a person.
@@ -270,23 +276,56 @@ def _is_s3_missing_robots(answer: httpx.Response) -> bool:
     return server == "amazons3" and "xml" in ctype and "<Code>AccessDenied</Code>" in answer.text
 
 
-def site_rules(site: str) -> Protego:
+def _tls_context(
+    verify: ssl.SSLContext | None = None,
+    *,
+    factory: Callable[[int], ssl.SSLContext] | None = None,
+) -> ssl.SSLContext:
+    """Return a verifying OS-trust TLS client context; never allows disabled verification."""
+    if verify is not None:
+        ctx = verify
+    elif factory is not None:
+        ctx = factory(ssl.PROTOCOL_TLS_CLIENT)
+    elif truststore is not None:
+        ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    else:
+        ctx = ssl.create_default_context()
+    if (
+        not isinstance(ctx, ssl.SSLContext)
+        or ctx.verify_mode != ssl.CERT_REQUIRED
+        or not ctx.check_hostname
+    ):
+        raise ValueError("TLS context must enforce certificate and hostname verification")
+    return ctx
+
+
+def site_rules(
+    site: str,
+    *,
+    getter: Callable[..., httpx.Response] | None = None,
+    verify: ssl.SSLContext | None = None,
+) -> Protego:
     """What a site's robots.txt lets programs read, with per-host locking and fail-closed errors."""
-    with _SITE_RULES_LOCK:
-        cached = _SITE_RULES_CACHE.get(site)
-        if cached is not None:
-            return cached
-        host_lock = _SITE_HOST_LOCKS.setdefault(site, threading.Lock())
-    with host_lock:
+    if verify is not None:
+        _tls_context(verify)
+    if getter is None:
         with _SITE_RULES_LOCK:
-            cached = _SITE_RULES_CACHE.get(site)
-            if cached is not None:
+            if (cached := _SITE_RULES_CACHE.get(site)) is not None:
                 return cached
-        answer = httpx.get(
+            host_lock = _SITE_HOST_LOCKS.setdefault(site, threading.Lock())
+    else:
+        host_lock = nullcontext()
+    with host_lock:
+        if getter is None:
+            with _SITE_RULES_LOCK:
+                if (cached := _SITE_RULES_CACHE.get(site)) is not None:
+                    return cached
+        answer = (httpx.get if getter is None else getter)(
             f"{site}/robots.txt",
             headers={"User-Agent": USER_AGENT},
             follow_redirects=True,
             timeout=30,
+            verify=_tls_context(verify),
         )
         if answer.status_code in (404, 410) or _is_s3_missing_robots(answer):
             rules = Protego.parse("")
@@ -299,8 +338,9 @@ def site_rules(site: str) -> Protego:
             raise RuntimeError(f"{site}/robots.txt returned unexpected HTTP {answer.status_code}")
         else:
             rules = Protego.parse(answer.text)
-        with _SITE_RULES_LOCK:
-            _SITE_RULES_CACHE[site] = rules
+        if getter is None:
+            with _SITE_RULES_LOCK:
+                _SITE_RULES_CACHE[site] = rules
         return rules
 
 
@@ -323,12 +363,19 @@ def _check_request_robots(request: httpx.Request) -> None:
         refuse_closed(str(request.url))
 
 
-def _http_client() -> httpx.Client:
+def _http_client(
+    *,
+    verify: ssl.SSLContext | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> httpx.Client:
+    extra = {"transport": transport} if transport is not None else {}
     return httpx.Client(
         headers={"User-Agent": USER_AGENT},
         follow_redirects=True,
         timeout=120,
+        verify=_tls_context(verify),
         event_hooks={"request": [_check_request_robots]},
+        **extra,
     )
 
 
