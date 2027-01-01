@@ -166,7 +166,7 @@ WITH worker_ratios AS (
          string_agg(w.names, '|') FILTER (WHERE ls.erratum_id IS NULL) AS answers,
          string_agg(w.names, '|') FILTER (WHERE ss.erratum_id IS NULL) AS state_answers,
          min(ls.erratum_id) FILTER (
-           WHERE regexp_like(w.columns, '(^|;)(mail_|turnout_mail|remov_|regist_|confnotc_|pworker_|dropbox_|\*)')
+           WHERE regexp_like(w.columns, '(^|;)(mail_|turnout_(mail|\*)|remov_|regist_|confnotc_|pworker_|dropbox_|\*)')
          ) AS local_swap_id
   FROM wrong w
   LEFT JOIN local_swaps ls

@@ -19,11 +19,21 @@ WITH deaths_2022 AS (
 ), died AS (
   -- Sum true consecutive two-year deaths (Year - 1) + Year when odd-year deaths are available;
   -- fall back to (Year - 2) + Year (never future look-ahead like 2008 + 2012 for 2010), then 2 * cur.deaths.
+  -- Because `sources/county_deaths.json` omits 2010 (Census published only an Apr-Jun 2010 stub),
+  -- synthesize 2010 from 2008 + 2009 (zero look-ahead) whenever no 2010 row exists for the county.
   SELECT cur.county_fips_2022, cur."Year",
          coalesce(cur.deaths + prev1.deaths, cur.deaths + prev2.deaths, 2 * cur.deaths) AS people
   FROM deaths_2022 cur
   LEFT JOIN deaths_2022 prev1 ON prev1.county_fips_2022 = cur.county_fips_2022 AND prev1."Year" = cur."Year" - 1
   LEFT JOIN deaths_2022 prev2 ON prev2.county_fips_2022 = cur.county_fips_2022 AND prev2."Year" = cur."Year" - 2
+  UNION ALL
+  SELECT p.county_fips_2022, 2010 AS "Year",
+         coalesce(d09.deaths + d08.deaths, 2 * d09.deaths, 2 * d08.deaths) AS people
+  FROM (SELECT DISTINCT county_fips_2022 FROM deaths_2022 WHERE "Year" IN (2008, 2009)) p
+  LEFT JOIN deaths_2022 d10 ON d10.county_fips_2022 = p.county_fips_2022 AND d10."Year" = 2010
+  LEFT JOIN deaths_2022 d09 ON d09.county_fips_2022 = p.county_fips_2022 AND d09."Year" = 2009
+  LEFT JOIN deaths_2022 d08 ON d08.county_fips_2022 = p.county_fips_2022 AND d08."Year" = 2008
+  WHERE d10.county_fips_2022 IS NULL
 ), counties AS (
   -- One of several offices of a county can have few deaths, but none has more than the whole county.
   SELECT eavs_row_id, county_fips_2022,
