@@ -12,9 +12,11 @@ import certifiedCsv from '../data/fec_president.csv?raw';
 import siteTableCorrectionsCsv from '../data/table_corrections.csv?raw';
 import surveyFilesCsv from '../data/survey_files.csv?raw';
 import errataCsv from '../../../answers/assets/upstream_errata.csv?raw';
+import retiredCorrectionsCsv from '../../../answers/assets/until_release/corrections.csv?raw';
+import retiredErrataCsv from '../../../answers/assets/until_release/upstream_errata.csv?raw';
 import feeds from '../data/feeds.json';
 import officesAsked from '../data/offices_asked.json';
-import { parseCsv } from '../csv-parse';
+import { parseCsv, withRetiredMarks } from '../csv-parse';
 import type { FeedRegistry } from '../normalize';
 import { tableKey, type DdkCatalogState } from '../server/catalog';
 import type { LoadParquetOptions } from '../server/ddk-client';
@@ -26,8 +28,8 @@ declare const __BUILD_ID__: string;
 export { mockStore } from '../mock-storage';
 export const FEED_REGISTRY = feeds as unknown as FeedRegistry;
 export const loadDoubtfulRows = () => parseCsv(doubtfulCsv);
-export const loadErrata = () => parseCsv(errataCsv);
-export const loadCorrections = () => parseCsv(correctionsCsv);
+export const loadErrata = () => withRetiredMarks(parseCsv(errataCsv), parseCsv(retiredErrataCsv));
+export const loadCorrections = () => withRetiredMarks(parseCsv(correctionsCsv), parseCsv(retiredCorrectionsCsv));
 /** The browser never needs the whole list: every group of ZIP codes has a saved answer. */
 export const loadZipPlaces = async (): Promise<Array<Record<string, string>>> => {
   throw new Error('ZIP codes are answered from saved files');

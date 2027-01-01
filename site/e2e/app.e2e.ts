@@ -31,10 +31,14 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     assert.equal(await alaska.getAttribute('aria-label'), 'AK 1.76% — Alaska', 'Alaska files one statewide row');
     const alabama = await page.locator('main a.state-tile[href="/places/al"]').getAttribute('aria-label');
     assert.equal(alabama, 'AL — Alabama: Not reported in full', 'Its counties filed the rejected mail ballots, but not the ones sent back');
-    const [plain, hatched] = await page
-      .locator('main a.state-tile[href="/places/al"], main a.state-tile[href="/places/vt"]')
-      .evaluateAll((tiles) => tiles.map((t) => getComputedStyle(t).backgroundImage));
-    assert.ok(hatched!.includes('gradient') && plain === 'none', 'Only a state without a number is hatched');
+    const plain = await alaska.evaluateAll(([t]) => getComputedStyle(t!).backgroundImage);
+    const hatched = await page
+      .locator('main a.state-tile[href="/places/al"]')
+      .evaluateAll(([t]) => getComputedStyle(t!).backgroundImage);
+    assert.ok(hatched.includes('gradient') && plain === 'none', 'Only a state without a number is hatched');
+    const vtTile = page.locator('main a.state-tile[href="/places/vt"]');
+    assert.equal(await vtTile.getAttribute('aria-label'), "VT — Vermont: Doesn't add up", 'Strict mail check withholds Vermont');
+    assert.ok((await vtTile.evaluateAll(([t]) => getComputedStyle(t!).backgroundImage)).includes('gradient'), 'Withheld Vermont tile is hatched');
     const rejected = await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label');
     await page.locator('#home-map-measure').selectOption('turnout_rate');
     await page.locator('main a.state-tile[href="/places/al"][aria-label$="% — Alabama"]').waitFor({ timeout: 10_000 });
@@ -155,7 +159,7 @@ test('E2E 5: State & County profiles handle year switching, changelog expand, fu
     // Harris County TX scoped EAVS errata
     await page.goto(`${BASE_URL}/places/tx/48201`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1', { timeout: 15_000 });
-    assert.ok((await page.locator('body').innerText()).includes('Problems in the survey’s data for Harris County'), 'Harris County must render county-scoped EAVS errata');
+    assert.ok((await page.locator('body').innerText()).includes('Documented issues in the records for Harris County'), 'Harris County must render county-scoped EAVS errata');
 
     // Alaska shows all 30 boroughs
     await page.goto(`${BASE_URL}/places/ak`, { waitUntil: 'domcontentloaded' });

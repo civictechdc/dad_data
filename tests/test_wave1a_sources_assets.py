@@ -350,3 +350,121 @@ def test_blocker3_errata_figures_regex_accepts_negative_numbers() -> None:
     contract = json.loads((SOURCES / "survey_errata.json").read_text(encoding="utf-8"))
     [rule] = [q for q in contract["schema"][0]["quality"] if q["id"] == "figures_are_as_filed"]
     assert "(blank|-?[0-9]" in rule["query"]
+
+
+def test_survey_inconsistent_numbers_contract_allows_real_negatives_and_blocks_sentinels() -> None:
+    contract = json.loads(
+        (ROOT / "answers" / "contracts" / "survey_inconsistent_numbers.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    schema = contract["schema"][0]
+    [filed_prop] = [p for p in schema["properties"] if p["name"] == "filed_number"]
+    assert "minimum" not in filed_prop.get("logicalTypeOptions", {})
+    [sentinel_rule] = [q for q in schema["quality"] if q["id"] == "filed_number_not_sentinel"]
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE t (filed_number DOUBLE)")
+    con.execute("INSERT INTO t VALUES (-408.0), (-1.0), (0.0), (42.0)")
+    query = sentinel_rule["query"].replace("${object}", "t")
+    assert con.execute(query).fetchone() == (0,)
+
+    for sentinel in (-66.0, -77.0, -88.0, -99.0, -99999.0):
+        con.execute("DELETE FROM t")
+        con.execute("INSERT INTO t VALUES (?)", [sentinel])
+        assert con.execute(query).fetchone() == (1,), f"sentinel {sentinel} must fail rule"
+
+
+def test_transparency_scorecard_jurisdiction_conserves_n_asked_with_negative_anomaly() -> None:
+    con = duckdb.connect()
+    con.execute("CREATE MACRO proportion(n, d) AS CASE WHEN d > 0 THEN 1.0 * n / d ELSE NULL END")
+    con.execute(
+        "CREATE MACRO completeness_tier(s) AS "
+        "CASE WHEN s >= 0.8 THEN 'high' WHEN s >= 0.5 THEN 'moderate' ELSE 'low' END"
+    )
+    cols = [
+        "turnout_tot",
+        "regist_tot",
+        "regist_actv",
+        "reg_tot",
+        "reg_valid",
+        "reg_updt",
+        "reg_rej",
+        "remov_tot",
+        "mail_trans_tot",
+        "mail_ret",
+        "mail_rej_tot",
+        "prov_tot",
+        "prov_countfull",
+        "prov_countpart",
+        "prov_rej",
+        "prov_oth",
+        "trans_tot",
+        "retrn_tot",
+        "count_tot",
+        "rej_tot",
+        "rej_late_tot",
+        "rej_sign_tot",
+        "fpca_rej_tot",
+        "mail_cure_tot",
+        "mail_cure_count",
+        "mail_cure_rej",
+        "dropbox_tot",
+        "dropbox_ed_tot",
+        "dropbox_ev_tot",
+        "mail_ret_dropbox_tot",
+        "confnotc_tot",
+        "confnotc_udeliv",
+        "confnotc_unret",
+        "confnotc_nochange",
+        "confnotc_update",
+        "sdr_tot",
+        "sdr_ed",
+        "sdr_noed",
+        "pworker_tot",
+        "pworker_new",
+        "drenovvpat_use",
+        "epb_use",
+    ]
+    col_defs = ", ".join(f"{c} DOUBLE" for c in cols)
+    con.execute(
+        f'CREATE TABLE timeseries (eavs_row_id VARCHAR, "Year" BIGINT, "State_Full" VARCHAR, '
+        f'"State_Abbr" VARCHAR, "FIPSCode" VARCHAR, county_fips VARCHAR, '
+        f'"Jurisdiction_Name" VARCHAR, {col_defs})'
+    )
+    con.execute(f"CREATE TABLE timeseries_codes (eavs_row_id VARCHAR, {col_defs})")
+    con.execute("CREATE TABLE lost_answer_errors (eavs_row_id VARCHAR, variable VARCHAR)")
+    con.execute("CREATE TABLE scorecard_questions (variable VARCHAR)")
+
+    # 1 negative anomaly (turnout_tot=-408), 1 blank (regist_tot=NULL), 1 -66, 1 -77, 1 -88, 1 -99, 36 reported.
+    answers_vals: list[float | None] = [-408.0, None, None, None, None, None] + [10.0] * 36
+    codes_vals: list[float | None] = [None, None, -66.0, -77.0, -88.0, -99.0] + [None] * 36
+    placeholders = ", ".join(["?"] * len(cols))
+    con.execute(
+        f"INSERT INTO timeseries VALUES ('2024|CA|0600100000|TEST|1', 2024, 'California', 'CA', "
+        f"'0600100000', '06001', 'TEST', {placeholders})",
+        answers_vals,
+    )
+    con.execute(
+        f"INSERT INTO timeseries_codes VALUES ('2024|CA|0600100000|TEST|1', {placeholders})",
+        codes_vals,
+    )
+    sql = (
+        (ROOT / "answers" / "tables" / "transparency_scorecard_jurisdiction.sql")
+        .read_text(encoding="utf-8")
+        .replace("make_array(", "list_value(")
+    )
+    row = con.execute(
+        f"SELECT n_asked, n_reported, n_not_available, n_not_applicable, n_valid_skip, n_blank, "
+        f"n_not_asked FROM ({sql}) q"
+    ).fetchone()
+    assert row is not None
+    n_asked, n_rep, n_na, n_nap, n_vs, n_blank, n_not_asked = row
+    assert n_not_asked == 1
+    assert n_asked == 41
+    assert n_rep == 36
+    assert n_na == 1
+    assert n_nap == 1
+    assert n_vs == 1
+    assert n_blank == 2  # 1 NULL + 1 negative non-sentinel (-408)
+    assert n_rep + n_na + n_nap + n_vs + n_blank == n_asked
