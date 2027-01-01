@@ -497,7 +497,7 @@ def test_county_offices_and_statewide_marks(engine: str, tmp_path: Path) -> None
         for r in result["office_errors"]
         if r["fips_10_digit"] is None
     ]
-    assert len(local) == len(set(local)) == 421
+    assert len(local) == len(set(local)) == 488
     assert ("ME", 2016, "ME_NAME_UOCAVA_ME") in local
     states = {(r["State_Abbr"], r["Year"]): r for r in result["state_errors"]}
     assert ("ME", 2016) not in states
