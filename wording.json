@@ -580,6 +580,24 @@
       "sc_ballots"
     ]
   },
+  "mail_ballot_state_totals": {
+    "limitations": [
+      "States count steps differently, so compare elections within a state first.",
+      "The county table hides counts that could show a group of 1 to 10 ballots. These totals are added up before that. A total is left out where a reader could work out a hidden count from it.",
+      "Pennsylvania's file already hides its small groups, so most of its totals are empty.",
+      "California, Pennsylvania and Florida count drop box ballots with mailed ones. The others leave drop boxes out where they can.",
+      "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected."
+    ],
+    "publishers": [
+      "nc_ballots",
+      "me_ballots",
+      "ga_mail",
+      "pa_ballots",
+      "fl_ballots",
+      "ca_ballots",
+      "eavs"
+    ]
+  },
   "mail_lifecycle_funnel_7state": {
     "limitations": [
       "The states count steps differently, so compare elections within a state first. When domestic or overseas mail counts could reveal a group of 1 to 10, we hide both. We also hide Pennsylvania returns that could reveal small cancellation counts.",

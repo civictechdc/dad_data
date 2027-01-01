@@ -111,9 +111,16 @@ WITH nevada AS (
   -- them first. A zero cannot protect a positive cell. Hide ties together.
   SELECT *, min(CASE WHEN ballots > 0 THEN ballots END) OVER channel AS smallest,
          min(CASE WHEN ballots >= 11 THEN ballots END) OVER channel AS companion,
-         count(*) OVER channel - count(ballots) OVER channel AS already_hidden
+         count(*) OVER channel - count(ballots) OVER channel AS already_hidden,
+         -- The whole state, added up before we hide any county. A file that hides some itself gives no such total.
+         count(*) OVER whole_state = count(ballots) OVER whole_state AS is_whole,
+         sum(CASE WHEN is_issued THEN ballots ELSE 0.0 END) OVER whole_state AS all_mailed,
+         sum(CASE WHEN is_returned THEN ballots ELSE 0.0 END) OVER whole_state AS all_returned,
+         sum(CASE WHEN is_counted THEN ballots ELSE 0.0 END) OVER whole_state AS all_counted,
+         sum(CASE WHEN is_rejected THEN ballots ELSE 0.0 END) OVER whole_state AS all_rejected
   FROM state_ballots
-  WINDOW channel AS (PARTITION BY "State_Abbr", "Year", county_fips_2022, mail_channel)
+  WINDOW channel AS (PARTITION BY "State_Abbr", "Year", county_fips_2022, mail_channel),
+         whole_state AS (PARTITION BY "State_Abbr", "Year", mail_channel)
 ), protected AS (
   SELECT *, (ballots IS NULL OR (ballots > 0 AND ballots < 11)
           OR ((smallest < 11 OR already_hidden > 0) AND ballots = companion)) IS TRUE AS hide
@@ -121,12 +128,13 @@ WITH nevada AS (
 ), classified AS (
 SELECT "State_Abbr", "Year", election_id, election_date, county_fips_2022, county_name, CASE WHEN mail_channel = 'drop box' THEN 'domestic_mail' ELSE mail_channel END AS mail_channel,
        issuance_regime, source_granularity, source_dataset_id, ballots, is_requested, is_issued, is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted, is_counted,
-       is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, CASE WHEN is_returned THEN days END AS days, CASE WHEN is_returned AND days IS NOT NULL THEN days_out END AS days_out, is_all_suppressed
+       is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, CASE WHEN is_returned THEN days END AS days, CASE WHEN is_returned AND days IS NOT NULL THEN days_out END AS days_out, is_all_suppressed,
+       CAST(NULL AS DOUBLE) AS state_mailed, CAST(NULL AS DOUBLE) AS state_returned, CAST(NULL AS DOUBLE) AS state_counted, CAST(NULL AS DOUBLE) AS state_rejected
 FROM nevada_ballots
 WHERE mail_channel <> 'drop box'
 UNION ALL
 SELECT "State_Abbr", "Year", election_id, election_date, county_fips_2022, county_name, 'domestic_mail', issuance_regime, source_granularity, source_dataset_id, ballots,
-       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, mail_channel = 'drop box', mail_channel = 'uocava_mail', NULL, NULL, NULL, is_all_suppressed
+       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, mail_channel = 'drop box', mail_channel = 'uocava_mail', NULL, NULL, NULL, is_all_suppressed, NULL, NULL, NULL, NULL
 FROM nevada_ballots
 WHERE mail_channel = 'drop box' OR (mail_channel = 'uocava_mail' AND is_returned)
 UNION ALL
@@ -134,7 +142,8 @@ SELECT "State_Abbr", "Year", concat("Year", '_general'), CAST(election_day("Year
        'no_excuse_absentee', 'ballot_level_panel', source_dataset_id,
        CASE WHEN NOT hide THEN ballots END,
        is_requested, is_issued, is_issued AS is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted,
-       is_counted, is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, NULL, NULL, false AS is_all_suppressed
+       is_counted, is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, NULL, NULL, false AS is_all_suppressed,
+       CASE WHEN is_whole THEN all_mailed END, CASE WHEN is_whole THEN all_returned END, CASE WHEN is_whole THEN all_counted END, CASE WHEN is_whole THEN all_rejected END
 FROM protected
 ), channels AS (
   -- Domestic exclusions can repeat overseas returns. Either channel also
@@ -151,5 +160,6 @@ SELECT "State_Abbr", "Year", election_id, election_date, county_fips_2022, count
        CASE WHEN NOT hide_pair OR mail_channel NOT IN ('domestic_mail', 'uocava_mail') THEN ballots END AS ballots,
        is_requested, is_issued, is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted,
        is_counted, is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox,
-       is_excluded_uocava, defect, days, days_out, is_all_suppressed
+       is_excluded_uocava, defect, days, days_out, is_all_suppressed,
+       state_mailed, state_returned, state_counted, state_rejected
 FROM channels

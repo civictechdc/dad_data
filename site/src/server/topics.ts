@@ -42,6 +42,7 @@ export const TOPICS: TopicMeta[] = [
     tableTags: ['mail-voting-usps'],
     extraTables: [
       'mail-lifecycle-funnel-7state',
+      'mail-ballot-state-totals',
       'usps-rto-county-exposure-2026',
       'usps-spm-county-rollup',
       'me-absentee-panel-cohorts',
@@ -309,6 +310,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
       'usps-spm-county-rollup',
       'usps-district-tail-variance-fy21-fy26',
       'mail-lifecycle-funnel-7state',
+      'mail-ballot-state-totals',
       'mail-lifecycle-birdie-disparities-k11',
       'me-absentee-panel-cohorts',
       'nv-washoe-mail-cure-transit',

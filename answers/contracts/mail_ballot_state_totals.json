@@ -1,0 +1,227 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mail_ballot_state_totals",
+  "version": "1.0.0",
+  "name": "Mail ballots by state, from states' own files",
+  "status": "active",
+  "description": {
+    "purpose": "How many mail ballots each state sent out, got back, counted and rejected in an election, from its own files. Covers California, Florida, Georgia, Maine, North Carolina and Pennsylvania.",
+    "limitations": "States count some steps differently, so compare elections within a state first. We hide county counts that could show a group of 1 to 10 ballots. These totals are added up before that, and left out where a reader could work out a hidden count from them."
+  },
+  "schema": [
+    {
+      "id": "mail_ballot_state_totals",
+      "name": "mail_ballot_state_totals",
+      "physicalName": "mail_ballot_state_totals.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One way of returning a mail ballot, in one state and election.",
+      "properties": [
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "election_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Our name for the election.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "election_date",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/election_date.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "mail_channel",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Which ballots are counted: mail ballots from voters in the country, from voters in the military or abroad, or both together. Add up the rows of an election for all of them.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "issuance_regime",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Whether every voter gets a ballot by mail (\"universal_mail\") or anyone can ask for one (\"no_excuse_absentee\").",
+          "required": true
+        },
+        {
+          "name": "source_dataset_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Our name for the file.",
+          "required": true
+        },
+        {
+          "name": "counties",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many counties the file covers.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 2
+          }
+        },
+        {
+          "name": "counties_with_blanks",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "In how many of them mail_lifecycle_funnel_7state leaves one of these four counts empty, so that its counties don't add up to the state.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "counts_fit",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "False where some county's counts contradict each other, such as more ballots counted than returned. The rates are left out then.",
+          "required": true
+        },
+        {
+          "name": "ballots_sent",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Mail ballots sent to voters. Empty where the state's file doesn't give it, or where it would give away a count that we hide.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "ballots_returned",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Mail ballots that came back. Empty where the state's file doesn't give it, or where it would give away a count that we hide.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "ballots_counted",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Mail ballots counted. Empty where the state's file doesn't give it, or where it would give away a count that we hide.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "ballots_rejected",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Mail ballots rejected. Empty where the state's file doesn't give it, or where it would give away a count that we hide.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "return_rate",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Share of the mail ballots sent that came back, from 0 to 1.",
+          "logicalTypeOptions": {
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        {
+          "name": "rejection_rate",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Share of the mail ballots returned that were rejected, from 0 to 1.",
+          "logicalTypeOptions": {
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "no_total_gives_a_hidden_count_away",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT t.* FROM ${object} t JOIN (SELECT \"State_Abbr\", \"Year\", election_id, mail_channel, count(*) - count(stage_3_mailed) AS blank_0, coalesce(sum(stage_3_mailed), 0) AS shown_0, count(*) - count(stage_4_returned) AS blank_1, coalesce(sum(stage_4_returned), 0) AS shown_1, count(*) - count(stage_7_counted) AS blank_2, coalesce(sum(stage_7_counted), 0) AS shown_2, count(*) - count(stage_8_rejected_total) AS blank_3, coalesce(sum(stage_8_rejected_total), 0) AS shown_3, count(*) - count(stage_3_mailed - stage_4_returned) AS blank_4, coalesce(sum(stage_3_mailed - stage_4_returned), 0) AS shown_4, count(*) - count(stage_4_returned - stage_7_counted) AS blank_5, coalesce(sum(stage_4_returned - stage_7_counted), 0) AS shown_5, count(*) - count(stage_4_returned - stage_7_counted - stage_8_rejected_total) AS blank_6, coalesce(sum(stage_4_returned - stage_7_counted - stage_8_rejected_total), 0) AS shown_6 FROM mail_lifecycle_funnel_7state GROUP BY \"State_Abbr\", \"Year\", election_id, mail_channel) s ON s.\"State_Abbr\" = t.\"State_Abbr\" AND s.\"Year\" = t.\"Year\" AND s.election_id = t.election_id AND s.mail_channel = t.mail_channel WHERE (s.blank_0 = 1 AND t.ballots_sent IS NOT NULL) OR (s.blank_1 = 1 AND t.ballots_returned IS NOT NULL) OR (s.blank_2 = 1 AND t.ballots_counted IS NOT NULL) OR (s.blank_3 = 1 AND t.ballots_rejected IS NOT NULL) OR t.ballots_sent - s.shown_0 BETWEEN 1 AND 10 OR t.ballots_returned - s.shown_1 BETWEEN 1 AND 10 OR t.ballots_counted - s.shown_2 BETWEEN 1 AND 10 OR t.ballots_rejected - s.shown_3 BETWEEN 1 AND 10 OR t.ballots_sent - t.ballots_returned - s.shown_4 BETWEEN 1 AND 10 OR t.ballots_returned - t.ballots_counted - s.shown_5 BETWEEN 1 AND 10 OR t.ballots_returned - t.ballots_counted - t.ballots_rejected - s.shown_6 BETWEEN 1 AND 10) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Taking the counties that mail_lifecycle_funnel_7state shows from a state's total never leaves a single county, or 1 to 10 ballots.",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": [
+                  "mail_lifecycle_funnel_7state"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "fits_the_counties",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT t.* FROM ${object} t JOIN (SELECT \"State_Abbr\", \"Year\", election_id, mail_channel, count(*) - count(stage_3_mailed) AS blank_0, coalesce(sum(stage_3_mailed), 0) AS shown_0, count(*) - count(stage_4_returned) AS blank_1, coalesce(sum(stage_4_returned), 0) AS shown_1, count(*) - count(stage_7_counted) AS blank_2, coalesce(sum(stage_7_counted), 0) AS shown_2, count(*) - count(stage_8_rejected_total) AS blank_3, coalesce(sum(stage_8_rejected_total), 0) AS shown_3 FROM mail_lifecycle_funnel_7state GROUP BY \"State_Abbr\", \"Year\", election_id, mail_channel) s ON s.\"State_Abbr\" = t.\"State_Abbr\" AND s.\"Year\" = t.\"Year\" AND s.election_id = t.election_id AND s.mail_channel = t.mail_channel WHERE (s.blank_0 = 0 AND t.ballots_sent IS DISTINCT FROM s.shown_0) OR t.ballots_sent < s.shown_0 OR (s.blank_1 = 0 AND t.ballots_returned IS DISTINCT FROM s.shown_1) OR t.ballots_returned < s.shown_1 OR (s.blank_2 = 0 AND t.ballots_counted IS DISTINCT FROM s.shown_2) OR t.ballots_counted < s.shown_2 OR (s.blank_3 = 0 AND t.ballots_rejected IS DISTINCT FROM s.shown_3) OR t.ballots_rejected < s.shown_3) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Where every county has a count, they add up to the state's. Where some are hidden, the state's is not smaller than the rest.",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": [
+                  "mail_lifecycle_funnel_7state"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "hidden_counts_have_totals",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE \"State_Abbr\" IN ('GA', 'ME', 'NC') AND (ballots_returned IS NULL OR ballots_counted IS NULL OR ballots_rejected IS NULL)) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Georgia, Maine and North Carolina have totals, though we hide some of their counties.",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

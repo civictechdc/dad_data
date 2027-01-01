@@ -31,6 +31,12 @@
       "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
       "made_from": ["timeseries"]
     },
+    "mail_ballot_state_totals": {
+      "like": "mail_lifecycle_funnel_7state",
+      "topics": ["mail-voting-usps"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["mail_lifecycle_funnel_7state"]
+    },
     "survey_office_comments": {
       "like": "eavs_geo_bridge",
       "topics": ["data-transparency"],
