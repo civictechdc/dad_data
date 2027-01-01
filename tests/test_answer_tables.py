@@ -547,7 +547,7 @@ def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
     con.execute(f"""
         CREATE TABLE timeseries ({", ".join(f'"{name}" VARCHAR' for name in names)}, "Year" INTEGER, {numbers});
         CREATE TABLE timeseries_codes (eavs_row_id VARCHAR, {numbers});
-        INSERT INTO timeseries (eavs_row_id, "State_Abbr", "Year") VALUES ('office', 'IN', 2024);
+        INSERT INTO timeseries (eavs_row_id, "State_Abbr", "Year", count_tot) VALUES ('office', 'IN', 2024, -2);
         CREATE TABLE survey_missing_answers AS
           SELECT 'IN' AS "State_Abbr", 2024 AS "Year", variable, 1 AS total_jurisdictions, 0 AS reported,
                  0 AS not_available, 0 AS not_applicable, 0 AS valid_skip, 0 AS not_asked,
@@ -556,6 +556,7 @@ def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
         CREATE TABLE lost_answer_errors AS
           SELECT 2024 AS "Year", 'IN' AS "State_Abbr", 'office' AS eavs_row_id, unnest(['turnout_tot', 'precinct_tot']) AS variable""")
     assert "precinct_tot" not in questions
+    # The office's -2 can't be a count, so it stands with the blanks and the counts still add up.
     for table, columns in {
         "jurisdiction": "n_not_asked, n_blank",
         "state": "not_asked, blank",

@@ -58,3 +58,15 @@ export function parseCsv(content: string): Array<Record<string, string>> {
     return record;
   });
 }
+
+/**
+ * Adds the marks in `answers/assets/until_release/`. Their numbers are right in the tables that main builds,
+ * but still wrong in the live ones. An error that is still partly there has one line in each list: the older one counts.
+ */
+export function withRetiredMarks(
+  lines: Array<Record<string, string>>,
+  retired: Array<Record<string, string>>,
+): Array<Record<string, string>> {
+  const errata = new Set(retired.filter((r) => "evidence_summary" in r).map((r) => r.erratum_id));
+  return [...lines.filter((line) => !errata.has(line.erratum_id)), ...retired];
+}
