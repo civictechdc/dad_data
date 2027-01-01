@@ -402,7 +402,7 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
     {
       id: 'inventory',
       source: `Verified Voting machine inventory, ${year}`,
-      plainSummary: `An independent inventory lists ${countOf(dre.standaloneTotal, 'local election office')} where voters used these machines: ${joinWords(named)}.`,
+      plainSummary: `An independent Verified Voting equipment inventory (covering all U.S. local election offices, separate from federal survey response rates) lists ${countOf(dre.standaloneTotal, 'local election office')} where voters used these machines: ${joinWords(named)}.`,
       technicalDetail: `verifier_standalone_paperless_dre_count: ${states.map((s) => `${s.stateAbbr} ${s.verifiedStandalone}`).join(', ')}.`,
     },
   ];
@@ -473,8 +473,8 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
     denominator: last?.denominator ?? null,
     reportingScore: null,
     series,
-    seriesLabel: 'Election offices reporting machines with no paper record',
-    seriesDescription: `The share of all election offices that told the federal survey they used these machines, ${yearSpan(years)}.`,
+    seriesLabel: 'Surveyed election offices reporting machines with no paper record',
+    seriesDescription: `Among election offices that answered the federal survey (a separate source from Verified Voting's full equipment inventory), the share reporting these machines, ${yearSpan(years)}.`,
     csvExportUrl: `/api/findings/${id}/export.csv`,
     basis,
     checks,
@@ -485,8 +485,8 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
             {
               id: 'trend',
               source: `Federal election survey, ${yearSpan(years)}`,
-              plainSummary: `These machines are ${trend === 'fell' ? 'less common than they were' : trend === 'rose' ? 'more common than they were' : 'about as common as before'}: ${perHundredShort(first.value)} offices reported them in ${first.year}, and ${perHundredShort(last.value)} in ${last.year}.`,
-              technicalDetail: 'eavs_paperless_dre_jurisdictions ÷ eavs_jurisdiction_count, 50 states and D.C.',
+              plainSummary: `Among offices that answered the federal survey (separate from Verified Voting's equipment inventory), these machines are ${trend === 'fell' ? 'less common than they were' : trend === 'rose' ? 'more common than they were' : 'about as common as before'}: ${perHundredShort(first.value)} reported them in ${first.year}, and ${perHundredShort(last.value)} in ${last.year}.`,
+              technicalDetail: 'eavs_paperless_dre_jurisdictions ÷ eavs_jurisdiction_count, 50 states and D.C. (surveyed denominator, distinct from Verified Voting inventory count).',
             },
           ]
         : []),

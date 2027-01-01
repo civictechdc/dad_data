@@ -212,6 +212,8 @@ def test_the_published_table_has_a_column_for_each_question(built) -> None:
         (BAKER, "turnout_mail"): 7,
         (BAKER, "turnout_tot"): 17,
         (DELTA, "remov_tot"): 3,
+        # Real non-sentinel negative counts stay visible as filed (only -66/-77/-88/-99/-99999 are dropped).
+        (DELTA, "turnout_tot"): -2,
         (EARLIER_ABLE, "turnout_ed"): 21,
         (ECHO, "remov_tot"): 6,
         (OLD_ABLE, "turnout_tot"): 8,

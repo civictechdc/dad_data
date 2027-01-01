@@ -89,7 +89,7 @@ export const RATES: Record<RateKey, RateSpec> = {
   mail_return_rate: { part: 'mailReturned', whole: 'mailSent', scale: 1, isShare: true, uses: ['mail_sent', 'mail_returned'] },
   purge_rate: { part: 'removed', whole: 'registered', scale: 1, isShare: true, uses: ['removed', 'registered'], alwaysApplies: true },
   nonvoting_removal_rate: { part: 'removedNotVoting', whole: 'registered', scale: 1, isShare: true, uses: ['removed_not_voting', 'registered'], within: 'removed' },
-  provisional_rejection_per_1k: { part: 'provisionalRejected', whole: 'ballots', scale: 1000, isShare: true, uses: ['ballots', 'provisional'] },
+  provisional_rejection_per_1k: { part: 'provisionalRejected', whole: 'ballots', scale: 1000, isShare: true, uses: ['ballots', 'provisional'], within: 'provisionalCast' },
   provisional_share_rejected: { part: 'provisionalRejected', whole: 'provisionalOutcomes', scale: 1, isShare: true, uses: ['provisional', 'provisional_counted', 'provisional_counted_in_part', 'provisional_other'] },
   turnout_of_registered: { part: 'ballots', whole: 'registered', scale: 1, isShare: true, uses: ['ballots', 'registered'] },
   uocava_return_rate: { part: 'abroadReturned', whole: 'abroadSent', scale: 1, isShare: true, uses: ['abroad_sent', 'abroad_returned'], checked: (year) => year >= ABROAD_CHECKED_SINCE, checkedYears: `${ABROAD_CHECKED_SINCE} and later` },
@@ -111,6 +111,8 @@ export type Missing =
   | 'mostly_not_applicable'
   /** Reported as EAVS -99 ("not available"), kept distinct from zero and from "does not apply". */
   | 'not_available'
+  /** Reported as EAVS -66 ("not asked" in that survey year), kept distinct from zero and blanks. */
+  | 'not_asked'
   /** Worked out from a number that the list of known errors says is wrong. The page shows that number, marked. */
   | 'inconsistent'
   /** The number of poll workers is the same multiple of the precincts or polling places in nearly all of the state. */
@@ -182,47 +184,44 @@ export interface Office extends OfficeCounts {
   notApplicable?: Set<Count>;
   /** Counts marked EAVS -99 ("not available"), kept distinct from -88 ("does not apply") and blanks. */
   notAvailable?: Set<Count>;
-  /** Where the file has a 0 that can't be an answer. The count itself is null. */
-  zeros: ReadonlySet<Count>;
+  /** Counts marked EAVS -66 ("not asked"), kept distinct from -88, -77, -99, and blanks. */
+  notAsked?: Set<Count>;
   /** Voters, for weighing offices against each other. */
   size: number;
 }
 
-/** No office has zero voters or zero ballots. */
-const NEVER_ZERO = ['registered', 'active', 'ballots'] as const;
-
 /**
- * Reads an office's counts from a survey row, and what it said about each blank one: that the question does not apply (-88),
- * or that it has no number (-99). The survey table holds numbers only, so `codes` is the office's row of `survey_answer_codes`.
- * No office has zero voters or zero ballots: those were left blank.
+ * Reads an office's counts from a survey row, and decodes all 4 EAVS missingness codes
+ * (-66 not asked, -77 valid skip, -88 does not apply, -99 not available).
+ * Valid reported 0 counts (such as unorganized NH/ME towns with 0 registered voters or 0 ballots)
+ * are preserved as 0; rate denominators require > 0 in `whyUnusable` and `addUp`.
  */
-export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'inactive' | 'zeros' | 'notApplicable' | 'notAvailable'> {
+export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'inactive' | 'notApplicable' | 'notAvailable' | 'notAsked'> {
   const counts: OfficeCounts = {};
   const notApplicable = new Set<Count>();
   const notAvailable = new Set<Count>();
+  const notAsked = new Set<Count>();
   for (const [name, column] of Object.entries(OFFICE_COLUMNS)) {
     const countKey = name as Count;
     const raw = row[column];
     const sentinel = classifyEavsSentinel(raw ?? codes?.[column]);
-    // The survey tells an office to skip a question (-77) where an earlier answer means that it can't apply.
+    // Decode all 4 EAVS sentinel codes: -88/-77 -> not_applicable, -99 -> not_available, -66 -> not_asked.
     if (sentinel === 'not_applicable' || sentinel === 'valid_skip') notApplicable.add(countKey);
     else if (sentinel === 'not_available') notAvailable.add(countKey);
+    else if (sentinel === 'not_asked') notAsked.add(countKey);
     counts[countKey] = cleanNumeric(raw);
   }
   for (const [name, column] of Object.entries(CHECK_COLUMNS)) counts[name as Count] = cleanNumeric(row[column]);
   const earlySentinel = classifyEavsSentinel(row.dropbox_ev_tot ?? codes?.dropbox_ev_tot);
   if (earlySentinel === 'not_applicable' || earlySentinel === 'valid_skip') notApplicable.add('dropBoxesEarly');
   else if (earlySentinel === 'not_available') notAvailable.add('dropBoxesEarly');
+  else if (earlySentinel === 'not_asked') notAsked.add('dropBoxesEarly');
   if (counts.dropBoxesEarly == null && counts.dropBoxes == null) {
-    for (const said of [notApplicable, notAvailable]) {
+    for (const said of [notApplicable, notAvailable, notAsked]) {
       if (said.has('dropBoxesEarly') || said.has('dropBoxes')) said.add('dropBoxesCompared');
     }
   }
-  const zeros = NEVER_ZERO.filter((count) => counts[count] === 0);
-  counts.registered ||= null;
-  counts.active ||= null;
-  counts.ballots ||= null;
-  return { ...counts, inactive: cleanNumeric(row.regist_inctv), zeros: new Set(zeros), notApplicable, notAvailable };
+  return { ...counts, inactive: cleanNumeric(row.regist_inctv), notApplicable, notAvailable, notAsked };
 }
 
 /** True when an office row covers the whole state for this rate (including Maine's UOCAVA-only office 23). */
@@ -231,9 +230,15 @@ export function isStatewideForRate(o: Pick<Office, 'statewide' | 'stateAbbr' | '
   return o.stateAbbr === 'ME' && o.code === '23' && (key === 'uocava_return_rate' || key === 'uocava_rejection_rate');
 }
 
-/** The kind that the list of wrong numbers files a count under: `mailReturned` is `mail_returned`. */
+/** The kind that the list of wrong numbers files a count under: `mailReturned` is `mail_returned`, `provisionalCast` is `provisional_cast`. */
 export const kindOf = (count: Count) =>
-  (/^provisional(Cast|Rejected|Outcomes)$/.test(count) ? 'provisional' : count === 'dropBoxesCompared' ? 'drop_boxes_early' : count.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)) as HeldCount;
+  (count === 'provisionalCast'
+    ? 'provisional_cast'
+    : /^provisional(Rejected|Outcomes)$/.test(count)
+      ? 'provisional'
+      : count === 'dropBoxesCompared'
+        ? 'drop_boxes_early'
+        : count.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)) as HeldCount;
 
 /** The answer behind each kind of number. "mail" and "polling" are groups, and their parts are here one by one. */
 const FILED: ReadonlyArray<[HeldCount, Count]> = [
@@ -251,6 +256,7 @@ const FILED: ReadonlyArray<[HeldCount, Count]> = [
   ['poll_workers', 'pollWorkers'],
   ['drop_boxes', 'dropBoxes'],
   ['drop_boxes_early', 'dropBoxesEarly'],
+  ['provisional_cast', 'provisionalCast'],
   ['provisional', 'provisionalRejected'],
   ['provisional_counted', 'provisionalCounted'],
   ['provisional_counted_in_part', 'provisionalCountedInPart'],
@@ -269,7 +275,7 @@ export function filedCounts(offices: readonly Office[], kinds: readonly HeldCoun
   const filed: FiledCounts = {};
   for (const [kind, count] of FILED) {
     if (!kinds.includes(kind)) continue;
-    const answers = offices.flatMap((o) => surveyNumber(o, count) ?? (o.zeros.has(count) ? 0 : []));
+    const answers = offices.flatMap((o) => surveyNumber(o, count) ?? []);
     if (answers.length) filed[kind] = answers.reduce((sum, n) => sum + n, 0);
   }
   return filed;
@@ -284,7 +290,7 @@ export function whyUnusable(
   key: RateKey,
   held?: ReadonlySet<HeldCount>,
   rejected?: ReadonlySet<RateKey>,
-  sentinels?: { notApplicable?: ReadonlySet<Count>; notAvailable?: ReadonlySet<Count> },
+  sentinels?: { notApplicable?: ReadonlySet<Count>; notAvailable?: ReadonlySet<Count>; notAsked?: ReadonlySet<Count> },
 ): Missing | null {
   const { part, whole, isShare, tooFew, uses, within } = RATES[key];
   // The outcomes are added up from all of the counts that the rate uses, so a wrong one is why they are missing.
@@ -292,22 +298,34 @@ export function whyUnusable(
   // Leaving out one count as wrong isn't why there is no rate where the other was never given.
   if (held && uses.some((u) => held.has(u))) {
     if (absent(part)) {
+      if (sentinels?.notAsked?.has(part)) return 'not_asked';
       if (sentinels?.notApplicable?.has(part)) return 'not_applicable';
       return sentinels?.notAvailable?.has(part) ? 'not_available' : 'not_reported';
     }
     if (absent(whole)) {
+      if (sentinels?.notAsked?.has(whole)) return 'not_asked';
       return sentinels?.notApplicable?.has(whole) ? 'not_applicable' : 'incomplete';
     }
     return 'inconsistent';
   }
   const [n, of] = [c[part], c[whole]];
   if (of === 0) return n || rejected?.has(key) ? 'mismatch' : 'none_to_count';
+  if (sentinels?.notAsked?.has(part) || sentinels?.notAsked?.has(whole)) return 'not_asked';
   if (sentinels?.notApplicable?.has(part) || sentinels?.notApplicable?.has(whole)) return 'not_applicable';
   if (n == null) return sentinels?.notAvailable?.has(part) ? 'not_available' : 'not_reported';
   if (of == null) return 'incomplete';
   if (tooFew?.(c)) return 'none_to_count';
   if (isShare && n > of) return 'mismatch';
-  if (within && !held?.has(kindOf(within)) && n > (c[within] ?? Infinity)) return 'mismatch';
+  if (within && !held?.has(kindOf(within))) {
+    // Match `provisionalOutcomes` (`nullif(prov_tot, 0)` when other positive outcomes show 0 was left unanswered).
+    const cap =
+      within === 'provisionalCast' &&
+      c[within] === 0 &&
+      Boolean(c.provisionalCounted || c.provisionalCountedInPart || c.provisionalOther)
+        ? null
+        : c[within];
+    if (n > (cap ?? Infinity)) return 'mismatch';
+  }
   if (rejected?.has(key)) return 'mismatch';
   return null;
 }

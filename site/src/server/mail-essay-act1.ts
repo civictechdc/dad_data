@@ -3,6 +3,7 @@
  * and self-reported NC cure-gap dumbbell) pure functional builder (dd-nw0l).
  */
 import { cleanNumeric, sumPairedRatio, wilsonInterval } from './analytics.js';
+import { isEligibleMailReasonRow } from './site-integrity.js';
 import type { CountyYearRecord } from './core-store.js';
 import {
   applyK11CureSuppression,
@@ -116,7 +117,11 @@ function rejectionTotals(rows: CountyYearRecord[], contradicted: ReadonlySet<str
         .map((r) => r.stateAbbr),
     ).size,
     totalCount: rows.length,
-    unsignedRate: sumPairedRatio(usable, (r) => cleanNumeric(r.mailRejNoSig), (r) => cleanNumeric(r.mailRet)).rate,
+    unsignedRate: sumPairedRatio(
+      usable.filter((r) => isEligibleMailReasonRow(r)),
+      (r) => cleanNumeric(r.mailRejNoSig),
+      (r) => cleanNumeric(r.mailRet),
+    ).rate,
   };
 }
 

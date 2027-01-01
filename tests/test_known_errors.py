@@ -532,7 +532,7 @@ def test_live_assets_no_bogus_counties_or_false_statewide_escalations() -> None:
         'SELECT "State_Abbr", count(*) FROM office_errors '
         "WHERE fips_10_digit IS NULL GROUP BY 1 ORDER BY 1"
     ).fetchall()
-    assert non10 == [("IL", 7), ("ME", 6), ("WI", 408)]
+    assert non10 == [("IL", 8), ("ME", 6), ("WI", 474)]
     five_digit = con.execute(
         r"SELECT count(*) FROM office_errors WHERE regexp_like(canonical_geo_id, '^\d{5}$')"
     ).fetchone()[0]

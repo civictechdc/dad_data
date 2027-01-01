@@ -89,12 +89,17 @@ const isAlike = (measureKey: string, mailed: boolean | null | undefined, otherMa
   measureKey !== 'mail_return_rate' || (mailed != null && mailed === otherMailed);
 
 /** One comparison for every page that shows a county, so no two pages label the same number differently. */
-export function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerComparison {
+export function compareWithSimilar(
+  store: CoreStore,
+  rec: CountyYearRecord,
+  measureKey: string,
+  excludeFips?: ReadonlySet<string>,
+): PeerComparison {
   const unit = MEASURE_SPECS[measureKey]!.unit;
   const metric = getMetricFromCounty(rec, measureKey);
   const tooFew = unit === 'percent' && metric.value !== null && metric.denominator !== null && metric.denominator < MIN_TOWN_BASE;
   // Most counties show their state's average wait, so comparing counties would compare states.
-  const peers = tooFew || measureKey === 'wait_minutes' ? [] : peersFor(store, rec, measureKey);
+  const peers = tooFew || measureKey === 'wait_minutes' ? [] : peersFor(store, rec, measureKey).filter((p) => !excludeFips?.has(p.fips));
   return classifyVsPeers(
     metric.value,
     peers.map((p) => getMetricFromCounty(p, measureKey).value),

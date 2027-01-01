@@ -6,7 +6,9 @@ import { blankedNumbers } from './blanked-numbers.js';
 import { str } from './core-store.js';
 import { loadDoubtful, mergeDoubtful } from './doubtful-numbers.js';
 import { countOf } from './narrative.js';
+import { isEligibleMailReasonCounts } from './site-integrity.js';
 import { loadCorrections, loadOptionalParquetTable, loadParquetTable } from './sources.js';
+import { mailRejectionsUnsure } from './state-rate-math.js';
 
 export interface MailReason {
   key: string;
@@ -55,7 +57,8 @@ const WRITE_IN_ITEMS = 'C9r–C9t';
 
 const REASON_COUNTS = [...MAIL_REASONS.map((r) => r.column), ...WRITE_INS.map((w) => w.count)];
 const COUNTS = ['mail_rej_tot', ...REASON_COUNTS];
-const COLUMNS = ['Year', 'State_Abbr', 'eavs_row_id', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...COUNTS, ...WRITE_INS.map((w) => w.text)];
+const MAIL_CHECK_COLS = ['mail_trans_tot', 'mail_ret', 'mail_count', 'turnout_mail'] as const;
+const COLUMNS = ['Year', 'State_Abbr', 'eavs_row_id', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...MAIL_CHECK_COLS, ...COUNTS, ...WRITE_INS.map((w) => w.text)];
 
 type Row = Record<string, unknown>;
 
@@ -123,14 +126,24 @@ const validFips = (raw: unknown): string => {
  * corrections leaves out its total, or any of these numbers from one of its offices: the rest wouldn't be all
  * of its reasons. An unusual number stays, marked.
  */
-export function mailReasonsByCounty(
+export interface MailReasonsPartition {
+  valid: Map<string, { year: number | null; total: number; reasons: MailReason[] }>;
+  /** `${year}:${fips}` keys rejected by full-reason blanking/consistency checks so callers scrub mart2 reason columns too. */
+  rejected: Set<string>;
+}
+
+/**
+ * Adds up each county's reasons across its election offices for its latest year in `rows`, largest first,
+ * and also records every `${year}:${fips}` key rejected by full-reason blanking or sum checks (B8).
+ */
+export function partitionMailReasonsByCounty(
   rows: Row[],
   corrections = rows.length ? loadCorrections() : [],
-): Map<string, { year: number | null; total: number; reasons: MailReason[] }> {
+): MailReasonsPartition {
   const blanked = blankedNumbers(corrections, COUNTS);
   const incomplete = new Set<string>();
   const latestYear = new Map<string, number | null>();
-  const byCountyYear = new Map<string, { year: number | null; total: number; reasons: Map<string, MailReason> }>();
+  const byCountyYear = new Map<string, { year: number | null; total: number; returned: number | null; reasons: Map<string, MailReason> }>();
   for (const r of rows) {
     const fips = validFips(r.county_fips);
     if (!fips) continue;
@@ -139,9 +152,21 @@ export function mailReasonsByCounty(
     const prev = latestYear.get(fips);
     if (prev === undefined || (year !== null && (prev === null || year > prev))) latestYear.set(fips, year);
     if (blanked.onRow(r).size || (year !== null && blanked.inTotal(year, fips).size)) incomplete.add(key);
-    const own = byCountyYear.get(key) ?? { year, total: 0, reasons: new Map<string, MailReason>() };
+    const sent = cleanNumeric(r.mail_trans_tot);
+    const returned = cleanNumeric(r.mail_ret);
+    const counted = cleanNumeric(r.mail_count);
+    const rejected = cleanNumeric(r.mail_rej_tot);
+    const voters = cleanNumeric(r.turnout_mail);
+    if (
+      returned !== null &&
+      mailRejectionsUnsure(year ?? 0, str(r.State_Abbr).toUpperCase(), { sent, returned, counted, rejected, voters })
+    ) {
+      incomplete.add(key);
+    }
+    const own = byCountyYear.get(key) ?? { year, total: 0, returned: null, reasons: new Map<string, MailReason>() };
     byCountyYear.set(key, own);
-    own.total += cleanNumeric(r.mail_rej_tot) ?? 0;
+    own.total += rejected ?? 0;
+    if (returned !== null) own.returned = (own.returned ?? 0) + returned;
     const unusual = (r.unusual ?? {}) as Record<string, string | undefined>;
     const add = (reason: MailReason, column: string) => {
       const known = own.reasons.get(reason.key);
@@ -162,12 +187,35 @@ export function mailReasonsByCounty(
       if (count) add(writeIn(str(r[w.text]), count), w.count);
     }
   }
-  const result = new Map<string, { year: number | null; total: number; reasons: MailReason[] }>();
+  const valid = new Map<string, { year: number | null; total: number; reasons: MailReason[] }>();
+  const rejected = new Set<string>();
   for (const [fips, year] of latestYear) {
     const key = `${year ?? ''}:${fips}`;
-    if (incomplete.has(key)) continue;
+    if (incomplete.has(key)) {
+      rejected.add(key);
+      continue;
+    }
     const entry = byCountyYear.get(key);
-    if (entry) result.set(fips, { year, total: entry.total, reasons: [...entry.reasons.values()].sort((a, b) => b.count - a.count) });
+    if (!entry) continue;
+    const reasons = [...entry.reasons.values()].sort((a, b) => b.count - a.count);
+    const reasonSum = reasons.reduce((sum, item) => sum + item.count, 0);
+    if (
+      reasons.length > 0 &&
+      (entry.total === 0
+        ? reasonSum > 0
+        : !isEligibleMailReasonCounts({ returned: entry.returned, rejected: entry.total, reasonSum }))
+    ) {
+      rejected.add(key);
+      continue;
+    }
+    valid.set(fips, { year, total: entry.total, reasons });
   }
-  return result;
+  return { valid, rejected };
+}
+
+export function mailReasonsByCounty(
+  rows: Row[],
+  corrections = rows.length ? loadCorrections() : [],
+): Map<string, { year: number | null; total: number; reasons: MailReason[] }> {
+  return partitionMailReasonsByCounty(rows, corrections).valid;
 }

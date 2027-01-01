@@ -27,6 +27,7 @@ import {
   type EricNoticeStateRow,
   type NcMailRaceInputRow,
 } from './mail-roll-essay.js';
+import { movedOrNotVotedNotices, type TRACKED_NOTICE_FIELDS } from './notice-pairs.js';
 import { EricEssayAct2, MailVoterRollEssay } from '../client/components/MailVoterRollEssay.js';
 
 const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
@@ -738,11 +739,11 @@ test('The eight matched never-ERIC states reverse direction without Montana in b
   assertPlainEnglishEssayCopy(text);
 
   // Next to the state that turns the change around stands what it wrote itself, and nobody else's words.
-  assert.doesNotMatch(html, /<blockquote|wrote about these notices/);
+  assert.doesNotMatch(html, /<blockquote|Office notes filed in/);
   const wrote = (words: string) => [{ questions: 'A10', topic: 'Address check notices', words, offices: [], alike: 56, year: 2024 }];
   const quoted = renderNotices(rows, { MT: wrote('Most counties sent a new card to every voter.'), NC: wrote('No remarks.') });
-  assert.match(quoted.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /What offices in Montana wrote about these notices\. We haven’t checked it\. “Most counties sent a new card to every voter\.” On question A10 \(Address check notices\), 2024 survey\. 56 offices of the state filed the same words, so the state may have written them\./);
-  assert.doesNotMatch(quoted, /No remarks/);
+  assert.match(quoted.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /Office notes filed in Montana about this section of the survey: “Most counties sent a new card to every voter\.” On question A10 \(Address check notices\), 2024 survey\. This response appears in 56 Montana records\./);
+  assert.doesNotMatch(quoted, /No remarks|haven’t checked|so the state may have written them/);
 });
 
 test('Next to the number of notices sent stands the state that turns its change around', () => {
@@ -868,4 +869,33 @@ test('k >= 11 stratum awareness closes a sole residual sibling next to upstream-
   });
   assert.equal(ok.suppressedRowCount, 0);
   assert.equal(ok.collapsedStratumCount, 0);
+});
+
+test('Notices count for the reasons of 2020 only where an office gave reasons that fit its total', () => {
+  const office = (numbers: Partial<Record<(typeof TRACKED_NOTICE_FIELDS)[number], number>>) =>
+    movedOrNotVotedNotices((name) => numbers[name] ?? null);
+  assert.equal(office({ confnotc_tot: 100, confrsn_moved: 30, confrsn_undeliv: 10, confrsn_license: 1, confrsn_novote: 20, confrsn_routine: 39 }), 61);
+  // No contact with the office isn't one of the two reasons, and neither are an office's own words.
+  assert.equal(office({ confnotc_tot: 100, confrsn_nocontct: 60, confrsn_oth1: 40 }), 0);
+  assert.equal(office({ confnotc_tot: 100, confrsn_moved: 80, confrsn_novote: 40 }), 0, 'a notice stands under two reasons');
+  assert.equal(office({ confnotc_tot: 100 }), null, 'no reasons given');
+});
+
+test('Act 2 says that the question changed, and how much of the rise is left without the new kinds of notices', () => {
+  const state = (stateAbbr: string, stateName: string, before: number, after: number, old: number | null): EricNoticeStateRow[] =>
+    noticePair(stateAbbr, stateName, [0, before], [0, after])
+      .map((r) => ({ ...r, ericGroup: 'eric_exit', ...(r.year === 2024 ? { movedOrNotVotedNotices: old } : {}) }));
+  const rows = [...state('FL', 'Florida', 85, 190, 84), ...state('TX', 'Texas', 63, 120, 70), ...state('MO', 'Missouri', 50, 60, null)];
+  const model = buildAct2VoterRollEssay({ rows });
+  assert.match(model.leadInsight, /6\.60 address checks per 100 registered voters in 2020 and 12\.33 in 2024, when the survey asked about more kinds/);
+  assert.match(model.leadInsight, /At least 5\.13 of those in 2024 were the kinds that the 2020 survey asked about/);
+  assert.equal(model.roseLikeForLike, 1, 'Florida stays below 2020, Missouri gave no reasons');
+  const html = renderNotices(rows);
+  assert.match(html, /still rose in at least 1 of the 3 states shown/);
+  assert.match(html, /At least 7\.00 of those in 2024 went to voters who may have moved or hadn’t voted/);
+  assert.equal(html.match(/eac\.gov[^"]*\.pdf#page=/g)?.length, 2);
+
+  const noReasons = buildAct2VoterRollEssay({ rows: state('MO', 'Missouri', 50, 60, null) });
+  assert.doesNotMatch(noReasons.leadInsight, /At least/);
+  assert.doesNotMatch(renderNotices(state('MO', 'Missouri', 50, 60, null)), /At least [\d.]+ of those|still rose/);
 });

@@ -31,10 +31,10 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     assert.equal(await alaska.getAttribute('aria-label'), 'AK 1.76% — Alaska', 'Alaska files one statewide row');
     const alabama = await page.locator('main a.state-tile[href="/places/al"]').getAttribute('aria-label');
     assert.equal(alabama, 'AL — Alabama: Not reported in full', 'Its counties filed the rejected mail ballots, but not the ones sent back');
-    const [plain, hatched] = await page
-      .locator('main a.state-tile[href="/places/al"], main a.state-tile[href="/places/vt"]')
-      .evaluateAll((tiles) => tiles.map((t) => getComputedStyle(t).backgroundImage));
-    assert.ok(hatched!.includes('gradient') && plain === 'none', 'Only a state without a number is hatched');
+    const background = (state: string) =>
+      page.locator(`main a.state-tile[href="/places/${state}"]`).evaluateAll(([tile]) => getComputedStyle(tile!).backgroundImage);
+    assert.ok((await background('al')).includes('gradient'), 'A state without a number is hatched');
+    assert.equal(await background('tx'), 'none', 'A state with a number is not hatched');
     const rejected = await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label');
     await page.locator('#home-map-measure').selectOption('turnout_rate');
     await page.locator('main a.state-tile[href="/places/al"][aria-label$="% — Alabama"]').waitFor({ timeout: 10_000 });
@@ -155,7 +155,7 @@ test('E2E 5: State & County profiles handle year switching, changelog expand, fu
     // Harris County TX scoped EAVS errata
     await page.goto(`${BASE_URL}/places/tx/48201`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1', { timeout: 15_000 });
-    assert.ok((await page.locator('body').innerText()).includes('Problems in the survey’s data for Harris County'), 'Harris County must render county-scoped EAVS errata');
+    assert.ok((await page.locator('body').innerText()).includes('Documented issues in the records for Harris County'), 'Harris County must render county-scoped EAVS errata');
 
     // Alaska shows all 30 boroughs
     await page.goto(`${BASE_URL}/places/ak`, { waitUntil: 'domcontentloaded' });
@@ -699,22 +699,29 @@ test('E2E 17: Excluding Ohio recalculates the address-check comparison and keeps
     await essay.locator('button[aria-expanded]').click();
     const rows = essay.locator('table tbody tr');
     const initialRows = await rows.count();
-    const total = async () => rows.evaluateAll(els => els.reduce((sum, el) => {
-      const cells = el.querySelectorAll('td');
-      return cells[0]?.textContent === '2024' ? sum + Number(cells[2]?.textContent?.replace(/,/g, '')) : sum;
-    }, 0));
-    const before = await total();
-    assert.ok(initial.includes(before.toLocaleString('en-US')));
+    // The opening's numbers for 2024, worked out again from the table: all notices, and those the 2020 survey asked about.
+    const from2024 = async () => {
+      const [voters, sent, asked] = await rows.evaluateAll(els => els.reduce((sums, el) => {
+        const cells = [...el.querySelectorAll('td')].map(td => Number(td.textContent?.replace(/,/g, '')));
+        return cells[0] === 2024 ? sums.map((sum, i) => sum + (cells[i + 1] || 0)) : sums;
+      }, [0, 0, 0]));
+      return { sent: sent!, rates: [`${(100 * sent! / voters!).toFixed(2)} in 2024`, `At least ${(100 * asked! / voters!).toFixed(2)} of those`] };
+    };
+    const before = await from2024();
+    assert.ok(before.rates.every((rate) => initial.includes(rate)), `${before.rates.join(', ')} not in: ${initial}`);
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-checked'), 'true');
     assert.equal(await rows.count(), initialRows - 2);
     assert.equal(await essay.locator('table a[href="/places/oh"]').count(), 0);
-    const after = await total();
-    assert.ok(after > 0 && after < before && (await lead.innerText()).includes(after.toLocaleString('en-US')));
-    assert.match(await essay.locator('aside').innerText(), /Inconsistent[\s\S]*reports list more unanswered notices/);
-    await essay.locator('aside summary', { hasText: 'See which' }).click();
-    assert.match(await essay.locator('aside').innerText(), /Inconsistent[\s\S]*Montgomery County/);
-    assert.equal(await essay.locator('aside a[href="/places/oh/39113"]').count(), 1);
+    const after = await from2024();
+    const withoutOhio = await lead.innerText();
+    assert.ok(after.sent > 0 && after.sent < before.sent);
+    assert.ok(after.rates.every((rate, i) => rate !== before.rates[i] && withoutOhio.includes(rate)), `${after.rates.join(', ')} not in: ${withoutOhio}`);
+    const wrong = essay.getByRole('complementary', { name: 'Inconsistent filing notice' });
+    assert.match(await wrong.innerText(), /Inconsistent[\s\S]*reports list more unanswered notices/);
+    await wrong.locator('summary', { hasText: 'See which' }).click();
+    assert.match(await wrong.innerText(), /Inconsistent[\s\S]*Montgomery County/);
+    assert.equal(await wrong.locator('a[href="/places/oh/39113"]').count(), 1);
     assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
     await toggle.click();
     assert.equal(await lead.innerText(), initial);

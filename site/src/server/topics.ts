@@ -178,7 +178,7 @@ export const TOPICS: TopicMeta[] = [
   {
     slug: 'records',
     name: 'How complete the records are',
-    title: 'What did election offices leave out?',
+    title: 'How complete are the records?',
     shortDesc: 'A reporting score for every state and county, and where records disagree.',
     sources: 'the federal survey and its policy survey',
     leadQuestion: 'missing',

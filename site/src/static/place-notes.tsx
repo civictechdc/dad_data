@@ -7,16 +7,24 @@ import type { UnusualNumbers } from '../server/types.js';
 
 export interface PlaceNotes {
   year: number;
+  stateName?: string;
   unusual: UnusualNumbers | null;
   unusualTotal?: UnusualNumbers | null;
 }
 
-export function placeNotes({ year, unusual, unusualTotal }: PlaceNotes): string {
+export function placeNotes({ year, stateName, unusual, unusualTotal }: PlaceNotes): string {
   if (!unusual && !unusualTotal) return '';
   return renderToStaticMarkup(
     <MemoryRouter>
-      {unusualTotal && <UnusualBox data={unusualTotal} year={year} />}
-      {unusual && <UnusualBox data={unusual} year={year} />}
+      {unusualTotal && (
+        <UnusualBox
+          id={unusual ? 'unusual-state-numbers' : 'unusual-numbers'}
+          data={unusualTotal}
+          year={year}
+          stateName={stateName}
+        />
+      )}
+      {unusual && <UnusualBox id="unusual-numbers" data={unusual} year={year} stateName={stateName} />}
     </MemoryRouter>,
   );
 }

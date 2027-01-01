@@ -25,7 +25,9 @@ import {
   type CoreStore,
   type CountyYearRecord,
   SURVEY_ITEM_YEAR,
+  usableIn,
 } from './core-store.js';
+import { isEligibleMailReasonCounty, isEligibleRemovalReasonCounty } from './site-integrity.js';
 import { officeRow, POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
@@ -504,7 +506,7 @@ async function newTopicSpec(
         ...base,
         intro:
           most && least
-            ? `In ${t.yr}, the typical county spent about ${least.said} a year on elections for each voter in ${least.state}${most === least ? '' : ` and about ${most.said} in ${most.state}. Each state counts different costs, so this does not show which one pays more for the same work`}. We have numbers for ${countOf(spends.length, 'county', 'counties')}, all in ${joinWords(typical.map((s) => s.state).sort())}.`
+            ? `In ${t.yr}, the typical county spent about ${least.said} a year on elections per active registered voter in ${least.state}${most === least ? '' : ` and about ${most.said} in ${most.state}. Each state counts different costs, so this does not show which one pays more for the same work`}. We have numbers for ${countOf(spends.length, 'county', 'counties')}, all in ${joinWords(typical.map((s) => s.state).sort())}.`
             : 'See what local offices spend on elections, where budgets are public.',
         kpis: [
           {
@@ -632,9 +634,9 @@ const spendingByState = (counties: CountyYearRecord[]) =>
     .map((g) => ({ abbr: g.key, count: g.rows.length, median: computeQuantiles(g.rows.map((c) => c.spendingPerVoter))!.median }))
     .sort((a, b) => b.median - a.median);
 
-/** Every survey reason, plus what offices wrote in, as shares of all rejected ballots in counties with a breakdown. */
+/** Every survey reason, plus what offices wrote in, as shares of all rejected ballots in eligible counties (B8). */
 export function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: string; value: number; formatted: string }> {
-  const answered = counties.filter((c) => c.mailRej && c.mailRejReasons?.length);
+  const answered = counties.filter((c) => isEligibleMailReasonCounty(c));
   const rejected = answered.reduce((sum, c) => sum + c.mailRej!, 0);
   if (rejected === 0) return [];
   const total = (matches: (r: MailReason) => boolean) =>
@@ -655,9 +657,13 @@ async function panelsFor(
   t: Totals,
   moneyPromise?: Promise<MoneyTables>,
 ): Promise<DataPanel[]> {
-  const shares = (items: Array<{ label: string; of: (c: CountyYearRecord) => number | null }>, whole: (c: CountyYearRecord) => number | null) =>
+  const shares = (
+    items: Array<{ label: string; of: (c: CountyYearRecord) => number | null }>,
+    whole: (c: CountyYearRecord) => number | null,
+    eligible: CountyYearRecord[] = t.counties,
+  ) =>
     items
-      .map((i) => ({ label: i.label, ...sumPairedRatio(t.counties, i.of, whole) }))
+      .map((i) => ({ label: i.label, ...sumPairedRatio(eligible, i.of, whole) }))
       .flatMap((r) => (r.rate === null ? [] : [{ label: r.label, value: r.rate, formatted: percent(r.rate) }]))
       .sort((a, b) => b.value - a.value);
 
@@ -679,7 +685,7 @@ async function panelsFor(
           eyebrow: `Federal election survey, ${t.yr}`,
           heading: 'Why were mail ballots rejected?',
           text: 'Of the mail ballots rejected, the share turned down for each reason.',
-          bars: mailReasonShares(t.counties).slice(0, MAX_ROWS),
+          bars: mailReasonShares(t.counties.filter((c) => usableIn(store, c.stateAbbr, t.yr, 'mail_rejection_rate') !== null)).slice(0, MAX_ROWS),
           note: 'Covers counties that broke down their rejections and whose numbers of mail ballots add up. Offices can add reasons of their own, such as a missing or wrong voter ID number.',
         },
         {
@@ -707,6 +713,7 @@ async function panelsFor(
               { label: 'Died', of: (c) => c.removDeath },
             ],
             (c) => c.removTot,
+            t.counties.filter((c) => isEligibleRemovalReasonCounty(c) && usableIn(store, c.stateAbbr, t.yr, 'purge_rate') !== null),
           ),
           note: 'Each share covers only counties that reported that reason. Other reasons, such as asking to be removed, are not shown.',
         },
@@ -928,7 +935,11 @@ export function visibleTopicPanels(panels: DataPanel[], hasVendorLedger: boolean
   );
 }
 
-export async function buildTopicDetail(store: CoreStore, slug: string): Promise<TopicDetailResponse | null> {
+export async function buildTopicDetail(
+  store: CoreStore,
+  slug: string,
+  getStateUnusual?: (measureKey: string, year: number) => Promise<ReadonlySet<string>>,
+): Promise<TopicDetailResponse | null> {
   const meta = TOPIC_BY_SLUG[slug];
   if (!meta) return null;
   const totals = nationalTotals(store);
@@ -945,7 +956,11 @@ export async function buildTopicDetail(store: CoreStore, slug: string): Promise<
   ]);
   const vendorLedger =
     slug === 'money' && moneyData ? buildTopicVendorLedgerPayload(store, moneyData) : null;
-  const page = buildPage(store, spec);
+  const unusualStates =
+    spec.config.tileMeasure && getStateUnusual
+      ? await getStateUnusual(spec.config.tileMeasure, store.latestYear)
+      : undefined;
+  const page = buildPage(store, spec, unusualStates);
   return {
     ...page,
     slug,
