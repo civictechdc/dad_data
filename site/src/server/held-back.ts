@@ -64,7 +64,7 @@ function isTownExcludedInCounty(t: { heldBack: HeldBack | null; year?: number; s
   const countyWrong = new Set((HELD_BY_COUNTY_TOTAL.get(`${t.year}:${t.stateAbbr}:${t.countyFips}`) ?? []).flatMap(allCounts));
   const rules = rulesFor(t.year, t.stateAbbr).filter((r) => t.heldBack!.erratumIds.includes(r.erratumId));
   if (!rules.length) return true;
-  return rules.some((r) => allCounts(r).some((c) => wrong.has(c) && (r.cause !== 'rows' || countyWrong.has(c))));
+  return rules.some((r) => allCounts(r).some((c) => wrong.has(c) && (!staysInOneCounty(r) || countyWrong.has(c))));
 }
 
 /** A local error can leave an answer out without spoiling the whole county total. */
@@ -298,6 +298,13 @@ function rulesFor(year: number, stateAbbr: string): HeldBackRule[] {
 const NONE: ReadonlySet<HeldCount> = new Set();
 const allCounts = (rule: HeldBackRule) => [...rule.counts, ...rule.stateOnly];
 
+/**
+ * Towns of one county that have each other's numbers still add up to its right total. A town that has the number of a
+ * town in another county doesn't, however small the difference is in a large county.
+ */
+const staysInOneCounty = (rule: HeldBackRule): boolean =>
+  rule.cause === 'rows' && new Set(rule.places.map((place) => place.slice(0, 5))).size === 1;
+
 const officialFor = (id: string, rules: HeldBackRule[]): OfficialCounts =>
   Object.fromEntries(rules.filter((r) => r.official.has(id)).map((r) => [r.counts[0], r.official.get(id)]));
 
@@ -323,7 +330,7 @@ export function heldBackForOffice(
     new Set(rules.flatMap((r) => allCounts(r).filter((count) => !(count in official) && keep(r, count))));
   return {
     held: countsWhere(() => true),
-    heldInCounty: countsWhere((r, count) => r.cause !== 'rows' || !countyWrong || countyWrong.has(count)),
+    heldInCounty: countsWhere((r, count) => !staysInOneCounty(r) || !countyWrong || countyWrong.has(count)),
     heldInState: countsWhere((r, count) => r.cause !== 'rows' || stateWrong.has(count)),
     official,
   };

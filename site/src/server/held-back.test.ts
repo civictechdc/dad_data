@@ -603,6 +603,8 @@ test('heldInCounty and heldInState match split county_total/state_total rows and
   // Cross-county trades whose county_total row has reordered, subset, or expanded columns still hold in county.
   const cases: Array<[number, string, string, string, HeldCount[]]> = [
     [2022, 'CT', '0901586790', '09180', ['registered', 'active']],
+    // The other town of that trade. It moves its large county's total by half a percent, so no line marks the total.
+    [2022, 'CT', '0900387070', '09110', ['registered', 'active']],
     [2020, 'RI', '4400378440', '44003', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
     [2020, 'RI', '4400977000', '44009', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
     [2020, 'CT', '0900532290', '09160', ['polling_places']],

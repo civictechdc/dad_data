@@ -30,6 +30,12 @@ export function ownCode(stateAbbr: string, reportedName: string, reportedId: str
   return own && own.id !== reportedId ? own : null;
 }
 
+/**
+ * The code to match an office by. The survey table keeps the swapped code as it was filed, and so does the reporting score.
+ * The town table has the town's own code since the release of January 1, 2027. So both sides of a match go by this one.
+ */
+export const matchCode = (stateAbbr: string, name: string, code: string): string => ownCode(stateAbbr, name, code)?.id ?? code;
+
 const add = (total: number | null, n: number | null | undefined, sign: 1 | -1): number | null =>
   total === null ? null : total + sign * (n ?? 0);
 
