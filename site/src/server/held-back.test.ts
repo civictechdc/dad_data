@@ -8,7 +8,7 @@ import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
-import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, officeCode, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
+import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, LOCAL_SWAPS, localSwapsFromCorrections, officeCode, staysInOneCounty, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
 import { kindOf, officeRow, type Missing } from './offices.js';
 import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
@@ -603,6 +603,8 @@ test('heldInCounty and heldInState match split county_total/state_total rows and
   // Cross-county trades whose county_total row has reordered, subset, or expanded columns still hold in county.
   const cases: Array<[number, string, string, string, HeldCount[]]> = [
     [2022, 'CT', '0901586790', '09180', ['registered', 'active']],
+    // The other town of that trade. It moves its large county's total by half a percent, so no line marks the total.
+    [2022, 'CT', '0900387070', '09110', ['registered', 'active']],
     [2020, 'RI', '4400378440', '44003', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
     [2020, 'RI', '4400977000', '44009', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
     [2020, 'CT', '0900532290', '09160', ['polling_places']],
@@ -668,4 +670,98 @@ test('literal NA FIPSCode falls back to jurisdiction name without colliding acro
   const dane2010 = parsed.find((o) => o.surveyRow === '2010|WI|NA|DANE COUNTY')!;
   assert.equal(brown2010.size, 150_000, 'Brown 2010 inherits Brown 2008, never Dane');
   assert.equal(dane2010.size, 310_000);
+});
+
+test('LOCAL_SWAPS matches jurisdictions.sql across all corrections.csv errata and fails closed on planted edge cases', () => {
+  // Exact 100% parity with answers/tables/jurisdictions.sql local_swaps on live answers/assets/corrections.csv.
+  assert.deepEqual(
+    [...LOCAL_SWAPS].sort(),
+    [
+      '2008:CT:CT_2008_WINDSOR_MACHINES_TRADED',
+      '2020:CT:CT_2020_WINDSOR_MACHINES_TRADED',
+      '2022:CT:CT_2022_WINDSOR_MACHINES_TRADED',
+      '2022:VT:VT_2022_ESSEX_NUMBERS_ON_OTHER_ROW',
+      '2024:CT:CT_2024_WINDSOR_MACHINES_TRADED',
+      '2024:VT:VT_2024_ESSEX_NUMBERS_ON_OTHER_ROW',
+    ],
+  );
+
+  // Split/cross-county/county-total errata must never be misclassified as intra-county swaps.
+  for (const id of [
+    'CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW',
+    'CT_2018_TOTALS_ADDED_UP_OVER_TWO_TOWNS',
+    'CT_2024_SAME_DAY_VOTERS_TRADED',
+    'CT_2022_VOTERS_TRADED',
+    'CT_2020_GRANBY_AND_GOSHEN_TRADED',
+  ]) {
+    const matching = HELD_BACK.filter((r) => r.erratumId === id);
+    assert.ok(matching.length > 0, `expected rules for ${id}`);
+    for (const rule of matching) assert.equal(staysInOneCounty(rule), false, `${id} (${rule.places.join(',')})`);
+  }
+
+  // Real positive controls: VT 2022 & 2024 Essex intra-county swaps stay counted in Chittenden County (50007).
+  // In 2022, only election_day stays in heldInCounty because VT_2022_BALLOTS_TOO_HIGH marks county_total 50007 turnout_ed.
+  const essex2022Rule = HELD_BACK.find((r) => r.erratumId === 'VT_2022_ESSEX_NUMBERS_ON_OTHER_ROW')!;
+  assert.equal(staysInOneCounty(essex2022Rule), true);
+  const essex2022 = heldBackForOffice(2022, 'VT', '5000724175', '50007');
+  assert.ok(essex2022.held.has('registered') && essex2022.held.has('ballots') && essex2022.held.has('election_day'));
+  assert.deepEqual([...essex2022.heldInCounty], ['election_day']);
+  const essex2024 = heldBackForOffice(2024, 'VT', '5000724175', '50007');
+  assert.ok(essex2024.held.size > 0);
+  assert.equal(essex2024.heldInCounty.size, 0);
+  const essex2024Town = { year: 2024, stateAbbr: 'VT', countyFips: '50007', heldBack: heldBackForTown(2024, 'VT', '5000724175', 'Essex') };
+  assert.equal(hasExcludedLocalAnswers([essex2024], [essex2024Town]), false);
+
+  const row = (erratum_id: string, canonical_geo_id: string, overrides: Record<string, string> = {}) => ({
+    erratum_id,
+    Year: '2024',
+    State_Abbr: 'CT',
+    level: 'row',
+    canonical_geo_id,
+    cause: 'rows',
+    action: 'blank',
+    columns: 'turnout_tot',
+    ...overrides,
+  });
+
+  // Planted negative controls + synthetic positive control.
+  const swaps = localSwapsFromCorrections([
+    // 1. Split multi-county erratum: 2 towns in 09003 on one column group + 1 town in 09015 on another.
+    row('SPLIT_MULTI_COUNTY', '0900387000', { columns: 'turnout_tot;turnout_ed' }),
+    row('SPLIT_MULTI_COUNTY', '0900387070', { columns: 'turnout_tot;turnout_ed' }),
+    row('SPLIT_MULTI_COUNTY', '0901586790', { columns: 'turnout_tot' }),
+    // 2. Split erratum with 2 towns in one county plus a county_total row on different columns.
+    row('SPLIT_WITH_COUNTY_TOTAL', '0900387000', { columns: 'turnout_tot;turnout_ed' }),
+    row('SPLIT_WITH_COUNTY_TOTAL', '0900387070', { columns: 'turnout_tot;turnout_ed' }),
+    row('SPLIT_WITH_COUNTY_TOTAL', '09110', { level: 'county_total', columns: 'turnout_tot' }),
+    // 3. Single-place cause='rows' rule (even across two column-group rows for the same town).
+    row('SINGLE_PLACE', '0900387000', { columns: 'turnout_tot' }),
+    row('SINGLE_PLACE', '0900387000', { columns: 'regist_tot' }),
+    // 4. Non-10-digit municipal IDs that collide on .slice(0, 5) — including 10-char non-digit IDs!
+    row('ME_NON_FIPS', 'ME_NAME_01', { State_Abbr: 'ME' }),
+    row('ME_NON_FIPS', 'ME_NAME_02', { State_Abbr: 'ME' }),
+    row('IL_NON_FIPS', 'IL_BOARD_1', { State_Abbr: 'IL' }),
+    row('IL_NON_FIPS', 'IL_BOARD_2', { State_Abbr: 'IL' }),
+    row('WI_NON_FIPS', 'WI_02350', { State_Abbr: 'WI' }),
+    row('WI_NON_FIPS', 'WI_33475', { State_Abbr: 'WI' }),
+    row('NA_AND_BLANK', 'NA', { State_Abbr: 'WI' }),
+    row('NA_AND_BLANK', '', { State_Abbr: 'WI' }),
+    // 5. Positive control: 2 distinct 10-digit towns in the same county (even split across column groups).
+    row('VALID_INTRA_COUNTY', '5000724175', { State_Abbr: 'VT', columns: 'turnout_tot' }),
+    row('VALID_INTRA_COUNTY', '5000724400', { State_Abbr: 'VT', columns: 'turnout_tot;regist_tot' }),
+  ]);
+
+  for (const [stateAbbr, erratumId] of [
+    ['CT', 'SPLIT_MULTI_COUNTY'],
+    ['CT', 'SPLIT_WITH_COUNTY_TOTAL'],
+    ['CT', 'SINGLE_PLACE'],
+    ['ME', 'ME_NON_FIPS'],
+    ['IL', 'IL_NON_FIPS'],
+    ['WI', 'WI_NON_FIPS'],
+    ['WI', 'NA_AND_BLANK'],
+  ] as const) {
+    assert.equal(staysInOneCounty({ year: 2024, stateAbbr, erratumId, cause: 'rows' }, swaps), false, erratumId);
+  }
+  assert.equal(staysInOneCounty({ year: 2024, stateAbbr: 'VT', erratumId: 'VALID_INTRA_COUNTY', cause: 'rows' }, swaps), true);
+  assert.equal(staysInOneCounty({ year: 2024, stateAbbr: 'VT', erratumId: 'VALID_INTRA_COUNTY', cause: 'size' }, swaps), false);
 });
