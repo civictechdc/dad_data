@@ -285,7 +285,7 @@ export function KnownErrors({ place, errata }: { place: string; errata: StateDet
       className="bg-[var(--paper-sunk)] border-l-4 border-[var(--orange)] p-5 rounded-r-[6px]"
     >
       <h2 id="known-errors-heading" className="font-serif text-[20px] font-semibold m-0 mb-2">
-        Numbers we doubt in {withArticle(place)}
+        Problems in the survey’s data for {withArticle(place)}
       </h2>
       <p className="mt-0 mb-3 text-[14px] text-[var(--ink-soft)]">
         {errata.some((e) => e.issue.includes(JUDGMENT_NOTE)) &&

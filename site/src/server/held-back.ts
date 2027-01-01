@@ -239,6 +239,8 @@ export const LOCAL_SWAPS: ReadonlySet<string> = localSwapsFromCorrections(CORREC
 
 const LISTED_BY_PLACE = new Set(HELD_BACK.map((rule) => rule.erratumId));
 
+export const isListedByPlace = (erratumId: string): boolean => LISTED_BY_PLACE.has(erratumId);
+
 /**
  * The places of the errors whose wrong numbers no page shows, for errors that also touch a number that pages use.
  * There is nothing to mark on those pages, but they still tell the error.

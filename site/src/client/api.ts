@@ -147,6 +147,8 @@ export interface ExploreQueryParams {
 // saved. That one doesn't say whose turnout a rate is, and has no second rate to compare with.
 export const readAllStates = (saved: AllStatesSummaryResponse): AllStatesSummaryResponse => ({ ...saved, turnoutLabel: saved.turnoutLabel ?? `Turnout of ${EITHER_BASIS}` });
 export const readStateDetail = (saved: StateDetailResponse): StateDetailResponse => ({ ...saved, kpis: readTurnoutKpis(saved.kpis), turnouts: saved.turnouts ?? [] });
+// Nor does it have the known errors of a town.
+export const readTownDetail = (saved: TownDetailResponse): TownDetailResponse => ({ ...saved, errata: saved.errata ?? [] });
 
 export type ZipLookup = ZipPlace & Pick<ZipAreaResponse, 'electionMail'>;
 
@@ -242,7 +244,7 @@ export const api = {
   },
 
   getTown: (id: string, year?: number) =>
-    fetchJson<TownDetailResponse>(`/api/places/town/${encodeURIComponent(id)}${year ? `?year=${year}` : ''}`),
+    fetchJson<TownDetailResponse>(`/api/places/town/${encodeURIComponent(id)}${year ? `?year=${year}` : ''}`).then(readTownDetail),
 
   getExplore(params: ExploreQueryParams): Promise<ExploreResponse> {
     const sp = new URLSearchParams();

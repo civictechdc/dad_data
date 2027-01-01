@@ -4,11 +4,13 @@ import { computeStateMetric, getMetricFromCounty, getMetricFromVcu } from './cor
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail, readOffices } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
-import type { StateMeasureCompare } from './types.js';
+import type { StateMeasureCompare, TownDetailResponse } from './types.js';
+import { readTownDetail } from '../client/api.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
 import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, LOCAL_SWAPS, localSwapsFromCorrections, officeCode, staysInOneCounty, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
+import { errorsOfTown } from './known-errors.js';
 import { kindOf, officeRow, type Missing } from './offices.js';
 import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
@@ -764,4 +766,42 @@ test('LOCAL_SWAPS matches jurisdictions.sql across all corrections.csv errata an
   }
   assert.equal(staysInOneCounty({ year: 2024, stateAbbr: 'VT', erratumId: 'VALID_INTRA_COUNTY', cause: 'rows' }, swaps), true);
   assert.equal(staysInOneCounty({ year: 2024, stateAbbr: 'VT', erratumId: 'VALID_INTRA_COUNTY', cause: 'size' }, swaps), false);
+});
+
+test("A town's page tells the errors that name it, and not its neighbors' or its state's", async () => {
+  const told = async (id: string, year: number) => (await getTownDetail(id, year))!.errata.filter((e) => !e.shownInNotice).map((e) => e.issue);
+  // The survey has each of these two towns under the other's code. We put them right, so both pages say so.
+  for (const id of ['2301955225', '2303155085']) assert.match((await told(id, 2024)).join(' '), /Old Town and Old Orchard Beach stand under each other's place code.* we list each town under its own code/);
+  // Alton is in the same county as Old Town.
+  assert.deepEqual(await told('2301901115', 2024), []);
+  // An error in a number that the page has is in the notice at its top, and isn't told twice.
+  const essex = (await getTownDetail('5000724175', 2024))!;
+  assert.ok(essex.heldBack!.erratumIds.length > 0);
+  assert.ok(essex.errata.every((e) => e.shownInNotice), JSON.stringify(essex.errata));
+  // A new page can get an answer that an older version of the site saved, without this list.
+  const { errata: _, ...saved } = essex;
+  assert.deepEqual(readTownDetail(saved as TownDetailResponse).errata, []);
+  // Non-10-digit towns in corrections.csv (WI_*, IL_BOARD_*) still get their town-scoped known errors.
+  assert.match((await told('WI_00950', 2014)).join(' '), /zero|0|military and overseas/i);
+  assert.match((await told('IL_BOARD_AURORA', 2014)).join(' '), /zero|0|military and overseas/i);
+  // Municipal boards whose 10-digit code does not share a 5-digit prefix with countyFips still match non-corrections errata.
+  assert.match((await told('1728326000', 2020)).join(' '), /Election Day|Galesburg|empty/i);
+  assert.match((await told('1765000000', 2020)).join(' '), /Election Day|Rockford|empty/i);
+  // Superseded IL_2024_FAR_BELOW_USUAL is not duplicated below IL_2024_ROCKFORD_REMOVALS_TOO_LOW on Rockford 2024.
+  const rockford2024 = (await getTownDetail('1765000000', 2024))!;
+  assert.ok(rockford2024.heldBack?.erratumIds.includes('IL_2024_ROCKFORD_REMOVALS_TOO_LOW'));
+  assert.equal(
+    rockford2024.errata.some((e) => !e.shownInNotice && /Superseded by IL_2024_ROCKFORD_REMOVALS_TOO_LOW|IL_2024_FAR_BELOW_USUAL/i.test(`${e.item} ${e.issue} ${e.source}`)),
+    false,
+    JSON.stringify(rockford2024.errata),
+  );
+  // Planted negative controls: blank, NA, and 5-digit county FIPS never match town errata.
+  const allErrata = loadErrata();
+  for (const badId of ['', '   ', 'NA', 'na', '23019']) {
+    assert.deepEqual(
+      errorsOfTown(allErrata, { stateAbbr: 'WI', year: 2014, heldBack: null, countyFips: null, canonicalGeoId: badId }),
+      [],
+      `badId=${JSON.stringify(badId)}`,
+    );
+  }
 });
