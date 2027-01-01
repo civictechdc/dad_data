@@ -82,11 +82,8 @@
           "name": "filed_number",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The number as the survey has it.",
-          "required": true,
-          "logicalTypeOptions": {
-            "minimum": 0
-          }
+          "description": "The number as the survey has it. A few are below 0, because an office filed them so.",
+          "required": true
         },
         {
           "name": "number",

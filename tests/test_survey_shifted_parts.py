@@ -65,3 +65,9 @@ def test_marked_numbers_and_states_that_do_not_add_up_are_left_alone():
     assert found(shifted, mark="question = 'regdup_oth1' AND number < 9") == []
     loose = "UPDATE survey_numbers SET number = number + 5 WHERE question = 'reg_dup' AND eavs_row_id LIKE '%|1_|1'"
     assert found(shifted, loose) == []
+
+
+def test_a_total_marked_as_wrong_says_nothing_about_its_parts():
+    exchanged = {1: 2, 10: 3, 19: 1}
+    assert found(exchanged) == ["01", "10", "19"]
+    assert found(exchanged, mark="question = 'reg_dup'") == []
