@@ -63,6 +63,38 @@ export interface PageConfig {
   methodNote: string;
 }
 
+function finiteCheckNumber(value: string | undefined): number | null {
+  if (value === undefined || value.trim() === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Plain-language summary of the latest planted-error & policy-shift test for `/questions/missing`. */
+export function formatCheckTestLimitation(latest?: Record<string, string> | null): string {
+  const planted = finiteCheckNumber(latest?.planted);
+  const caught = finiteCheckNumber(latest?.caught);
+  if (!latest || planted === null || planted <= 0 || caught === null) {
+    return 'Our automated error checks miss some mistakes, so some survey numbers remain unmarked.';
+  }
+  const unweighted = finiteCheckNumber(latest.unweighted_recall) ?? caught / planted;
+  const missed = Math.max(0, planted - caught);
+  const vw = finiteCheckNumber(latest.voter_weighted_recall);
+  const shockCases = finiteCheckNumber(latest.shock_cases);
+  const shockFp = finiteCheckNumber(latest.shock_false_positives);
+  const shockFpRate =
+    finiteCheckNumber(latest.shock_fp_rate) ??
+    (shockCases !== null && shockCases > 0 && shockFp !== null ? shockFp / shockCases : null);
+  const recallPart =
+    vw !== null
+      ? ` (${percent(unweighted, 1)} unweighted, ${percent(vw, 1)} weighted by registered voters)`
+      : ` (${percent(unweighted, 1)})`;
+  const shockPart =
+    shockCases !== null && shockCases > 0 && shockFp !== null
+      ? ` They also falsely flagged ${shockFp} of ${shockCases} realistic policy shifts${shockFpRate !== null ? ` (${percent(shockFpRate, 1)})` : ''}.`
+      : '';
+  return `In our newest test, our checks caught ${caught} of ${planted} made-up mistakes${recallPart}, missing ${missed}.${shockPart} Some errors in the survey still go unmarked.`;
+}
+
 const CONFIGS: Record<string, PageConfig> = {
   mail: {
     tileMeasure: 'mail_rejection_rate',
@@ -155,17 +187,7 @@ const CONFIGS: Record<string, PageConfig> = {
     limitations: [
       'A blank in the federal survey does not mean the number does not exist. The state may publish it somewhere else.',
       'The score shows whether an applicable question was answered, not whether the answer was right. Questions coded “does not apply” are left out of the score.',
-      (() => {
-        const latest = loadCheckTests().at(-1);
-        const planted = Number(latest?.planted);
-        const caught = Number(latest?.caught);
-        if (!latest || !Number.isFinite(planted) || planted <= 0 || !Number.isFinite(caught)) {
-          return 'Our automated error checks miss some mistakes, so some survey numbers remain unmarked.';
-        }
-        const pct = Math.round((caught / planted) * 100);
-        const missed = Math.max(0, planted - caught);
-        return `In our newest test, our checks caught ${caught} of ${planted} made-up mistakes (${pct}%), missing ${missed}. Some errors in the survey still go unmarked.`;
-      })(),
+      formatCheckTestLimitation(loadCheckTests().at(-1)),
     ],
     methodNote:
       'We count the survey\'s main questions that apply to an office, then the share it answered with a number. Blanks and "not available" lower the score. Questions that don\'t apply are left out.',

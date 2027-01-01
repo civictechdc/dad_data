@@ -1,8 +1,15 @@
-"""Tries the survey checks and audit tables on invented offices, and works out state_files.csv counts.
+"""Reproducible planted-error & institutional-shock harness for `dad_data` survey checks and audit tables.
 
-The offices, their numbers and the planted mistakes are all made up, and the mistakes are easy ones. So the share caught
-here says nothing about mistakes in the real survey. `answers/assets/check_tests.csv` holds the tests on a copy of the
-real survey, and the website reads it: don't write this script's result there.
+Modes:
+  - `real-survey`: runs the verbatim `sources/survey_*.sql` detection tables and `sources/survey_*.json`
+    ODCS quality rules on a copy of the real EAVS survey corpus (`--data-dir`), planting 60 stratified
+    errors across 12 realistic error classes + 6 realistic institutional-shock negative controls, and
+    writing reproducible provenance to `answers/assets/check_tests.csv`.
+  - `synthetic-survey`: runs the exact same real `sources/survey_*.sql` engine on a fast offline synthetic
+    EAVS fixture for deterministic CI verification.
+  - `check`: runs the synthetic unusual-number (`answers/tables/`) + 2020 COVID shock benchmark.
+  - `audit-tables`: runs the planted-error benchmark for the three survey audit tables.
+  - `state-files`: computes pre-marking state-file reconciliation counts for `answers/assets/state_files.csv`.
 """
 
 from __future__ import annotations
@@ -22,14 +29,12 @@ import sys
 import duckdb
 
 
-def _load_audit_table_checks():
+def _load_sibling_module(name: str):
     try:
-        import audit_table_checks as mod
-
-        return mod
+        return __import__(name)
     except ModuleNotFoundError:
-        sibling = Path(__file__).resolve().with_name("audit_table_checks.py")
-        spec = importlib.util.spec_from_file_location("audit_table_checks", sibling)
+        sibling = Path(__file__).resolve().with_name(f"{name}.py")
+        spec = importlib.util.spec_from_file_location(name, sibling)
         assert spec and spec.loader
         mod = importlib.util.module_from_spec(spec)
         sys.modules.setdefault(spec.name, mod)
@@ -37,9 +42,15 @@ def _load_audit_table_checks():
         return mod
 
 
-_audit_mod = _load_audit_table_checks()
+_audit_mod = _load_sibling_module("audit_table_checks")
 evaluate_audit_tables = _audit_mod.evaluate_audit_tables
 flatten_audit_tables_csv = _audit_mod.flatten_audit_tables_csv
+
+_survey_mod = _load_sibling_module("survey_check_harness")
+CHECK_TESTS_CSV_FIELDS = _survey_mod.CHECK_TESTS_CSV_FIELDS
+evaluate_real_survey_checks = _survey_mod.evaluate_real_survey_checks
+evaluate_survey_rules_synthetic = _survey_mod.evaluate_survey_rules_synthetic
+format_check_tests_row = _survey_mod.format_check_tests_row
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = ROOT / "answers" / "tables"
@@ -638,20 +649,46 @@ def reconcile_state_files(
 
 def _write_csv(path: Path, row: dict[str, object], *, append: bool = False) -> None:
     fields = list(row.keys())
-    mode = "a" if append and path.exists() else "w"
-    write_header = mode == "w"
-    with path.open(mode, newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields, lineterminator="\n")
-        if write_header:
+    if append and path.exists():
+        with path.open("r", newline="", encoding="utf-8") as handle:
+            existing_rows = list(csv.DictReader(handle))
+            existing_fields = list(existing_rows[0].keys()) if existing_rows else []
+        merged_fields = list(fields)
+        for col in existing_fields:
+            if col not in merged_fields:
+                merged_fields.append(col)
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=merged_fields, lineterminator="\n")
             writer.writeheader()
+            for old in existing_rows:
+                normalized = {k: old.get(k, "") for k in merged_fields}
+                if "corpus_mode" in normalized and not normalized["corpus_mode"]:
+                    normalized["corpus_mode"] = "legacy_unscripted"
+                writer.writerow(normalized)
+            writer.writerow({k: row.get(k, "") for k in merged_fields})
+        return
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, lineterminator="\n")
+        writer.writeheader()
         writer.writerow(row)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("check", "audit-tables", "state-files"), default="check")
+    parser.add_argument(
+        "--mode",
+        choices=("check", "audit-tables", "state-files", "real-survey", "synthetic-survey"),
+        default="check",
+    )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--date", default=DEFAULT_DATE)
+    parser.add_argument(
+        "--data-dir", type=Path, help="Built EAVS parquet directory for --mode real-survey."
+    )
+    parser.add_argument("--git-sha", help="Optional explicit short git SHA for provenance.")
+    parser.add_argument(
+        "--per-class", type=int, default=5, help="Planted cases per error class (real-survey)."
+    )
     parser.add_argument("--write-csv", type=Path)
     parser.add_argument("--append", action="store_true")
     args = parser.parse_args(argv)
@@ -660,12 +697,31 @@ def main(argv: list[str] | None = None) -> int:
         result = evaluate_checks(seed=args.seed, run_date=args.date)
     elif args.mode == "audit-tables":
         result = evaluate_audit_tables(seed=args.seed, run_date=args.date)
-    else:
+    elif args.mode == "state-files":
         result = reconcile_state_files(run_date=args.date)
+    elif args.mode == "synthetic-survey":
+        result = evaluate_survey_rules_synthetic(
+            seed=args.seed, run_date=args.date, git_sha=args.git_sha
+        )
+    else:
+        if args.data_dir is None:
+            parser.error("--data-dir is required for --mode real-survey")
+        result = evaluate_real_survey_checks(
+            args.data_dir,
+            seed=args.seed,
+            run_date=args.date,
+            git_sha=args.git_sha,
+            per_class=args.per_class,
+        )
 
     print(json.dumps(result, indent=2))
     if args.write_csv:
-        csv_row = flatten_audit_tables_csv(result) if args.mode == "audit-tables" else result
+        if args.mode == "audit-tables":
+            csv_row = flatten_audit_tables_csv(result)
+        elif args.mode in ("real-survey", "synthetic-survey"):
+            csv_row = format_check_tests_row(result)
+        else:
+            csv_row = result
         _write_csv(args.write_csv, csv_row, append=args.append)
     return 0
 

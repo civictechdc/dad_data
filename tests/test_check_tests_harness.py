@@ -116,3 +116,259 @@ def test_compile_audit_sql_rewrites_nested_named_structs_and_rejects_unbalanced(
             _insert_sparse(con, "t", ("r1",), ("a",), {"bogus": 1.0})
     finally:
         con.close()
+
+
+def test_survey_rules_synthetic_is_deterministic_and_runs_real_sql() -> None:
+    from scripts.survey_check_harness import evaluate_survey_rules_synthetic
+
+    r1 = evaluate_survey_rules_synthetic(seed=20270101, run_date="2027-01-01", git_sha="deadbeef")
+    r2 = evaluate_survey_rules_synthetic(seed=20270101, run_date="2027-01-01", git_sha="deadbeef")
+    assert r1 == r2
+    assert r1["corpus_mode"] == "synthetic_fixture"
+    assert r1["rule_tables"] == 26
+    assert r1["rules_checked"] == 35
+    assert r1["planted"] == 12
+    assert 9 <= r1["caught"] < r1["planted"], r1["by_class"]
+    assert r1["by_class"]["part_exceeds_total"]["caught"] == 1
+    assert r1["by_class"]["list_sum_mismatch"]["caught"] == 1
+    assert r1["by_class"]["turnout_vs_votes_mismatch"]["caught"] == 1
+    assert r1["by_class"]["copy_prior_year"]["caught"] == 1
+    assert r1["by_class"]["neighbor_row_swap"]["caught"] == 1
+    assert r1["by_class"]["negative_nonsentinel"]["caught"] == 1
+    assert r1["by_class"]["zero_with_positive_parts"]["caught"] == 1
+    assert r1["by_class"]["plausible_small_error"]["caught"] == 0
+    assert r1["shock_cases"] == 4
+    assert 0 <= r1["shock_false_positives"] <= r1["shock_cases"]
+    assert r1["shock_fp_rate"] == round(r1["shock_false_positives"] / r1["shock_cases"], 4)
+    assert r1["shock_positive_control_caught"] >= 1
+    serialized = json.dumps(r1)
+    for forbidden in ("/Users/", "/home/", "~/"):
+        assert forbidden not in serialized
+
+
+def test_voter_weighted_recall_and_shock_fp_math() -> None:
+    from scripts.survey_check_engine import ShockCase, SurveyPlantedCase, summarize_benchmark
+
+    cases = [
+        SurveyPlantedCase(
+            case_id="big_caught",
+            error_class="part_exceeds_total",
+            eavs_row_id="2024|OH|3904900000|FRANKLIN|1",
+            state_abbr="OH",
+            year=2024,
+            office_code="3904900000",
+            place_id="39049",
+            county_fips="39049",
+            office_name="FRANKLIN",
+            stratum="large",
+            voters=100_000,
+            questions=("mail_rej_late",),
+        ),
+        SurveyPlantedCase(
+            case_id="small_missed",
+            error_class="plausible_small_error",
+            eavs_row_id="2024|IA|1900100000|ADAIR|1",
+            state_abbr="IA",
+            year=2024,
+            office_code="1900100000",
+            place_id="19001",
+            county_fips="19001",
+            office_name="ADAIR",
+            stratum="small",
+            voters=500,
+            questions=("mail_rej_late",),
+        ),
+    ]
+    shocks = [
+        ShockCase("s1", "universal_mail_adoption", "IA", 2020, 12, "Universal mail"),
+        ShockCase("s2", "early_voting_expansion", "KS", 2022, 12, "Early voting"),
+        ShockCase("s3", "county_growth_boom", "NE", 2022, 10, "Growth"),
+    ]
+    summary = summarize_benchmark(
+        run_date="2027-01-01",
+        seed=42,
+        git_sha="abc12345",
+        corpus_mode="synthetic_fixture",
+        rule_tables=26,
+        rules_checked=35,
+        planted_cases=cases,
+        caught_map={"big_caught": ["survey_odd_offices.number_can_be_right"], "small_missed": []},
+        shock_cases=shocks,
+        shock_fp_map={
+            "s1": ["survey_traded_questions.questions_have_not_traded"],
+            "s2": [],
+            "s3": [],
+        },
+    )
+    assert summary["unweighted_recall"] == 0.5
+    assert summary["voter_weighted_recall"] == round(100_000 / 100_500, 4)
+    assert summary["large_recall"] == 1.0
+    assert summary["small_recall"] == 0.0
+    assert summary["shock_cases"] == 3
+    assert summary["shock_false_positives"] == 1
+    assert summary["shock_fp_rate"] == round(1 / 3, 4)
+
+
+def test_cli_synthetic_survey_preserves_legacy_rows_and_writes_clean_csv(
+    tmp_path: Path, capsys: Any
+) -> None:
+    mod = _load_harness()
+    csv_out = tmp_path / "check_tests.csv"
+    csv_out.write_text("date,planted,caught\n2026-12-26,50,39\n", encoding="utf-8")
+
+    rc = mod.main(
+        [
+            "--mode",
+            "synthetic-survey",
+            "--seed",
+            "20270101",
+            "--date",
+            "2027-01-01",
+            "--git-sha",
+            "abc12345",
+            "--write-csv",
+            str(csv_out),
+            "--append",
+        ]
+    )
+    assert rc == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["git_sha"] == "abc12345"
+
+    raw_text = csv_out.read_text(encoding="utf-8")
+    for forbidden in ("/Users/", "/home/", "~/"):
+        assert forbidden not in raw_text
+
+    with csv_out.open(encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 2
+    assert rows[0]["date"] == "2026-12-26"
+    assert rows[0]["corpus_mode"] == "legacy_unscripted"
+    assert rows[1]["date"] == "2027-01-01"
+    assert rows[1]["corpus_mode"] == "synthetic_fixture"
+    assert int(rows[1]["rules_checked"]) == 35
+    assert rows[1]["git_sha"] == "abc12345"
+
+
+def test_committed_check_tests_csv_has_reproducible_provenance_and_no_leaks() -> None:
+    path = ROOT / "answers" / "assets" / "check_tests.csv"
+    text = path.read_text(encoding="utf-8")
+    for forbidden in ("/Users/", "/home/", "~/"):
+        assert forbidden not in text
+
+    with path.open(encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) >= 2
+    latest = rows[-1]
+    planted = int(latest["planted"])
+    caught = int(latest["caught"])
+    shock_cases = int(latest["shock_cases"])
+    shock_fp = int(latest["shock_false_positives"])
+
+    assert latest["corpus_mode"] == "real_eavs_survey"
+    assert latest["git_sha"] and latest["git_sha"] != "unknown"
+    assert int(latest["seed"]) > 0
+    assert int(latest["rule_tables"]) >= 26
+    assert int(latest["rules_checked"]) >= 35
+    assert planted >= 50
+    assert 0 < caught <= planted
+    assert float(latest["unweighted_recall"]) == round(caught / planted, 4)
+    assert 0.0 <= float(latest["voter_weighted_recall"]) <= 1.0
+    assert shock_cases >= 5
+    assert 0 <= shock_fp <= shock_cases
+    assert float(latest["shock_fp_rate"]) == round(shock_fp / shock_cases, 4)
+
+
+def test_survey_corrections_matches_contract_wildcard_semantics(tmp_path: Path) -> None:
+    """B1 regression: `survey_corrections` matches `sources/survey_corrections.json` LIKE patterns."""
+    import duckdb
+
+    from scripts.survey_check_engine import load_repo_csv_contracts
+
+    corr = tmp_path / "corrections.csv"
+    corr.write_text(
+        "year,state_abbr,level,fipscode,jurisdiction_name,canonical_geo_id,cause,action,columns,correct_value,erratum_id\n"
+        "2024,OH,row,3900100000,ADAMS,39001,size,blank,turnout_ed,,E_ED\n"
+        "2024,OH,row,3900300000,ALLEN,39003,size,blank,regist_actv,,E_ACTV\n"
+        "2024,OH,row,3900500000,ASHLAND,39005,size,blank,turnout_*,,E_TWILD\n"
+        "2024,OH,row,3900700000,ASHTABULA,39007,size,blank,turnout_tot,,E_TTOT\n"
+        "2024,OH,row,3900900000,ATHENS,39009,size,blank,regist_*,,E_RWILD\n"
+        "2024,OH,row,3901100000,AUGLAIZE,39011,size,blank,regist_tot,,E_RTOT\n"
+        "2024,OH,row,3901300000,BELMONT,39013,size,set,turnout_tot,5000,E_TSET\n",
+        encoding="utf-8",
+    )
+    con = duckdb.connect()
+    try:
+        load_repo_csv_contracts(con, include_corrections=True, corrections_path=corr)
+        got = {
+            r[0]: (r[1], r[2])
+            for r in con.execute(
+                "SELECT erratum_id, registered_voters_wrong, ballots_wrong FROM survey_corrections"
+            ).fetchall()
+        }
+    finally:
+        con.close()
+
+    assert got["E_ED"] == (False, False)
+    assert got["E_ACTV"] == (False, False)
+    assert got["E_TWILD"] == (False, True)
+    assert got["E_TTOT"] == (False, True)
+    assert got["E_RWILD"] == (True, False)
+    assert got["E_RTOT"] == (True, False)
+    assert got["E_TSET"] == (False, False)
+
+
+def test_balanced_notice_scaling_and_collateral_shock_matching() -> None:
+    """B2 & collateral-year FP regressions: notice scaling conserves both lists; shock matches adjacent years."""
+    import duckdb
+
+    from scripts.survey_check_engine import ShockCase, violation_matches_shock
+    from scripts.survey_check_harness import _scale_balanced_notice_lists
+
+    con = duckdb.connect()
+    try:
+        con.execute(
+            "CREATE TABLE survey_numbers_clean (eavs_row_id VARCHAR, question VARCHAR, number DOUBLE)"
+        )
+        rid = "2024|AL|0100100000|AUTAUGA|1"
+        rows = [
+            (rid, "confnotc_tot", 1000.0),
+            (rid, "confnotc_udeliv", 333.0),
+            (rid, "confnotc_unret", 333.0),
+            (rid, "confnotc_nochange", 334.0),
+            (rid, "confrsn_moved", 400.0),
+            (rid, "confrsn_novote", 350.0),
+            (rid, "confrsn_undeliv", 250.0),
+        ]
+        con.executemany("INSERT INTO survey_numbers_clean VALUES (?, ?, ?)", rows)
+        con.execute("CREATE TABLE survey_numbers AS SELECT * FROM survey_numbers_clean")
+        _scale_balanced_notice_lists(con, rid, 2.37)
+        vals = dict(con.execute("SELECT question, number FROM survey_numbers").fetchall())
+    finally:
+        con.close()
+
+    assert vals["confnotc_tot"] == 2370.0
+    assert vals["confnotc_udeliv"] + vals["confnotc_unret"] + vals["confnotc_nochange"] == 2370.0
+    assert vals["confrsn_moved"] + vals["confrsn_novote"] + vals["confrsn_undeliv"] == 2370.0
+
+    shock = ShockCase("s_ia", "universal_mail_adoption", "IA", 2020, 68, "Universal mail")
+    assert violation_matches_shock({"State_Abbr": "IA", "Year": 2022}, shock) is True
+    assert violation_matches_shock({"eavs_row_id": "2018|IA|1900100000|ADAIR|1"}, shock) is True
+    assert violation_matches_shock({"State_Abbr": "OH", "Year": 2020}, shock) is False
+
+
+def test_town_votes_rule_fails_closed_without_town_vote_states() -> None:
+    """B4 regression: `survey_town_votes` is omitted from rule counts unless a town-vote state is loaded."""
+    from scripts.survey_check_engine import (
+        REAL_BENCHMARK_STATES,
+        TOWN_VOTE_STATES,
+        active_detection_rules,
+    )
+
+    assert set(REAL_BENCHMARK_STATES) & TOWN_VOTE_STATES == {"RI"}
+    no_town = active_detection_rules({"AL", "GA", "OH"}, include_external=True)
+    with_ri = active_detection_rules({"AL", "GA", "RI"}, include_external=True)
+    assert all(tbl != "survey_town_votes" for tbl, _ in no_town)
+    assert any(tbl == "survey_town_votes" for tbl, _ in with_ri)
+    assert len(no_town) == 27 and sum(len(r) for _, r in no_town) == 36
+    assert len(with_ri) == 28 and sum(len(r) for _, r in with_ri) == 37

@@ -110,6 +110,32 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
   assert.match(html, /not modeled estimates/);
   assert.doesNotMatch(html, /What is wrong|correct 117 others using official counts/);
   assert.doesNotMatch(html, /\bNaN\b/);
+
+  // Reproducible Wave 3A checkTest fields render voter-weighted recall, shock FP calibration, and provenance cleanly.
+  const upgraded: MethodPayload = {
+    ...payload,
+    checkTest: {
+      date: '2027-01-01',
+      planted: '60',
+      caught: '47',
+      unweighted_recall: '0.7833',
+      voter_weighted_recall: '0.8420',
+      shock_cases: '6',
+      shock_false_positives: '1',
+      shock_fp_rate: '0.1667',
+      rules_checked: '37',
+      rule_tables: '28',
+      seed: '20270101',
+      git_sha: 'eb3383e2',
+      corpus_mode: 'real_eavs_survey',
+    },
+  };
+  const upgradedHtml = renderAt(<MethodPage initialData={upgraded} />, '/how-we-know', '/how-we-know');
+  assert.match(upgradedHtml, /we put 60 made-up mistakes into a copy of the survey on January 1, 2027\. The checks caught 47 \(78\.3% unweighted, 84\.2% weighted by registered voters\), and falsely flagged 1 of 6 realistic policy shifts \(16\.7%\)\. That says how good the checks are/);
+  assert.match(upgradedHtml, /That is 78\.3% unweighted and 84\.2% weighted by registered voters across 37 survey check rules \(seed 20270101, rules eb3383e2\)\./);
+  assert.match(upgradedHtml, /We also tested 6 realistic policy shifts where counts stayed internally consistent/);
+  assert.match(upgradedHtml, /our checks falsely flagged 1 of 6 \(16\.7%\)\./);
+  assert.doesNotMatch(upgradedHtml, /\bNaN\b/);
 });
 
 test('ExplorePage heads the range column by what it holds, and shows adjusted and raw rates together', () => {
