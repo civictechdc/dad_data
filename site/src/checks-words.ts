@@ -1,19 +1,27 @@
-/** How many checks agree, in words. A check without data must not read as one that disagrees. */
-export function checksWords(f: { checksAgree: number; checksTotal: number; checksNoData: number }): string {
+/**
+ * What a finding's comparisons came to, in words. A county stands out in one; a pattern across states holds up in one.
+ * A comparison without data must not read as one that disagrees.
+ */
+export interface CheckCounts {
+  kind: 'place' | 'pattern';
+  checksAgree: number;
+  checksTotal: number;
+  checksNoData: number;
+}
+
+const inComparisons = (f: CheckCounts): string => {
   const withData = f.checksTotal - f.checksNoData;
-  if (withData <= 0) return 'no check has data';
-  const checkUnit = withData === 1 ? 'check agrees' : 'checks agree';
-  const agree =
-    f.checksAgree === withData && f.checksNoData > 0
-      ? `${f.checksAgree} ${f.checksAgree === 1 ? 'check agrees' : 'checks agree'}`
-      : `${f.checksAgree} of ${withData} ${checkUnit}`;
-  return f.checksNoData > 0 ? `${agree}, ${f.checksNoData} ${f.checksNoData === 1 ? 'has' : 'have'} no data` : agree;
+  return `${f.checksAgree} of ${withData} ${withData === 1 ? 'comparison' : 'comparisons'}${f.checksNoData > 0 ? `, no data for ${f.checksNoData} more` : ''}`;
+};
+
+export function checksWords(f: CheckCounts): string {
+  if (f.checksTotal - f.checksNoData <= 0) return 'No data to compare with';
+  return `${f.kind === 'place' ? 'Stands out' : 'Holds up'} in ${inComparisons(f)}`;
 }
 
 /** What a page says instead when it is kept but not on the list, so that "1 of 1" can't read as a perfect score. */
-export const notListedWords = (f: { checksAgree: number; checksTotal: number; checksNoData: number }): string => {
-  const withData = f.checksTotal - f.checksNoData;
-  return `Not on our findings list: ${
-    withData <= 0 ? 'no check has enough data' : f.checksTotal === 1 ? 'only 1 check' : `only ${checksWords(f)}`
-  }`;
+export const notListedWords = (f: CheckCounts): string => {
+  if (f.checksTotal - f.checksNoData <= 0) return 'Not on our findings list: no data to compare with';
+  if (f.checksTotal === 1) return 'Not on our findings list: only 1 comparison';
+  return `Not on our findings list: ${f.kind === 'place' ? 'stands out' : 'holds up'} in only ${inComparisons(f)}`;
 };

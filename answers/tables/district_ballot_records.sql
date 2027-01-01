@@ -35,7 +35,7 @@ WITH records AS (
   JOIN choices c ON c.choice = 1 AND c."Year" = p."Year" AND c."State_Abbr" = p."State_Abbr" AND c.congress = p.congress
   UNION ALL
   -- Apply the same precedence to the state summary when no district map is available.
-  SELECT 0, CASE r."State_Abbr" WHEN 'DC' THEN '1198' ELSE s.state_fips || '00' END,
+  SELECT 0, CASE WHEN r."State_Abbr" IN ('DC', 'AS', 'GU', 'MP', 'PR', 'VI') THEN s.state_fips || '98' ELSE s.state_fips || '00' END,
          'state_fallback', 'state_fallback', 1.0, false, 1.0, r.*
   FROM records r
   JOIN dim_state s ON s."State_Abbr" = r."State_Abbr"
@@ -64,7 +64,9 @@ WITH records AS (
          CAST(sum(CAST(general_share * under AS DECIMAL(28, 12))) AS DOUBLE) AS under,
          CAST(sum(CAST(general_share * over AS DECIMAL(28, 12))) AS DOUBLE) AS over,
          bool_or(general_share * residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE AS combined,
-         CAST(sum(CAST(general_share * residual AS DECIMAL(28, 12))) AS DOUBLE) AS residual,
+         bool_or(general_share > 0 AND has_hidden_overvotes) IS TRUE AS has_hidden_overvotes,
+         unless(bool_or(general_share > 0 AND has_hidden_overvotes AND residual IS NULL) IS TRUE,
+                CAST(sum(CAST(general_share * residual AS DECIMAL(28, 12))) AS DOUBLE)) AS residual,
          CAST(sum(CAST(ranked_share * ranked_ballots AS DECIMAL(28, 12))) AS DOUBLE) AS ranked_ballots,
          CAST(sum(CAST(ranked_share * exhausted AS DECIMAL(28, 12))) AS DOUBLE) AS exhausted,
          array_sort(array_distinct(flatten(array_agg(sources)))) AS sources,
@@ -82,7 +84,7 @@ WITH records AS (
   FROM summed s
   LEFT JOIN districts d ON d.congress = s.congress AND d.cd_geoid = s.cd_geoid AND d."State_Abbr" = s."State_Abbr"
 ), checked AS (
-  SELECT *, combined OR (under IS NULL) <> (over IS NULL) OR (residual > 0 AND under = 0 AND over = 0) IS TRUE OR (abs(under + over - residual) > 1e-4) IS TRUE
+  SELECT *, has_hidden_overvotes OR combined OR (under IS NULL) <> (over IS NULL) OR (residual > 0 AND under = 0 AND over = 0) IS TRUE OR (abs(under + over - residual) > 1e-4) IS TRUE
               OR (residual > 0 AND array_has_any(sources, make_array('ga_cvr', 'clark_nv_cvr', 'nyc_ed_cvr'))) IS TRUE AS is_mixed
   FROM placed
 )
@@ -97,5 +99,6 @@ SELECT "Year", congress, cd_geoid,
        CASE WHEN covered >= 0.5 AND ballots >= 100 THEN share(residual, ballots) END AS cvr_residual_vote_rate,
        ranked_ballots AS cvr_rcv_ballots_cast, exhausted AS cvr_rcv_exhausted_ballots, share(exhausted, ranked_ballots) AS cvr_rcv_exhaustion_rate,
        array_to_string(sources, ';') AS cvr_sources,
-       CASE WHEN cardinality(scopes) > 1 THEN 'mixed' WHEN array_has(scopes, 'top_federal_only') THEN 'top_federal_only' ELSE 'all_contests' END AS cvr_contest_scope
+       CASE WHEN cardinality(scopes) > 1 THEN 'mixed' WHEN array_has(scopes, 'top_federal_only') THEN 'top_federal_only' ELSE 'all_contests' END AS cvr_contest_scope,
+       has_hidden_overvotes
 FROM checked

@@ -24,6 +24,7 @@ import { SortableTable } from './SortableTable';
 import { useCopy } from '../use-copy';
 import { useMobileTabs } from '../use-mobile-tabs';
 import { RecordLink } from './RecordLink';
+import { trackAction } from '../telemetry';
 import { ERRATA_PATH, INTEGRITY_HEADING, NO_NOTICES } from '../../server/press-kit-integrity';
 import wording from '../../../../wording.json' with { type: 'json' };
 
@@ -78,6 +79,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
   const packet = useMemo(() => open ? buildCountyPressKit(input) : null, [open, input]);
   const markdown = useMemo(() => packet ? formatPressKitMarkdown(packet) : '', [packet]);
   const fileStem = `press-kit-${input.stateAbbr.toLowerCase()}-${input.countyFips}-${input.year}`;
+  const itemId = `${input.stateAbbr.toLowerCase()}/${input.countyFips}`;
 
   const closeDialog = () => setOpen(false);
 
@@ -125,7 +127,17 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={dialogId}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          const next = !open;
+          if (next) {
+            trackAction({
+              surface: 'county_press_kit',
+              action_name: 'open_proof',
+              item_id: itemId,
+            });
+          }
+          setOpen(next);
+        }}
         className="dd-btn dd-btn-secondary min-h-[44px]"
       >
         Verify &amp; cite this data
@@ -214,21 +226,44 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => void copy(markdown)}
+                onClick={() => {
+                  trackAction({
+                    surface: 'county_press_kit',
+                    action_name: 'copy_citation',
+                    item_id: itemId,
+                  });
+                  void copy(markdown);
+                }}
                 className="dd-btn dd-btn-primary min-h-[44px]"
               >
                 {copyResult === 'copied' ? 'Copied citation packet' : 'Copy Markdown packet'}
               </button>
               <button
                 type="button"
-                onClick={() => triggerDownload(`${fileStem}.md`, markdown, 'text/markdown;charset=utf-8')}
+                onClick={() => {
+                  trackAction({
+                    surface: 'county_press_kit',
+                    action_name: 'export_data',
+                    item_id: itemId,
+                    filters: 'format=md',
+                  });
+                  triggerDownload(`${fileStem}.md`, markdown, 'text/markdown;charset=utf-8');
+                }}
                 className="dd-btn dd-btn-secondary min-h-[44px]"
               >
                 Download Markdown
               </button>
               <button
                 type="button"
-                onClick={() => triggerDownload(`${fileStem}.csv`, formatPressKitCsv(packet), 'text/csv;charset=utf-8')}
+                onClick={() => {
+                  trackAction({
+                    surface: 'county_press_kit',
+                    action_name: 'export_data',
+                    item_id: itemId,
+                    filters: 'format=csv',
+                  });
+                  triggerDownload(`${fileStem}.csv`, formatPressKitCsv(packet), 'text/csv;charset=utf-8');
+                }}
                 className="dd-btn dd-btn-secondary min-h-[44px]"
               >
                 Download CSV
@@ -471,16 +506,11 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
           className={`dd-card p-4 sm:p-5 space-y-3 border-l-4 border-l-[var(--blue)] ${mobileTab === 'cash' ? 'block' : 'hidden sm:block'}`}
           data-testid="vendor-cash-panel"
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <p className="eyebrow m-0 mb-0.5">From public checkbooks</p>
-              <h3 id={cashHeadingId} className="font-serif text-[20px] font-semibold m-0">
-                {model.actualPayments.label}
-              </h3>
-            </div>
-            <div className="font-mono-data text-[20px] font-semibold text-[var(--ink)]">
-              {fmtUsd(model.actualPayments.totalUsd)}
-            </div>
+          <div>
+            <p className="eyebrow m-0 mb-0.5">From public checkbooks</p>
+            <h3 id={cashHeadingId} className="font-serif text-[20px] font-semibold m-0">
+              {model.actualPayments.label}
+            </h3>
           </div>
           <VendorRowsTable rows={model.actualPayments.rows} caption={model.actualPayments.label} />
         </section>
@@ -493,16 +523,11 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
           className={`dd-card p-4 sm:p-5 space-y-3 border-l-4 border-l-[var(--orange)] ${mobileTab === 'ceiling' ? 'block' : 'hidden sm:block'}`}
           data-testid="vendor-ceiling-panel"
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <p className="eyebrow m-0 mb-0.5">The most a contract allows</p>
-              <h3 id={ceilingHeadingId} className="font-serif text-[20px] font-semibold m-0">
-                {model.contractCeilings.label}
-              </h3>
-            </div>
-            <div className="font-mono-data text-[20px] font-semibold text-[var(--orange-deep)]">
-              {fmtUsd(model.contractCeilings.totalUsd)}
-            </div>
+          <div>
+            <p className="eyebrow m-0 mb-0.5">The most a contract allows</p>
+            <h3 id={ceilingHeadingId} className="font-serif text-[20px] font-semibold m-0">
+              {model.contractCeilings.label}
+            </h3>
           </div>
           <VendorRowsTable
             rows={model.contractCeilings.rows}

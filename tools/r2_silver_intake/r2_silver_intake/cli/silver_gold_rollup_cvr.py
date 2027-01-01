@@ -6,16 +6,19 @@ Dependency tier 3: imports guards, schemas, ``silver_gold_rollup_io``, and ``gol
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import duckdb
 import pyarrow as pa
 
+from r2_silver_intake.cli.silver_gold_rollup_benchmarks import _load_benchmark_tables
 from r2_silver_intake.cli.silver_gold_rollup_guards import (
     CVR_FORENSICS_PK,
+    CVR_RESIDUAL_PAIRS,
     CVR_TOTAL_MASK_COLUMNS,
+    DEFAULT_MIN_CELL_K,
     _apply_k11_and_complementary_suppression,
     _map_voting_method_group,
     _top_of_ticket_priority,
@@ -23,6 +26,7 @@ from r2_silver_intake.cli.silver_gold_rollup_guards import (
 )
 from r2_silver_intake.cli.silver_gold_rollup_io import _sql_str
 from r2_silver_intake.cli.silver_gold_rollup_schemas import (
+    _EXPLICIT_VOTE_FOR_1_RE,
     _METADATA_CONTEST_NAMES_SQL,
     _MULTI_SEAT_CONTEST_RE,
     _NUMERIC_VERSION_CONTEST_RE_SQL,
@@ -40,7 +44,7 @@ from r2_silver_intake.intake.gold_bridge import (
 from r2_silver_intake.intake.gold_bridge import (
     select_canonical_cvr_keys as _select_canonical_cvr_keys,
 )
-from r2_silver_intake.intake.gold_bridge_geo import (
+from r2_silver_intake.intake.gold_bridge_cycle import (
     MIN_ELECTION_YEAR,
     default_max_election_year,
     is_us_presidential_contest,
@@ -51,6 +55,7 @@ def _contest_pools(
     contests: Sequence[dict[str, Any]],
     *,
     bench_f: float | None,
+    election_type: str = "",
 ) -> tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]]:
     """Return candidates for the turnout check and single-winner contests for residual totals."""
     single_seat = [c for c in contests if not c["is_multi_seat_pattern"]]
@@ -59,19 +64,33 @@ def _contest_pools(
     if bench_f is not None and bench_f > 0:
         ceiling = 1.10 * bench_f
     elif len(candidates) >= 4:
-        # The largest count shared by three contests (within 0.1%) estimates the sheet
-        # count when unlabeled ranked-choice exports sum multiple ranks per ballot.
-        counts = sorted((c["contest_ballots"] for c in candidates), reverse=True)
-        sheet_count, matches = counts[0], 0
-        for count in counts:
-            if count <= 0:
+        # Find the largest >=3-contest sheet cluster near the top of the file (idx <= 8,
+        # sheet_count >= 100). Allow 1.0% spread only at idx <= 2 (handling single/double-race
+        # outliers above minor ballot-style variation) and require tight 0.1% sheet parity at
+        # deeper idx 3..8 so sub-county municipal/school staircases cannot trigger false collapses.
+        ranked = sorted(candidates, key=lambda c: c["contest_ballots"], reverse=True)
+        counts = [c["contest_ballots"] for c in ranked]
+        top_count = counts[0]
+        top_is_vf1 = bool(_EXPLICIT_VOTE_FOR_1_RE.search(ranked[0]["contest_name"]))
+        sheet_count: float | None = None
+        for idx in range(min(9, len(counts) - 2)):
+            hi = counts[idx]
+            if hi < 100:
                 break
-            if sheet_count - count > 0.001 * sheet_count:
-                sheet_count, matches = count, 0
-            matches += 1
-            if matches == 3:
+            tol = 0.01 if idx <= 2 else 0.001
+            if hi - counts[idx + 2] <= tol * hi:
+                sheet_count = hi
+                break
+        if sheet_count is not None and not top_is_vf1:
+            is_primary = election_type in ("primary", "primary_runoff")
+            min_ratio = 1.80 if is_primary else 1.35
+            ratio = top_count / sheet_count
+            above = [c for c in ranked if c["contest_ballots"] > 1.15 * sheet_count]
+            near_top = [c for c in above if c["contest_ballots"] >= 0.80 * top_count]
+            if min_ratio <= ratio <= 12.0 and (
+                len(near_top) == 1 or (not is_primary and sheet_count >= 0.20 * top_count)
+            ):
                 ceiling = 1.15 * sheet_count
-                break
 
     screened = candidates
     if ceiling is not None:
@@ -104,96 +123,22 @@ def _canonical_source_group(r2_key: str) -> str:
 
 
 def _is_multi_seat_contest_name(contest_name: str) -> bool:
-    return bool(_MULTI_SEAT_CONTEST_RE.search(contest_name or ""))
+    name = contest_name or ""
+    if _EXPLICIT_VOTE_FOR_1_RE.search(name):
+        return False
+    return bool(_MULTI_SEAT_CONTEST_RE.search(name))
 
 
-def _load_benchmark_tables(
-    con: duckdb.DuckDBPyConnection,
-    benchmark_paths: Mapping[str, Path],
-) -> dict[str, Any]:
-    """Load pre-aggregated 1:1 county and state benchmark tables into DuckDB."""
-    m4_path = _sql_str(str(benchmark_paths["mart-4-polling-access-voter-exp"]))
-    m1_path = _sql_str(str(benchmark_paths["mart-1-turnout-residual-votes"]))
-    mp_path = _sql_str(str(benchmark_paths["medsl-countypres-clean"]))
-
-    con.execute(
-        f"""
-        CREATE OR REPLACE TEMP TABLE _bench_eavs_county AS
-        SELECT
-            CAST(Year AS BIGINT) AS Year,
-            upper(trim(CAST(State_Abbr AS VARCHAR))) AS State_Abbr,
-            lpad(trim(CAST(county_fips_2022 AS VARCHAR)), 5, '0') AS county_fips_2022,
-            CASE WHEN COUNT(eavs_turnout_tot) > 0 THEN SUM(CAST(eavs_turnout_tot AS DOUBLE))
-                 ELSE NULL END AS benchmark_eavs_turnout_tot
-        FROM read_parquet({m4_path})
-        WHERE Year IS NOT NULL AND State_Abbr IS NOT NULL
-          AND county_fips_2022 IS NOT NULL AND trim(CAST(county_fips_2022 AS VARCHAR)) <> ''
-        GROUP BY 1, 2, 3
-        """
-    )
-    con.execute(
-        f"""
-        CREATE OR REPLACE TEMP TABLE _bench_medsl_county AS
-        SELECT
-            CAST(year AS BIGINT) AS Year,
-            upper(trim(CAST(state_po AS VARCHAR))) AS State_Abbr,
-            lpad(trim(CAST(medsl_join_fips AS VARCHAR)), 5, '0') AS county_fips_2022,
-            CASE WHEN COUNT(total_pres_votes) > 0 THEN SUM(CAST(total_pres_votes AS DOUBLE))
-                 ELSE NULL END AS medsl_county_pres_votes
-        FROM read_parquet({mp_path})
-        WHERE year IS NOT NULL AND state_po IS NOT NULL
-          AND medsl_join_fips IS NOT NULL AND trim(CAST(medsl_join_fips AS VARCHAR)) <> ''
-        GROUP BY 1, 2, 3
-        """
-    )
-    con.execute(
-        f"""
-        CREATE OR REPLACE TEMP TABLE _bench_state AS
-        SELECT
-            CAST(Year AS BIGINT) AS Year,
-            upper(trim(CAST(State_Abbr AS VARCHAR))) AS State_Abbr,
-            COALESCE(
-                NULLIF(MAX(CAST(eavs_turnout_tot AS DOUBLE)), 0),
-                NULLIF(MAX(CAST(uf_total_ballots_counted AS DOUBLE)), 0),
-                NULLIF(MAX(CAST(medsl_pres_total_votes AS DOUBLE)), 0)
-            ) AS state_benchmark_votes
-        FROM read_parquet({m1_path})
-        WHERE Year IS NOT NULL AND State_Abbr IS NOT NULL
-        GROUP BY 1, 2
-        """
-    )
-    dup_sql = "SELECT COUNT(*) FROM (SELECT {cols} FROM {tbl} GROUP BY {cols} HAVING COUNT(*) > 1)"
-    return {
-        "eavs_county_dups": int(
-            con.execute(
-                dup_sql.format(cols="Year, State_Abbr, county_fips_2022", tbl="_bench_eavs_county")
-            ).fetchall()[0][0]
-        ),
-        "medsl_county_dups": int(
-            con.execute(
-                dup_sql.format(cols="Year, State_Abbr, county_fips_2022", tbl="_bench_medsl_county")
-            ).fetchall()[0][0]
-        ),
-        "state_dups": int(
-            con.execute(dup_sql.format(cols="Year, State_Abbr", tbl="_bench_state")).fetchall()[0][
-                0
-            ]
-        ),
-        "eavs_county_rows": int(
-            con.execute("SELECT COUNT(*) FROM _bench_eavs_county").fetchall()[0][0]
-        ),
-        "medsl_county_rows": int(
-            con.execute("SELECT COUNT(*) FROM _bench_medsl_county").fetchall()[0][0]
-        ),
-        "state_rows": int(con.execute("SELECT COUNT(*) FROM _bench_state").fetchall()[0][0]),
-    }
+__all__ = ["_build_cvr_rollups", "_finalize_cvr_tables", "_load_benchmark_tables"]
 
 
 def _finalize_cvr_tables(
     forensics_rows: list[dict[str, Any]],
     raw_methods: list[dict[str, Any]],
-) -> tuple[pa.Table, pa.Table]:
-    """Apply one privacy decision to both tables before either reaches disk."""
+    *,
+    include_hidden: bool = False,
+) -> tuple[pa.Table, pa.Table] | tuple[pa.Table, pa.Table, set[tuple[Any, ...]]]:
+    """Mask hidden county totals and return groups with any suppressed method for the manifest."""
     methods = _apply_k11_and_complementary_suppression(raw_methods)
     hidden = {
         tuple(r[c] for c in CVR_FORENSICS_PK) for r in methods if r["county_total_ballots"] is None
@@ -204,10 +149,33 @@ def _finalize_cvr_tables(
             r | mask if tuple(r[c] for c in CVR_FORENSICS_PK) in hidden else r
             for r in forensics_rows
         ]
-    return (
+    # Residual = under + over. Hide both components, including when a
+    # previously built row reaches this boundary without passing through SQL.
+    forensics_rows = list(forensics_rows)
+    for idx, row in enumerate(forensics_rows):
+        over = row.get("all_contests_overvotes")
+        if over is not None and (over == 0 or over >= DEFAULT_MIN_CELL_K):
+            continue
+        mask_fields = []
+        if over is not None:
+            mask_fields.extend(("all_contests_overvotes", "all_contests_undervotes"))
+        for count, rate in CVR_RESIDUAL_PAIRS:
+            residual = row.get(count)
+            if residual is None or 0 < residual < DEFAULT_MIN_CELL_K:
+                mask_fields.extend((count, rate))
+        if mask_fields:
+            forensics_rows[idx] = row | dict.fromkeys(mask_fields)
+    tables = (
         pa.Table.from_pylist(forensics_rows, schema=CVR_FORENSICS_SCHEMA),
         pa.Table.from_pylist(methods, schema=CVR_BALLOT_METHOD_SCHEMA),
     )
+    if not include_hidden:
+        return tables
+    # A visible county total minus ranked marks can reveal a suppressed unranked method.
+    manifest_mask = hidden.union(
+        tuple(r[c] for c in CVR_FORENSICS_PK) for r in methods if r["is_suppressed"]
+    )
+    return (*tables, manifest_mask)
 
 
 def _build_cvr_rollups(
@@ -232,6 +200,8 @@ def _build_cvr_rollups(
                 "rcv_files_checked": 0,
                 "rcv_rank1_raw_votes": 0,
                 "rcv_rank1_retained_votes": 0,
+                "rcv_rank1_conserved": True,
+                "rcv_k11_masked": False,
                 "multiseat_violations": 0,
                 "benchmark_pre_join_rows": 0,
                 "benchmark_post_join_rows": 0,
@@ -442,7 +412,7 @@ def _build_cvr_rollups(
             "geo": geo,
         }
 
-    decisions = _select_canonical_cvr_keys(candidates)
+    decisions = _select_canonical_cvr_keys(candidates, max_election_year=eff_max_year)
     exclusion_counts: Counter[str] = Counter()
     kept_map_rows: list[tuple[Any, ...]] = []
     for cand, dec in zip(candidates, decisions, strict=True):
@@ -551,11 +521,25 @@ def _build_cvr_rollups(
             """
         ).fetchall()[0][0]
     )
-    rcv_retained_votes = int(
-        con.execute("SELECT COALESCE(SUM(votes), 0) FROM _cvr_kept WHERE is_rcv_rank1").fetchall()[
-            0
-        ][0]
-    )
+    # Collect per-PK RCV totals in HUGEINT so multi-group sums never hide a small PK
+    # or lose integer precision above 2**53.
+    rcv_ret_raw, min_grp_raw, rcv_keys = con.execute(
+        f"""
+        WITH per_group AS (
+            SELECT {", ".join(CVR_FORENSICS_PK)},
+                   SUM(CAST(votes AS HUGEINT)) AS group_rcv_votes
+            FROM _cvr_kept WHERE is_rcv_rank1
+            GROUP BY 1, 2, 3, 4, 5
+        )
+        SELECT COALESCE(SUM(group_rcv_votes), 0),
+               MIN(group_rcv_votes) FILTER (WHERE group_rcv_votes > 0),
+               LIST(({", ".join(CVR_FORENSICS_PK)}))
+        FROM per_group
+        """
+    ).fetchone()
+    rcv_retained_votes = int(rcv_ret_raw)
+    min_grp_rcv = None if min_grp_raw is None else int(min_grp_raw)
+    rcv_pk_groups = set(rcv_keys or ())
 
     contest_rows = con.execute(
         """
@@ -623,9 +607,17 @@ def _build_cvr_rollups(
                  ELSE NULL END AS benchmark_eavs_turnout_tot,
             CASE
                 WHEN g.election_type <> 'general' THEN NULL
-                WHEN g.geo_code LIKE 'STATE:%' OR g.geo_code = '11001' THEN
+                WHEN g.geo_code = '11001' THEN
                     COALESCE(NULLIF(e.benchmark_eavs_turnout_tot, 0),
-                             NULLIF(s.state_benchmark_votes, 0))
+                             NULLIF(s.state_benchmark_votes, 0),
+                             NULLIF(m.medsl_county_pres_votes, 0),
+                             NULLIF(ms.medsl_state_pres_votes, 0))
+                WHEN g.geo_code LIKE 'STATE:%' THEN
+                    COALESCE(NULLIF(e.benchmark_eavs_turnout_tot, 0),
+                             NULLIF(s.state_benchmark_votes, 0),
+                             NULLIF(ms.medsl_state_pres_votes, 0))
+                WHEN g.geo_code = 'LOCAL:MO:KCEB' THEN
+                    NULLIF(mk.medsl_special_pres_votes, 0)
                 WHEN g.county_fips_2022 IS NOT NULL THEN
                     COALESCE(NULLIF(e.benchmark_eavs_turnout_tot, 0),
                              NULLIF(m.medsl_county_pres_votes, 0))
@@ -638,6 +630,9 @@ def _build_cvr_rollups(
         LEFT JOIN _bench_medsl_county m
           ON g.Year = m.Year AND g.State_Abbr = m.State_Abbr
          AND g.county_fips_2022 = m.county_fips_2022
+        LEFT JOIN _bench_medsl_special mk
+          ON g.Year = mk.Year AND g.State_Abbr = mk.State_Abbr AND g.geo_code = mk.geo_code
+        LEFT JOIN _bench_medsl_state ms ON g.Year = ms.Year AND g.State_Abbr = ms.State_Abbr
         LEFT JOIN _bench_state s ON g.Year = s.Year AND g.State_Abbr = s.State_Abbr
         ORDER BY g.Year ASC, g.State_Abbr ASC, g.geo_code ASC, g.election_type ASC, g.trust_lane ASC
         """
@@ -683,14 +678,31 @@ def _build_cvr_rollups(
         partial_reason = ";".join(str(r) for r in (partial_reasons_list or []) if r)
 
         bench_f = float(bench_official) if bench_official is not None else None
-        top_pool, single_winners = _contest_pools(contests, bench_f=bench_f)
+        top_pool, single_winners = _contest_pools(contests, bench_f=bench_f, election_type=str(et))
         top_c = _select_top_contest(top_pool)
-        if int(yr) % 4 != 0 and is_us_presidential_contest(top_c["contest_name"]):
+        ref_ballots = top_c["contest_ballots"]
+        has_major_presidential = any(
+            c["contest_ballots"] >= 0.25 * ref_ballots
+            and is_us_presidential_contest(c["contest_name"])
+            for c in contests
+        )
+        if int(yr) % 4 != 0 and (
+            is_us_presidential_contest(top_c["contest_name"]) or has_major_presidential
+        ):
             exclusion_counts["impossible_presidential_year"] += 1
             continue
         if top_c["is_multi_seat_pattern"] and single_winners:
             multiseat_violations += 1
-        top_contest_rows.append((*gk, top_c["contest_name"]))
+        all_multi_seat = not single_winners and top_c["is_multi_seat_pattern"]
+        if all_multi_seat:
+            partial_reason = (
+                f"{partial_reason};all_multi_seat_contests"
+                if partial_reason
+                else "all_multi_seat_contests"
+            )
+        mask_multiseat_special = all_multi_seat and str(et) == "special"
+        if not mask_multiseat_special:
+            top_contest_rows.append((*gk, top_c["contest_name"]))
 
         top_name: str = top_c["contest_name"]
         top_ballots: float = top_c["contest_ballots"]
@@ -737,42 +749,45 @@ def _build_cvr_rollups(
             str(strust) == "official_or_primary"
             and recon_grade in ("reconciled_strict_1pct", "reconciled_within_5pct"),
         )
-        forensics_rows.append(
-            {
-                "Year": int(yr),
-                "State_Abbr": str(st),
-                "geo_code": str(gcode),
-                "election_type": str(et),
-                "trust_lane": str(lane),
-                "county_fips_2022": cfips,
-                "geo_grain": str(ggrain),
-                "canonical_geo_label": str(clabel),
-                "election_label": str(elabel),
-                "source_trust": str(strust),
-                "reconciled_vs_official": bool(reconciled_flag),
-                "canonical_source_group": str(cgroup),
-                "residual_reporting_mode": res_mode,
-                "cvr_contest_scope": contest_scope,
-                "partial_cvr_coverage": bool(is_partial),
-                "partial_reason": partial_reason,
-                "top_contest_name": top_name,
-                "top_contest_ballots_evaluated": top_ballots,
-                "top_contest_residual_votes": top_res,
-                "top_contest_residual_vote_rate": top_res_rate,
-                "all_contests_ballot_evaluations": all_eval,
-                "all_contests_undervotes": all_uv,
-                "all_contests_overvotes": all_ov,
-                "all_contests_residual_votes": all_res,
-                "all_contests_residual_vote_rate": all_res_rate,
-                "writein_votes": writein_votes,
-                "n_contests": int(len(contests)),
-                "official_benchmark_votes": bench_f,
-                "benchmark_eavs_turnout_tot": float(bench_eavs) if bench_eavs is not None else None,
-                "reconciliation_grade": recon_grade,
-                "cvr_vs_official_ratio": ratio,
-                "source_r2_key_count": int(src_key_count),
-            }
-        )
+        row_out = {
+            "Year": int(yr),
+            "State_Abbr": str(st),
+            "geo_code": str(gcode),
+            "election_type": str(et),
+            "trust_lane": str(lane),
+            "county_fips_2022": cfips,
+            "geo_grain": str(ggrain),
+            "canonical_geo_label": str(clabel),
+            "election_label": str(elabel),
+            "source_trust": str(strust),
+            "reconciled_vs_official": bool(reconciled_flag),
+            "canonical_source_group": str(cgroup),
+            "residual_reporting_mode": res_mode,
+            "cvr_contest_scope": contest_scope,
+            "partial_cvr_coverage": bool(is_partial),
+            "partial_reason": partial_reason,
+            "top_contest_name": top_name,
+            "top_contest_ballots_evaluated": top_ballots,
+            "top_contest_residual_votes": top_res,
+            "top_contest_residual_vote_rate": top_res_rate,
+            "all_contests_ballot_evaluations": all_eval,
+            "all_contests_undervotes": all_uv,
+            "all_contests_overvotes": all_ov,
+            "all_contests_residual_votes": all_res,
+            "all_contests_residual_vote_rate": all_res_rate,
+            "writein_votes": writein_votes,
+            "n_contests": int(len(contests)),
+            "official_benchmark_votes": bench_f,
+            "benchmark_eavs_turnout_tot": float(bench_eavs) if bench_eavs is not None else None,
+            "reconciliation_grade": recon_grade,
+            "cvr_vs_official_ratio": ratio,
+            "source_r2_key_count": int(src_key_count),
+        }
+        if mask_multiseat_special:
+            # Special all-multi-seat CVRs lack a Vote-For-1 race; mask slot sums so they are
+            # never emitted as ballot counts (consistent with Gate 6 null-total contract).
+            row_out |= dict.fromkeys(CVR_TOTAL_MASK_COLUMNS) | {"reconciled_vs_official": False}
+        forensics_rows.append(row_out)
 
     # Ballot-method rollup strictly on top_contest_name per PK group (coherently additive).
     con.execute(
@@ -817,8 +832,8 @@ def _build_cvr_rollups(
             }
         grouped_methods[mgk]["raw_ballots_cast"] += int(ballots)
 
-    forensics_table, methods_table = _finalize_cvr_tables(
-        forensics_rows, list(grouped_methods.values())
+    forensics_table, methods_table, manifest_mask = _finalize_cvr_tables(
+        forensics_rows, list(grouped_methods.values()), include_hidden=True
     )
     metrics = {
         "cvr_files_read": len(cvr_files),
@@ -828,6 +843,12 @@ def _build_cvr_rollups(
         "rcv_files_checked": rcv_files_checked,
         "rcv_rank1_raw_votes": rcv_raw_votes,
         "rcv_rank1_retained_votes": rcv_retained_votes,
+        "rcv_rank1_conserved": rcv_raw_votes == rcv_retained_votes,
+        # A rejected contest or small PK can contribute to Gate 5 without a small total.
+        "rcv_k11_masked": bool(rcv_pk_groups & manifest_mask)
+        or (min_grp_rcv is not None and 0 < min_grp_rcv < DEFAULT_MIN_CELL_K)
+        or 0 < rcv_raw_votes < DEFAULT_MIN_CELL_K
+        or 0 < rcv_retained_votes < DEFAULT_MIN_CELL_K,
         "multiseat_violations": multiseat_violations,
         "benchmark_pre_join_rows": pre_join_rows,
         "benchmark_post_join_rows": post_join_rows,

@@ -36,6 +36,36 @@ test('Plain warnings, sources and licenses come from the catalog', () => {
   });
 });
 
+test('D36 keeps source licenses, overflow credits, citations and scoped warnings visible', () => {
+  const record = {
+    publishers: [{ name: 'Office' }],
+    citation: { text: 'Cite the office.' },
+    cautions: [
+      { summary: 'Publisher technical notes, part 1.', details: 'Method ' },
+      { summary: 'Publisher technical notes, part 2.', details: 'notes.' },
+      { summary: 'Source terms for publishers 1–2. Check each source before reuse.',
+        details: 'Office — Credit required https://example.org/terms\nArchive — Ask first',
+        evidence: [{ label: 'Archive', url: 'https://example.org/archive' }] },
+    ],
+  };
+  const catalog = catalogWith(record);
+  const discovery = catalog.extensions['urn:ddk:catalog:assembly'].projectExtensions[0]!.extensions['urn:ddk:publisher:discovery'];
+  Object.assign(discovery, { defaults: { terms: [{ scope: 'data', label: 'Check before reusing.' }] } });
+  const read = catalogRecords(catalog);
+  const entry = read('id:a', 'a', 'Limited coverage.');
+  assert.deepEqual(entry.warnings, ['Limited coverage.', 'Check before reusing.']);
+  assert.equal(entry.technicalNotes, 'Method notes.');
+  assert.equal(entry.citation, 'Cite the office.');
+  assert.deepEqual(entry.publishers, [
+    { name: 'Office', license: { name: 'Credit required', url: 'https://example.org/terms' } },
+    { name: 'Archive', url: 'https://example.org/archive', license: { name: 'Ask first' } },
+  ]);
+  Object.assign(discovery.records[0]!, { terms: [
+    { scope: 'data', label: 'Noncommercial only.' }, { scope: 'derivedView', label: 'Credit the compiler.' },
+  ] });
+  assert.deepEqual(read('id:a', 'a', '').warnings, ['Noncommercial only.']);
+});
+
 test('An older release keeps its analyst text apart, and never names the catalog makers as the publisher', () => {
   const catalog = catalogWith({ publishers: [{ name: 'Us', url: MAKER }, { name: 'State records' }], citation: { text: 'Old.' } });
   const record = catalogRecords(catalog)('id:a', 'a', 'Uses E89.');
@@ -151,4 +181,29 @@ test('Older catalogs and malformed or mismatched paths do not invent joins or re
     assert.deepEqual(detail.joins, []);
     assert.doesNotMatch(renderTable(detail), /Tables that join/);
   }
+});
+
+test('TABLE_EXTRA_WARNINGS does not duplicate warnings already present in catalog metadata', () => {
+  const catalog = makeCatalog([
+    makeDataset({
+      alias: 'me-absentee-panel-cohorts',
+      name: 'Maine absentee cohorts',
+      warnings: ['Never add these counts to Maine’s official county absentee totals, because both track the same ballots.'],
+    }),
+    makeDataset({
+      alias: 'federated-cisa-dotgov-coverage',
+      name: 'Verified .gov domains',
+      warnings: ['Counts registered .gov domains only and does not measure website security or official standing.'],
+    }),
+    makeDataset({
+      alias: 'state-election-legislation',
+      name: 'State election legislation',
+      warnings: ['LegiScan and NCSL choose election bills with different rules.'],
+    }),
+  ]);
+  assert.equal(buildTableDetail(catalog, 'me-absentee-panel-cohorts')!.warnings.length, 1);
+  assert.equal(buildTableDetail(catalog, 'federated-cisa-dotgov-coverage')!.warnings.length, 1);
+  // Existing LegiScan/NCSL note doesn't say that a bill isn't a law, so the extra warning is appended.
+  assert.equal(buildTableDetail(catalog, 'state-election-legislation')!.warnings.length, 2);
+  assert.match(buildTableDetail(catalog, 'state-election-legislation')!.warnings[1]!, /introduced bill is not enacted law/);
 });

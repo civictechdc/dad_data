@@ -46,7 +46,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from typing import Any
 import zipfile
@@ -64,6 +63,10 @@ from r2_silver_intake.cli import (
     load_r2_token,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._cvr_archive_helpers import (
+    _iter_private_archive_members as _iter_private_archive_members,
+)
+from r2_silver_intake.cli._cvr_archive_helpers import _magic_sniff_kind as _magic_sniff_kind
 from r2_silver_intake.cli._runner_common import (
     _PROVENANCE_NULL_EXCLUDE_COLS,
     CsvStreamResult,
@@ -87,7 +90,6 @@ from r2_silver_intake.cli._runner_common import (
     stamp_silver_receipt_v2,
 )
 from r2_silver_intake.cli.normalize_r2_chunked import (
-    _SKIP_ARCHIVE_MEMBER_EXTS,
     PART_KEY_RE,
     ChunkedArchive,
     ChunkPart,
@@ -174,6 +176,15 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
 from r2_silver_intake.intake.adapters.tabular import (
     normalize_empty_strings_to_null,
     read_excel_workbook_calamine,
+)
+from r2_silver_intake.intake.archive_safety import (
+    MAX_DECOMPRESSED_XML_BYTES,
+    ZipMemberBudget,
+    check_ooxml_zip_budget,
+    is_archive_safety_error,
+    is_hart_or_nist_cvr_xml_head,
+    is_real_pdf_zip_member,
+    read_bounded_path,
 )
 from r2_silver_intake.intake.oracle import (
     KNOWN_DUPLICATE_MIRROR_KEYS,
@@ -2443,8 +2454,10 @@ def _parse_private_cvr_zip(
     lookup_stats: dict[str, int] | None = None,
     depth: int = 0,
     max_depth: int = 3,
+    budget: ZipMemberBudget | None = None,
 ) -> pd.DataFrame:
     """Stream-aggregate CVR/RCV members inside a private ZIP (supporting nested ZIPs)."""
+    eff_budget = budget if budget is not None else ZipMemberBudget(raise_unsafe=True)
     frames: list[pd.DataFrame] = []
     contests: dict[str, str] = dict(outer_lookups[0]) if outer_lookups else {}
     candidates: dict[str, str] = dict(outer_lookups[1]) if outer_lookups else {}
@@ -2460,38 +2473,52 @@ def _parse_private_cvr_zip(
     dom_ranks_by_contest: dict[str, set[int]] = defaultdict(set)
     dom_election_hint = ""
     dom_jur_hint = ""
+    manifest_targets = {
+        "contestmanifest.json": contests,
+        "candidatemanifest.json": candidates,
+        "precinctportionmanifest.json": precincts,
+        "countinggroupmanifest.json": groups,
+        "ballottypemanifest.json": groups,
+    }
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         clean_names = [m for m in zf.namelist() if not is_macos_junk_member(m)]
         for name in clean_names:
             base = _member_basename_lower(name)
-            if base == "contestmanifest.json":
-                _merge_dominion_manifest_dict(zf.read(name), contests)
-            elif base == "candidatemanifest.json":
-                _merge_dominion_manifest_dict(zf.read(name), candidates)
-            elif base == "precinctportionmanifest.json":
-                _merge_dominion_manifest_dict(zf.read(name), precincts)
-            elif base in ("countinggroupmanifest.json", "ballottypemanifest.json"):
-                _merge_dominion_manifest_dict(zf.read(name), groups)
+            if base in manifest_targets:
+                _merge_dominion_manifest_dict(
+                    eff_budget.read(zf, name, decompress=False), manifest_targets[base]
+                )
             elif is_cvr_lookup_member(name):
                 if base.endswith((".xlsx", ".xls", ".xlsm", ".xlsb", ".ods")):
                     tmp_lu: Path | None = None
                     try:
-                        with zf.open(name, "r") as zfh:
+                        lu_info = zf.getinfo(name)
+                        lu_cap = eff_budget.reserve(lu_info)
+                        with zf.open(lu_info, "r") as zfh:
                             tmp_lu = _write_stream_to_safe_path(
-                                zfh, tmp_root, f"nyc_lu_{depth}_{Path(base).name}"
+                                zfh, tmp_root, f"nyc_lu_{depth}_{Path(base).name}", max_bytes=lu_cap
+                            )
+                        if base.endswith((".xlsx", ".xlsm")):
+                            eff_budget.charge_expansion(
+                                lu_info,
+                                check_ooxml_zip_budget(tmp_lu, max_bytes=lu_cap, raise_unsafe=True),
                             )
                         candidates.update(_load_nyc_candidacy_lookup(tmp_lu))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        if is_archive_safety_error(exc):
+                            raise
                     finally:
                         if tmp_lu is not None:
                             tmp_lu.unlink(missing_ok=True)
                 else:
                     try:
-                        candidates.update(load_candidacy_id_lookup(zf.read(name)))
-                    except Exception:
-                        pass
+                        candidates.update(
+                            load_candidacy_id_lookup(eff_budget.read(zf, name, decompress=False))
+                        )
+                    except Exception as exc:
+                        if is_archive_safety_error(exc):
+                            raise
 
         merged_lookups = (contests, candidates, precincts, groups)
         for idx, name in enumerate(clean_names):
@@ -2512,7 +2539,10 @@ def _parse_private_cvr_zip(
                 if low.endswith(".zip") and depth < max_depth:
                     with zf.open(name, "r") as zfh:
                         tmp_member = _write_stream_to_safe_path(
-                            zfh, tmp_root, f"cvr_nest_{depth}_{idx}.zip"
+                            zfh,
+                            tmp_root,
+                            f"cvr_nest_{depth}_{idx}.zip",
+                            max_bytes=eff_budget.reserve(zf.getinfo(name)),
                         )
                     part = _parse_private_cvr_zip(
                         tmp_member,
@@ -2526,9 +2556,10 @@ def _parse_private_cvr_zip(
                         extra_candidate_lookup=candidates,
                         depth=depth + 1,
                         max_depth=max_depth,
+                        budget=eff_budget,
                     )
                 elif any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
-                    raw_toi = decompress_member_bytes(zf.read(name))
+                    raw_toi = eff_budget.read(zf, name, decompress=True)
                     part = parse_preflib_toi_bytes(
                         raw_toi,
                         source_r2_key=source_r2_key,
@@ -2541,18 +2572,33 @@ def _parse_private_cvr_zip(
                     )
                 elif base_no_comp.endswith((".xlsx", ".xls", ".xlsm")):
                     member_suffix = Path(base_no_comp).suffix or ".xlsx"
+                    xls_info = zf.getinfo(name)
                     if low.endswith((".gz", ".bz2")):
-                        raw_x = decompress_member_bytes(zf.read(name))
+                        raw_x = eff_budget.read(zf, name, decompress=True)
+                        xls_cap = min(eff_budget.member_limit, eff_budget.remaining + len(raw_x))
                         tmp_member = tmp_root / f"cvr_xls_{depth}_{idx}{member_suffix}"
                         tmp_member.write_bytes(raw_x)
                     else:
-                        with zf.open(name, "r") as zfh:
+                        xls_cap = eff_budget.reserve(xls_info)
+                        with zf.open(xls_info, "r") as zfh:
                             tmp_member = _write_stream_to_safe_path(
-                                zfh, tmp_root, f"cvr_xls_{depth}_{idx}{member_suffix}"
+                                zfh,
+                                tmp_root,
+                                f"cvr_xls_{depth}_{idx}{member_suffix}",
+                                max_bytes=xls_cap,
                             )
                     with tmp_member.open("rb") as mfh:
                         member_head8 = mfh.read(8)
                     if is_excel_payload_bytes(member_head8, r2_key=name):
+                        if member_head8[:4] in (b"PK\x03\x04", b"PK00") and zipfile.is_zipfile(
+                            tmp_member
+                        ):
+                            eff_budget.charge_expansion(
+                                xls_info,
+                                check_ooxml_zip_budget(
+                                    tmp_member, max_bytes=xls_cap, raise_unsafe=True
+                                ),
+                            )
                         part = aggregate_ess_xlsx_cvr(
                             tmp_member,
                             source_r2_key=source_r2_key,
@@ -2572,11 +2618,11 @@ def _parse_private_cvr_zip(
                             election_label=eff_label,
                         )
                 elif base_no_comp.endswith(".xml"):
-                    raw_xml = decompress_member_bytes(zf.read(name))
+                    raw_xml = eff_budget.read(zf, name, decompress=True, xml_cap=True)
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
                     continue
                 elif base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
-                    raw_j = decompress_member_bytes(zf.read(name))
+                    raw_j = eff_budget.read(zf, name, decompress=True)
                     head_txt = raw_j[:4096].decode("utf-8-sig", errors="replace")
                     if (
                         base_no_comp.endswith((".jsonl", ".ndjson"))
@@ -2607,10 +2653,29 @@ def _parse_private_cvr_zip(
                         if not dom_jur_hint and hint_jur:
                             dom_jur_hint = hint_jur
                         continue
+                elif base_no_comp.endswith(".pdf") and not is_real_pdf_zip_member(zf, name):
+                    raw_pdf = eff_budget.read(zf, name, decompress=True)
+                    pdf_lines = _decode_private_text_bytes(raw_pdf).splitlines(keepends=True)
+                    if not _looks_dominion_4row_lines(pdf_lines):
+                        continue
+                    part = aggregate_dominion_4row_csv(
+                        pdf_lines,
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        jurisdiction_name=state_abbr,
+                        election_label=eff_label,
+                        reconciled_vs_official=False,
+                    )
                 elif base_no_comp.endswith((".csv", ".tsv", ".txt", ".cvr")):
-                    with zf.open(name, "r") as zfh:
+                    txt_info = zf.getinfo(name)
+                    txt_cap = eff_budget.reserve(txt_info)
+                    with zf.open(txt_info, "r") as zfh:
                         tmp_member = _write_stream_to_safe_path(
-                            zfh, tmp_root, f"cvr_txt_{depth}_{idx}{Path(base).suffix or '.csv'}"
+                            zfh,
+                            tmp_root,
+                            f"cvr_txt_{depth}_{idx}{Path(base).suffix or '.csv'}",
+                            max_bytes=txt_cap,
                         )
                     part = _aggregate_private_cvr_delimited_file(
                         tmp_member,
@@ -2627,7 +2692,9 @@ def _parse_private_cvr_zip(
                     frames.append(part)
                     if len(frames) >= 32:
                         frames = [_collapse_cvr_frames(frames)]
-            except Exception:
+            except Exception as exc:
+                if is_archive_safety_error(exc):
+                    raise
                 continue
             finally:
                 if tmp_member is not None:
@@ -2894,138 +2961,9 @@ def _read_private_excel_df(
     return _coerce_private_tabular_frame(pd.concat(frames, ignore_index=True, sort=False))
 
 
-def _magic_sniff_kind(path: Path, *, declared_name: str) -> str:
-    """Sniff true payload kind from magic bytes before trusting extensions (incl. ``.dat``)."""
-    with path.open("rb") as fh:
-        head = fh.read(512)
-    if not head:
-        return "empty"
-    low = declared_name.lower()
-
-    if head[:4] == b"%PDF":
-        return "pdf"
-    if head[:4] == b"PAR1":
-        return "parquet"
-    if head[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        return "xls"
-    if head[:4] in (b"PK\x03\x04", b"PK00"):
-        try:
-            with zipfile.ZipFile(path, "r") as zf:
-                names = set(zf.namelist())
-            if "xl/workbook.xml" in names or any(n.startswith("xl/worksheets/") for n in names):
-                return "xlsx"
-        except zipfile.BadZipFile:
-            pass
-        return "zip"
-    if len(head) >= 262 and head[257:262] == b"ustar":
-        return "tar"
-    if head[:2] == b"\x1f\x8b":
-        if low.endswith((".tar.gz", ".tgz")):
-            return "tar"
-        try:
-            with gzip.open(path, "rb") as gzf:
-                inner = gzf.read(512)
-            if len(inner) >= 262 and inner[257:262] == b"ustar":
-                return "tar"
-            if inner[:4] == b"%PDF":
-                return "pdf"
-            if inner[:4] in (b"PK\x03\x04", b"PK00"):
-                return "zip_gz"
-            if low.endswith((".gpkg.gz", ".kml.gz", ".fgb.gz")):
-                return "gis_gz"
-            if low.endswith(
-                (".geojson.gz", ".esri.json.gz", ".json.gz", ".jsonl.gz", ".ndjson.gz")
-            ):
-                return "json"
-            if inner.lstrip().startswith((b"{", b"[")):
-                return "json"
-        except Exception:
-            pass
-        return "delimited"
-    if head[:3] == b"BZh":
-        if low.endswith(".tar.bz2"):
-            return "tar"
-        return "delimited"
-    if low.endswith((".tar.xz", ".xz")):
-        return "tar"
-    if low.endswith((".gpkg", ".shp", ".kml", ".fgb")):
-        return "gis"
-    if low.endswith((".geojson", ".esri.json")):
-        return "json"
-    if low.endswith((".json", ".jsonl", ".ndjson")):
-        return "json"
-    if low.endswith(".xml") or head.lstrip().startswith(b"<?xml"):
-        return "xml"
-    # Check whether an untyped / `.dat` file starts with JSON object/array.
-    head_nobom = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
-    if head_nobom.lstrip().startswith((b"{", b"[")) and low.endswith(".dat"):
-        return "json"
-    return "delimited"
-
-
 # ---------------------------------------------------------------------------
 # Unified Private-Enclave Archive & Single-File Processors
 # ---------------------------------------------------------------------------
-
-
-def _iter_private_archive_members(
-    archive_path: Path,
-    *,
-    tmp_root: Path,
-    prefix: str = "pmem",
-) -> Iterator[tuple[str, Path]]:
-    """Yield ``(member_name, temp_path)`` one member at a time from ZIP/TAR, cleaning up each."""
-    with archive_path.open("rb") as fh:
-        head = fh.read(512)
-
-    if head[:4] in (b"PK\x03\x04", b"PK00"):
-        with zipfile.ZipFile(archive_path, "r") as zf:
-            for idx, info in enumerate(zf.infolist()):
-                if info.is_dir():
-                    continue
-                mname = info.filename
-                if is_macos_junk_member(mname):
-                    continue
-                ml = mname.lower()
-                base = ml.rsplit("/", 1)[-1]
-                if "/.git/" in ml or ml.startswith(".git/") or base.startswith("."):
-                    continue
-                ext = Path(base).suffix
-                if ext in _SKIP_ARCHIVE_MEMBER_EXTS:
-                    continue
-                dest = tmp_root / f"{prefix}_z_{idx}{ext or '.bin'}"
-                try:
-                    with zf.open(info, "r") as src_fh, dest.open("wb") as dst_fh:
-                        shutil.copyfileobj(src_fh, dst_fh, length=4 * 1024 * 1024)
-                    yield mname, dest
-                finally:
-                    dest.unlink(missing_ok=True)
-        return
-
-    with tarfile.open(archive_path, "r:*") as tf:
-        for idx, member in enumerate(tf):
-            if not member.isfile():
-                continue
-            mname = member.name
-            if is_macos_junk_member(mname):
-                continue
-            ml = mname.lower()
-            base = ml.rsplit("/", 1)[-1]
-            if "/.git/" in ml or ml.startswith(".git/") or base.startswith("."):
-                continue
-            ext = Path(base).suffix
-            if ext in _SKIP_ARCHIVE_MEMBER_EXTS:
-                continue
-            fh = tf.extractfile(member)
-            if fh is None:
-                continue
-            dest = tmp_root / f"{prefix}_t_{idx}{ext or '.bin'}"
-            try:
-                with dest.open("wb") as dst_fh:
-                    shutil.copyfileobj(fh, dst_fh, length=4 * 1024 * 1024)
-                yield mname, dest
-            finally:
-                dest.unlink(missing_ok=True)
 
 
 def _process_census_pl_zip(
@@ -3425,7 +3363,7 @@ def _process_private_archive(
             if is_control_metadata_json(mname):
                 return
             try:
-                raw_j = mpath.read_bytes()
+                raw_j = read_bounded_path(mpath, decompress=True, raise_unsafe=True)
                 jkind = classify_json_payload(raw_j, r2_key=mname)
                 if jkind == "esri_gis":
                     gdf = parse_esri_json_to_geojson_df(
@@ -3469,6 +3407,8 @@ def _process_private_archive(
                         if len(small_tab_frames[sig]) >= 16:
                             _flush_small_cluster_to_pq(sig)
             except Exception as exc:
+                if is_archive_safety_error(exc):
+                    raise
                 skipped_members.append(
                     {"member": mname, "reason": f"json_err:{_redact_error(exc, max_len=80)}"}
                 )
@@ -3479,10 +3419,10 @@ def _process_private_archive(
                 return
             if not is_voter_path:
                 try:
-                    raw_xml = decompress_member_bytes(mpath.read_bytes())
-                    if any(
-                        tok in raw_xml[:4096] for tok in (b"<CastVoteRecord", b"<CVR", b"<HartCVR")
-                    ):
+                    raw_xml = read_bounded_path(
+                        mpath, max_bytes=MAX_DECOMPRESSED_XML_BYTES, raise_unsafe=True
+                    )
+                    if is_hart_or_nist_cvr_xml_head(raw_xml):
                         cdf = aggregate_nist_or_hart_xml(
                             raw_xml,
                             source_r2_key=source_r2_key,
@@ -3493,7 +3433,9 @@ def _process_private_archive(
                         )
                         if not cdf.empty:
                             cvr_frames.append(cdf)
-                except Exception:
+                except Exception as exc:
+                    if is_archive_safety_error(exc):
+                        raise
                     pass
             return
 
@@ -3518,7 +3460,7 @@ def _process_private_archive(
         base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
         if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
             try:
-                raw_p = decompress_member_bytes(mpath.read_bytes())
+                raw_p = read_bounded_path(mpath, decompress=True, raise_unsafe=True)
                 cdf = parse_preflib_toi_bytes(
                     raw_p,
                     source_r2_key=source_r2_key,
@@ -3532,6 +3474,8 @@ def _process_private_archive(
                 if not cdf.empty:
                     cvr_frames.append(cdf)
             except Exception as exc:
+                if is_archive_safety_error(exc):
+                    raise
                 skipped_members.append(
                     {"member": mname, "reason": f"preflib_err:{_redact_error(exc, max_len=80)}"}
                 )
@@ -3702,6 +3646,7 @@ def _process_private_archive(
         # Pre-load NYC CandidacyID_To_Name lookup members inside ZIPs before CVR parsing.
         if is_zip:
             try:
+                lu_budget = ZipMemberBudget(raise_unsafe=True)
                 with zipfile.ZipFile(archive_path, "r") as zf_lu:
                     for mname_lu in zf_lu.namelist():
                         if is_macos_junk_member(mname_lu) or not is_cvr_lookup_member(mname_lu):
@@ -3710,23 +3655,39 @@ def _process_private_archive(
                         if base_lu.endswith((".xlsx", ".xls", ".xlsm", ".xlsb", ".ods")):
                             tmp_lu: Path | None = None
                             try:
-                                with zf_lu.open(mname_lu, "r") as zfh_lu:
+                                lu_info = zf_lu.getinfo(mname_lu)
+                                lu_cap = lu_budget.reserve(lu_info)
+                                with zf_lu.open(lu_info, "r") as zfh_lu:
                                     tmp_lu = _write_stream_to_safe_path(
-                                        zfh_lu, tmp_root, f"sec4_lu_{Path(base_lu).name}"
+                                        zfh_lu,
+                                        tmp_root,
+                                        f"sec4_lu_{Path(base_lu).name}",
+                                        max_bytes=lu_cap,
+                                    )
+                                if base_lu.endswith((".xlsx", ".xlsm")):
+                                    lu_budget.charge_expansion(
+                                        lu_info,
+                                        check_ooxml_zip_budget(
+                                            tmp_lu, max_bytes=lu_cap, raise_unsafe=True
+                                        ),
                                     )
                                 archive_candidate_lookup.update(_load_nyc_candidacy_lookup(tmp_lu))
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                if is_archive_safety_error(exc):
+                                    raise
                             finally:
                                 if tmp_lu is not None:
                                     tmp_lu.unlink(missing_ok=True)
                         else:
                             try:
                                 archive_candidate_lookup.update(
-                                    load_candidacy_id_lookup(zf_lu.read(mname_lu))
+                                    load_candidacy_id_lookup(
+                                        lu_budget.read(zf_lu, mname_lu, decompress=False)
+                                    )
                                 )
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                if is_archive_safety_error(exc):
+                                    raise
             except zipfile.BadZipFile:
                 pass
 
@@ -4232,8 +4193,9 @@ def _process_single_private_file(
                         [],
                         "",
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                if is_archive_safety_error(exc):
+                    raise
 
         raw_bytes = raw_path.read_bytes()
         jkind = classify_json_payload(raw_bytes, r2_key=rk)

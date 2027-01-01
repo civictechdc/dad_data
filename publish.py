@@ -1,7 +1,7 @@
 """Publish the tables built here to the live catalog, next to the tables it already has.
 
     uv run python publish.py                  # build the release in out/release, change nothing online
-    uv run python publish.py --publish        # upload it and make it live
+    uv run python publish.py --publish        # upload it and make it live, once the website's tests passed on it
     uv run python publish.py --restore ID     # make an earlier release live again
 
 A release is the live catalog with the tables in `out/answers` put in their place. Every other
@@ -18,26 +18,28 @@ later build. A reason about one state names it in `group`, so that it can't hide
 which table it is like, its topics, its links and what it was made from. `catalog_links.py` reads the
 rest of it: the links between published tables and to other catalogs, and the columns that share a
 meaning. `wording.json` holds the plain text of each table, and `publishers.json` the publishers and
-licenses that it names. `columns.json` describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in
-R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
+licenses that it names. `columns.json` describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in R2_ENDPOINT, R2_ACCESS_KEY_ID and
+R2_SECRET_ACCESS_KEY (R2_BUCKET_NAME optionally overrides `catalog.json`'s `owned_prefix`).
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 from threading import Lock
 from typing import Any
 
-from ddk.catalog_access import CatalogError, _norm_etag, _strong_etags_match
+from ddk.catalog_access import CatalogError, _strong_etags_match
 from ddk.platform import (
     CloudflareR2StorageAdapter,
     LocalFilesystemStorageAdapter,
@@ -87,6 +89,7 @@ from publish_catalog import (
     add_texts,
     add_wording,
     ask_plainly,
+    backfill_carried_footers,
     carried_contract,
     describe_columns,
     described_by,
@@ -104,17 +107,23 @@ from publish_catalog import (
     replace_file,
     replace_tables,
     retire_tables,
+    strong_etag,
     use_plain_words,
 )
 from publish_changes import EXPECTED, GROUPS, old_sources, unexpected_changes
 from publish_gates import (
+    REHEARSED,
     ROW_GROUP_RULES,
     SCHEMA_COLUMN_RULES,
     SURVEY_TABLES,
+    TESTED,
     VALUE_RULES,
+    check_mail_disparities,
     check_survey_freshness,
+    tested_release,
     validate_acceptance_caps,
 )
+from publisher_discovery import check_disclosure
 from read import survey_inputs_digest as _survey_inputs_digest
 
 # Keep the original import surface for scripts, tests and the quality-publish brief.
@@ -130,6 +139,7 @@ __all__ = [
     "ONLINE",
     "PLACEHOLDER",
     "POINTER",
+    "REHEARSED",
     "RELEASES",
     "ROOT",
     "ROW_GROUP_RULES",
@@ -138,6 +148,7 @@ __all__ = [
     "SITE",
     "SURVEY_RUN",
     "SURVEY_TABLES",
+    "TESTED",
     "UNIT",
     "USER_AGENT",
     "VALUE_RULES",
@@ -179,6 +190,7 @@ __all__ = [
     "put_once",
     "read_peers",
     "reader",
+    "rehearse",
     "release",
     "replace_carried",
     "replace_file",
@@ -187,6 +199,7 @@ __all__ = [
     "retire_tables",
     "saved_pointer",
     "survey_inputs_digest",
+    "tested_release",
     "unchecked_survey",
     "unexpected_changes",
     "use_plain_words",
@@ -196,8 +209,29 @@ __all__ = [
     "wrong_rows",
 ]
 
-BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
-DESTINATION = {"owned_prefix": f"s3://{BUCKET}", **SETTINGS["destination"]}
+
+def _resolve_destination(
+    settings: Mapping[str, Any] = SETTINGS, env: Mapping[str, str] = os.environ
+) -> tuple[str, dict[str, Any]]:
+    configured = dict(settings["destination"])
+    override = env.get("R2_BUCKET_NAME", "").strip()
+    if override:
+        if "/" in override or any(ch.isspace() for ch in override):
+            raise ValueError(f"Invalid R2_BUCKET_NAME override: {override!r}")
+        resolved = {**configured, "owned_prefix": f"s3://{override}"}
+        RemoteDestination(**resolved)
+        return override, resolved
+    owned_prefix = configured.get("owned_prefix")
+    if not isinstance(owned_prefix, str) or not owned_prefix.startswith("s3://"):
+        raise ValueError(f"Invalid destination owned_prefix: {owned_prefix!r}")
+    bucket = owned_prefix.removeprefix("s3://").split("/", 1)[0]
+    if not bucket or any(ch.isspace() for ch in owned_prefix):
+        raise ValueError(f"Invalid destination owned_prefix: {owned_prefix!r}")
+    RemoteDestination(**configured)
+    return bucket, configured
+
+
+BUCKET, DESTINATION = _resolve_destination()
 POINTER = DESTINATION["pointer_key"]
 RELEASES = DESTINATION["release_prefix"]
 _SURVEY_DIR = Path("out") / "data"
@@ -273,6 +307,8 @@ class Rehearsal(LocalFilesystemStorageAdapter):
     thread_safe = True
 
     def __init__(self, root: Path | str, *, online: ObjectStoragePort = ONLINE) -> None:
+        if Path(root).is_symlink():
+            sys.exit(f"Refusing symlinked rehearsal directory: {root}")
         super().__init__(root)
         self.online = online
 
@@ -311,15 +347,8 @@ def live_storage() -> R2S3StorageAdapter:
     )
 
 
-def _etag(storage: ObjectStoragePort, key: str) -> str:
-    etag = storage.head_object(key).get("etag")
-    if _norm_etag(etag) is None:
-        raise CatalogError("CATALOG-REMOTE-INTEGRITY", f"{key} has no strong ETag")
-    return etag
-
-
 def _read_version(storage: ObjectStoragePort, key: str) -> tuple[bytes, str]:
-    etag = _etag(storage, key)
+    etag = strong_etag(storage, key)
     return storage.get_bytes(key, if_match=etag), etag
 
 
@@ -356,6 +385,9 @@ class PublishInputs:
     settings: dict = field(default_factory=lambda: SETTINGS)
     contracts: tuple[str, ...] = tuple(CONTRACTS)
     check_rows: Callable[[Path], list[str]] = wrong_rows
+    observed_at: str | None = None  # the time goes into the release's number
+    release_id: str | None = None  # the only release that may go out, if given
+    prior_release_id: str | None = None  # the live release this rehearsal was built on
 
 
 _UNFINISHED = (
@@ -467,6 +499,19 @@ def publish_copies(
     """Verify receipt digests, then build and publish against the same pointer version."""
     pointer, pointer_etag = _read_pointer_with_etag(storage)
     live = json.loads(pointer)
+    if isinstance(storage, R2S3StorageAdapter) and (
+        inputs.release_id is None or inputs.observed_at is None or inputs.prior_release_id is None
+    ):
+        sys.exit(
+            "Nothing was published. Live storage requires a tested release. "
+            "Run publish.py, then npm --prefix site run test:release."
+        )
+    if inputs.prior_release_id is not None and live.get("release_id") != inputs.prior_release_id:
+        sys.exit(
+            f"Nothing was published. Live release is {live.get('release_id')}, "
+            f"not {inputs.prior_release_id} from the rehearsal. "
+            "Another release went live in between, so rehearse and test again."
+        )
     manifest, catalog = release(storage, live["release_id"])
     descriptor = live_descriptor(manifest, catalog)
     before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
@@ -488,6 +533,7 @@ def publish_copies(
     if found := inputs.check_rows(folder):
         sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
     retire_tables(descriptor, settings["retired"])
+    check_mail_disparities(descriptor["tables"], new, storage.get_bytes)
     with tempfile.TemporaryDirectory() as copies:
         pins, peers = read_peers(settings["peers"], Path(copies))
         if found := connect_tables(descriptor, settings, pins):
@@ -495,7 +541,14 @@ def publish_copies(
             sys.exit(
                 "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
             )
-        add_texts(descriptor, catalog["concepts"], root=inputs.root)
+        add_texts(
+            descriptor,
+            catalog["concepts"],
+            root=inputs.root,
+            settings=settings,
+            replaced={file.stem for file in files},
+        )
+        backfill_carried_footers(descriptor, storage)
         shutil.rmtree(output, ignore_errors=True)
         bundle = build_bundle(
             descriptor=descriptor,
@@ -508,7 +561,14 @@ def publish_copies(
             expected_prior_release_id=live["release_id"],
             federation_url=live["federation"]["url"],
             peer_catalogs=peers,
+            synthesize_iceberg=False,
             verify_schema_parity=False,  # verified locally below before uploading any Parquet to R2
+            observed_at=inputs.observed_at,
+        )
+    if inputs.release_id is not None and bundle.release_id != inputs.release_id:
+        sys.exit(
+            f"Nothing was published. The website's tests passed on release {inputs.release_id}, "
+            f"but this is {bundle.release_id}. Something has changed since, so rehearse and test again."
         )
     tables_by_key = {
         member["remote_key"]: table
@@ -521,11 +581,12 @@ def publish_copies(
         verify_parquet_schema_parity(
             file, table["contract"], table_name=table["table_name"], check_order=True
         )
-    if not _strong_etags_match(_etag(storage, POINTER), pointer_etag):
+    if not _strong_etags_match(strong_etag(storage, POINTER), pointer_etag):
         raise CatalogError(
             "CATALOG-REMOTE-CONFLICT",
             f"{POINTER} changed before upload. Rebuild from the live release.",
         )
+    check_disclosure(bundle.catalog_dir, descriptor)
     for key, file in new.items():
         put_once(storage, key, file.read_bytes(), "application/vnd.apache.parquet")
     put_once(storage, saved_pointer(live["release_id"]), pointer, "application/json")
@@ -555,13 +616,82 @@ def restore(storage: ObjectStoragePort, release_id: str) -> None:
     fetch = reader(storage)
     checks = {"expected_release_id": release_id, "verify_member_head": True}
     destination = RemoteDestination(**DESTINATION).to_payload()
-    verify_http_consumer_readback(fetch, destination, staged_pointer_bytes=pointer, **checks)
+    prior = verify_http_consumer_readback(
+        fetch, destination, staged_pointer_bytes=pointer, **checks
+    )
+    check_mail_disparities(prior["manifest"]["logical_tables"], {}, storage.get_bytes)
     put_once(
         storage, saved_pointer(json.loads(replaced)["release_id"]), replaced, "application/json"
     )
     storage.put_bytes(POINTER, pointer, content_type="application/json", if_match=live)
     verify_http_consumer_readback(fetch, destination, **checks)
     print(f"Release {release_id} is live again.")
+
+
+def _unlink_note(path: Path) -> None:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        sys.exit(f"Refusing directory where release note belongs: {path}")
+    path.unlink()
+
+
+def _write_release_note(root: Path, filename: str, payload: str) -> None:
+    target = root / filename
+    tmp_path = root / f".{filename}.tmp"
+    _unlink_note(tmp_path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, 0o644)
+    try:
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fd = -1
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        os.replace(tmp_path, target)
+    finally:
+        try:
+            st = os.lstat(tmp_path)
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode):
+                tmp_path.unlink()
+
+
+def rehearse(
+    storage: Rehearsal,
+    folder: Path,
+    output: Path,
+    carried: Iterable[Path] = (),
+    *,
+    inputs: PublishInputs = PublishInputs(),
+) -> None:
+    """Publish to a folder here and go back. Then leave the new release there, with its number and time."""
+    for name in (TESTED, REHEARSED, f".{REHEARSED}.tmp"):
+        _unlink_note(storage.root / name)
+    inputs = replace(
+        inputs,
+        observed_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        release_id=None,
+        prior_release_id=None,
+    )
+    before = publish(storage, folder, output, carried, inputs=inputs)
+    new = storage.get_bytes(POINTER)
+    restore(storage, before)
+    storage._resolve(POINTER).write_bytes(new)
+    note = {
+        "release_id": json.loads(new)["release_id"],
+        "observed_at": inputs.observed_at,
+        "prior_release_id": before,
+    }
+    _write_release_note(storage.root, REHEARSED, json.dumps(note))
 
 
 def with_survey_tables(given: Iterable[Path], data: Path = ROOT / _SURVEY_DIR) -> list[Path]:
@@ -574,9 +704,31 @@ def with_survey_tables(given: Iterable[Path], data: Path = ROOT / _SURVEY_DIR) -
     return list(({name: file for name, file in made.items() if file.is_file()} | files).values())
 
 
-def main() -> None:
+def _clear_rehearsal_dir(rehearsal: Path) -> None:
+    if rehearsal.is_symlink():
+        sys.exit(f"Refusing symlinked rehearsal directory: {rehearsal}")
+    if not rehearsal.exists():
+        return
+    if not rehearsal.is_dir():
+        sys.exit(f"Rehearsal path is not a directory: {rehearsal}")
+    try:
+        shutil.rmtree(rehearsal)
+    except OSError as error:
+        sys.exit(f"Could not clear rehearsal directory {rehearsal}: {error}")
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    root: Path = ROOT,
+    get_live_storage: Callable[[], ObjectStoragePort] = live_storage,
+    rehearsal_storage: Callable[[Path], Rehearsal] = Rehearsal,
+    publish_fn: Callable[..., str] = publish,
+    rehearse_fn: Callable[..., None] = rehearse,
+    restore_fn: Callable[[ObjectStoragePort, str], None] = restore,
+) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--folder", type=Path, default=ROOT / "out" / "answers")
+    parser.add_argument("--folder", type=Path, default=root / "out" / "answers")
     parser.add_argument(
         "--replace",
         type=Path,
@@ -588,21 +740,20 @@ def main() -> None:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--publish", action="store_true")
     action.add_argument("--restore", metavar="RELEASE")
-    args = parser.parse_args()
-    carried = with_survey_tables(args.replace)
+    args = parser.parse_args(argv)
+    carried = with_survey_tables(args.replace, data=root / _SURVEY_DIR)
+    rehearsal = root / "out" / "rehearsal"
+    output = root / "out" / "release"
     if args.restore:
-        restore(live_storage(), args.restore)
+        restore_fn(get_live_storage(), args.restore)
     elif args.publish:
-        publish(live_storage(), args.folder, ROOT / "out" / "release", carried)
+        inputs = PublishInputs(root=root, **tested_release(rehearsal, pointer_key=POINTER))
+        publish_fn(get_live_storage(), args.folder, output, carried, inputs=inputs)
     else:
-        rehearsal = ROOT / "out" / "rehearsal"
-        shutil.rmtree(rehearsal, ignore_errors=True)
-        storage = Rehearsal(rehearsal)
-        before = publish(storage, args.folder, ROOT / "out" / "release", carried)
-        new = storage.get_bytes(POINTER)
-        restore(storage, before)
-        storage._resolve(POINTER).write_bytes(new)
+        _clear_rehearsal_dir(rehearsal)
+        rehearse_fn(rehearsal_storage(rehearsal), args.folder, output, carried)
         print(f"Rehearsal only. Nothing online changed; the release is in {rehearsal}.")
+        print("Before you publish, test the website with it: npm --prefix site run test:release")
 
 
 if __name__ == "__main__":

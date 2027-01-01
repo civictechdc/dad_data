@@ -2,9 +2,11 @@
  * Shared money loaders and dark-gold topic panel builders carved cleanly out of `topic-pages.ts`
  * so `topic-pages.ts` stays well below the 1,000-line god-file threshold (`CODE_STYLE.md#7`).
  */
+import { INCONSISTENT } from '../inconsistent.js';
+import { countyPath } from '../places.js';
 import { cleanNumeric, formatMeasureValue } from './analytics.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from './core-store.js';
-import { capitalize, countOf } from './narrative.js';
+import { capitalize, countOf, joinWords } from './narrative.js';
 import { loadOptionalParquetTable, loadParquetTable } from './sources.js';
 import type { DataPanel } from './types.js';
 
@@ -91,18 +93,246 @@ const DRE_STATUS_LABELS: ReadonlyArray<[key: string, label: string]> = [
   ['eavs_only_paperless_dre', 'Federal survey only (no paper)'],
 ];
 
-export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]> {
-  const [funnel, spm, rto] = await Promise.all([
-    loadOptionalParquetTable<Row>('mail-lifecycle-funnel-7state', [
+/** Washoe County's three ways of counting the same ballots, and the groups of each, in the order to show them. */
+const WASHOE_GROUPS: Record<string, { label: string; groups: Record<string, string> }> = {
+  cure_status: {
+    label: 'Signature problem',
+    groups: { CURED: 'Fixed', CURE_NEEDED: 'Not fixed', NONE: 'None on record' },
+  },
+  transit_bucket: {
+    label: 'Days from mailing to return',
+    groups: {
+      '0_3_days': 'Up to 3 days',
+      '4_7_days': '4 to 7 days',
+      '8_14_days': '8 to 14 days',
+      '15_30_days': '15 to 30 days',
+      '31_plus_days': 'More than 30 days',
+      negative_date_order: 'Returned before it was mailed, so a date is wrong',
+      missing_mail_or_return_date: 'Not returned, or a date is missing',
+    },
+  },
+  uocava_flag: {
+    label: 'Voter in the military or overseas',
+    groups: { true: 'Yes', false: 'No', unknown: 'Not recorded' },
+  },
+};
+
+/** Maine's codes, read as `answers/tables/mail_ballots_by_status.sql` reads them. */
+const MAINE_STATUS: Record<string, string> = {
+  ACT: 'Accepted (ACT)',
+  ACU: 'Accepted after a problem was fixed (ACU)',
+  ACH: 'Accepted, challenged (ACH)',
+  RNC: 'Returned, not fixed or counted (RNC)',
+  REJ: 'Rejected or replaced (REJ)',
+};
+
+/**
+ * In these rows of the mail ballot table, a blank returned count is one we hide ourselves
+ * (`answers/tables/mail_ballot_totals.sql`).
+ */
+const NO_REJECTED_COUNT_DATASETS = new Set(['nv_washoe_mail_k11_2026_general']);
+const isPanelHidden = (r: Row) =>
+  ['ballot_level_panel', 'county_k11_aggregate'].includes(str(r.source_granularity));
+const returnedBlankIsHidden = (r: Row) =>
+  isPanelHidden(r) || str(r.source_dataset_id).startsWith('pa_dos_mail_summary');
+/**
+ * `pa_dos_mail_summary` never reports rejected ballots (`CAST(NULL AS DOUBLE)`),
+ * `nv_washoe_mail_k11_2026_general` omits rejected counts upstream (`wording.json`,
+ * `answers/tables/mail_ballots_by_status.sql`), and in `ballot_level_panel` /
+ * `county_k11_aggregate`, `returned` and `rejected` share `hidden_outcome` / `hide_outcome`:
+ * if `returned` is present on a row, a blank `rejected` count was not hidden with it.
+ */
+const rejectedBlankIsHidden = (r: Row, returned: number | null) =>
+  isPanelHidden(r) &&
+  !NO_REJECTED_COUNT_DATASETS.has(str(r.source_dataset_id)) &&
+  !str(r.source_dataset_id).startsWith('pa_dos_mail_summary') &&
+  returned === null;
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const HIDDEN_GROUP_LABEL = 'Small groups, put together';
+/** Not "under 11": a large group is hidden too where it would give a small one away. */
+const HIDDEN_CELL = { text: 'Hidden', missing: true as const };
+const INCONSISTENT_CELL = { text: INCONSISTENT, missing: true as const };
+const NOT_SAID_CELL = { text: 'Not given', missing: true as const };
+
+function latestIsoSnapshot(rows: readonly Row[], year: number): string | undefined {
+  return rows
+    .filter((r) => cleanNumeric(r.Year) === year)
+    .map((r) => str(r.snapshot_date))
+    .filter((d) => ISO_DATE_RE.test(d))
+    .sort()
+    .at(-1);
+}
+
+function plainCohortLabel(raw: unknown): string {
+  const value = str(raw);
+  if (!value) return 'Not recorded';
+  return value.toUpperCase() === 'ALL_SUPPRESSED' ? HIDDEN_GROUP_LABEL : value;
+}
+
+function pickWashoeElection(rows: readonly Row[], year: number): string | undefined {
+  const ids = [
+    ...new Set(
+      rows
+        .filter((r) => cleanNumeric(r.Year) === year)
+        .map((r) => str(r.election_id))
+        .filter(Boolean),
+    ),
+  ].sort();
+  if (ids.length === 0) return undefined;
+  const canonical = `${year}_general`;
+  const exactGeneral = ids.find((id) => id.toLowerCase() === canonical);
+  if (exactGeneral) return exactGeneral;
+  const general = ids.filter((id) => /general/i.test(id)).at(-1);
+  return general ?? ids.at(-1);
+}
+
+function plainWashoeElectionLabel(electionId: string | undefined, year: number): string {
+  if (!electionId) return String(year);
+  if (/general/i.test(electionId)) return `${year} general`;
+  if (/primary/i.test(electionId)) return `${year} primary`;
+  if (/special/i.test(electionId)) return `${year} special`;
+  if (/runoff/i.test(electionId)) return `${year} runoff`;
+  return String(year);
+}
+
+export type OptionalPanelLoader = (tableName: string, columns?: string[]) => Promise<Row[]>;
+
+interface MailCounts {
+  returned: number;
+  counted: number;
+  rejected: number;
+  hiddenReturned: boolean;
+  hiddenRejected: boolean;
+  missingReturned: boolean;
+  missingCounted: boolean;
+  missingRejected: boolean;
+  badIdentity: number;
+  counties: Set<string>;
+}
+
+interface StateMail extends MailCounts {
+  abbr: string;
+  year: number;
+  channels: Set<string>;
+  byChannel: Map<string, MailCounts>;
+}
+
+const MAIL_CHANNEL_SUFFIX: Readonly<Record<string, string>> = {
+  uocava_mail: 'military and overseas',
+  domestic_mail: 'without military and overseas',
+  mail_combined_unsplit: 'all mail',
+  electronic_accessible_other: 'electronic and accessible',
+};
+
+const SINGLE_CHANNEL_LABEL: Readonly<Record<string, string>> = {
+  mail_combined_unsplit: 'Mail and drop box combined',
+  uocava_mail: 'Military and overseas only',
+  domestic_mail: 'Mail only (drop box separated)',
+  electronic_accessible_other: 'Electronic and accessible only',
+};
+
+const mailChannelSuffix = (channel: string) => MAIL_CHANNEL_SUFFIX[channel] ?? channel.replace(/_/g, ' ');
+
+function describeMailChannels(channels: ReadonlySet<string>): string {
+  if (channels.size === 1) {
+    const only = [...channels][0]!;
+    return SINGLE_CHANNEL_LABEL[only] ?? only.replace(/_/g, ' ');
+  }
+  if (channels.has('mail_combined_unsplit')) return 'Mail and drop box combined';
+  if (channels.has('uocava_mail')) return 'Mail incl. military/overseas; drop box separated';
+  if (channels.has('domestic_mail') && channels.has('electronic_accessible_other')) {
+    return 'Mail and electronic/accessible; drop box separated';
+  }
+  if (channels.has('electronic_accessible_other')) return 'Electronic and accessible only';
+  return 'Mail only (drop box separated)';
+}
+
+function emptyMailCounts(): MailCounts {
+  return {
+    returned: 0,
+    counted: 0,
+    rejected: 0,
+    hiddenReturned: false,
+    hiddenRejected: false,
+    missingReturned: false,
+    missingCounted: false,
+    missingRejected: false,
+    badIdentity: 0,
+    counties: new Set<string>(),
+  };
+}
+
+function addFunnelRow(target: MailCounts, r: Row): void {
+  const returned = cleanNumeric(r.stage_4_returned, { allowNegative: true });
+  const counted = cleanNumeric(r.stage_7_counted, { allowNegative: true });
+  const rej = cleanNumeric(r.stage_8_rejected_total, { allowNegative: true });
+  const invalid =
+    boolVal(r.funnel_identity_ok) !== true ||
+    (returned !== null && returned < 0) ||
+    (counted !== null && counted < 0) ||
+    (rej !== null && rej < 0) ||
+    (returned !== null && (counted ?? 0) + (rej ?? 0) > returned);
+  if (invalid) {
+    target.badIdentity += 1;
+  } else {
+    if (returned === null) {
+      if (returnedBlankIsHidden(r)) target.hiddenReturned = true;
+      else target.missingReturned = true;
+    } else target.returned += returned;
+    if (counted === null) target.missingCounted = true;
+    else target.counted += counted;
+    if (rej === null) {
+      if (rejectedBlankIsHidden(r, returned)) target.hiddenRejected = true;
+      else target.missingRejected = true;
+    } else target.rejected += rej;
+  }
+  const fips = str(r.county_fips_2022);
+  if (fips) target.counties.add(fips);
+}
+
+function isBadStateTotal(t: Row): boolean {
+  const returned = cleanNumeric(t.ballots_returned, { allowNegative: true });
+  const counted = cleanNumeric(t.ballots_counted, { allowNegative: true });
+  const rejected = cleanNumeric(t.ballots_rejected, { allowNegative: true });
+  return (
+    boolVal(t.counts_fit) !== true ||
+    (returned !== null && returned < 0) ||
+    (counted !== null && counted < 0) ||
+    (rejected !== null && rejected < 0) ||
+    (returned !== null && (counted ?? 0) + (rejected ?? 0) > returned)
+  );
+}
+
+export async function darkGoldMailPanels(
+  store: CoreStore,
+  loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
+): Promise<DataPanel[]> {
+  const [funnel, stateTotals, spm, rto, meCohorts, washoe] = await Promise.all([
+    loadOptional('mail-lifecycle-funnel-7state', [
+      'Year',
+      'election_id',
+      'State_Abbr',
+      'county_fips_2022',
+      'mail_channel',
+      'source_granularity',
+      'source_dataset_id',
+      'stage_4_returned',
+      'stage_7_counted',
+      'stage_8_rejected_total',
+      'funnel_identity_ok',
+    ]),
+    loadOptional('mail-ballot-state-totals', [
       'Year',
       'election_id',
       'State_Abbr',
       'mail_channel',
-      'stage_4_returned',
-      'stage_8_rejected_total',
-      'funnel_identity_ok',
+      'counts_fit',
+      'ballots_returned',
+      'ballots_counted',
+      'ballots_rejected',
     ]),
-    loadOptionalParquetTable<Row>('usps-spm-county-rollup', [
+    loadOptional('usps-spm-county-rollup', [
       'Year',
       'county_fips_2022',
       'mail_class',
@@ -110,11 +340,32 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
       'weighted_avg_days_to_deliver',
       'native_zcta3_weight_share',
     ]),
-    loadOptionalParquetTable<Row>('usps-rto-county-exposure-2026', [
+    loadOptional('usps-rto-county-exposure-2026', [
       'State_Abbr',
       'rto_gt50mi_res_share',
       'is_rto_gt50mi_majority_county',
       'rto_postmark_lag_risk_tier',
+    ]),
+    loadOptional('me-absentee-panel-cohorts', [
+      'Year',
+      'State_Abbr',
+      'county_fips_2022',
+      'snapshot_date',
+      'cohort_view',
+      'ballot_status',
+      'panel_ballot_records',
+      'k_suppressed',
+      'gold_overlap_guard',
+    ]),
+    loadOptional('nv-washoe-mail-cure-transit', [
+      'Year',
+      'State_Abbr',
+      'county_fips_2022',
+      'election_id',
+      'metric_kind',
+      'metric_value',
+      'ballot_records',
+      'k_suppressed',
     ]),
   ]);
 
@@ -138,59 +389,206 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
               eid > cur.electionId)));
       if (wins) chosenElection.set(abbr, { year: yr, electionId: eid });
     }
-    const byState = new Map<
-      string,
-      { abbr: string; year: number; returned: number; rejected: number; badIdentity: number; channels: Set<string> }
-    >();
+    const byState = new Map<string, StateMail>();
     for (const r of funnel) {
       const abbr = str(r.State_Abbr).toUpperCase();
       const chosen = chosenElection.get(abbr);
       if (!chosen || str(r.election_id) !== chosen.electionId || cleanNumeric(r.Year) !== chosen.year) continue;
       const target = byState.get(abbr) ?? {
+        ...emptyMailCounts(),
         abbr,
         year: chosen.year,
-        returned: 0,
-        rejected: 0,
-        badIdentity: 0,
         channels: new Set<string>(),
+        byChannel: new Map<string, MailCounts>(),
       };
-      target.returned += cleanNumeric(r.stage_4_returned) ?? 0;
-      target.rejected += cleanNumeric(r.stage_8_rejected_total) ?? 0;
-      if (boolVal(r.funnel_identity_ok) === false) target.badIdentity += 1;
+      addFunnelRow(target, r);
       const ch = str(r.mail_channel);
-      if (ch) target.channels.add(ch);
+      if (ch) {
+        target.channels.add(ch);
+        const chAgg = target.byChannel.get(ch) ?? emptyMailCounts();
+        addFunnelRow(chAgg, r);
+        target.byChannel.set(ch, chAgg);
+      }
       byState.set(abbr, target);
     }
+    // Counties that we hide don't add up to the state. Its own totals then take their place, one for each kind of mail ballot.
+    const withStateTotals = (s: StateMail): (StateMail & { kind?: string })[] => {
+      const own = stateTotals.filter(
+        (t) =>
+          str(t.State_Abbr).toUpperCase() === s.abbr &&
+          cleanNumeric(t.Year) === s.year &&
+          str(t.election_id) === chosenElection.get(s.abbr)!.electionId,
+      );
+      if (own.length === 0) return [s];
+
+      const ownByChannel = new Map<string, Row>();
+      const duplicateChannel = new Set<string>();
+      let blankChannelBad = false;
+      for (const t of own) {
+        const ch = str(t.mail_channel);
+        if (!ch) {
+          blankChannelBad = true;
+          continue;
+        }
+        if (ownByChannel.has(ch)) duplicateChannel.add(ch);
+        else ownByChannel.set(ch, t);
+      }
+
+      const rowBad = (ch: string, t: Row) => duplicateChannel.has(ch) || isBadStateTotal(t);
+      const anyOwnBad = blankChannelBad || [...ownByChannel.entries()].some(([ch, t]) => rowBad(ch, t));
+
+      if (s.badIdentity > 0 || !(s.hiddenReturned || s.hiddenRejected) || blankChannelBad) {
+        return anyOwnBad ? [{ ...s, badIdentity: s.badIdentity + 1 }] : [s];
+      }
+
+      const hasValidVisible = [...ownByChannel.entries()].some(([ch, t]) => {
+        if (rowBad(ch, t)) return false;
+        const ret = cleanNumeric(t.ballots_returned);
+        return ret !== null && ret > 0;
+      });
+      if (!hasValidVisible) {
+        return anyOwnBad ? [{ ...s, badIdentity: s.badIdentity + 1 }] : [s];
+      }
+
+      const unionChannels = [...new Set([...s.byChannel.keys(), ...ownByChannel.keys()])];
+      const needsKind = unionChannels.length > 1;
+      return unionChannels.map((channel) => {
+        const ch = s.byChannel.get(channel);
+        const t = ownByChannel.get(channel);
+        const kind = needsKind ? mailChannelSuffix(channel) : undefined;
+        if (!t) {
+          const fallback = ch ?? emptyMailCounts();
+          return {
+            ...s,
+            ...fallback,
+            counties: s.counties,
+            kind,
+            channels: new Set([channel]),
+          };
+        }
+        const bad = (ch?.badIdentity ?? 0) + (rowBad(channel, t) ? 1 : 0);
+        const returned = cleanNumeric(t.ballots_returned, { allowNegative: true });
+        const counted = cleanNumeric(t.ballots_counted, { allowNegative: true });
+        const rejected = cleanNumeric(t.ballots_rejected, { allowNegative: true });
+        const missingReturned = returned === null && (ch?.missingReturned ?? false);
+        const hiddenReturned = returned === null && ((ch?.hiddenReturned ?? true) || !(ch?.missingReturned ?? false));
+        const missingRejected = rejected === null && (ch?.missingRejected ?? false);
+        const hiddenRejected =
+          rejected === null && ((ch?.hiddenRejected ?? false) || !(ch?.missingRejected ?? false));
+        return {
+          ...s,
+          kind,
+          channels: new Set([channel]),
+          returned: returned ?? 0,
+          counted: counted ?? 0,
+          rejected: rejected ?? 0,
+          hiddenReturned,
+          hiddenRejected,
+          missingReturned,
+          missingCounted: counted === null,
+          missingRejected,
+          badIdentity: bad,
+        };
+      });
+    };
     const rows = [...byState.values()]
-      .filter((s) => s.returned > 0)
-      .sort((a, b) => b.rejected / b.returned - a.rejected / a.returned);
-    const badTotal = rows.reduce((sum, s) => sum + s.badIdentity, 0);
+      .flatMap(withStateTotals)
+      .filter((s) => s.badIdentity > 0 || s.hiddenReturned || s.hiddenRejected || s.missingReturned || s.returned > 0)
+      .map((s) => {
+        // Only one county of the state is in the file (Washoe in Nevada), so its numbers aren't the state's.
+        const isCounty = s.counties.size === 1;
+        const county = isCounty ? store.countiesByFips.get([...s.counties][0]!) : undefined;
+        // No ballot is listed as rejected, and some that came back weren't counted (or counted is missing): the file doesn't say.
+        const unexplainedZeroRejected =
+          !s.hiddenReturned &&
+          !s.missingReturned &&
+          !s.hiddenRejected &&
+          !s.missingRejected &&
+          s.rejected === 0 &&
+          (s.missingCounted || s.counted < s.returned);
+        const rejectedKnown =
+          !s.hiddenRejected &&
+          !s.missingRejected &&
+          !s.hiddenReturned &&
+          !s.missingReturned &&
+          !unexplainedZeroRejected;
+        return {
+          ...s,
+          name: `${isCounty ? `${county?.name ?? 'One county'}, ` : ''}${nameOf(store, s.abbr)}${s.kind ? ` (${s.kind})` : ''}`,
+          to: county ? countyPath(s.abbr, county.fips) : statePath(s.abbr),
+          isCounty,
+          unexplainedZeroRejected,
+          rejectedKnown,
+          rate:
+            s.badIdentity === 0 && rejectedKnown && s.returned > 0
+              ? s.rejected / s.returned
+              : null,
+        };
+      })
+      .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
+    const stateCount = new Set(rows.filter((s) => !s.isCounty).map((s) => s.abbr)).size;
+    const places = [
+      ...(stateCount > 0 ? [countOf(stateCount, 'state')] : []),
+      ...rows.filter((s) => s.isCounty).map((s) => s.name),
+    ].join(' and ');
+    const withHidden = rows.filter((s) => (s.hiddenReturned || s.hiddenRejected) && s.badIdentity === 0);
+    // States first, so that "Washoe County, Nevada" ends the list and its comma can't split it.
+    const hiddenNames = [...withHidden.filter((s) => !s.isCounty), ...withHidden.filter((s) => s.isCounty)].map((s) => s.name);
+    const hiddenNote = hiddenNames.length > 0
+      ? ` We hide some counts for ${joinWords(hiddenNames)}, because they could reveal groups of 1 to 10 ballots. So we can’t give ${hiddenNames.length === 1 ? 'its total' : 'their totals'} here.`
+      : '';
+    const unsaid = rows
+      .flatMap((s) => {
+        if (s.badIdentity > 0) {
+          return [` Some counts for ${s.name} conflict. The full table shows the reported counts. We left out the totals and share here.`];
+        }
+        if (s.missingReturned) {
+          return [` The file of ${s.name} doesn’t give a complete return count.`];
+        }
+        if (s.missingRejected || s.unexplainedZeroRejected) {
+          const gap = !s.hiddenReturned && !s.missingCounted && s.returned > s.counted
+            ? ` ${n(s.returned - s.counted)} of the returned ballots there weren’t counted.`
+            : '';
+          return [` The file of ${s.name} doesn’t say how many were rejected.${gap}`];
+        }
+        return [];
+      })
+      .join('');
     if (rows.length > 0) {
       panels.push({
         id: 'mail-lifecycle-7state',
         eyebrow: 'State ballot files',
         heading: 'What happened to mail ballots in states with full tracking?',
-        text: `Latest general election tracked for ${countOf(rows.length, 'state')}, showing returned ballots and rejected ballots.`,
+        text: `Latest general election tracked for ${places}, showing returned ballots and rejected ballots.`,
         table: {
-          columns: ['State', 'Year', 'Returned', 'Rejected', 'Rejected share', 'What is counted'],
+          columns: ['Place', 'Year', 'Returned', 'Rejected', 'Rejected share', 'What is counted'],
           rows: rows.map((s) => {
-            const rate = s.rejected / s.returned;
-            const channelText = s.channels.has('mail_combined_unsplit')
-              ? 'Mail and drop box combined'
-              : s.channels.has('uocava_mail')
-                ? 'Mail incl. military/overseas; drop box separated'
-                : 'Mail only (drop box separated)';
+            const returnedCell = s.badIdentity
+              ? INCONSISTENT_CELL
+              : s.hiddenReturned
+                ? HIDDEN_CELL
+                : s.missingReturned
+                  ? NOT_SAID_CELL
+                  : { text: n(s.returned), sort: s.returned };
+            const blankOutcome = s.badIdentity
+              ? INCONSISTENT_CELL
+              : s.hiddenRejected
+                ? HIDDEN_CELL
+                : s.missingRejected || s.unexplainedZeroRejected || s.missingReturned
+                  ? NOT_SAID_CELL
+                  : HIDDEN_CELL;
+            const channelText = describeMailChannels(s.channels);
             return [
-              { text: nameOf(store, s.abbr), to: statePath(s.abbr) },
+              { text: s.name, to: s.to },
               { text: String(s.year), sort: s.year },
-              { text: n(s.returned), sort: s.returned },
-              { text: n(s.rejected), sort: s.rejected },
-              { text: pct(rate), sort: rate },
+              returnedCell,
+              s.rate === null ? blankOutcome : { text: n(s.rejected), sort: s.rejected },
+              s.rate === null ? blankOutcome : { text: pct(s.rate), sort: s.rate },
               { text: channelText },
             ];
           }),
         },
-        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${badTotal > 0 ? ` ${countOf(badTotal, 'county row')} had counts that did not add up exactly and are flagged in the file.` : ''}`,
+        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${hiddenNote}${unsaid}`,
         link: { label: 'Open the full mail-tracking table', to: '/data/mail-lifecycle-funnel-7state' },
       });
     }
@@ -306,7 +704,162 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
     }
   }
 
+  const meScoped = meCohorts.filter(
+    (r) =>
+      str(r.State_Abbr).toUpperCase() === 'ME' &&
+      str(r.gold_overlap_guard) === 'do_not_union_with_me_absentee_summary' &&
+      str(r.cohort_view) === 'county_party_status_reason',
+  );
+  if (meScoped.length > 0) {
+    const latestYear = Math.max(...meScoped.map((r) => cleanNumeric(r.Year) ?? 0));
+    const latestSnapshot = latestIsoSnapshot(meScoped, latestYear);
+    const byStatus = new Map<string, { status: string; visibleRecords: number; visibleCells: number; hiddenCells: number }>();
+    for (const r of meScoped) {
+      if (cleanNumeric(r.Year) !== latestYear) continue;
+      if (latestSnapshot && str(r.snapshot_date) !== latestSnapshot) continue;
+      const code = plainCohortLabel(r.ballot_status);
+      const status = MAINE_STATUS[code] ?? code;
+      const g = byStatus.get(status) ?? { status, visibleRecords: 0, visibleCells: 0, hiddenCells: 0 };
+      const suppressed = boolVal(r.k_suppressed) === true;
+      const count = suppressed ? null : cleanNumeric(r.panel_ballot_records);
+      if (suppressed || count === null) {
+        g.hiddenCells += 1;
+      } else {
+        g.visibleRecords += count;
+        g.visibleCells += 1;
+      }
+      byStatus.set(status, g);
+    }
+    const rows = [...byStatus.values()].sort((a, b) => b.visibleRecords - a.visibleRecords || b.hiddenCells - a.hiddenCells);
+    if (rows.length > 0) {
+      panels.push({
+        id: 'me-absentee-panel-cohorts',
+        eyebrow: `Maine, ${latestSnapshot ? `state file of ${latestSnapshot}` : latestYear}`,
+        heading: 'What happened to absentee ballots in Maine?',
+        text: 'We counted ballots by county, party, status and reason, hid the groups under 11, and added up the rest by status.',
+        table: {
+          columns: ['Ballot status', 'Ballots in groups we can show', 'Groups we hide'],
+          rows: rows.slice(0, MAX_ROWS).map((g) => [
+            { text: g.status },
+            g.visibleCells > 0
+              ? { text: n(g.visibleRecords), sort: g.visibleRecords }
+              : HIDDEN_CELL,
+            { text: n(g.hiddenCells), sort: g.hiddenCells },
+          ]),
+        },
+        note: 'Never add these to Maine’s official county absentee totals, because both count the same ballots. We hide groups under 11, and groups that would reveal them by subtraction, to protect voters. So the ballots here are fewer than all ballots.',
+        link: { label: 'Open the table on Maine’s absentee ballots', to: '/data/me-absentee-panel-cohorts' },
+      });
+    }
+  }
+
+  const washoeScoped = washoe.filter(
+    (r) => str(r.State_Abbr).toUpperCase() === 'NV' && str(r.county_fips_2022) === '32031',
+  );
+  if (washoeScoped.length > 0) {
+    const latestYear = Math.max(...washoeScoped.map((r) => cleanNumeric(r.Year) ?? 0));
+    const latestElection = pickWashoeElection(washoeScoped, latestYear);
+    const ballots = washoeScoped.filter(
+      (r) => cleanNumeric(r.Year) === latestYear && (!latestElection || str(r.election_id) === latestElection),
+    );
+    const rows = Object.entries(WASHOE_GROUPS).flatMap(([kind, { label, groups }]) => {
+      const order = Object.keys(groups);
+      const place = (r: Row) => (order.indexOf(str(r.metric_value)) + 1 || order.length + 1);
+      return ballots
+        .filter((r) => str(r.metric_kind) === kind)
+        .sort((a, b) => place(a) - place(b))
+        .map((r) => {
+          const count = boolVal(r.k_suppressed) === true ? null : cleanNumeric(r.ballot_records);
+          return [
+            { text: label },
+            { text: groups[str(r.metric_value)] ?? plainCohortLabel(r.metric_value) },
+            count === null ? HIDDEN_CELL : { text: n(count), sort: count },
+          ];
+        });
+    });
+    if (rows.length > 0) {
+      panels.push({
+        id: 'nv-washoe-mail-cure-transit',
+        eyebrow: `Washoe County, Nevada, ${plainWashoeElectionLabel(latestElection, latestYear)}`,
+        heading: 'Mail ballots in Washoe County: signature problems and days to come back',
+        text: 'The same ballots, counted in three ways.',
+        table: {
+          columns: ['Counted by', 'Group', 'Ballots'],
+          rows,
+        },
+        note: 'The days include the time a ballot spent at the voter’s home, not only in the mail. We hide groups under 11, and groups that would reveal them by subtraction, to protect voters.',
+        link: { label: 'Open the table on Washoe County’s mail ballots', to: '/data/nv-washoe-mail-cure-transit' },
+      });
+    }
+  }
+
   return panels;
+}
+
+export async function darkGoldVoterRollPanels(
+  _store: CoreStore,
+  loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
+): Promise<DataPanel[]> {
+  const utCohorts = await loadOptional('ut-nvra-panel-cohorts', [
+    'Year',
+    'State_Abbr',
+    'county_fips_2022',
+    'snapshot_date',
+    'removal_reason',
+    'panel_removal_records',
+    'k_suppressed',
+    'gold_overlap_guard',
+  ]);
+  const scoped = utCohorts.filter(
+    (r) =>
+      str(r.State_Abbr).toUpperCase() === 'UT' &&
+      str(r.gold_overlap_guard) === 'do_not_union_with_ut_nvra_monthly',
+  );
+  if (scoped.length === 0) return [];
+
+  const latestYear = Math.max(...scoped.map((r) => cleanNumeric(r.Year) ?? 0));
+  const latestSnapshot = latestIsoSnapshot(scoped, latestYear);
+  const byReason = new Map<string, { reason: string; visibleRecords: number; visibleCells: number; hiddenCells: number }>();
+  for (const r of scoped) {
+    if (cleanNumeric(r.Year) !== latestYear) continue;
+    if (latestSnapshot && str(r.snapshot_date) !== latestSnapshot) continue;
+    const reason = plainCohortLabel(r.removal_reason);
+    const g = byReason.get(reason) ?? { reason, visibleRecords: 0, visibleCells: 0, hiddenCells: 0 };
+    const suppressed = boolVal(r.k_suppressed) === true;
+    const count = suppressed ? null : cleanNumeric(r.panel_removal_records);
+    if (suppressed || count === null) {
+      g.hiddenCells += 1;
+    } else {
+      g.visibleRecords += count;
+      g.visibleCells += 1;
+    }
+    byReason.set(reason, g);
+  }
+  const rows = [...byReason.values()]
+    .sort((a, b) => b.visibleRecords - a.visibleRecords || b.hiddenCells - a.hiddenCells)
+    .slice(0, MAX_ROWS);
+  if (rows.length === 0) return [];
+
+  return [
+    {
+      id: 'ut-nvra-panel-cohorts',
+      eyebrow: `Utah, ${latestSnapshot ? `state file of ${latestSnapshot}` : latestYear}`,
+      heading: 'Why were voters taken off the list in Utah?',
+      text: 'We counted voters taken off the list by county and reason, hid the groups under 11, and added up the rest by reason.',
+      table: {
+        columns: ['Reason', 'Voters in groups we can show', 'Groups we hide'],
+        rows: rows.map((g) => [
+          { text: g.reason },
+          g.visibleCells > 0
+            ? { text: n(g.visibleRecords), sort: g.visibleRecords }
+            : HIDDEN_CELL,
+          { text: n(g.hiddenCells), sort: g.hiddenCells },
+        ]),
+      },
+      note: 'Never add these to Utah’s official monthly voter-removal totals, because both count the same voters. We hide groups under 11, and groups that would reveal them by subtraction, to protect voters. So the voters here are fewer than all voters taken off.',
+      link: { label: 'Open the table on Utah’s removals', to: '/data/ut-nvra-panel-cohorts' },
+    },
+  ];
 }
 
 export async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]> {

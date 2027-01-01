@@ -9,9 +9,10 @@ import { checksWords, notListedWords } from '../checks-words.js';
 import { fixRuleSentence, joinMeasures, notAskedYet } from './place-notes.js';
 import { homeFindings } from '../client/home-findings.js';
 import type { FindingDetail } from './types.js';
+import { placesWithUnusual } from './unusual-numbers.js';
 
 /** Comparisons that are the headline itself, or only split up its number. */
-const REUSES_THE_NUMBER = ['similar-counties', 'share-rejected', 'not-voting', 'fewer-places', 'state-score', 'inventory', 'level', 'county-scores'];
+const REUSES_THE_NUMBER = ['similar-counties', 'share-rejected', 'not-voting', 'fewer-places', 'state-score', 'inventory', 'level', 'level-before', 'county-scores'];
 
 const check = (id: string, agrees: boolean | null) => makeCheck(id, 'source', agrees, 'plain', 'technical');
 
@@ -45,10 +46,22 @@ test('no finding counts a check that reuses its own number, and each shows what 
   }
 });
 
-test('a check without data is told apart from one that disagrees', () => {
-  assert.equal(checksWords({ checksAgree: 4, checksTotal: 5, checksNoData: 1 }), '4 checks agree, 1 has no data');
-  assert.equal(checksWords({ checksAgree: 4, checksTotal: 5, checksNoData: 0 }), '4 of 5 checks agree');
-  assert.equal(checksWords({ checksAgree: 3, checksTotal: 5, checksNoData: 1 }), '3 of 4 checks agree, 1 has no data');
+test('no county on the list rests on a number that we call unusual', async () => {
+  const store = await getCoreStore();
+  const places = store.findings.filter((x) => x.kind === 'place');
+  assert.ok(places.length > 0, 'expected listed place findings');
+  for (const f of places) {
+    assert.ok(!(await placesWithUnusual(store, 'county', f.measureKey, f.year)).has(f.countyFips!), f.id);
+  }
+  // Motivating live regression: Cleveland County, OK's total mail rejection rate is sound, but its top reason
+  // (368 missing from envelope) is unusual — so the finding leaves it out of the summary and marks it in reasons.
+  const cleveland = store.findingsById.get('mail-40027-2024');
+  assert.ok(cleveland, 'Cleveland County, OK finding should exist');
+  assert.match(cleveland.subtitle, /We leave out the most common reason here, because a number behind it is unusual, not proven wrong\.$/);
+  assert.match(
+    cleveland.context.find((c) => c.id === 'reasons')!.plainSummary,
+    /That 368 were missing from the envelope is unusual, not proven wrong: the county had 0 to 2 in 6 other surveys with a number\.$/,
+  );
 });
 
 test('a finding whose only other number is its own, split by county, is not listed', async () => {
@@ -59,7 +72,7 @@ test('a finding whose only other number is its own, split by county, is not list
 
 test('where every voter is mailed a ballot, the share sent back says so', async () => {
   const said = async (fips: string) => (await getCountyDetail(fips, 2024))!.measures.find((m) => m.key === 'mail_return_rate')!.plainSentence;
-  assert.match(await said('06081'), /Every voter here is mailed a ballot, so many go unused\.$/);
+  assert.match(await said('06081'), /Every voter here is mailed a ballot, so many go unused\. We compare it only with places that do the same\.$/);
   assert.doesNotMatch(await said('48157'), /is mailed a ballot/);
 });
 
@@ -74,9 +87,7 @@ test('a finding that is not listed keeps its page', async () => {
   const eric = await getFindingById('pattern-eric-removals-2024');
   assert.ok(eric && !store.findings.includes(eric) && !isListed(eric));
   assert.equal(eric.listed, false);
-  assert.equal(notListedWords({ checksAgree: 0, checksTotal: 1, checksNoData: 1 }), 'Not on our findings list: no check has enough data');
-  assert.equal(notListedWords({ checksAgree: 1, checksTotal: 1, checksNoData: 0 }), 'Not on our findings list: only 1 check');
-  assert.equal(notListedWords(eric), 'Not on our findings list: only 1 of 3 checks agree');
+  assert.equal(notListedWords(eric), 'Not on our findings list: holds up in only 1 of 2 comparisons');
   assert.ok(store.findings.every((f) => f.listed));
 });
 
@@ -93,19 +104,19 @@ test('county openings give the counts, the similar county and the state, and mat
   assert.match(mail.action.body, /in 2024, \d+ in every 100 ballots rejected here arrived too late/);
   const removals = (await getFindingById('removals-06081-2024'))!;
   assert.match(removals.subtitle, /took [\d,]+ voters off its list, about \d+ for every 100 on its 2024 list\./);
-  const provisional = (await getFindingById('provisional-48451-2024'))!;
+  const provisional = (await getFindingById('provisional-04001-2024'))!;
   assert.match(provisional.plainSentence, /rejected [\d,]+ of the [\d,]+ provisional ballots it decided on\./);
-  assert.match(provisional.checks.find((c) => c.id === 'own-past')!.plainSummary, /^Above its typical \d{4}–\d{4} level, .* but below \d{4}\.$/);
+  assert.match(provisional.checks.find((c) => c.id === 'own-past')!.plainSummary, /^Earlier presidential years ranged from [\d.]+ to [\d.]+ in every 1,000 votes, and [\d.]+ was typical\. In 2024 it was [\d.]+\.$/);
   for (const f of [mail, removals, provisional]) assert.match(f.unknowns[0]!, /We haven't asked its election office/);
 });
 
 test('mail-fixing rule copy uses canonical law_in_force fields and notAskedYet fails closed', () => {
   assert.equal(
     fixRuleSentence('Texas', 2024, 'notice_and_cure', 6),
-    'In 2024, Texas had a statewide rule for telling voters about a ballot problem and giving them 6 days to fix it.',
+    'In 2024, Texas had a statewide rule for telling voters about a ballot problem. They had until 6 days after Election Day to fix it.',
   );
   const elsewhere = fixRuleSentence('North Carolina', 2024, 'notice_and_cure', 9);
-  assert.equal(elsewhere, 'In 2024, North Carolina had a statewide rule for telling voters about a ballot problem and giving them 9 days to fix it.');
+  assert.equal(elsewhere, 'In 2024, North Carolina had a statewide rule for telling voters about a ballot problem. They had until 9 days after Election Day to fix it.');
   assert.match(fixRuleSentence('Alabama', 2024, 'no_notice', null), /no statewide rule/);
   assert.equal(notAskedYet('00000').length, 1);
   assert.deepEqual(notAskedYet('00000', new Set(['00000'])), []);
@@ -145,4 +156,32 @@ test("a county that shows its state's wait says so next to the number", async ()
   const wait = (await getCountyDetail('48157', 2024))!.measures.find((m) => m.key === 'wait_minutes')!;
   assert.match(wait.formattedValue, /^[\d.]+ min, all of Texas$/);
   assert.match(wait.plainSentence, /^This is Texas’s average, because too few voters here answered: about \d+ minutes\. .* in the whole state\.$/);
+});
+
+test("a county's finding and its own page never disagree about whether a number is unusual", async () => {
+  const store = await getCoreStore();
+  const measureOf: Record<string, string> = { 'poll-workers': 'voters_per_pollworker' };
+  let checked = 0;
+  for (const f of store.findingsById.values()) {
+    if (f.kind !== 'place') continue;
+    const page = (await getCountyDetail(f.countyFips!, f.year))!;
+    assert.equal(page.measures.find((m) => m.key === f.measureKey)!.status, 'higher', `${f.id}: its headline`);
+    for (const c of f.checks) {
+      const measure = measureOf[c.id] && page.measures.find((m) => m.key === measureOf[c.id]);
+      if (!measure || c.verdict === 'no_data') continue;
+      assert.equal(c.verdict === 'agrees', measure.status === 'higher', `${f.id}: ${c.id}`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 0, 'compared nothing');
+});
+
+test("a county's own past has only elections of the same kind", async () => {
+  const store = await getCoreStore();
+  const pasts = [...store.findingsById.values()].flatMap((f) => f.checks.filter((c) => c.id === 'own-past').map((c) => ({ id: f.id, year: f.year, c })));
+  assert.ok(pasts.length > 0);
+  for (const { id, year, c } of pasts) {
+    assert.match(`${c.source} ${c.plainSummary}`, year % 4 === 0 ? /presidential/ : /midterm/, id);
+    assert.doesNotMatch(c.plainSummary, year % 4 === 0 ? /midterm/ : /presidential/, id);
+  }
 });

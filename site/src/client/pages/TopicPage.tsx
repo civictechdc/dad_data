@@ -35,6 +35,8 @@ const REPORTING_HIGH_PCT = Math.round(HIGH_REPORTING_THRESHOLD * 100);
  * adds its data panels, its narrower questions and the tables behind it.
  */
 /** Rule changes shown before the reader asks for all of them. */
+/** Why ballots were rejected comes before whether a rule or a distance made a difference. */
+const isReasons = (p: { id: string }) => p.id === 'reasons';
 const RULES_AT_FIRST = 60;
 
 export function TopicPage({
@@ -289,9 +291,12 @@ export function TopicPage({
             </section>
           )}
 
-          {topic?.mailEssay && <MailEssayAct1 input={topic.mailEssay} />}
+          {topic?.mailEssay && <>
+            <DataPanels panels={topic.panels.filter(isReasons)} showNumbers={showNumbers} />
+            <MailEssayAct1 input={topic.mailEssay} />
+          </>}
           {topic?.voterRollEssay && <EricEssayAct2 input={topic.voterRollEssay} />}
-          {topic && <DataPanels panels={topic.panels} showNumbers={showNumbers} />}
+          {topic && <DataPanels panels={topic.mailEssay ? topic.panels.filter((p) => !isReasons(p)) : topic.panels} showNumbers={showNumbers} />}
 
           {topic?.vendorLedger && (
             <VendorLedger

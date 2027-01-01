@@ -282,6 +282,11 @@ def _iter_file_chunks(path: Path, chunk_bytes: int = 1 << 20) -> Iterator[bytes]
 
 def classify_license(rel_key: str) -> str:
     """Infer archive license_class consistently from an R2 key prefix or marker."""
+    from r2_silver_intake.cli.raw_disposition_taxonomy import classify_extended_raw_license
+
+    extended_lic = classify_extended_raw_license(rel_key)
+    if extended_lic is not None:
+        return extended_lic
     low = rel_key.lower()
     if any(rel_key.startswith(pref) for pref in STATE_PUBLIC_PREFIXES):
         return "public_domain_state"
@@ -338,6 +343,13 @@ def derive_category_and_source_group(
         if len(parts) >= 3 and parts[0] != "votedatabase_cvr_mirror":
             return "raw_tier_bc_fetched", f"{parts[0]}/{parts[1]}"
         return "raw_tier_bc_fetched", parts[0]
+    from r2_silver_intake.cli.raw_disposition_taxonomy import (
+        derive_extended_category_and_source_group,
+    )
+
+    extended = derive_extended_category_and_source_group(r2_key, existing_entry)
+    if extended is not None:
+        return extended
     raise ValueError(f"Unrecognized R2 archive key prefix: {r2_key}")
 
 

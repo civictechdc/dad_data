@@ -28,16 +28,16 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     const alaska = page.locator('main a.state-tile[href="/places/ak"]');
     await alaska.waitFor({ timeout: 10_000 });
     assert.equal(await page.locator('main a.state-tile').count(), 51, 'The map must link 50 states and D.C.');
-    assert.equal(await alaska.getAttribute('aria-label'), 'Alaska: 1.76%', 'Alaska files one statewide row');
+    assert.equal(await alaska.getAttribute('aria-label'), 'AK 1.76% — Alaska', 'Alaska files one statewide row');
     const alabama = await page.locator('main a.state-tile[href="/places/al"]').getAttribute('aria-label');
-    assert.equal(alabama, 'Alabama: Not reported in full', 'Its counties filed the rejected mail ballots, but not the ones sent back');
+    assert.equal(alabama, 'AL — Alabama: Not reported in full', 'Its counties filed the rejected mail ballots, but not the ones sent back');
     const [plain, hatched] = await page
       .locator('main a.state-tile[href="/places/al"], main a.state-tile[href="/places/vt"]')
       .evaluateAll((tiles) => tiles.map((t) => getComputedStyle(t).backgroundImage));
     assert.ok(hatched!.includes('gradient') && plain === 'none', 'Only a state without a number is hatched');
     const rejected = await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label');
     await page.locator('#home-map-measure').selectOption('turnout_rate');
-    await page.locator('main a.state-tile[href="/places/al"][aria-label$="%"]').waitFor({ timeout: 10_000 });
+    await page.locator('main a.state-tile[href="/places/al"][aria-label$="% — Alabama"]').waitFor({ timeout: 10_000 });
     assert.notEqual(await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label'), rejected);
 
     await page.getByRole('button', { name: 'Show as a list' }).click();
@@ -155,7 +155,7 @@ test('E2E 5: State & County profiles handle year switching, changelog expand, fu
     // Harris County TX scoped EAVS errata
     await page.goto(`${BASE_URL}/places/tx/48201`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1', { timeout: 15_000 });
-    assert.ok((await page.locator('body').innerText()).includes('Numbers we doubt in Harris County'), 'Harris County must render county-scoped EAVS errata');
+    assert.ok((await page.locator('body').innerText()).includes('Problems in the survey’s data for Harris County'), 'Harris County must render county-scoped EAVS errata');
 
     // Alaska shows all 30 boroughs
     await page.goto(`${BASE_URL}/places/ak`, { waitUntil: 'domcontentloaded' });
@@ -644,34 +644,34 @@ test('E2E 15: The years of a chart can be picked by keyboard and by touch, with 
   });
 });
 
-test('E2E 16: Mail comparisons keep paired rates, link ZIP and ranked counties, and disclose safe counts on phones', async () => {
+test('E2E 16: Mail comparisons keep paired rates, link ZIP codes to counties, and disclose safe counts on phones', async () => {
   await withCleanPage(async (page) => {
     await page.setViewportSize({ width: 320, height: 760 });
     await page.goto(`${BASE_URL}/topics/mail-voting`, { waitUntil: 'domcontentloaded' });
     const essay = page.locator('[data-testid="mail-essay-act1"]');
     await essay.waitFor({ timeout: 30_000 });
+    assert.equal(await essay.locator('input').isVisible(), false, 'distance stays folded until a visitor asks');
+    await essay.locator('summary', { hasText: 'Look up your county' }).click();
     await essay.locator('input').fill('27601');
     await essay.locator('[aria-label="ZIP exposure results"] a[href="/places/nc/37183"]').waitFor();
-    assert.equal(await essay.locator('ol li a[href^="/places/"]').count(), 15);
+    assert.equal(await essay.locator('ol').count(), 0, 'no ranking of counties');
     const cells = essay.locator('section > div[aria-live="polite"]');
     const all = await cells.innerText();
     assert.match(all, /signatures fail to match/);
     assert.match(all, /95% margin \(Wilson\)/);
-    await essay.locator('button', { hasText: 'Distance only' }).click();
-    assert.equal(await cells.innerText(), all, 'County ranking must not change the rate denominators');
     await essay.locator('select').selectOption('NC');
     assert.notEqual(await cells.innerText(), all);
     assert.match(await cells.innerText(), /signatures fail to match/);
     assert.match(await cells.innerText(), /reported both counts/);
 
     const toggles = essay.locator('button[aria-expanded]');
-    assert.equal(await toggles.count(), 2);
-    for (let i = 0; i < 2; i++) {
+    assert.equal(await toggles.count(), 1);
+    for (let i = 0; i < 1; i++) {
       await toggles.nth(i).click();
       assert.match(await toggles.nth(i).innerText(), /Hide the numbers/);
     }
-    assert.equal(await essay.locator('table:visible caption').count(), 2);
-    const groups = await essay.locator('table').nth(1).locator('tbody tr').evaluateAll(rows =>
+    assert.equal(await essay.locator('table:visible caption').count(), 1);
+    const groups = await essay.locator('table').nth(0).locator('tbody tr').evaluateAll(rows =>
       rows.map(row => Array.from(row.querySelectorAll('td')).slice(0, 3).map(c => Number(c.textContent?.replace(/,/g, '')))));
     assert.ok(groups.length > 0);
     for (const [counties, fixed, flagged] of groups) {
@@ -682,7 +682,7 @@ test('E2E 16: Mail comparisons keep paired rates, link ZIP and ranked counties, 
     assert.doesNotMatch(await essay.innerText(), /ALL_SUPPRESSED/);
     assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
     await toggles.nth(0).click();
-    assert.equal(await essay.locator('table:visible').count(), 1);
+    assert.equal(await essay.locator('table:visible').count(), 0);
   });
 });
 
@@ -711,10 +711,46 @@ test('E2E 17: Excluding Ohio recalculates the address-check comparison and keeps
     assert.equal(await essay.locator('table a[href="/places/oh"]').count(), 0);
     const after = await total();
     assert.ok(after > 0 && after < before && (await lead.innerText()).includes(after.toLocaleString('en-US')));
+    assert.match(await essay.locator('aside').innerText(), /Inconsistent[\s\S]*reports list more unanswered notices/);
+    await essay.locator('aside summary', { hasText: 'See which' }).click();
     assert.match(await essay.locator('aside').innerText(), /Inconsistent[\s\S]*Montgomery County/);
     assert.equal(await essay.locator('aside a[href="/places/oh/39113"]').count(), 1);
     assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
     await toggle.click();
     assert.equal(await lead.innerText(), initial);
+  });
+});
+
+test('A county keeps its filed counts and explains unusual numbers at phone widths', async () => {
+  await withCleanPage(async (page) => {
+    for (const [width, path, words] of [
+      [320, '/places/mt/30047', 'The office reported 46,105 notices'],
+      [390, '/places/ca/06037', 'The office reported 1,197 drop boxes'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`${BASE_URL}${path}`, { waitUntil: 'domcontentloaded' });
+      const box = page.locator('main details', { hasText: words });
+      const summary = box.locator('summary');
+      await summary.waitFor({ timeout: 15_000 });
+      assert.match(await summary.innerText(), /Unusual, not proven wrong/);
+      await summary.press('Enter');
+      const text = await box.innerText();
+      assert.equal(text.split(words).length, 2);
+      assert.doesNotMatch(text, /Inconsistent|What we changed/);
+      assert.deepEqual(await box.evaluateAll(([el]) => [el!.scrollWidth <= el!.clientWidth, document.documentElement.scrollWidth <= innerWidth]), [true, true]);
+    }
+  });
+});
+
+test('A state keeps its office notes when a different measure is computed in the browser', async () => {
+  await withCleanPage(async (page) => {
+    // A non-default measure makes the static site use the browser's copy of the survey data.
+    await page.goto(`${BASE_URL}/places/mt/?year=2024&measure=purge_rate`, { waitUntil: 'domcontentloaded' });
+    const box = page.locator('main details', { hasText: 'The office reported 46,105 notices' });
+    const summary = box.locator('summary');
+    await summary.waitFor({ timeout: 30_000 });
+    assert.match(await summary.innerText(), /Unusual, not proven wrong/);
+    await summary.click();
+    assert.equal(await box.locator('a[href="/places/mt/30047?year=2024"]').innerText(), 'Lake County');
   });
 });

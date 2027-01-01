@@ -17,6 +17,9 @@ WITH checks AS (
   FROM nm_vr_audits
 )
 SELECT "Year", state AS "State_Abbr", source, count(DISTINCT contest_name) AS contests,
-       sum(batch) AS batches, coalesce(sum(abs(variance)), 0.0) AS variance
+       sum(batch) AS batches, coalesce(sum(abs(variance)), 0.0) AS variance,
+       sum(abs(variance)) FILTER (WHERE source = 'co_rla') AS manifest_abs_variance,
+       sum(abs(variance)) FILTER (WHERE source IN ('ga_rla', 'nc_sample_audit', 'nm_audit_pdf')) AS tally_abs_variance,
+       sum(abs(variance)) FILTER (WHERE source = 'ri_rla') AS margin_abs_variance
 FROM checks
 GROUP BY "Year", state, source

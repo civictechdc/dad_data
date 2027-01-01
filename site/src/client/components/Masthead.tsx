@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { useCopy } from '../use-copy';
 import { useDismiss } from '../use-dismiss';
 import { AI_PROMPT, CATALOG_JSON_URL, CATALOG_PAGE_URL, MADE_BY, SPONSOR } from '../site';
+import { trackAction, trackOutboundClick } from '../telemetry';
 
 const CREDITS = [
   { role: 'Made by', ...MADE_BY, logo: civicTechDcLogo },
@@ -56,6 +57,11 @@ export function CatalogLinks() {
   const copyPrompt = () => copy(AI_PROMPT);
 
   const openAndCopy = () => {
+    trackAction({
+      surface: 'masthead',
+      action_name: 'ask_ai_open',
+      item_id: 'use_with_ai',
+    });
     setOpen(true);
     void copyPrompt();
   };
@@ -90,7 +96,11 @@ export function CatalogLinks() {
         if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) close();
       }}
     >
-      <a href={CATALOG_PAGE_URL} className="dd-masthead-action">
+      <a
+        href={CATALOG_PAGE_URL}
+        onClick={() => trackOutboundClick(CATALOG_PAGE_URL, 'masthead')}
+        className="dd-masthead-action"
+      >
         <Icon name="open" />
         DDK data catalog
       </a>
@@ -139,11 +149,23 @@ export function CatalogLinks() {
             <textarea ref={promptBox} aria-label="Prompt for an AI assistant" readOnly rows={8} value={AI_PROMPT} />
           </div>
           <div className="flex flex-wrap items-center gap-x-4">
-            <button type="button" onClick={() => void copyPrompt()} className="dd-btn dd-btn-secondary">
+            <button
+              type="button"
+              onClick={() => {
+                trackAction({
+                  surface: 'masthead',
+                  action_name: 'copy_citation',
+                  item_id: 'ai_prompt',
+                });
+                void copyPrompt();
+              }}
+              className="dd-btn dd-btn-secondary"
+            >
               Copy again
             </button>
             <a
               href={CATALOG_JSON_URL}
+              onClick={() => trackOutboundClick(CATALOG_JSON_URL, 'masthead')}
               className="inline-flex items-center min-h-[44px] text-[14px] text-[var(--blue)] underline underline-offset-4"
             >
               Open the catalog as JSON

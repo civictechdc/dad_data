@@ -12,12 +12,14 @@ import {
   MIN_WAIT_ANSWERS,
   sumPairedRatio,
 } from './analytics.js';
+import { blankedNumbers, unexplainedTotalBlanks } from './blanked-numbers.js';
 import {
   boolVal,
   getMetricFromCounty,
   is50StateOrDc,
   getTypicalWait,
   metricsByState,
+  normalizeFips,
   str,
   wordsFor,
   type CoreStore,
@@ -27,17 +29,19 @@ import {
 import { officeRow, POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
-import { loadParquetTable } from './sources.js';
+import { loadCorrections, loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { registryAdaLimitation, registrySources } from './registry-context.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
+import { darkGoldLawsPanels } from './bench-context.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
   darkGoldMoneyPanel,
+  darkGoldVoterRollPanels,
   groupSum,
   loadMoney,
   officesGranted,
@@ -51,6 +55,7 @@ import {
 } from './topic-essays.js';
 import { toCardSummary } from './views.js';
 import type { DataPanel, StateReportingBar, TopicCardData, TopicDetailResponse } from './types.js';
+import { percent } from '../percent.js';
 
 type Totals = ReturnType<typeof nationalTotals>;
 
@@ -254,16 +259,31 @@ const nameOf = (store: CoreStore, abbr: string) => store.statesByAbbr.get(abbr)?
 
 /** How far an office's ways of voting may add up from its total before we leave the office out. */
 const WAYS_TOLERANCE = 0.05;
+const WAYS_COLUMNS = [
+  'turnout_tot',
+  'turnout_ed',
+  'turnout_ev',
+  'turnout_mail',
+  'turnout_allmail',
+  'turnout_prov',
+  'turnout_uocava',
+  'turnout_oth',
+] as const;
 
 /**
  * Ballots by how they were cast. The county tables leave out all-mail places, so this reads the
  * survey itself. Some offices skip a way of voting or count a ballot twice, so only offices whose
- * ways add up to their total are used, and `covered` says what share of ballots that is.
+ * ways add up to their total and have no blanked correction are used; `covered` says what share of ballots that is.
  */
-async function waysPeopleVoted(store: CoreStore, year: number) {
+export async function waysPeopleVoted(
+  store: CoreStore,
+  year: number,
+  loadRows: typeof loadParquetTable = loadParquetTable,
+  loadCorrectionsFn: typeof loadCorrections = loadCorrections,
+) {
   const rows = (
-    await loadParquetTable<Row>('timeseries', [
-      'eavs_row_id', 'Year', 'State_Abbr', 'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_prov', 'turnout_uocava', 'turnout_oth',
+    await loadRows<Row>('timeseries', [
+      'eavs_row_id', 'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...WAYS_COLUMNS,
     ])
   ).filter((r) => Number(r.Year) === year && is50StateOrDc(store, str(r.State_Abbr)));
   const officeByRow = new Map<string, (typeof store.officesByStateYear extends Map<string, infer V> ? V : never)[number]>();
@@ -271,24 +291,41 @@ async function waysPeopleVoted(store: CoreStore, year: number) {
     if (st.isTerritory) continue;
     for (const o of store.officesByStateYear.get(`${year}:${st.abbr}`) ?? []) officeByRow.set(o.surveyRow, o);
   }
+  const corrections = rows.length ? loadCorrectionsFn() : [];
+  const blanked = blankedNumbers(corrections, WAYS_COLUMNS);
+  const unexplained = unexplainedTotalBlanks(corrections, WAYS_COLUMNS);
+  const totalBlanksOf = (r: Row, o: NonNullable<ReturnType<typeof officeByRow.get>>) => {
+    const abbr = str(r.State_Abbr).toUpperCase();
+    const county = o.countyFips ?? normalizeFips(r.county_fips);
+    return {
+      stateU: unexplained(year, abbr),
+      countyU: /^\d{5}$/.test(county) ? unexplained(year, county) : null,
+    };
+  };
   const count = (r: Row, ...keys: string[]) => keys.reduce((total, k) => total + Math.max(0, cleanNumeric(r[k]) ?? 0), 0);
   const totalOf = (r: Row) => {
     const o = officeByRow.get(officeRow(r));
-    if (o?.heldInState.has('ballots')) return 0;
-    return o?.ballots ?? count(r, 'turnout_tot');
+    if (!o || o.heldInState.has('ballots') || blanked.onRow(r).has('turnout_tot')) return 0;
+    const { stateU, countyU } = totalBlanksOf(r, o);
+    if (stateU.has('turnout_tot') || countyU?.has('turnout_tot')) return 0;
+    return o.ballots ?? count(r, 'turnout_tot');
   };
   const usable = rows.filter((r) => {
     const o = officeByRow.get(officeRow(r));
-    if (!o) return true;
-    return (
-      !o.heldInState.has('ballots') &&
-      !o.heldInState.has('election_day') &&
-      !o.heldInState.has('early_voting') &&
-      !o.heldInState.has('mail_returned') &&
-      !o.heldInState.has('mail')
-    );
+    if (!o) return false;
+    if (
+      o.heldInState.has('ballots') ||
+      o.heldInState.has('election_day') ||
+      o.heldInState.has('early_voting') ||
+      o.heldInState.has('mail_returned') ||
+      o.heldInState.has('mail')
+    ) return false;
+    if (blanked.onRow(r).size > 0) return false;
+    const { stateU, countyU } = totalBlanksOf(r, o);
+    if (stateU.size > 0 || (countyU !== null && countyU.size > 0)) return false;
+    return true;
   });
-  const all = usable.reduce((total, r) => total + totalOf(r), 0);
+  const all = rows.reduce((total, r) => total + totalOf(r), 0);
 
   const ways = [
     { label: 'In person on Election Day', keys: ['turnout_ed'] },
@@ -304,15 +341,18 @@ async function waysPeopleVoted(store: CoreStore, year: number) {
   });
   const counted = complete.reduce((total, r) => total + count(r, ...everyWay), 0);
   const inStates = new Set(complete.map((r) => str(r.State_Abbr)));
+  const withEarly = new Set(complete.filter((r) => count(r, 'turnout_ev') > 0).map((r) => str(r.State_Abbr)));
+  const names = (abbrs: Iterable<string>) => [...abbrs].map((s) => store.statesByAbbr.get(s)?.name ?? s).sort();
   const bars = ways
     .map((w) => ({ label: w.label, value: counted > 0 ? complete.reduce((total, r) => total + count(r, ...w.keys), 0) / counted : 0 }))
     .filter((w) => w.value > 0)
     .sort((a, b) => b.value - a.value)
-    .map((w) => ({ ...w, formatted: `${Math.round(w.value * 100)}%` }));
+    .map((w) => ({ ...w, formatted: percent(w.value) }));
   return {
     bars: counted > 0 ? bars : [],
     covered: all > 0 ? complete.reduce((total, r) => total + totalOf(r), 0) / all : 0,
-    leftOut: [...new Set(rows.map((r) => str(r.State_Abbr)))].filter((s) => !inStates.has(s)).map((s) => store.statesByAbbr.get(s)?.name ?? s).sort(),
+    leftOut: names([...new Set(rows.map((r) => str(r.State_Abbr)))].filter((s) => !inStates.has(s))),
+    noEarly: names([...inStates].filter((s) => !withEarly.has(s))),
   };
 }
 
@@ -383,7 +423,7 @@ async function newTopicSpec(
         {
           label: 'Drop boxes',
           value: n(boxes),
-          detail: `In ${countOf(boxCounties, 'county', 'counties')}, ${t.yr}`,
+          detail: `Open on any day in ${countOf(boxCounties, 'county', 'counties')}, ${t.yr}`,
           technical: 'Sum of eavs_dropbox_tot',
         },
         {
@@ -457,7 +497,6 @@ async function newTopicSpec(
       const spends = t.counties.flatMap((c) => (c.spendingPerVoter !== null ? [c] : []));
       const typical = computeQuantiles(spends.map((c) => c.spendingPerVoter))?.median ?? null;
       const states = [...new Set(spends.map((c) => nameOf(store, c.stateAbbr)))].sort();
-      const paid = payments.reduce((sum, r) => sum + (cleanNumeric(r.award_or_paid_usd) ?? 0), 0);
       const payers = new Set(payments.map((r) => str(r.jurisdiction_name))).size;
       const byYear = groupSum(grants, (r) => str(r.tax_year), (r) => cleanNumeric(r.total_grant_usd));
       const top = byYear[0];
@@ -481,9 +520,10 @@ async function newTopicSpec(
             technical: states.join(', '),
           },
           {
-            label: 'Paid to election vendors',
-            value: usd(paid),
-            detail: `By ${countOf(payers, 'office')} with a public checkbook, budget years ${yearSpan(payments.map((r) => Number(r.Year)))}`,
+            // Each checkbook covers its own years, so their total means nothing.
+            label: 'Offices with a public checkbook',
+            value: n(payers),
+            detail: `Their payments to election companies are listed below, for budget years ${yearSpan(payments.map((r) => Number(r.Year)))}`,
             technical: 'award_or_paid_basis = cash_disbursement; contract ceilings left out',
           },
           {
@@ -600,7 +640,7 @@ export function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: s
   ]
     .filter((r) => r.value >= 0.005)
     .sort((a, b) => b.value - a.value)
-    .map((r) => ({ ...r, formatted: `${Math.round(r.value * 100)}%` }));
+    .map((r) => ({ ...r, formatted: percent(r.value) }));
 }
 
 async function panelsFor(
@@ -612,7 +652,7 @@ async function panelsFor(
   const shares = (items: Array<{ label: string; of: (c: CountyYearRecord) => number | null }>, whole: (c: CountyYearRecord) => number | null) =>
     items
       .map((i) => ({ label: i.label, ...sumPairedRatio(t.counties, i.of, whole) }))
-      .flatMap((r) => (r.rate === null ? [] : [{ label: r.label, value: r.rate, formatted: `${Math.round(r.rate * 100)}%` }]))
+      .flatMap((r) => (r.rate === null ? [] : [{ label: r.label, value: r.rate, formatted: percent(r.rate) }]))
       .sort((a, b) => b.value - a.value);
 
   switch (slug) {
@@ -640,9 +680,8 @@ async function panelsFor(
           id: 'mail-speed',
           eyebrow: `Postal Service, matched to ${t.yr}`,
           heading: 'Where did the mail take longest?',
-          text: 'Average days to deliver first-class mail, in the typical county of each state.',
+          text: 'Average days to deliver election mail, in the typical county of each state.',
           bars: onTime.map((s) => ({ label: s.name, value: s.days, formatted: `${s.days.toFixed(1)} days`, to: statePath(s.abbr) })),
-          note: 'This is all first-class mail, not only ballots.',
         },
         ...extraPanels,
       ];
@@ -666,6 +705,7 @@ async function panelsFor(
           note: 'Each share covers only counties that reported that reason. Other reasons, such as asking to be removed, are not shown.',
         },
         ...(await motorVehiclePanels(store)),
+        ...(await darkGoldVoterRollPanels(store)),
       ];
 
     case 'polling-places': {
@@ -708,9 +748,12 @@ async function panelsFor(
           text: 'The share of ballots cast each way.',
           bars: ways.bars,
           note:
-            `This covers ${Math.round(ways.covered * 100)}% of ballots, from offices whose numbers add up.` +
+            `This covers ${percent(ways.covered)} of ballots, from offices whose numbers add up.` +
             (ways.leftOut.length > 0 ? ` It leaves out ${joinWords(ways.leftOut)}, which did not count every way or counted some ballots twice.` : '') +
-            ' Mail includes places that send every voter a ballot.',
+            ' Mail includes places that send every voter a ballot.' +
+            (ways.noEarly.length > 0
+              ? ` ${joinWords(ways.noEarly)} reported no votes cast in person before Election Day. If voters there filled in a ballot at an election office, it is in another bar, such as mail.`
+              : ''),
         },
       ];
     }
@@ -828,7 +871,8 @@ async function panelsFor(
 
     case 'laws': {
       const rules = stateRules(t);
-      const urgent = urgentRequests(await loadSupremeCourt()).slice(0, MAX_ROWS);
+      const [urgentRows, lawsPanels] = await Promise.all([loadSupremeCourt(), darkGoldLawsPanels(store)]);
+      const urgent = urgentRequests(urgentRows).slice(0, MAX_ROWS);
       return [
         {
           id: 'in-force',
@@ -870,6 +914,7 @@ async function panelsFor(
           },
           note: 'From a research list of Supreme Court orders. A few cases may be missing, mostly recent ones.',
         },
+        ...lawsPanels,
       ];
     }
 

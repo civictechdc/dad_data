@@ -18,6 +18,7 @@ NC_RACE_K11_SUPPRESS_VALUE_COLS: tuple[str, ...] = (
     "ballots_accepted",
     "ballots_cured",
     "ballots_rejected_total",
+    "unresolved_returns",
     "rej_postal_late",
     "rej_signature_witness_envelope",
     "rej_other",
@@ -37,20 +38,22 @@ NC_RACE_K11_SUBCOUNT_RATE_PAIRS: tuple[tuple[str, str | None], ...] = (
     ("ballots_accepted", None),
     ("ballots_cured", None),
     ("ballots_rejected_total", None),
+    ("unresolved_returns", None),
     ("rej_postal_late", "late_rejection_rate"),
     ("rej_signature_witness_envelope", "signature_witness_defect_rate"),
     ("rej_other", None),
+    ("returned_with_dates", None),
     ("arrived_post_eday", "share_arrived_by_t0"),
     ("arrived_after_t1", "share_arrived_by_t1"),
     ("arrived_after_t3", "share_arrived_by_t3"),
     ("arrived_after_t7", "share_arrived_by_t7"),
 )
 NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
-    # Outcome partition: ballots_returned = ballots_accepted + ballots_rejected_total.
+    # Returned ballots can still be unresolved after counting acceptances and rejections.
     # Nulling either side nulls both plus sub-rejections, rejection rates, and share_arrived_by_t0
     # so subtraction or rate*denom cannot recover [1, 10].
     (
-        ("ballots_accepted", "ballots_rejected_total"),
+        ("ballots_accepted", "ballots_rejected_total", "unresolved_returns"),
         (
             "ballots_cured",
             "rej_postal_late",
@@ -73,8 +76,11 @@ NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]
             "share_arrived_by_t0",
         ),
     ),
-    # Ballots that arrived after day 1 also arrived after day 3, and so on. A hidden count hides
-    # the later ones that are part of it, so no two shown shares have a hidden one between them.
+    # Ballots that arrived after day 1 also arrived after day 3, and so on. Hiding
+    # returned_with_dates (when 1..10 ballots are dated or undated) must hide every arrival
+    # share so an attacker cannot recover the denominator d = returned_with_dates from
+    # share_arrived_by_t* and subtract it from ballots_returned.
+    (("returned_with_dates",), ("arrived_after_t7",)),
     (("arrived_after_t7",), ("arrived_after_t3",)),
     (("arrived_after_t3",), ("arrived_after_t1",)),
     (("arrived_after_t1",), ("arrived_post_eday",)),
@@ -82,7 +88,9 @@ NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]
 NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS: tuple[str, ...] = (
     "ballots_sent",
     "ballots_returned",
+    "returned_with_dates",
     "ballots_rejected_total",
+    "unresolved_returns",
     "ballots_accepted",
     "ballots_cured",
     "rej_postal_late",
@@ -97,6 +105,7 @@ NC_RACE_K11_COL_PARENT_BOUNDS: dict[str, str] = {
     "ballots_accepted": "ballots_returned",
     "ballots_cured": "ballots_accepted",
     "ballots_rejected_total": "ballots_returned",
+    "unresolved_returns": "ballots_returned",
     "rej_postal_late": "ballots_rejected_total",
     "rej_signature_witness_envelope": "ballots_rejected_total",
     "rej_other": "ballots_rejected_total",
@@ -195,6 +204,12 @@ def _with_implied_counts(raw_df: pd.DataFrame) -> pd.DataFrame:
                 raise ValueError(
                     f"{share_col!r} of {whole_col!r} contradicts {count_col!r} at row {row_idx}"
                 )
+    outcomes = ["ballots_returned", "ballots_accepted", "ballots_rejected_total"]
+    if set(outcomes) <= set(df.columns):
+        columns = _capture_raw_counts(df, outcomes).values()
+        df["unresolved_returns"] = [
+            total - accepted - rejected for total, accepted, rejected in zip(*columns)
+        ]
     rejected = ["ballots_rejected_total", "rej_postal_late", "rej_signature_witness_envelope"]
     if set(rejected) <= set(df.columns):
         columns = _capture_raw_counts(df, rejected).values()
@@ -324,6 +339,23 @@ def suppress_nc_mail_race_k11(raw_df: pd.DataFrame) -> pd.DataFrame:
     published schema, as `build_county_race_k11_dataframe` does.
     """
     df = _with_implied_counts(raw_df)
+    pk_cols = ["Year", "county_fips_2022", "mail_channel", "race", "ethnicity"]
+    if not df.empty and all(c in df.columns for c in pk_cols):
+        pk_norm = pd.DataFrame(
+            {
+                c: (
+                    df[c].map(lambda v: v.strip().casefold() if isinstance(v, str) else v)
+                    if df[c].dtype == object or pd.api.types.is_string_dtype(df[c])
+                    else df[c]
+                )
+                for c in pk_cols
+            }
+        )
+        if pk_norm.duplicated().any():
+            raise ValueError(
+                "Duplicate (Year, county_fips_2022, mail_channel, race, ethnicity) rows rejected; "
+                "suppress_nc_mail_race_k11 only accepts one finalized snapshot per election year."
+            )
     out = apply_k11_primary_and_complementary_suppression(
         df,
         stratum_cols=("Year", "county_fips_2022", "mail_channel"),

@@ -6,8 +6,9 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom';
 import { buildCoreStoreFromTables } from './data-service.js';
-import { parseDistrictQuery, searchIndex, type SearchIndex } from './search.js';
+import { CITY_BY_ZIP, parseDistrictQuery, searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
+import { townPath } from '../places.js';
 import { TOPICS } from './topics.js';
 import type { DistrictSummary, QuestionOverview } from './types.js';
 import { SearchResultsView } from '../client/components/SearchResultsView.js';
@@ -119,8 +120,8 @@ function makeBaseIndex(overrides: Partial<SearchIndex> = {}): SearchIndex {
         stateAbbr: 'IL',
         fips: `17${String(500 + i).padStart(3, '0')}`,
       })),
-      { name: 'Fulton County', stateAbbr: 'GA', fips: '13121' },
-      { name: 'Fulton County', stateAbbr: 'OH', fips: '39051' },
+      { name: 'Fulton County', stateAbbr: 'OH', fips: '39051', voters: 30_000 },
+      { name: 'Fulton County', stateAbbr: 'GA', fips: '13121', voters: 850_000 },
       { name: 'Orleans Parish', stateAbbr: 'LA', fips: '22071' },
       { name: 'St. Louis County', stateAbbr: 'MO', fips: '29189' },
       { name: 'Los Angeles County', stateAbbr: 'CA', fips: '06037' },
@@ -254,8 +255,6 @@ test('Exact county names and 5-digit FIPS win bestMatch even after >15 substring
   for (const [query, expectedTo] of [
     ['Fulton County, GA', '/places/ga/13121'],
     ['Fulton, Georgia', '/places/ga/13121'],
-    ['Fulton County', '/places/ga/13121'],
-    ['Fulton', '/places/ga/13121'],
     ['13121', '/places/ga/13121'],
     ['06037', '/places/ca/06037'],
     ['Orleans Parish', '/places/la/22071'],
@@ -292,6 +291,34 @@ test('Exact county names and 5-digit FIPS win bestMatch even after >15 substring
   assert.equal(stLouisCity.bestMatch?.to, '/places/mo/towns/MO_65000');
   const hartfordCt = searchIndex(index, 'Hartford Town, Connecticut');
   assert.equal(hartfordCt.bestMatch?.to, '/places/ct/towns/CT_37000');
+});
+
+test('Places that share a name go by size, none is called the best match, and the page says how to find a city', () => {
+  const town = (name: string, stateAbbr: string, voters: number) =>
+    ({ name, base: name, stateAbbr, geoId: `${stateAbbr}_1`, grain: 'town', parentCounty: null, isMultiCounty: false, voters });
+  const index = makeBaseIndex({
+    counties: [
+      { name: 'Dallas County', stateAbbr: 'AL', fips: '01047', voters: 28_000 },
+      { name: 'Dallas County', stateAbbr: 'TX', fips: '48113', voters: 1_400_000 },
+      { name: 'Dallas County', stateAbbr: 'MO', fips: '29059' },
+      { name: 'Denver County', stateAbbr: 'CO', fips: '08031', voters: 480_000 },
+    ],
+    vcus: [town('Dallas', 'WI', 357), town('Atlanta', 'WI', 415), town('Boston', 'MA', 438_498)],
+  });
+  const dallas = searchIndex(index, 'Dallas');
+  assert.equal(dallas.bestMatch, null);
+  assert.equal(dallas.placesNote, CITY_BY_ZIP);
+  assert.deepEqual(dallas.groups.places.slice(0, 4).map((p) => p.to), ['/places/tx/48113', '/places/al/01047', townPath('WI', 'WI_1'), '/places/mo/29059'], 'a county without a size goes last');
+  // A small town that only shares a big city's name isn't an answer to it. A city, a county or a full name is.
+  const atlanta = searchIndex(index, 'atlanta');
+  assert.deepEqual([atlanta.bestMatch, atlanta.placesNote, atlanta.groups.places.length], [null, CITY_BY_ZIP, 1]);
+  for (const query of ['Boston', 'Denver', 'Dallas, TX', 'Atlanta, WI']) {
+    const res = searchIndex(index, query);
+    assert.ok(res.bestMatch, query);
+    assert.equal(res.placesNote, null, query);
+  }
+  assert.equal(searchIndex(makeBaseIndex(), 'Fulton County').groups.places[0]?.to, '/places/ga/13121');
+  assert.equal(searchIndex(makeBaseIndex(), 'Fulton').groups.places[0]?.to, '/places/ga/13121');
 });
 
 test('Exact dataset aliases (hyphen and underscore) beat >12 preceding substring datasets', () => {

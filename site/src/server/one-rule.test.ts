@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { formatAuditRule, MIN_PEERS } from './analytics.js';
-import { computeStateMetric, getMetricFromCounty, getMetricFromVcu, MEASURE_SPECS, nationalRate, usableIn } from './core-store.js';
+import { BEHIND_WORKER_RATE, computeStateMetric, getMetricFromCounty, getMetricFromVcu, MEASURE_SPECS, nationalRate, usableIn } from './core-store.js';
 import { exportExploreCsv, getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getFindingById, getFindingsList, getQuestionDetail, getStateDetail, getTopicDetail } from './data-service.js';
-import { isChecked, isStatewideForRate, partOf, RATES, whyUnusable, type Metric, type RateKey } from './offices.js';
+import { loadParquetTable } from './ddk-client.js';
+import { isChecked, isRateKey, isStatewideForRate, partOf, RATES, whyUnusable, type Metric, type RateKey } from './offices.js';
 import { coverageOf, MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_STATE_COVERAGE } from './state-rate-math.js';
 
 const RATE_KEYS = Object.keys(RATES) as RateKey[];
@@ -98,6 +99,63 @@ test('a state counts exactly the counties whose own pages show the rate', () => 
   }
   // Mail counts that mix in early voters are left out, so some states have no mail rate to compare.
   assert.ok(checked > 2_000, String(checked));
+});
+
+/** The column that has each county rate, by downloadable table. */
+const COUNTY_COLUMNS = {
+  'mart-2-mail-rejection-lost-votes': { mail_return_rate: 'eavs_mail_return_rate', mail_rejection_rate: 'eavs_mail_rejection_rate' },
+  'mart-3-list-maintenance-policy': { purge_rate: 'eavs_purge_rate_tot', nonvoting_removal_rate: 'eavs_a12e_nonvoting_removal_rate' },
+  'mart-4-polling-access-voter-exp': { voters_per_pollworker: 'eavs_voters_per_pollworker' },
+};
+
+test("a county's page and the downloadable tables give the same number", async () => {
+  // The tables keep a number that rests on a marked one, and flag the county. The page leaves it out. A marked mail
+  // count also decides whether the office's other mail counts contradict each other.
+  const marked = new Set<string>();
+  for (const offices of store.officesByStateYear.values()) {
+    for (const o of offices) {
+      for (const count of o.heldInCounty) marked.add(`${o.year}:${o.countyFips}:${count}`);
+      if ([...o.held].some((count) => count.startsWith('mail'))) marked.add(`${o.year}:${o.countyFips}:mail_returned`);
+    }
+  }
+  const differ: string[] = [];
+  let checked = 0;
+  for (const [table, columns] of Object.entries(COUNTY_COLUMNS)) {
+    for (const row of await loadParquetTable(table, ['Year', 'county_fips_2022', ...Object.values(columns)])) {
+      const place = `${row.Year}:${row.county_fips_2022}`;
+      const county = store.countyYearMap.get(place);
+      if (!county) continue;
+      for (const [key, column] of Object.entries(columns)) {
+        const uses = isRateKey(key) ? RATES[key].uses : BEHIND_WORKER_RATE;
+        if (uses.some((count) => marked.has(`${place}:${count}`) || county.heldBack?.counts.includes(count))) continue;
+        const [page, inTable] = [getMetricFromCounty(county, key).value, row[column] == null ? null : Number(row[column])];
+        // The tables drop a number sooner where a tenth of the voters live in towns without an answer, as many did before 2014.
+        if (Number(row.Year) < 2014 && (page === null || inTable === null)) continue;
+        checked += 1;
+        if (page === null || inTable === null ? page !== inTable : Math.abs(page - inTable) > 1e-6 * page) differ.push(`${place} ${key}: ${page} on the page, ${inTable} in the table`);
+      }
+    }
+  }
+  assert.deepEqual(differ, []);
+  assert.ok(checked > 100_000, String(checked));
+  // In 2024, Essex and Essex Junction stand on each other's row. Both are in Chittenden County, so its total holds.
+  const { numerator, denominator, coverage } = getMetricFromCounty(store.countyYearMap.get('2024:50007')!, 'purge_rate');
+  assert.deepEqual([numerator, denominator, coverage], [12_606, 129_672, 1]);
+});
+
+test("a town's page has every number that the survey has and nothing marks", () => {
+  // The town table is made at a data release, so it still leaves out a number whose mark was taken back since then.
+  const byCode = new Map([...store.officesByStateYear.values()].flat().map((o) => [`${o.year}:${o.stateAbbr}:${o.code}`, o]));
+  let checked = 0;
+  for (const v of store.vcuRows) {
+    const o = byCode.get(`${v.year}:${v.stateAbbr}:${v.canonicalGeoId.replace(/^[A-Z]{2}_/, '')}`);
+    if (!o) continue;
+    checked += 1;
+    for (const [shown, sent, kind] of [[v.registeredVoters, o.registered, 'registered'], [v.turnoutTotal, o.ballots, 'ballots'], [v.removTot, o.removed, 'removed']] as const) {
+      if (sent !== null && !o.held.has(kind)) assert.notEqual(shown, null, `${v.year} ${v.stateAbbr} ${v.jurisdictionName}: ${kind} ${sent}`);
+    }
+  }
+  assert.ok(checked > 25_000, String(checked));
 });
 
 test('a number that an office sent in is never called "not reported"', () => {
@@ -245,6 +303,14 @@ test("a county lists its own reporting errors, not another county's, and names a
   assert.match((await getCountyDetail('23003', 2016))!.unknowns!.join(' '), /total of ballots cast leaves out Connor Twp, which sent no usable number/);
 });
 
+test('each town goes with its own row of the survey, whatever code the row has', () => {
+  const plain = (name: string) => name.replace(/ - .* County$/, '').toUpperCase();
+  const off = [...store.officeOfTown]
+    .filter(([t, o]) => plain(o.name) !== plain(t.jurisdictionName))
+    .map(([t, o]) => `${t.year} ${t.stateAbbr} ${t.canonicalGeoId} ${t.jurisdictionName}: ${o.name}`);
+  assert.deepEqual(off, []);
+});
+
 test('the map, the ranking, the download and the state page give one number', async () => {
   for (const measure of ['mail_rejection_rate', 'purge_rate', 'uocava_rejection_rate']) {
     const { csv } = await exportExploreCsv({ measure, level: 'state', year: 2022 });
@@ -255,6 +321,13 @@ test('the map, the ranking, the download and the state page give one number', as
       assert.ok(csv.includes(`,${tile.stateAbbr},,2022,${tile.value ?? ''},${tile.formattedValue.includes(',') ? '' : tile.formattedValue}`), `${tile.stateAbbr} ${measure}`);
     }
   }
+});
+
+test('a state that did not answer everything is not shown as 100%, and the legend still reads as a range', async () => {
+  const { tileMap } = await getAllStatesSummary(2020, 'reporting_score');
+  const shown = (abbr: string) => tileMap.states.find((s) => s.stateAbbr === abbr)!.formattedValue;
+  assert.deepEqual([shown('ME'), shown('MT'), shown('ID')], ['100%', 'over 99%', '65%']);
+  for (const { label } of tileMap.legend) assert.doesNotMatch(label, /over|under/, label);
 });
 
 test('rates of ballots from abroad leave out the offices whose counts are inconsistent', async () => {

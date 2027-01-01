@@ -1,0 +1,79 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:cd_zcta_manski_bounds",
+  "version": "1.0.0",
+  "name": "How well ZIP codes fit congressional districts",
+  "status": "active",
+  "description": {
+    "purpose": "How many adults of each congressional district live in ZIP code areas that lie wholly in it, and the lowest and highest share that a number by ZIP code can mean for the district. Covers the 118th to 120th Congress; ZIP code areas and adults are those of the 2020 Census. It also counts the ZIP codes where the housing department's list doesn't fit the Census.",
+    "limitations": "Weighted strictly by Census 2020 PL 94-171 voting-age population (adults 18+, never housing units or land area) and excluding Census ZZ water slivers. Covers the 50 states, D.C., and Puerto Rico (437 congressional districts per Congress); island territories AS, GU, MP, and VI lack 2020 Census PL block files. Reports sharp no-assumption Fréchet-Hoeffding / Manski [LB, UB] bounds (per arxiv_2601_07668) rather than naive proportional point estimates. HUD contradiction flags come from the 2026Q3 HUD ZIP-CD119 vs. Census/HUD-Tract audit."
+  },
+  "schema": [
+    {
+      "id": "cd_zcta_manski_bounds",
+      "name": "cd_zcta_manski_bounds",
+      "physicalName": "cd_zcta_manski_bounds.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One congressional district in one Congress (118, 119, or 120).",
+      "properties": [
+        {"name": "congress", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 118, "maximum": 120}, "description": "Ordinal U.S. Congress session number (118, 119, or 120).", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "cd_geoid", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[0-9]{4}$"}, "description": "Four-digit Census congressional district GEOID (2-digit state FIPS + 2-digit CD code; excludes ZZ water slivers).", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true},
+        {"name": "n_zctas_total", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total 2020 Census ZCTAs intersecting this congressional district.", "required": true},
+        {"name": "n_unsplit_zctas", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of ZCTAs lying wholly inside this congressional district.", "required": true},
+        {"name": "n_split_zctas", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of ZCTAs crossing this congressional district boundary.", "required": true},
+        {"name": "cd_total_vap", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total Census 2020 voting-age population (adults 18+) across all non-ZZ blocks in this district.", "required": true},
+        {"name": "cd_zcta_covered_vap", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "District voting-age population living in blocks assigned to a 2020 ZCTA.", "required": true},
+        {"name": "cd_unsplit_zcta_vap", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "District voting-age population living in unsplit ZCTAs wholly inside this district.", "required": true},
+        {"name": "cd_split_zcta_vap", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "District voting-age population living in split ZCTAs that cross district lines.", "required": true},
+        {"name": "cd_unassigned_vap", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "District voting-age population living in blocks with no Census ZCTA assignment.", "required": true},
+        {"name": "cd_zcta_vap_coverage_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Share of district voting-age population covered by any 2020 ZCTA.", "required": true},
+        {"name": "exact_unsplit_vap_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Share of district voting-age population in unsplit ZCTAs (point-identified mass).", "required": true},
+        {"name": "split_vap_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Share of district voting-age population in split ZCTAs.", "required": true},
+        {"name": "unassigned_vap_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Share of district voting-age population in non-ZCTA blocks.", "required": true},
+        {"name": "manski_lb_p50", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Sharp no-assumption Manski lower bound for a uniform 50% ZCTA-level rate.", "required": true},
+        {"name": "manski_ub_p50", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Sharp no-assumption Manski upper bound for a uniform 50% ZCTA-level rate.", "required": true},
+        {"name": "manski_width_p50", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Width of the sharp Manski interval at a uniform 50% ZCTA-level rate (manski_ub_p50 - manski_lb_p50).", "required": true},
+        {"name": "manski_max_sharp_width", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Worst-case sharp Fréchet-Hoeffding / Manski identification width over all bounded [0, 1] ZCTA-level rates.", "required": true},
+        {"name": "requires_manski_bounds", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when any split ZCTA, non-ZCTA block, or < 50% unsplit VAP share prevents exact point identification.", "required": true},
+        {"name": "hud_contradicted_zcta_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Number of intersecting ZCTAs flagged in the 2026Q3 HUD ZIP-CD contradiction audit.", "required": true},
+        {"name": "hud_tract_disagree_zcta_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Number of intersecting ZCTAs where HUD ZIP-CD disagrees with HUD ZIP-Tract.", "required": true},
+        {"name": "hud_contradicted_vap_in_cd", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "District voting-age population in ZCTAs flagged as HUD-contradicted.", "required": true},
+        {"name": "hud_contradicted_manski_lb", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Sharp Manski lower bound for district VAP share exposed to HUD-contradicted ZCTAs.", "required": true},
+        {"name": "hud_contradicted_manski_ub", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Sharp Manski upper bound for district VAP share exposed to HUD-contradicted ZCTAs (accounting for unassigned-ZCTA blocks).", "required": true}
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 1,
+          "description": "At least one district row."
+        },
+        {
+          "id": "zcta_counts_add_up",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE n_zctas_total <> n_unsplit_zctas + n_split_zctas",
+          "mustBe": 0,
+          "description": "n_zctas_total must equal n_unsplit_zctas + n_split_zctas."
+        },
+        {
+          "id": "vap_conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE cd_unsplit_zcta_vap + cd_split_zcta_vap <> cd_zcta_covered_vap OR cd_zcta_covered_vap > cd_total_vap",
+          "mustBe": 0,
+          "description": "Unsplit plus split ZCTA VAP must equal covered VAP and never exceed cd_total_vap."
+        },
+        {
+          "id": "manski_bounds_ordered",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE manski_lb_p50 > 0.5 + 1e-12 OR manski_ub_p50 < 0.5 - 1e-12 OR manski_lb_p50 > manski_ub_p50 + 1e-12 OR ABS(manski_width_p50 - (manski_ub_p50 - manski_lb_p50)) > 1e-9 OR manski_width_p50 > manski_max_sharp_width + 1e-9 OR hud_contradicted_manski_lb > hud_contradicted_manski_ub + 1e-12",
+          "mustBe": 0,
+          "description": "Manski [LB, UB] bounds must bracket 0.50, stay ordered, conserve width, and stay within manski_max_sharp_width."
+        }
+      ]
+    }
+  ]
+}

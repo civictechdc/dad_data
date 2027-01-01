@@ -36,7 +36,7 @@ export function Breadcrumb({
         <React.Fragment key={to}>
           <Link
             to={to}
-            className={`inline-flex items-center min-h-[44px] min-w-[44px] ${dark ? 'text-[var(--on-night)] underline' : 'text-[var(--blue)] hover:underline'}`}
+            className={`inline-flex items-center min-h-[44px] min-w-[44px] ${dark ? 'text-[var(--on-night)] underline' : 'text-[var(--blue)] underline underline-offset-2'}`}
           >
             {label}
           </Link>
@@ -82,7 +82,7 @@ export function ChecksAgree({
   finding,
   dark = false,
 }: {
-  finding: Pick<FindingCardSummary, 'checksAgree' | 'checksTotal' | 'checksNoData' | 'outsideAgree' | 'listed'>;
+  finding: Pick<FindingCardSummary, 'kind' | 'checksAgree' | 'checksTotal' | 'checksNoData' | 'outsideAgree' | 'listed'>;
   dark?: boolean;
 }) {
   const { checksAgree: agree, outsideAgree } = finding;
@@ -198,10 +198,12 @@ export function FindingCard({
   finding,
   dark = false,
   showNumbers = false,
+  onOpen,
 }: {
   finding: FindingCardSummary;
   dark?: boolean;
   showNumbers?: boolean;
+  onOpen?: () => void;
 }) {
   return (
     <article
@@ -246,6 +248,7 @@ export function FindingCard({
         <h3 className="font-serif text-[21px] leading-snug font-semibold m-0 mb-2">
           <Link
             to={`/findings/${finding.id}`}
+            onClick={onOpen}
             className={`no-underline hover:underline ${dark ? 'text-[var(--on-night)]' : 'text-[var(--ink)]'}`}
           >
             {finding.title}
@@ -273,6 +276,7 @@ export function FindingCard({
         <ChecksAgree finding={finding} dark={dark} />
         <Link
           to={`/findings/${finding.id}`}
+          onClick={onOpen}
           className={`inline-flex items-center min-h-[44px] text-[14px] font-semibold no-underline hover:underline ${
             dark ? 'text-[var(--orange-on-night)]' : 'text-[var(--blue)]'
           }`}
@@ -331,11 +335,13 @@ export function QuestionCard({ question, as: Heading = 'h3' }: { question: Quest
 
 export function UnknownsBox({
   items,
+  explanations = [],
   heading = "What don't we know?",
   except,
   link,
 }: {
   items: string[];
+  explanations?: string[];
   heading?: string;
   /** The state the page is about, which needs no link. */
   except?: string | null;
@@ -351,7 +357,7 @@ export function UnknownsBox({
         {heading}
       </h2>
       <ul className="m-0 pl-5 space-y-2 text-[15px] text-[var(--ink-soft)]">
-        {items.map((item, idx) => (
+        {[...items, ...explanations].map((item, idx) => (
           <li key={idx} className="leading-relaxed">
             <PlaceText text={item} except={except} />
           </li>

@@ -20,7 +20,9 @@ import {
   K_SUPPRESSION_THRESHOLD,
   lookupZipMailExposure,
   SELF_REPORTED_RACE_FOOTER,
+  statesToExplain,
   validateKThreshold,
+  type Act2VoterRollInput,
   type CountyMailExposureRow,
   type EricNoticeStateRow,
   type NcMailRaceInputRow,
@@ -418,8 +420,8 @@ test('k >= 11 blocks zero-sibling exploit, otherRejected/acceptedNotCured leaks,
   assert.equal(safeRes.collapsedStratumCount, 0);
 });
 
-test('Act 1 switches modes, guards NaN inputs, preserves caveats, and filters ZIP lookup', () => {
-  const weighted = buildAct1MailEssay({
+test('Act 1 lists counties without ranking them, guards NaN inputs, preserves caveats, and filters ZIP lookup', () => {
+  const mail = buildAct1MailEssay({
     counties: [
       ...SAMPLE_COUNTIES,
       {
@@ -438,30 +440,28 @@ test('Act 1 switches modes, guards NaN inputs, preserves caveats, and filters ZI
       },
     ],
     ncRaceRows: SAMPLE_NC_RACE_ROWS,
-    exposureMode: 'mail_weighted',
     adjustmentMode: 'unadjusted',
   });
-  assert.equal(weighted.top15Lollipop[0]!.countyFips, '12001');
-  assert.ok(weighted.top15Lollipop.every((c) => Number.isFinite(c.exposureScore)));
-  assert.equal(weighted.exposureModeHeadingLabel, 'distance from a mail plant and mail use');
-  assert.equal(weighted.raceFooter, SELF_REPORTED_RACE_FOOTER);
-  assert.equal(weighted.lostVotesUnderstatementFlag, true);
-  assert.equal(weighted.nationalNoCureSummary, null);
-  assert.doesNotMatch(weighted.leadInsight, /1\.83|×/);
-  assert.ok(!weighted.cureDumbbellRows.some((r) => r.race === 'ALL_SUPPRESSED' || r.race === 'American Indian'));
+  assert.ok(!Object.keys(mail.countiesByName[0]!).some((k) => /score/i.test(k)), 'no composite score');
+  assert.deepEqual(mail.countiesByName.map((c) => c.countyName), mail.countiesByName.map((c) => c.countyName).sort((a, b) => a.localeCompare(b)));
+  const unknown = mail.countiesByName.find((c) => c.countyFips === '99999')!;
+  assert.deepEqual([unknown.distanceMiles, unknown.mailBallotShare], [0, null]);
+  assert.equal(mail.raceFooter, SELF_REPORTED_RACE_FOOTER);
+  assert.equal(mail.lostVotesUnderstatementFlag, true);
+  assert.equal(mail.nationalNoCureSummary, null);
+  assert.doesNotMatch(mail.leadInsight, /1\.83|×/);
+  assert.ok(!mail.cureDumbbellRows.some((r) => r.race === 'ALL_SUPPRESSED' || r.race === 'American Indian'));
 
-  const raw = buildAct1MailEssay({
+  const adjusted = buildAct1MailEssay({
     counties: SAMPLE_COUNTIES,
     ncRaceRows: SAMPLE_NC_RACE_ROWS,
-    exposureMode: 'raw_route',
     adjustmentMode: 'controlled',
   });
-  assert.equal(raw.top15Lollipop[0]!.countyFips, '54001');
-  const whiteControlled = raw.cureDumbbellRows.find((r) => r.race === 'White')!;
+  const whiteControlled = adjusted.cureDumbbellRows.find((r) => r.race === 'White')!;
   assert.equal(whiteControlled.activeCureRate, 0.58);
   assert.equal(whiteControlled.hasControlledRate, true);
 
-  const zipHit = lookupZipMailExposure(weighted.allCountiesRanked, '27601');
+  const zipHit = lookupZipMailExposure(mail.countiesByName, '27601');
   assert.equal(zipHit.length, 1);
   assert.equal(zipHit[0]!.countyFips, '37183');
 });
@@ -521,20 +521,17 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
   );
 
   assert.match(html, /Did ballots from far away arrive late\?/);
-  assert.match(html, /Top 4 counties by distance from a mail plant and mail use/);
-  assert.doesNotMatch(html, /by distance from a mail plant and mail use \(default\)/i);
+  assert.doesNotMatch(html, /Top \d+ counties|Distance and mail use|Distance only/, 'counties are looked up, not ranked');
+  assert.ok(html.indexOf('Did it help when voters could fix a problem?') < html.indexOf('Did ballots from far away arrive late?'));
   assert.match(html, /How often did signatures fail to match/);
   assert.match(html, /Small groups hidden to protect voter privacy/);
-  assert.match(html, /Distance and mail use/);
-  assert.match(html, /Distance only/);
   assert.match(html, /Account for county and first-time mail voting/);
   assert.match(html, /Race as voters reported it/);
   assert.match(html, /How did address checks change after states left ERIC/);
   assert.match(html, /role="switch" aria-checked="false" aria-live="polite" aria-label="Exclude Ohio"/);
-  assert.equal(html.match(/Show the numbers/g)?.length, 3);
-  assert.equal(html.match(/<caption /g)?.length, 3);
+  assert.equal(html.match(/Show the numbers/g)?.length, 2);
+  assert.equal(html.match(/<caption /g)?.length, 2);
   assert.equal(html.match(/What don&#x27;t we know\?<\/h2>/g)?.length, 2);
-  assert.match(html, /href="\/places\/fl\/12001"/);
   assert.match(html, /href="\/places\/oh\/39113"/);
   assert.match(html, /href="\/how-we-know#errata"/);
   assert.match(html, />Inconsistent<\/strong>/);
@@ -563,7 +560,7 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
   assert.doesNotMatch(visibleText, /\/Users\//);
 });
 
-test('Each outcome uses its own paired ballot volume in both ranking modes, including zero rejections', () => {
+test('Each outcome uses its own paired ballot volume including zero rejections', () => {
   const sample = SAMPLE_COUNTIES[0]!;
   const county = (returned: number | null, late: number | null, signature: number | null, share = 0.25) => ({
     ...sample, mailReturnedCount: returned, mailLateRejectedCount: late, mailSignatureRejectedCount: signature,
@@ -573,23 +570,21 @@ test('Each outcome uses its own paired ballot volume in both ranking modes, incl
     county(50, 25, null, 0.95), county(300_000, 300, 0), county(1_000, null, 11),
     county(60, 61, -99), county(0, 0, 0), county(null, 10, 10), county(100, -88, Number.NaN),
   ];
-  for (const exposureMode of ['mail_weighted', 'raw_route'] as const) {
-    const model = buildAct1MailEssay({ counties, ncRaceRows: [], exposureMode });
-    const cell = model.cells.find((c) => c.id === 'receipt_over_50mi')!;
-    assert.equal(cell.weightedLateRejectionRate, 325 / 300_050);
-    assert.equal(cell.weightedSignatureMismatchRate, 11 / 301_000);
-    assert.equal(cell.lateCoverage.matchedCount, 2);
-    assert.equal(cell.lateCoverage.totalCount, 7);
-    assert.equal(cell.lateCoverage.mailBallotShare, 300_050 / 301_210);
-    assert.equal(cell.signatureCoverage.mailBallotShare, 301_000 / 301_210);
-    assert.equal(cell.lateCoverage.wilsonCI?.n, 300_050);
-    assert.equal(cell.signatureCoverage.wilsonCI?.n, 301_000);
-    assert.ok(cell.lateCoverage.wilsonCI!.low < 325 / 300_050 && cell.lateCoverage.wilsonCI!.high > 325 / 300_050);
-    const empty = model.cells.find((c) => c.id === 'postmark_over_50mi')!;
-    assert.equal(empty.weightedLateRejectionRate, null);
-    assert.equal(empty.lateCoverage.wilsonCI, null);
-    assert.equal(empty.signatureCoverage.mailBallotShare, null);
-  }
+  const model = buildAct1MailEssay({ counties, ncRaceRows: [] });
+  const cell = model.cells.find((c) => c.id === 'receipt_over_50mi')!;
+  assert.equal(cell.weightedLateRejectionRate, 325 / 300_050);
+  assert.equal(cell.weightedSignatureMismatchRate, 11 / 301_000);
+  assert.equal(cell.lateCoverage.matchedCount, 2);
+  assert.equal(cell.lateCoverage.totalCount, 7);
+  assert.equal(cell.lateCoverage.mailBallotShare, 300_050 / 301_210);
+  assert.equal(cell.signatureCoverage.mailBallotShare, 301_000 / 301_210);
+  assert.equal(cell.lateCoverage.wilsonCI?.n, 300_050);
+  assert.equal(cell.signatureCoverage.wilsonCI?.n, 301_000);
+  assert.ok(cell.lateCoverage.wilsonCI!.low < 325 / 300_050 && cell.lateCoverage.wilsonCI!.high > 325 / 300_050);
+  const empty = model.cells.find((c) => c.id === 'postmark_over_50mi')!;
+  assert.equal(empty.weightedLateRejectionRate, null);
+  assert.equal(empty.lateCoverage.wilsonCI, null);
+  assert.equal(empty.signatureCoverage.mailBallotShare, null);
 });
 
 test('Returned minus accepted and the remaining pending count both protect groups below eleven', () => {
@@ -627,7 +622,6 @@ test('Unpaired totals and unmatched moves stay unknown, with evidence named for 
   const html = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(MailVoterRollEssay, {
     act1: { counties: [], ncRaceRows: [] }, act2: { rows, excludedExitStates: ['Iowa'] },
   })));
-  assert.match(html, /href="\/places\/fl\/12001"/);
   assert.match(html, /comparable notice counts for both years in Iowa/);
   assert.match(html, /No states in this group reported comparable unanswered counts in both years/);
   assert.doesNotMatch(html, /Ohio|Montgomery|stroke-dasharray|NaN|Infinity/);
@@ -691,9 +685,9 @@ function noticePair(stateAbbr: string, stateName: string, first: Report, last: R
   });
 }
 
-function renderNotices(rows: EricNoticeStateRow[]) {
+function renderNotices(rows: EricNoticeStateRow[], stateComments?: Act2VoterRollInput['stateComments']) {
   return renderToStaticMarkup(React.createElement(MemoryRouter, null,
-    React.createElement(EricEssayAct2, { input: { rows } })));
+    React.createElement(EricEssayAct2, { input: { rows, ...(stateComments ? { stateComments } : {}) } })));
 }
 
 test('The eight matched never-ERIC states reverse direction without Montana in both years', () => {
@@ -730,7 +724,7 @@ test('The eight matched never-ERIC states reverse direction without Montana in b
   const text = html.replace(/<[^>]+>/g, '');
   assert.match(text, /63\.5% \(1,222,779 of 1,925,025\) in 2020 and 71\.7% \(1,961,464 of 2,734,193\) in 2024/);
   assert.match(text, /Without Montana, the unanswered share fell from 63\.4% in 2020 to 61\.8% in 2024/);
-  assert.match(text, /Montana offices included in the 2024 address-check rate reported 781,886 notices sent and 777,956 registered voters/);
+  assert.match(text, /In 2024, the Montana offices counted here reported 781,886 notices sent and 777,956 registered voters/);
   assert.match(text, /Unusual, not proven wrong/);
   assert.doesNotMatch(text, /Inconsistent|Without North Carolina/);
   const details = html.match(/<details\b[\s\S]*?<\/details>/g) ?? [];
@@ -742,6 +736,45 @@ test('The eight matched never-ERIC states reverse direction without Montana in b
   assert.match(details[0]!, /href="\/data\/timeseries"/);
   assert.match(details[0]!, /href="\/how-we-know#errata"/);
   assertPlainEnglishEssayCopy(text);
+
+  // Next to the state that turns the change around stands what it wrote itself, and nobody else's words.
+  assert.doesNotMatch(html, /<blockquote|wrote about these notices/);
+  const wrote = (words: string) => [{ questions: 'A10', topic: 'Address check notices', words, offices: [], alike: 56, year: 2024 }];
+  const quoted = renderNotices(rows, { MT: wrote('Most counties sent a new card to every voter.'), NC: wrote('No remarks.') });
+  assert.match(quoted.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /What offices in Montana wrote about these notices\. We haven’t checked it\. “Most counties sent a new card to every voter\.” On question A10 \(Address check notices\), 2024 survey\. 56 offices of the state filed the same words, so the state may have written them\./);
+  assert.doesNotMatch(quoted, /No remarks/);
+});
+
+test('Next to the number of notices sent stands the state that turns its change around', () => {
+  // Unanswered notices play no part here: each state has as many in both years.
+  const rows = [
+    ...noticePair('CA', 'California', [10, 100, 1_000, 250], [10, 100, 1_000, 150]),
+    ...noticePair('NC', 'North Carolina', [10, 100, 1_000, 100], [10, 100, 1_000, 130]),
+    ...noticePair('TN', 'Tennessee', [10, 100, 1_000, 100], [10, 100, 1_000, 120]),
+  ];
+  const group = buildAct2VoterRollEssay({ rows }).slopeGroups.find(g => g.group === 'never_eric')!;
+  assert.deepEqual([group.noticeRate2020, group.noticeRate2024], [0.15, 400 / 3_000]);
+  assert.deepEqual(group.rateStates, [{ stateAbbr: 'CA', stateName: 'California', without: { rate2020: 0.1, rate2024: 0.125 }, aboveRegistered: [], comments: [] }]);
+  assert.deepEqual(statesToExplain({ rows }), ['CA']);
+  const text = renderNotices(rows).replace(/<[^>]+>/g, '');
+  assert.match(text, /15\.00 in 2020 and 13\.33 in 2024\.Without California, that number rose from 10\.00 in 2020 to 12\.50 in 2024\./);
+  assert.doesNotMatch(text, /Unusual|wrote about/);
+  // A fraction or a single state can't be tested, and a shared rise hangs on nobody.
+  const never = (all: EricNoticeStateRow[]) => buildAct2VoterRollEssay({ rows: all }).slopeGroups.find(g => g.group === 'never_eric')!.rateStates;
+  assert.deepEqual(never(rows.map(r => ({ ...r, confnotcTot: r.confnotcTot! + 0.5 }))), []);
+  assert.deepEqual(never(rows.slice(0, 2)), []);
+  assert.deepEqual(never(rows.slice(2)), []);
+});
+
+test('When three states or more can turn the unanswered share around, one sentence names them', () => {
+  const rows = [
+    ...noticePair('AK', 'Alaska', [98, 100], [70, 100]), ...noticePair('CT', 'Connecticut', [10, 100], [40, 100]),
+    ...noticePair('SC', 'South Carolina', [70, 100], [95, 100]), ...noticePair('NV', 'Nevada', [50, 100], [75, 100]),
+    ...noticePair('MI', 'Michigan', [90, 100], [55, 100]),
+  ];
+  const text = renderNotices(rows).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text, /This change hangs on single states\. Leaving out any one of these reverses it or cuts it by more than half: Connecticut, Nevada, South Carolina\./);
+  assert.doesNotMatch(text, /Without Connecticut/);
 });
 
 test('A decline can depend on one state without reversing, even with zero unanswered at the end', () => {
@@ -802,4 +835,37 @@ test('A fractional count cannot enter either year of the paired comparison', () 
   assert.equal(group.unreturnedShare2020, 0.1);
   assert.equal(group.unreturnedShare2024, 0.2);
   assert.equal(group.unreturnedSensitivity, null);
+});
+
+test('k >= 11 stratum awareness closes a sole residual sibling next to upstream-suppressed rows', async () => {
+  const { k11StratumKey } = await import('./mail-roll-essay.js');
+  const stratumKey = k11StratumKey(2024, '37183', 'domestic_mail');
+  const soleVisible = { ...SAMPLE_NC_RACE_ROWS[0]!, countyFips: '37183' };
+  const res = applyK11CureSuppression([soleVisible], K_SUPPRESSION_THRESHOLD, {
+    upstreamSuppressedByStratum: new Map([[stratumKey, 1]]),
+  });
+  assert.equal(res.collapsedStratumCount, 1);
+  assert.equal(res.rows.length, 1);
+  assert.equal(res.rows[0]!.isSuppressed, true);
+  assert.equal(res.rows[0]!.race, 'ALL_SUPPRESSED');
+
+  // Exactly one upstream-suppressed row with two visible siblings must still collapse (H === 1 differencing leak).
+  const twoVisible = [
+    { ...SAMPLE_NC_RACE_ROWS[0]!, countyFips: '37183' },
+    { ...SAMPLE_NC_RACE_ROWS[1]!, countyFips: '37183' },
+  ];
+  const singleHidden = applyK11CureSuppression(twoVisible, K_SUPPRESSION_THRESHOLD, {
+    upstreamSuppressedByStratum: new Map([[stratumKey, 1]]),
+  });
+  assert.equal(singleHidden.collapsedStratumCount, 1);
+  assert.equal(singleHidden.rows.length, 1);
+  assert.equal(singleHidden.rows[0]!.isSuppressed, true);
+  assert.equal(singleHidden.rows[0]!.race, 'ALL_SUPPRESSED');
+
+  // Two upstream-suppressed rows (already closed by upstream 2D slack) leave two clean visible siblings intact.
+  const ok = applyK11CureSuppression(twoVisible, K_SUPPRESSION_THRESHOLD, {
+    upstreamSuppressedByStratum: new Map([[stratumKey, 2]]),
+  });
+  assert.equal(ok.suppressedRowCount, 0);
+  assert.equal(ok.collapsedStratumCount, 0);
 });

@@ -32,6 +32,21 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     iter_unique_preserve_order,
 )
+from r2_silver_intake.cli._raw_invalid_markers import (
+    CORRUPT_MARKERS as _CORRUPT_MARKERS,
+)
+from r2_silver_intake.cli._raw_invalid_markers import (
+    DEFERRED_MARKERS as _DEFERRED_MARKERS,
+)
+from r2_silver_intake.cli._raw_invalid_markers import (
+    EMPTY_PAYLOAD_MARKERS as _EMPTY_PAYLOAD_MARKERS,
+)
+from r2_silver_intake.cli._raw_invalid_markers import (
+    ENCRYPTED_MARKERS as _ENCRYPTED_MARKERS,
+)
+from r2_silver_intake.cli._raw_invalid_markers import (
+    HTML_ERROR_MARKERS as _HTML_ERROR_MARKERS,
+)
 from r2_silver_intake.cli.audit_silver_outputs import check_schema_catalog_no_leaks
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
 from r2_silver_intake.intake.path_safety import run_checked_cli, safe_files
@@ -92,84 +107,6 @@ _CHUNK_ANY_SUFFIX_RE = re.compile(r"\.(?:part\d+|(?:parts|manifest)\.json)$", re
 _NC_PROVISIONAL_DATE_RE = re.compile(r"(?:^|/)provisional_\d{8}\.txt(?:\.gz)?$", re.IGNORECASE)
 _EMPTY_GEOJSON_FEATURES_RE = re.compile(r'"features"\s*:\s*\[\s*\]')
 _WHITESPACE_RE = re.compile(r"\s+")
-
-_ENCRYPTED_MARKERS = (
-    "password required",
-    "is encrypted",
-    "encrypted_archive",
-    "password_protected",
-)
-
-_HTML_ERROR_MARKERS = (
-    "non_tabular_prose_or_html",
-    "html_error_page",
-    "html_portal_page",
-)
-
-_EMPTY_PAYLOAD_MARKERS = (
-    "empty_csv",
-    "empty_geojson",
-    "empty_parsed_enr",
-    "empty_cvr",
-    "empty_table",
-    "empty_tar_cvr",
-    "empty_rcv",
-    "empty_gis",
-    "empty_json_zip",
-    "empty_payload",
-    "zero_byte",
-)
-
-_CORRUPT_MARKERS = (
-    "pdftotext",
-    "pdfinfo",
-    "pdftoppm_err",
-    "syntax error",
-    "invalid xref",
-    "couldn't find trailer",
-    "may not be a pdf",
-    "missing 'endstream'",
-    "pdf_err",
-    "badzipfile",
-    "pk00",
-    "binary_container_not_text",
-    "unreadable_json",
-    "jsondecodeerror",
-    "empty_or_corrupt",
-    "corrupt",
-    "eoferror",
-    "badgzipfile",
-    "lzmaerror",
-    "truncated",
-    "binary_null_bytes_in_text",
-    "not a zip file",
-    "parse_err",
-)
-
-_DEFERRED_MARKERS = (
-    "control_metadata_json",
-    "sidecar_metadata",
-    "control_or_cache_prefix",
-    "already_rescued_in_public_silver",
-    "rind_",
-    "excluded_rind",
-    "excluded_synthetic_ppmf",
-    PRIVATE_RESTRICTED_LICENSE,
-    "pii_col_gate",
-    "pii_columns_in_gis_layer",
-    "pii_entity_grain_gate",
-    "pii_review_required",
-    "pdf_pii_marker_blocked",
-    "pdf_ocr_pii_marker_blocked",
-    "pdf_pii_or_empty",
-    "still_quarantined_pii",
-    "blocked_path",
-    "ocr_required",
-    "exceeds_max_file_mib",
-    "other_unparsed_zip",
-    "skipped_members",
-    "tar_pdf_deferred",
-)
 
 
 @dataclass

@@ -40,7 +40,14 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: 'mail',
     narrower: [],
     tableTags: ['mail-voting-usps'],
-    extraTables: ['mail-lifecycle-funnel-7state', 'usps-rto-county-exposure-2026', 'usps-spm-county-rollup'],
+    extraTables: [
+      'mail-lifecycle-funnel-7state',
+      'mail-ballot-state-totals',
+      'usps-rto-county-exposure-2026',
+      'usps-spm-county-rollup',
+      'me-absentee-panel-cohorts',
+      'nv-washoe-mail-cure-transit',
+    ],
     whyItMatters: [],
   },
   {
@@ -52,7 +59,7 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: 'removals',
     narrower: [],
     tableTags: ['voter-rolls-eric'],
-    extraTables: [],
+    extraTables: ['ut-nvra-panel-cohorts'],
     whyItMatters: [],
   },
   {
@@ -64,7 +71,7 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: null,
     narrower: [],
     tableTags: ['polling-access-waits'],
-    extraTables: [],
+    extraTables: ['silver-fl-evid-hourly-checkins'],
     whyItMatters: [
       'When a polling place closes, its voters go somewhere else. The places that stay open serve more people, and lines can grow.',
       'Fewer polling places is not always worse. Some counties moved to vote centers, where any voter in the county can go.',
@@ -79,7 +86,12 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: 'equipment',
     narrower: [],
     tableTags: ['voting-equipment-audits'],
-    extraTables: ['verified-voting-dre-audit-2024-jurisdiction'],
+    extraTables: [
+      'verified-voting-dre-audit-2024-jurisdiction',
+      'silver-ga-rla-audit-summary',
+      'eac-notices-of-clarification',
+      'eac-engineering-change-orders',
+    ],
     whyItMatters: [],
   },
   {
@@ -91,7 +103,13 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: null,
     narrower: ['provisional', 'uocava'],
     tableTags: ['turnout-benchmarks'],
-    extraTables: [],
+    extraTables: [
+      'silver-ces-state-year',
+      'silver-openelections-county-summary',
+      'silver-state-precinct-turnout-excel',
+      'silver-tx-2024-vtd-county-summary',
+      'federated-fec-election-summary',
+    ],
     whyItMatters: [
       'Most ballots are counted without a problem. The ones that are not tend to come from provisional ballots and from voters far from home.',
       'Turnout shows how many eligible people took part. It does not show why others did not.',
@@ -106,7 +124,11 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: null,
     narrower: [],
     tableTags: ['election-finance-vendors'],
-    extraTables: ['county-election-budgets-harmonized'],
+    extraTables: [
+      'county-election-budgets-harmonized',
+      'federated-irs-election-finance',
+      'federated-fec-election-summary',
+    ],
     whyItMatters: [
       'Local governments pay for most of what happens on Election Day: staff, machines, buildings and printing.',
       'No national record of election spending exists. Only some states publish budgets that can be compared, so this page covers part of the country.',
@@ -141,7 +163,13 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: null,
     narrower: [],
     tableTags: ['election-laws-litigation'],
-    extraTables: [],
+    extraTables: [
+      'state-election-legislation',
+      'federal-voting-judges-summary',
+      'federated-fjc-judges',
+      'federated-openstates-summary',
+      'federal-election-authority-anchors',
+    ],
     whyItMatters: [
       'States set most voting rules, so two neighbors across a state line can face different ones. Courts can change a rule weeks before a vote.',
       'A change near an odd number is a clue, not a cause.',
@@ -156,7 +184,11 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: 'missing',
     narrower: [],
     tableTags: ['data-transparency'],
-    extraTables: ['verified-voting-dre-audit-2024-jurisdiction'],
+    extraTables: [
+      'verified-voting-dre-audit-2024-jurisdiction',
+      'federated-cisa-dotgov-coverage',
+      'eac-eavs-2026-crosswalk',
+    ],
     whyItMatters: [],
   },
 ];
@@ -232,15 +264,21 @@ export const ELECTION_RECORD_TABLES = {
   methods: 'cvr-county-ballot-method-summary',
   results: 'enr-ballot-mode-county-summary',
   coverage: 'silver-election-data-coverage',
+  comparison: 'stage-reconciliation-county',
 } as const;
 
 export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'laws-and-courts',
     name: 'Voting laws & court fights',
-    description: 'Rules in force on Election Day, the Cost of Voting statutes, court opinions citing Purcell, and urgent Supreme Court orders.',
+    description: 'Rules in force on Election Day, state election bills, federal trial judges, court opinions citing Purcell, and urgent Supreme Court orders.',
     aliases: [
       'law-in-force-elections',
+      'state-election-legislation',
+      'federal-voting-judges-summary',
+      'federated-fjc-judges',
+      'federated-openstates-summary',
+      'federal-election-authority-anchors',
       'covi-raw-statutory-1996-2024',
       'courtlistener-purcell-citations',
       'scotus-shadow-docket-elections',
@@ -252,11 +290,12 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'voter-rolls-eric',
     name: 'Voter lists & ERIC departures',
-    description: 'Multistate roll changes after states left ERIC, outlier removal scores, self-reported race churn, and registration-mailer tests.',
+    description: 'Multistate roll changes after states left ERIC, outlier removal scores, self-reported race churn, removals in Utah by reason, and registration-mailer tests.',
     aliases: [
       'eric-exit-multistate-panel-2009-2026',
       'sentinel-churn-anomaly-scores',
       'sentinel-voter-churn-k11',
+      'ut-nvra-panel-cohorts',
       'mcdonald-eric-ebu-rct-summary',
       'mart-3-list-maintenance-policy',
       'continuity-series-state',
@@ -265,13 +304,16 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'mail-and-usps',
     name: 'Mail ballots & Postal Service',
-    description: 'Distance from mail plants, county and district delivery scores, multi-state mail funnels, and signature-rejection records.',
+    description: 'Distance from mail plants, county and district delivery scores, multi-state mail funnels, mail ballots in Maine and Washoe County, and signature-rejection records.',
     aliases: [
       'usps-rto-county-exposure-2026',
       'usps-spm-county-rollup',
       'usps-district-tail-variance-fy21-fy26',
       'mail-lifecycle-funnel-7state',
+      'mail-ballot-state-totals',
       'mail-lifecycle-birdie-disparities-k11',
+      'me-absentee-panel-cohorts',
+      'nv-washoe-mail-cure-transit',
       'tx-sb1-mail-rejections-county',
       'wa-signature-late-rejections',
       'nc-mail-arrival-county-race-k11',
@@ -280,13 +322,16 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'machines-and-audits',
     name: 'Voting machines & paper-record checks',
-    description: 'Verified Voting inventories, office-by-office and state cross-checks of paperless machines, audit laws, and scanner jams.',
+    description: 'Verified Voting inventories, office-by-office and state cross-checks of paperless machines, audit laws, EAC certification notices, and scanner jams.',
     aliases: [
       'verified-voting-dre-audit-2024-jurisdiction',
       'verified-voting-dre-audit-2024-state',
       'verified-voting-2024',
       'verified-voting-audit-recount-laws',
       'mart-5-tech-audits-certification',
+      'silver-ga-rla-audit-summary',
+      'eac-notices-of-clarification',
+      'eac-engineering-change-orders',
       'ri-2018-ds200-scanner-calibration',
       ELECTION_RECORD_TABLES.marks,
       ELECTION_RECORD_TABLES.methods,
@@ -295,26 +340,37 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'funding-and-waits',
     name: 'Budgets, grants & polling waits',
-    description: 'Harmonized county election budgets, private grant-maker tax returns, vendor checkbooks, and 2016–2026 wait-time records.',
+    description: 'Harmonized county election budgets, private grant-maker and IRS election-finance filings, FEC summaries, vendor checkbooks, and wait-time records.',
     aliases: [
       'county-election-budgets-harmonized',
       'irs-990-funder-filings-summary',
       'irs-990-election-grants-2021-2025',
+      'federated-irs-election-finance',
+      'federated-fec-election-summary',
       'election-vendor-checkbooks',
       'chen-2016-county-wait-times',
       'polling-wait-times-mrp-county',
       'tenex-hourly-checkins-2024-2026',
+      'silver-fl-evid-hourly-checkins',
       'nc-2020-2026-early-vote-site-daily',
     ],
   },
   {
     slug: 'reporting-and-core',
     name: 'Reporting scores, errors & core survey',
-    description: 'State and local answer-rate scorecards, the 2004–2024 federal survey, state policy survey, and our public error logs.',
+    description: 'State and local answer-rate scorecards, verified .gov domain counts, how well ZIP codes fit congressional districts, state turnout archives, the federal survey, and our error logs.',
     aliases: [
       'transparency-scorecard-state',
       'transparency-scorecard-jurisdiction',
       'transparency-trend-state',
+      'federated-cisa-dotgov-coverage',
+      'cd-zcta-manski-bounds',
+      'eac-eavs-2026-crosswalk',
+      'silver-ces-state-year',
+      'silver-openelections-county-summary',
+      'silver-state-precinct-turnout-excel',
+      'silver-tx-2024-vtd-county-summary',
+      'silver-geojson-precinct-coverage',
       'timeseries',
       'policy-survey',
       'survey-inconsistent-numbers',
@@ -325,6 +381,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
       'survey-office-comments',
       ELECTION_RECORD_TABLES.results,
       ELECTION_RECORD_TABLES.coverage,
+      ELECTION_RECORD_TABLES.comparison,
     ],
   },
 ];
@@ -337,6 +394,8 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
     'usps-district-tail-variance-fy21-fy26',
     'mail-lifecycle-funnel-7state',
     'mail-lifecycle-birdie-disparities-k11',
+    'me-absentee-panel-cohorts',
+    'nv-washoe-mail-cure-transit',
     'tx-sb1-mail-rejections-county',
     'wa-signature-late-rejections',
     'nc-mail-arrival-county-race-k11',
@@ -345,18 +404,23 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
     'eric-exit-multistate-panel-2009-2026',
     'sentinel-churn-anomaly-scores',
     'sentinel-voter-churn-k11',
+    'ut-nvra-panel-cohorts',
     'mcdonald-eric-ebu-rct-summary',
   ],
   'polling-places': [
     'chen-2016-county-wait-times',
     'polling-wait-times-mrp-county',
     'tenex-hourly-checkins-2024-2026',
+    'silver-fl-evid-hourly-checkins',
     'nc-2020-2026-early-vote-site-daily',
   ],
   machines: [
     'verified-voting-dre-audit-2024-jurisdiction',
     'verified-voting-dre-audit-2024-state',
     'verified-voting-audit-recount-laws',
+    'silver-ga-rla-audit-summary',
+    'eac-notices-of-clarification',
+    'eac-engineering-change-orders',
     'ri-2018-ds200-scanner-calibration',
     ELECTION_RECORD_TABLES.marks,
     ELECTION_RECORD_TABLES.coverage,
@@ -366,8 +430,15 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
     ELECTION_RECORD_TABLES.marks,
     ELECTION_RECORD_TABLES.methods,
     ELECTION_RECORD_TABLES.results,
+    ELECTION_RECORD_TABLES.comparison,
     'mart-8-cd-rollups-cvr-forensics',
+    'cd-zcta-manski-bounds',
     'mart-9-vcu-jurisdictions',
+    'silver-ces-state-year',
+    'silver-openelections-county-summary',
+    'silver-state-precinct-turnout-excel',
+    'silver-tx-2024-vtd-county-summary',
+    'federated-fec-election-summary',
     'state-cvap-1yr',
     'county-cvap-5yr',
   ],
@@ -375,6 +446,8 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
     'county-election-budgets-harmonized',
     'irs-990-funder-filings-summary',
     'irs-990-election-grants-2021-2025',
+    'federated-irs-election-finance',
+    'federated-fec-election-summary',
     'election-vendor-checkbooks',
     'dataverse-ritter-tolbert-cea-index',
   ],
@@ -386,6 +459,11 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
   ],
   laws: [
     'law-in-force-elections',
+    'state-election-legislation',
+    'federal-voting-judges-summary',
+    'federated-fjc-judges',
+    'federated-openstates-summary',
+    'federal-election-authority-anchors',
     'covi-raw-statutory-1996-2024',
     'courtlistener-purcell-citations',
     'verified-voting-audit-recount-laws',
@@ -395,7 +473,11 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
   records: [
     'transparency-scorecard-state',
     'transparency-scorecard-jurisdiction',
+    'federated-cisa-dotgov-coverage',
+    'eac-eavs-2026-crosswalk',
+    'silver-geojson-precinct-coverage',
     ELECTION_RECORD_TABLES.coverage,
+    ELECTION_RECORD_TABLES.comparison,
     'verified-voting-dre-audit-2024-jurisdiction',
     'verified-voting-dre-audit-2024-state',
     'policy-survey',
@@ -408,10 +490,12 @@ export const WAIT_TIME_COMPANION_TABLES = [
   'polling-wait-times-mrp-county',
   'chen-2016-county-wait-times',
   'tenex-hourly-checkins-2024-2026',
+  'silver-fl-evid-hourly-checkins',
   'nc-2020-2026-early-vote-site-daily',
 ];
 
 export const TERRITORIES = ['AS', 'GU', 'MP', 'PR', 'VI'];
+const NON_PR_TERRITORIES = ['AS', 'GU', 'MP', 'VI'];
 
 // The catalog describes these tables by state count. Only their rows identify the actual places.
 const ELECTION_RECORD_COMPANIONS = Object.values(ELECTION_RECORD_TABLES).map((alias) => ({
@@ -419,9 +503,20 @@ const ELECTION_RECORD_COMPANIONS = Object.values(ELECTION_RECORD_TABLES).map((al
 }));
 export type CompanionCoverage = ReadonlyMap<string, ReadonlySet<string>>;
 
+export interface CompanionCoverageSpec {
+  readonly alias: string;
+  readonly columns: readonly string[];
+  readonly stateColumn: string;
+  readonly countyColumn: string | null;
+}
+
 interface ScopedCompanion {
   alias: string;
   checkCoverage?: boolean;
+  /** Override when the source Parquet uses a non-default state column name (e.g., lowercase `state_abbr`). */
+  stateColumn?: string;
+  /** Set null for state-only coverage tables without `county_fips_2022`. */
+  countyColumn?: string | null;
   /** When set, show only for these states so narrow panels never appear under unrelated states. */
   states?: string[];
   /** When set, omit for jurisdictions missing from the table (e.g., D.C. or territories). */
@@ -435,12 +530,26 @@ const STATE_SCOPED_COMPANIONS: ScopedCompanion[] = [
   ...ELECTION_RECORD_COMPANIONS,
   { alias: 'verified-voting-dre-audit-2024-state' },
   { alias: 'law-in-force-elections', excludeStates: TERRITORIES },
+  { alias: 'state-election-legislation', excludeStates: TERRITORIES },
+  { alias: 'federal-voting-judges-summary', excludeStates: NON_PR_TERRITORIES },
+  { alias: 'federated-openstates-summary', excludeStates: NON_PR_TERRITORIES },
+  { alias: 'cd-zcta-manski-bounds', excludeStates: NON_PR_TERRITORIES },
+  { alias: 'federated-cisa-dotgov-coverage', checkCoverage: true },
+  { alias: 'silver-ces-state-year', excludeStates: TERRITORIES },
+  { alias: 'silver-openelections-county-summary', excludeStates: TERRITORIES, checkCoverage: true, countyColumn: null },
   { alias: 'covi-raw-statutory-1996-2024', excludeStates: ['DC', ...TERRITORIES] },
   { alias: 'courtlistener-purcell-citations', excludeStates: ['AS'] },
   { alias: 'verified-voting-audit-recount-laws', excludeStates: ['AS', 'GU', 'MP', 'PR'] },
   { alias: 'eric-exit-multistate-panel-2009-2026', states: ['CO', 'FL', 'MD', 'VA'] },
   { alias: 'mail-lifecycle-birdie-disparities-k11', states: ['FL', 'NC', 'SC'] },
   { alias: 'sentinel-voter-churn-k11', states: ['NC', 'NV'] },
+  { alias: 'me-absentee-panel-cohorts', states: ['ME'] },
+  { alias: 'ut-nvra-panel-cohorts', states: ['UT'] },
+  { alias: 'nv-washoe-mail-cure-transit', states: ['NV'] },
+  { alias: 'silver-fl-evid-hourly-checkins', states: ['FL'], checkCoverage: true, stateColumn: 'state_abbr' },
+  { alias: 'silver-ga-rla-audit-summary', states: ['GA'] },
+  { alias: 'silver-tx-2024-vtd-county-summary', states: ['TX'] },
+  { alias: 'silver-state-precinct-turnout-excel', states: ['CA', 'CO', 'ID', 'WI'], checkCoverage: true },
   { alias: 'nc-mail-arrival-county-race-k11', states: ['NC'] },
   { alias: 'tx-sb1-mail-rejections-county', states: ['TX'] },
   { alias: 'wa-signature-late-rejections', states: ['WA'] },
@@ -454,6 +563,7 @@ const COUNTY_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'usps-spm-county-rollup' },
   { alias: 'verified-voting-dre-audit-2024-jurisdiction' },
   { alias: 'transparency-scorecard-jurisdiction' },
+  { alias: 'federated-cisa-dotgov-coverage', checkCoverage: true },
   ...ELECTION_RECORD_COMPANIONS,
   { alias: 'polling-wait-times-mrp-county', excludeStates: TERRITORIES },
   {
@@ -467,12 +577,35 @@ const COUNTY_SCOPED_COMPANIONS: ScopedCompanion[] = [
   // VA rows in the ERIC panel are statewide only (county_fips_2022 = NULL).
   { alias: 'eric-exit-multistate-panel-2009-2026', states: ['CO', 'FL', 'MD'] },
   { alias: 'mail-lifecycle-birdie-disparities-k11', states: ['FL', 'NC', 'SC'] },
+  { alias: 'me-absentee-panel-cohorts', states: ['ME'] },
+  { alias: 'ut-nvra-panel-cohorts', states: ['UT'] },
+  // Live Washoe County mail cure/transit/UOCAVA table covers Washoe County (32031) only.
+  { alias: 'nv-washoe-mail-cure-transit', states: ['NV'], countiesByState: { NV: ['32031'] } },
+  // Live EViD hourly check-in table covers 12 Florida counties; coverage check prevents leaking to uncovered FL counties.
+  { alias: 'silver-fl-evid-hourly-checkins', states: ['FL'], checkCoverage: true, stateColumn: 'state_abbr' },
+  { alias: 'silver-ga-rla-audit-summary', states: ['GA'] },
+  { alias: 'silver-tx-2024-vtd-county-summary', states: ['TX'] },
+  // Covers CO, WI, ID, and El Dorado County CA (06017); coverage check prevents leaking to uncovered CA counties.
+  { alias: 'silver-state-precinct-turnout-excel', states: ['CA', 'CO', 'ID', 'WI'], checkCoverage: true },
   { alias: 'nc-mail-arrival-county-race-k11', states: ['NC'] },
   { alias: 'tx-sb1-mail-rejections-county', states: ['TX'] },
   { alias: 'wa-signature-late-rejections', states: ['WA'] },
   // Live Parquet covers all 100 NC counties, but only Washoe County (32031) in NV.
   { alias: 'sentinel-voter-churn-k11', states: ['NC', 'NV'], countiesByState: { NV: ['32031'] } },
 ];
+
+/** Deduplicated place-coverage specs for every companion table marked `checkCoverage: true`. */
+export const COMPANION_COVERAGE_SPECS: readonly CompanionCoverageSpec[] = (() => {
+  const seen = new Map<string, CompanionCoverageSpec>();
+  for (const entry of [...STATE_SCOPED_COMPANIONS, ...COUNTY_SCOPED_COMPANIONS]) {
+    if (!entry.checkCoverage || seen.has(entry.alias)) continue;
+    const stateColumn = entry.stateColumn ?? 'State_Abbr';
+    const countyColumn = entry.countyColumn === undefined ? 'county_fips_2022' : entry.countyColumn;
+    const columns = countyColumn ? [stateColumn, countyColumn] : [stateColumn];
+    seen.set(entry.alias, { alias: entry.alias, columns, stateColumn, countyColumn });
+  }
+  return [...seen.values()];
+})();
 
 function matchingAliases(list: ScopedCompanion[], stateAbbr: string, countyFips?: string, coverage?: CompanionCoverage): string[] {
   const abbr = stateAbbr.toUpperCase();
@@ -495,3 +628,11 @@ export const companionAliasesForState = (stateAbbr: string, coverage?: Companion
   matchingAliases(STATE_SCOPED_COMPANIONS, stateAbbr, undefined, coverage);
 export const companionAliasesForCounty = (stateAbbr: string, countyFips?: string, coverage?: CompanionCoverage): string[] =>
   matchingAliases(COUNTY_SCOPED_COMPANIONS, stateAbbr, countyFips, coverage);
+
+/** District-level companion tables (Manski ZCTA bounds + CD rollups), fail-closed on uncovered territories. */
+export function companionAliasesForDistrict(stateAbbr: string, _code: string): string[] {
+  const abbr = stateAbbr.toUpperCase();
+  if (NON_PR_TERRITORIES.includes(abbr)) return [];
+  if (abbr === 'PR') return ['cd-zcta-manski-bounds'];
+  return ['cd-zcta-manski-bounds', 'mart-8-cd-rollups-cvr-forensics'];
+}

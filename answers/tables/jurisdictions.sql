@@ -37,6 +37,9 @@ WITH worker_ratios AS (
   SELECT t.*, m.workers_are_minimum IS TRUE AS workers_are_minimum, b.canonical_geo_id, b.geo_resolution, b.regist_tot_jump_flag,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE coalesce(b.county_fips_2022, c.county_fips_2022) END AS county_fips_2022,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE coalesce(b.county_fips_2020, c.county_fips_2022) END AS county_fips_2020,
+         -- The corrections mark both answers as inconsistent. Keep them here so
+         -- survey_unanswered_numbers can still distinguish them from missing answers.
+         (t.regist_tot >= 0 AND t.regist_actv > t.regist_tot) IS TRUE AS registration_conflict,
          -- The largest number of voters taken off the list for any one reason.
          greatest(t.remov_moved, t.remov_death, t.remov_convic, t.remov_novote) AS removed_most,
          -- The same for mail ballots turned away.
@@ -101,7 +104,7 @@ WITH worker_ratios AS (
          coalesce(greatest(turnout_mail, turnout_ed, turnout_ev, turnout_allmail), 0) <= 0 AS no_kinds
   FROM asked
 ), sized AS (
-  SELECT *, coalesce(regist_tot, regist_actv, turnout_tot) AS own_voters,
+  SELECT *, CASE WHEN registration_conflict THEN turnout_tot ELSE coalesce(regist_tot, regist_actv, turnout_tot) END AS own_voters,
          regexp_replace("Jurisdiction_Name", '^(TOWN|VILLAGE|CITY) OF ', '') AS bare_name
   FROM answered
 ), weighed AS (
@@ -116,6 +119,15 @@ WITH worker_ratios AS (
 ), wrong AS (
   -- `regist_*;turnout_tot` becomes a pattern for every name that starts with regist_, and for turnout_tot.
   SELECT *, '^(' || replace(replace(columns, '*', '.*'), ';', '|') || ')$' AS names FROM corrections WHERE action = 'blank'
+), local_swaps AS (
+  -- Two or more towns in the same county whose rows traded numbers still add up for that county.
+  SELECT "Year", "State_Abbr", erratum_id
+  FROM wrong
+  WHERE erratum_id IS NOT NULL
+  GROUP BY "Year", "State_Abbr", erratum_id
+  HAVING bool_and(coalesce(cause = 'rows' AND level = 'row' AND length(canonical_geo_id) = 10, false))
+     AND count(DISTINCT canonical_geo_id) >= 2
+     AND count(DISTINCT substr(canonical_geo_id, 1, 5)) = 1
 ), official AS (
   -- The state's own count, to use in place of the survey's.
   SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name",
@@ -123,8 +135,15 @@ WITH worker_ratios AS (
          max(correct_value) FILTER (WHERE columns = 'mail_rej_tot') AS mail_rej_tot
   FROM corrections WHERE action = 'set' AND level = 'row' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
 ), wrong_rows AS (
-  SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names
-  FROM wrong WHERE level = 'row' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
+  -- `answers` leaves out numbers that only traded rows within one county. Single-row copies, old-year rows,
+  -- and cross-county shifts stay marked; where they belong to another county, `wrong_counties` has them too.
+  SELECT w."Year", w."State_Abbr", w."FIPSCode", w."Jurisdiction_Name", string_agg(w.names, '|') AS names,
+         string_agg(w.names, '|') FILTER (WHERE ls.erratum_id IS NULL) AS answers
+  FROM wrong w
+  LEFT JOIN local_swaps ls
+    ON ls."Year" = w."Year" AND ls."State_Abbr" = w."State_Abbr" AND ls.erratum_id = w.erratum_id
+  WHERE w.level = 'row'
+  GROUP BY w."Year", w."State_Abbr", w."FIPSCode", w."Jurisdiction_Name"
 ), wrong_counties AS (
   -- A county that reports as one row has no line of its own for the total. Where a city's office counts too, the
   -- total still includes the county office's wrong number.
@@ -140,7 +159,7 @@ SELECT p.* EXCEPT (no_kinds)
                   unless(ballots_unanswered AND no_kinds, turnout_ed) AS turnout_ed,
                   unless(ballots_unanswered AND no_kinds, turnout_ev) AS turnout_ev,
                   unless(ballots_unanswered AND no_kinds, turnout_allmail) AS turnout_allmail),
-       r.names AS wrong_row, c.names AS wrong_county, s.names AS wrong_state
+       r.names AS wrong_row, r.answers AS wrong_answer, c.names AS wrong_county, s.names AS wrong_state
 FROM weighed p
 LEFT JOIN wrong_rows r
   ON r."Year" IS NOT DISTINCT FROM p."Year" AND r."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"

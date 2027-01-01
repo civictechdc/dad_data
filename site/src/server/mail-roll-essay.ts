@@ -6,8 +6,10 @@
 export {
   applyK11CureSuppression,
   K_SUPPRESSION_THRESHOLD,
+  k11StratumKey,
   validateKThreshold,
   type K11CureSuppressionResult,
+  type K11SuppressionOptions,
   type NcMailRaceInputRow,
   type NcMailRaceSuppressedRow,
 } from './k11-suppression.js';
@@ -32,15 +34,15 @@ export {
   type CureGapDumbbellRow,
   type DeadlineDistanceCell,
   type MailDeadlineRule,
-  type MailExposureMode,
   type NationalNoCureSummary,
-  type RankedCountyMailExposure,
+  type CountyMailTrip,
 } from './mail-essay-act1.js';
 
 export {
   ACT2_COPY,
   buildAct2VoterRollEssay,
   isImpossibleNoticeFiling,
+  statesToExplain,
   type Act2VoterRollInput,
   type Act2VoterRollModel,
   type EricExitStateSparkline,
@@ -49,4 +51,5 @@ export {
   type EricSlopeGroupSummary,
   type ImpossibleCountyNoticeFiling,
   type NoticeAccountingAnomaly,
+  type NoticeRateState,
 } from './voter-roll-essay-act2.js';

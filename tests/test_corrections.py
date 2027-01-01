@@ -119,10 +119,23 @@ def test_each_place_that_the_evidence_names_is_listed():
         assert set(named) <= set(row["places"].split(";")), row["erratum_id"]
 
 
+def test_a_repeated_row_is_not_taken_for_an_exchanged_one():
+    # Exchanged numbers still add up to a state's total. A copy or an earlier survey's numbers don't.
+    evidence = {row["erratum_id"]: row["evidence_summary"] for row in read("upstream_errata.csv")}
+    for row in read("corrections.csv"):
+        if row["cause"] != "size":
+            repeated = "number for number" in evidence[row["erratum_id"]]
+            assert repeated == (row["cause"] in {"copied", "old_year"}), row["erratum_id"]
+        if row["cause"] == "old_year":
+            assert re.search(r"an earlier survey|filed for \d{4}", evidence[row["erratum_id"]]), (
+                row["erratum_id"]
+            )
+
+
 def test_each_correction_says_what_to_do_and_where():
     for row in read("corrections.csv"):
         assert re.fullmatch(PLACE[row["level"]], row["canonical_geo_id"]), row
-        assert row["cause"] in {"rows", "size"}, row
+        assert row["cause"] in {"rows", "copied", "old_year", "size"}, row
         # A survey row is found by its code and name, because some rows have no code.
         assert bool(row["Jurisdiction_Name"]) == (row["level"] == "row"), row
         if row["action"] == "set":
@@ -228,6 +241,29 @@ def test_a_state_total_is_marked_by_the_error_that_marks_its_offices():
         # An error without offices is about the state's number itself.
         if marking and any(name == error for name, _ in offices[key]):
             assert error in marking, (key, error, column, marking)
+
+
+def test_registration_conflicts_over_one_percent_withhold_the_affected_state_counts():
+    # EAVS 2004-2024 v2.0. Compare each conflict sum with its own statewide
+    # denominator. George County crosses 1% for active voters only.
+    both = {"regist_actv", "regist_tot"}
+    expected = {
+        ("2008", "CA"): both,
+        ("2008", "NC"): both,
+        ("2008", "WI"): both,
+        ("2008", "WV"): both,
+        ("2010", "OH"): both,
+        ("2012", "CA"): both,
+        ("2012", "VT"): both,
+        ("2014", "MS"): {"regist_actv"},
+    }
+    held = defaultdict(set)
+    for row in read("corrections.csv"):
+        key = row["Year"], row["State_Abbr"]
+        if key in expected and row["level"] == "state_total" and row["action"] == "blank":
+            patterns = row["columns"].split(";")
+            held[key].update(c for c in both if any(fnmatch(c, p) for p in patterns))
+    assert held == expected
 
 
 def test_each_column_is_one_of_the_survey_or_names_a_group():
@@ -485,3 +521,172 @@ def test_vendored_geo_assets_schema_and_integrity():
     }
     assert ("OLD TOWN", "2301955225", "23019") in me_pairs
     assert ("OLD ORCHARD BEACH", "2303155085", "23031") in me_pairs
+    [shannon] = [
+        r for r in ov_rows if r["state_abbr"] == "SD" and r["jurisdiction_name"] == "SHANNON COUNTY"
+    ]
+    assert (shannon["county_fips_2020"], shannon["county_fips_2022"]) == ("46102", "46102")
+    [bedford] = [
+        r for r in ov_rows if r["state_abbr"] == "VA" and r["jurisdiction_name"] == "BEDFORD CITY"
+    ]
+    assert (bedford["county_fips_2020"], bedford["county_fips_2022"]) == ("51515", "51019")
+
+
+def test_county_codes_keeps_oglala_lakota_name_and_drops_46113():
+    with (ASSETS / "historical_geo_overrides.csv").open(newline="", encoding="utf-8") as handle:
+        hist_rows = [
+            (
+                r["county_fips_2020"] or None,
+                r["county_fips_2022"] or None,
+                r["geo_resolution"],
+                r["jurisdiction_name"],
+            )
+            for r in csv.DictReader(handle)
+        ]
+    with duckdb.connect() as con:
+        con.execute(
+            "CREATE TABLE historical_places (county_fips_2020 VARCHAR, county_fips_2022 VARCHAR, "
+            "geo_resolution VARCHAR, jurisdiction_name VARCHAR)"
+        )
+        con.executemany("INSERT INTO historical_places VALUES (?, ?, ?, ?)", hist_rows)
+        con.execute(
+            "CREATE TABLE eavs_geo_bridge (county_fips_2020 VARCHAR, county_fips_2022 VARCHAR)"
+        )
+        con.execute("CREATE TABLE county_cvap (county_fips_2022 VARCHAR)")
+        con.execute("CREATE TABLE county_district_people (county_fips_2022 VARCHAR)")
+        con.execute("CREATE TABLE usda_rucc (county_fips_2022 VARCHAR, name VARCHAR)")
+        con.execute("CREATE TABLE usda_uic (county_fips_2022 VARCHAR, name VARCHAR)")
+        con.execute(
+            "INSERT INTO usda_rucc VALUES ('46102', 'OGLALA LAKOTA COUNTY'), ('51019', 'BEDFORD COUNTY')"
+        )
+        con.execute(
+            'CREATE TABLE dim_state (state_fips VARCHAR, "State_Abbr" VARCHAR); '
+            "INSERT INTO dim_state VALUES ('09','CT'),('23','ME'),('25','MA'),"
+            "('33','NH'),('44','RI'),('46','SD'),('50','VT'),('51','VA');"
+        )
+        con.create_function(
+            "initcap",
+            lambda s: s.title() if s is not None else None,
+            parameters=["VARCHAR"],
+            return_type="VARCHAR",
+        )
+        county_codes_sql = (
+            (ROOT / "answers" / "tables" / "county_codes.sql")
+            .read_text(encoding="utf-8")
+            .replace(") v\n", ") v (column1, column2)\n")
+            .replace("first_value(", "first(")
+        )
+        con.execute("CREATE VIEW county_codes AS " + county_codes_sql)
+        con.execute(
+            "CREATE VIEW dim_county_2020 AS "
+            + (ROOT / "answers" / "tables" / "dim_county_2020.sql").read_text(encoding="utf-8")
+        )
+        rows = {
+            r[0]: (r[1], r[2])
+            for r in con.execute(
+                "SELECT county_fips_2020, county_name, is_historical_override FROM dim_county_2020"
+            ).fetchall()
+        }
+    assert "46113" not in rows
+    assert rows["46102"] == ("OGLALA LAKOTA COUNTY", False)
+    assert rows["51515"] == ("Bedford City", True)
+    assert rows["09001"] == ("Fairfield County", False)
+
+
+def _moved_columns_for_pattern(patterns_str: str, all_survey_cols: set[str]) -> set[str]:
+    patterns = patterns_str.split(";")
+    excluded = [pat[1:] for pat in patterns if pat.startswith("!")]
+    included = [pat for pat in patterns if not pat.startswith("!")]
+    return {
+        col
+        for col in all_survey_cols
+        if any(fnmatch(col, pat) for pat in included)
+        and not any(fnmatch(col, pat) for pat in excluded)
+    }
+
+
+def test_cause_rows_corrections_do_not_overlap_survey_moved_rows():
+    """Rows already repaired by survey_moved_rows.csv must not also be blanked as cause='rows'."""
+    # CT_2018_TOTALS_ADDED_UP_OVER_TWO_TOWNS is a legitimate exception: survey_moved_rows.csv
+    # moves individual registration sources while reg_tot/reg_valid were pre-summed over two towns.
+    allowed_exceptions = {"CT_2018_TOTALS_ADDED_UP_OVER_TWO_TOWNS"}
+    contract = json.loads((ROOT / "sources" / "timeseries.json").read_text(encoding="utf-8"))
+    all_survey_cols = {prop["name"] for prop in contract["schema"][0]["properties"]}
+    moved_by_row: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
+    with (ROOT / "sources" / "survey_moved_rows.csv").open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            parts = row["eavs_row_id"].split("|")
+            if len(parts) >= 4:
+                moved_by_row[(parts[0], parts[1], parts[2], parts[3])].update(
+                    _moved_columns_for_pattern(row["columns"], all_survey_cols)
+                )
+
+    overlaps = []
+    for row in read("corrections.csv"):
+        if row["level"] != "row" or row["cause"] != "rows":
+            continue
+        if row["erratum_id"] in allowed_exceptions:
+            continue
+        key = (row["Year"], row["State_Abbr"], row["FIPSCode"], row["Jurisdiction_Name"])
+        moved_cols = moved_by_row.get(key)
+        if not moved_cols:
+            continue
+        for pat in row["columns"].split(";"):
+            matched = sorted(col for col in moved_cols if fnmatch(col, pat))
+            if matched:
+                overlaps.append((row["erratum_id"], key, pat, matched[:5]))
+    assert not overlaps, overlaps[:10]
+
+
+def test_state_total_blanks_have_supporting_row_blanks_or_documented_state_check():
+    """No state_total blank may silently orphan a column that has zero row blanks (e.g., NJ 2020)."""
+    # Documented non-statewide state-level exceptions (state-total-only checks and breakdown carryovers).
+    documented_state_checks = {
+        ("AL_2004_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("NM_2004_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("HI_2006_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("DC_2008_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("IL_2008_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("MS_2012_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("HI_2014_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("AR_2018_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("SD_2006_BALLOTS_DO_NOT_FIT", "turnout_ev"),
+        ("NM_2012_BALLOTS_DO_NOT_FIT", "turnout_allmail"),
+        ("NM_2012_BALLOTS_DO_NOT_FIT", "turnout_ed"),
+        ("WA_2016_CLARK_REGIST_TOO_HIGH", "regist_inctv"),
+    }
+    errors = {row["erratum_id"]: row for row in read("upstream_errata.csv")}
+    corrections = read("corrections.csv")
+    row_blanks: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for row in corrections:
+        if row["level"] == "row" and row["action"] == "blank":
+            row_blanks[(row["erratum_id"], row["Year"], row["State_Abbr"])].update(
+                row["columns"].split(";")
+            )
+
+    orphans = []
+    for row in corrections:
+        if row["level"] != "state_total" or row["action"] != "blank":
+            continue
+        if errors[row["erratum_id"]]["scope"] == "statewide":
+            continue
+        rcols = row_blanks[(row["erratum_id"], row["Year"], row["State_Abbr"])]
+        for col in row["columns"].split(";"):
+            if (row["erratum_id"], col) in documented_state_checks:
+                continue
+            if not any(fnmatch(col, rc) or fnmatch(rc, col) for rc in rcols):
+                orphans.append((row["erratum_id"], row["Year"], row["State_Abbr"], col))
+    assert not orphans, orphans
+
+
+def test_every_used_erratum_has_non_empty_marks_and_il_2010_cause_is_size():
+    """Every erratum referenced by corrections.csv must carry marks (unless answers_lost)."""
+    errors = {row["erratum_id"]: row for row in read("upstream_errata.csv")}
+    corrections = read("corrections.csv")
+    used = {row["erratum_id"] for row in corrections}
+    missing_marks = sorted(eid for eid in used if not errors[eid]["marks"].strip())
+    assert not missing_marks, missing_marks
+
+    il_causes = {
+        row["cause"] for row in corrections if row["erratum_id"] == "IL_2010_REJECTED_FORMS_TRADED"
+    }
+    assert il_causes == {"size"}, il_causes

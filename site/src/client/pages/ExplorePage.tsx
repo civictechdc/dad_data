@@ -13,6 +13,8 @@ import { countyPath, statePath, townPath } from '../../places';
 import { nextSort } from '../sort';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { sanitizePublicSlug, trackAction } from '../telemetry';
+import { percent } from '../../percent';
 
 /** The page of a place in the results, for the year on screen. */
 function pagePath(place: { id: string; stateAbbr: string; countyFips: string | null }, data: ExploreResponse): string {
@@ -116,6 +118,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
 
   const effectiveLevel = data?.level ?? level;
   const effectiveYear = data?.year ?? year;
+  const telemetryMeasure = data?.measureKey ? sanitizePublicSlug(data.measureKey) : sanitizePublicSlug(measure);
 
   const setParam = (updates: Record<string, string | null>) => {
     const sp = new URLSearchParams(searchParams);
@@ -162,8 +165,25 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
     load();
   }, [measure, compareWith, level, year, stateFilter, placeQuery, hideErrata, minCoverage80, sortBy, sortDir, page]);
 
+  const trackFilter = (control: string, value: string) => {
+    trackAction({
+      surface: 'explore',
+      route_template: '/explore',
+      action_name: 'filter_change',
+      item_id: value,
+      filters: `control=${control}`,
+    });
+  };
+
   const handleCopyLink = () => {
     navigator.clipboard?.writeText(window.location.href).catch(() => {});
+    trackAction({
+      surface: 'explore',
+      route_template: '/explore',
+      action_name: 'copy_link',
+      item_id: telemetryMeasure,
+      filters: `level=${effectiveLevel}${effectiveYear ? `&year=${effectiveYear}` : ''}`,
+    });
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -179,6 +199,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
       onSwitch={(l) => {
         // The button goes away with the message, so keyboard focus moves to the results.
         results.current?.focus();
+        trackFilter('level', l);
         setParam({ level: l });
       }}
     />
@@ -199,6 +220,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
 
   const toggleSort = (col: string) => {
     const next = nextSort({ key: sortBy, dir: sortDir }, col, col !== 'name');
+    trackFilter('sort', `${next.key}:${next.dir}`);
     setParam({ sortBy: next.key, sortDir: next.dir });
   };
   const showsRange = data !== null && (data.measureUnit === 'percent' || data.rows.some((r) => r.formattedRange !== null));
@@ -224,7 +246,19 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
             <button type="button" onClick={handleCopyLink} className="dd-btn dd-btn-secondary">
               {copied ? 'Link copied' : 'Copy link to this view'}
             </button>
-            <ApiLink to={exportUrl} className="dd-btn dd-btn-primary">
+            <ApiLink
+              to={exportUrl}
+              className="dd-btn dd-btn-primary"
+              onClick={() =>
+                trackAction({
+                  surface: 'explore',
+                  route_template: '/explore',
+                  action_name: 'export_csv',
+                  item_id: telemetryMeasure,
+                  filters: `level=${effectiveLevel}${effectiveYear ? `&year=${effectiveYear}` : ''}`,
+                })
+              }
+            >
               Download CSV
             </ApiLink>
           </div>
@@ -240,7 +274,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
               <select
                 id="ex-measure"
                 value={measure}
-                onChange={(e) => setParam({ measure: e.target.value })}
+                onChange={(e) => {
+                  trackFilter('measure', e.target.value);
+                  setParam({ measure: e.target.value });
+                }}
                 className="dd-select w-full"
               >
                 {options.map((opt) => (
@@ -258,7 +295,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
               <select
                 id="ex-compare"
                 value={compareWith}
-                onChange={(e) => setParam({ compareWith: e.target.value })}
+                onChange={(e) => {
+                  trackFilter('compare', e.target.value || 'registered_voters');
+                  setParam({ compareWith: e.target.value });
+                }}
                 className="dd-select w-full"
               >
                 <option value="">Number of registered voters</option>
@@ -278,7 +318,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                 <button
                   type="button"
                   aria-pressed={effectiveLevel === 'county'}
-                  onClick={() => setParam({ level: 'county' })}
+                  onClick={() => {
+                    trackFilter('level', 'county');
+                    setParam({ level: 'county' });
+                  }}
                   className={`dd-btn ${effectiveLevel === 'county' ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
                 >
                   Counties
@@ -286,7 +329,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                 <button
                   type="button"
                   aria-pressed={effectiveLevel === 'state'}
-                  onClick={() => setParam({ level: 'state' })}
+                  onClick={() => {
+                    trackFilter('level', 'state');
+                    setParam({ level: 'state' });
+                  }}
                   className={`dd-btn ${effectiveLevel === 'state' ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
                 >
                   States
@@ -294,7 +340,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                 <button
                   type="button"
                   aria-pressed={effectiveLevel === 'town'}
-                  onClick={() => setParam({ level: 'town' })}
+                  onClick={() => {
+                    trackFilter('level', 'town');
+                    setParam({ level: 'town' });
+                  }}
                   className={`dd-btn col-span-2 ${effectiveLevel === 'town' ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
                 >
                   Cities and towns
@@ -320,7 +369,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                 <select
                   id="ex-year"
                   value={effectiveYear ?? ''}
-                  onChange={(e) => setParam({ year: e.target.value })}
+                  onChange={(e) => {
+                    trackFilter('year', e.target.value);
+                    setParam({ year: e.target.value });
+                  }}
                   className="dd-select w-full font-mono-data"
                 >
                   {(data?.availableYears ?? []).map((yr) => (
@@ -366,7 +418,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                 <input
                   type="checkbox"
                   checked={hideErrata}
-                  onChange={(e) => setParam({ hideErrata: e.target.checked ? '1' : null })}
+                  onChange={(e) => {
+                    trackFilter('hideErrata', e.target.checked ? '1' : '0');
+                    setParam({ hideErrata: e.target.checked ? '1' : null });
+                  }}
                   className="dd-checkbox mt-0.5"
                 />
                 <span>Hide known reporting errors</span>
@@ -375,7 +430,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                 <input
                   type="checkbox"
                   checked={minCoverage80}
-                  onChange={(e) => setParam({ minCoverage80: e.target.checked ? '1' : null })}
+                  onChange={(e) => {
+                    trackFilter('minCoverage80', e.target.checked ? '1' : '0');
+                    setParam({ minCoverage80: e.target.checked ? '1' : null });
+                  }}
                   className="dd-checkbox mt-0.5"
                 />
                 <span>Only places that answered {data ? `${data.minCoveragePct}% or more` : 'most'} of the survey</span>
@@ -397,7 +455,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                         key={v}
                         type="button"
                         aria-pressed={view === v}
-                        onClick={() => setParam({ view: v })}
+                        onClick={() => {
+                          trackFilter('view', v);
+                          setParam({ view: v });
+                        }}
                         className={`dd-btn capitalize ${view === v ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
                       >
                         {v}
@@ -425,7 +486,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                   options={data.measureOptions}
                   measureKey={data.measureKey}
                   year={data.year}
-                  onSwitch={(yr) => setParam({ year: String(yr) })}
+                  onSwitch={(yr) => {
+                    trackFilter('year', String(yr));
+                    setParam({ year: String(yr) });
+                  }}
                 />
 
                 {view === 'chart' && isEmpty && <div className="dd-card">{noNumbers}</div>}
@@ -450,7 +514,16 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
 
                 {view === 'table' && (
                   <div className="space-y-4">
-                    {!isEmpty && <AdjustedRateKey data={data} end={end} onRank={(by) => setParam({ sortBy: by, sortDir: 'desc' })} />}
+                    {!isEmpty && (
+                      <AdjustedRateKey
+                        data={data}
+                        end={end}
+                        onRank={(by) => {
+                          trackFilter('sort', `${by}:desc`);
+                          setParam({ sortBy: by, sortDir: 'desc' });
+                        }}
+                      />
+                    )}
                     <div
                       className="table-scroll"
                       tabIndex={0}
@@ -531,7 +604,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                                 {r.formattedRange ?? (r.zScore !== null ? `z = ${r.zScore.toFixed(2)}` : '—')}
                               </td>
                                 <td className="font-mono-data">
-                                  {r.reportingPct !== null ? `${Math.round(r.reportingPct * 100)}%` : '—'}
+                                  {r.reportingPct !== null ? percent(r.reportingPct) : '—'}
                                 </td>
                               </tr>
                             );
@@ -571,7 +644,19 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                   </div>
                 )}
                 <p className="font-mono-data text-[12px] text-[var(--ink-muted)] m-0 break-all">
-                  <ApiLink to={exportUrl.replace('/export.csv', '')} className="text-[var(--blue)] underline">
+                  <ApiLink
+                    to={exportUrl.replace('/export.csv', '')}
+                    className="text-[var(--blue)] underline"
+                    onClick={() =>
+                      trackAction({
+                        surface: 'explore',
+                        route_template: '/explore',
+                        action_name: 'export_data',
+                        item_id: telemetryMeasure,
+                        filters: `format=json&level=${effectiveLevel}`,
+                      })
+                    }
+                  >
                     Get this table's data (JSON)
                   </ApiLink>
                   {' · '}

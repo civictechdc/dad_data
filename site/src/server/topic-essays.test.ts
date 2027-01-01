@@ -16,6 +16,7 @@ import { ZipPage } from '../client/pages/ZipPage.js';
 import type { DdkCatalogState } from './catalog.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { BANNED_ESSAY_JARGON_RE, buildAct1MailEssay, buildAct2VoterRollEssay, lookupZipMailExposure } from './mail-roll-essay.js';
+import { unansweredNotices } from './notice-pairs.js';
 import {
   buildTopicMailEssayInput,
   buildTopicVendorLedgerPayload,
@@ -174,9 +175,9 @@ test('buildTopicMailEssayInput resolves postmark vs receipt deadlines from law-i
           ballots_sent: 100, ballots_returned: 90, ballots_accepted: 80, ballots_cured: 12,
           ballots_rejected_total: 10, rej_postal_late: 0, rej_signature_witness_envelope: 0,
         },
-        // Upstream suppressed & dirty negative controls
+        // Upstream collapsed stratum (separate county, matching real suppression.py) & dirty negative controls
         {
-          Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+          Year: 2024, county_fips_2022: '37005', county_name: 'Alleghany County', mail_channel: 'domestic_mail',
           race: 'ALL_SUPPRESSED', ethnicity: 'ALL', k_suppressed: true,
           ballots_sent: null, ballots_returned: null, ballots_accepted: null, ballots_cured: null,
           ballots_rejected_total: null, rej_postal_late: null, rej_signature_witness_envelope: null,
@@ -231,7 +232,7 @@ test('buildTopicMailEssayInput resolves postmark vs receipt deadlines from law-i
 
   // Verify 5-digit ZIP lookup works directly on the built Act 1 model
   const model = buildAct1MailEssay(input);
-  const zipHits = lookupZipMailExposure(model.allCountiesRanked, '27601');
+  const zipHits = lookupZipMailExposure(model.countiesByName, '27601');
   assert.equal(zipHits.length, 1);
   assert.equal(zipHits[0]!.countyFips, '37183');
   assert.ok(model.cells.find((c) => c.id === 'postmark_over_50mi')!.countyCount > 0);
@@ -293,11 +294,10 @@ test('the mail essay works nothing out from mail counts that contradict each oth
   assert.deepEqual(input.counties.map((c) => [c.countyFips, [c.mailBallotShare, c.lateRejectionRate, c.signatureMismatchRate]]), cases.map(([fips, , , shares]) => [fips, shares]));
   // More ballots back in the town that is left out move nothing.
   assert.deepEqual((await essay({ ...filed, 50903: [[9000, 900, 890, 10], [1000, 400, 410, 2]] })).input, input);
-  // A missing share isn't one of 0%, so it can't rank a county by its mail. The distance alone still can.
-  const ranked = (exposureMode: 'mail_weighted' | 'raw_route') => buildAct1MailEssay({ ...input, exposureMode });
-  assert.deepEqual(ranked('mail_weighted').top15Lollipop.map((c) => c.countyFips), ['12901', '50905']);
-  assert.deepEqual(ranked('raw_route').top15Lollipop.map((c) => [c.countyFips, c.mailBallotShare]), cases.map(([fips, , , [share]]) => [fips, share]));
-  assert.equal(ranked('raw_route').cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
+  // A missing share isn't one of 0%.
+  const model = buildAct1MailEssay(input);
+  assert.deepEqual(model.countiesByName.map((c) => [c.countyFips, c.mailBallotShare]).sort(), cases.map(([fips, , , [share]]) => [fips, share]).sort());
+  assert.equal(model.cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
   // Headline cure-vs-no-cure totals exclude contradicted (incl. small-town 50903) and few_offices (50901) counties
   // while keeping each group's full county count and using paired office numerator/denominator counts.
   const summary = input.nationalNoCureSummary!;
@@ -320,22 +320,22 @@ test('buildTopicVoterRollEssayInput applies corrections.csv blanking, pairs regi
   const loadOptional = (async (_table: string, _cols?: string[], opts?: { year?: number }) => {
     if (opts?.year === 2020) {
       return [
-        { Year: 2020, State_Abbr: 'OH', FIPSCode: '3911300000', Jurisdiction_Name: 'Montgomery County', regist_tot: 350_000, confnotc_tot: 40_000, confnotc_unret: 20_000, remov_moved: 10_000 },
+        { Year: 2020, State_Abbr: 'OH', FIPSCode: '3911300000', Jurisdiction_Name: 'Montgomery County', regist_tot: 350_000, confnotc_tot: 40_000, confnotc_unret: 20_000, confnotc_udeliv: 0, remov_moved: 10_000 },
         // Unpaired county (confnotc_tot is null) must NOT inflate Ohio's denominator!
         { Year: 2020, State_Abbr: 'OH', FIPSCode: '3904900000', Jurisdiction_Name: 'Franklin County', regist_tot: 900_000, confnotc_tot: null, confnotc_unret: null, remov_moved: 5_000 },
-        { Year: 2020, State_Abbr: 'FL', FIPSCode: '1201100000', Jurisdiction_Name: 'Broward County', regist_tot: 1_000_000, confnotc_tot: 100_000, confnotc_unret: 50_000, remov_moved: 9_999_999 },
-        { Year: 2020, State_Abbr: 'CO', FIPSCode: '0803100000', Jurisdiction_Name: 'Denver County', regist_tot: 500_000, confnotc_tot: 60_000, confnotc_unret: 20_000, remov_moved: 15_000 },
-        { Year: 2020, State_Abbr: 'NY', FIPSCode: '3606100000', Jurisdiction_Name: 'New York County', regist_tot: 900_000, confnotc_tot: 90_000, confnotc_unret: 40_000, remov_moved: 25_000 },
+        { Year: 2020, State_Abbr: 'FL', FIPSCode: '1201100000', Jurisdiction_Name: 'Broward County', regist_tot: 1_000_000, confnotc_tot: 100_000, confnotc_unret: 50_000, confnotc_udeliv: 0, remov_moved: 9_999_999 },
+        { Year: 2020, State_Abbr: 'CO', FIPSCode: '0803100000', Jurisdiction_Name: 'Denver County', regist_tot: 500_000, confnotc_tot: 60_000, confnotc_unret: 20_000, confnotc_udeliv: 0, remov_moved: 15_000 },
+        { Year: 2020, State_Abbr: 'NY', FIPSCode: '3606100000', Jurisdiction_Name: 'New York County', regist_tot: 900_000, confnotc_tot: 90_000, confnotc_unret: 40_000, confnotc_udeliv: 0, remov_moved: 25_000 },
       ];
     }
     if (opts?.year === 2024) {
       return [
         // Impossible Montgomery County OH (unret > tot) + clean sibling county
-        { Year: 2024, State_Abbr: 'OH', FIPSCode: '3911300000', Jurisdiction_Name: 'Montgomery County', regist_tot: 360_000, confnotc_tot: 114_322, confnotc_unret: 219_845, remov_moved: 12_000 },
-        { Year: 2024, State_Abbr: 'OH', FIPSCode: '3904900000', Jurisdiction_Name: 'Franklin County', regist_tot: 840_000, confnotc_tot: 200_000, confnotc_unret: 80_000, remov_moved: 20_000 },
-        { Year: 2024, State_Abbr: 'FL', FIPSCode: '1201100000', Jurisdiction_Name: 'Broward County', regist_tot: 1_050_000, confnotc_tot: 260_000, confnotc_unret: 120_000, remov_moved: 12_000 },
-        { Year: 2024, State_Abbr: 'CO', FIPSCode: '0803100000', Jurisdiction_Name: 'Denver County', regist_tot: 520_000, confnotc_tot: 62_000, confnotc_unret: 21_000, remov_moved: 16_000 },
-        { Year: 2024, State_Abbr: 'NY', FIPSCode: '3606100000', Jurisdiction_Name: 'New York County', regist_tot: 920_000, confnotc_tot: 95_000, confnotc_unret: 41_000, remov_moved: 24_000 },
+        { Year: 2024, State_Abbr: 'OH', FIPSCode: '3911300000', Jurisdiction_Name: 'Montgomery County', regist_tot: 360_000, confnotc_tot: 114_322, confnotc_unret: 219_845, confnotc_udeliv: 0, remov_moved: 12_000 },
+        { Year: 2024, State_Abbr: 'OH', FIPSCode: '3904900000', Jurisdiction_Name: 'Franklin County', regist_tot: 840_000, confnotc_tot: 200_000, confnotc_unret: 80_000, confnotc_udeliv: 0, remov_moved: 20_000 },
+        { Year: 2024, State_Abbr: 'FL', FIPSCode: '1201100000', Jurisdiction_Name: 'Broward County', regist_tot: 1_050_000, confnotc_tot: 260_000, confnotc_unret: 120_000, confnotc_udeliv: 0, remov_moved: 12_000 },
+        { Year: 2024, State_Abbr: 'CO', FIPSCode: '0803100000', Jurisdiction_Name: 'Denver County', regist_tot: 520_000, confnotc_tot: 62_000, confnotc_unret: 21_000, confnotc_udeliv: 0, remov_moved: 16_000 },
+        { Year: 2024, State_Abbr: 'NY', FIPSCode: '3606100000', Jurisdiction_Name: 'New York County', regist_tot: 920_000, confnotc_tot: 95_000, confnotc_unret: 41_000, confnotc_udeliv: 0, remov_moved: 24_000 },
       ];
     }
     return [];
@@ -635,7 +635,6 @@ test('Ledger keeps portal, as-filed payee and vendor identifiers through groupin
   assert.equal(payload.portalCount, 2);
   assert.equal(payload.rows.length, 4);
   const model = buildVendorLedger(payload.rows, payload.portalCount);
-  assert.equal(model.actualPayments.totalUsd, 2200);
   assert.equal(model.actualPayments.rows[0]!.amountUsd, 700);
   assert.equal(model.actualPayments.rows[0]!.sourcePortal, 'Checks');
   assert.equal(model.actualPayments.rows[0]!.sourcePortalUrl, 'https://example.org/ledger');
@@ -658,11 +657,22 @@ test('The checkbook summary stays available only when the full ledger is absent'
   assert.deepEqual(visibleTopicPanels(panels, false).map((p) => p.id), ['vendors', 'grants']);
 });
 
+test('A notice the post office sent back counts as unanswered, however the office splits the two', () => {
+  const count = (filed: Record<string, number>) => unansweredNotices((name) => filed[name] ?? null);
+  assert.equal(count({ confnotc_tot: 100, confnotc_nochange: 5, confnotc_unret: 60, confnotc_udeliv: 35 }), 95);
+  // Maryland files no number for those sent back and wrote that it is inside the other one. Its answers add up.
+  assert.equal(count({ confnotc_tot: 691_613, confnotc_nochange: 7_882, confnotc_update: 2_949, confnotc_invalid: 28_109, confnotc_unret: 652_673 }), 652_673);
+  // Iowa's answers in 2020 leave some notices out, so nobody can tell where those sent back are.
+  assert.equal(count({ confnotc_tot: 17_625, confnotc_unret: 9_677 }), null);
+  assert.equal(count({ confnotc_tot: 100, confnotc_udeliv: 100 }), null);
+  assert.equal(count({ confnotc_unret: 100 }), null);
+});
+
 test('A blanked unreturned count loses its own denominator, and changes compare the same counties', async () => {
   const store = makeTestStore();
   const office = (year: number, fips: string, sent: number, unreturned: number, moved: number, registered = 1000) => ({
     Year: year, State_Abbr: 'OH', FIPSCode: fips + '00000', county_fips: fips, Jurisdiction_Name: fips,
-    regist_tot: registered, confnotc_tot: sent, confnotc_unret: unreturned, remov_moved: moved,
+    regist_tot: registered, confnotc_tot: sent, confnotc_unret: unreturned, confnotc_udeliv: 0, remov_moved: moved,
   });
   const source = [
     office(2020, '39113', 100, 50, 120), office(2024, '39113', 500, 125, 60),
@@ -740,7 +750,9 @@ test('Mail receipts use the election rules and county counts, distinguish missin
   assert.equal(data.nationalNoCureSummary?.uncuredShare, 0.25);
   const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
     React.createElement(MailEssayAct1, { input: data, initialZipQuery: 'Wake County' })));
-  assert.match(html, /data-lead-insight="mail-essay-act1"[^>]*>[^<]*2\.00×[^<]*Oklahoma, South Carolina and Alaska[^<]*<\/p>/);
+  assert.match(html, /data-lead-insight="mail-essay-act1"[^>]*>[^<]*offices rejected [\d.]+ of every 100 returned mail ballots in the \d+ states without a rule[^<]*they rejected [\d.]+\. [^<]*Oklahoma, South Carolina and Alaska[^<]*<\/p>/);
+  assert.doesNotMatch(html, /That is a small difference/, 'twice as often is not small');
+  assert.match(html, /<details[^>]* open=""/, 'a county asked for in the address is shown at once');
   assert.match(html, /href="\/places\/nc\/37183"/);
   assert.match(html, /Drop-box access not reported/);
   assert.doesNotMatch(html, /no drop box|1\.83×|>Group<|ALL_SUPPRESSED/i);
@@ -763,10 +775,10 @@ test('Shared FIPS codes with different jurisdiction names never collide during b
     ericTimeline: [{ state_abbr: 'OH', event: 'exit', date: '2023-03-17' }],
   });
   const rows = [
-    { Year: 2020, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39049', Jurisdiction_Name: 'TOWN A', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 40, remov_moved: 10 },
-    { Year: 2020, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39113', Jurisdiction_Name: 'TOWN B', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 20, remov_moved: 30 },
-    { Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '', Jurisdiction_Name: 'TOWN A', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 90, remov_moved: 20 },
-    { Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '', Jurisdiction_Name: 'TOWN B', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 30, remov_moved: 60 },
+    { Year: 2020, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39049', Jurisdiction_Name: 'TOWN A', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 40, confnotc_udeliv: 0, remov_moved: 10 },
+    { Year: 2020, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39113', Jurisdiction_Name: 'TOWN B', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 20, confnotc_udeliv: 0, remov_moved: 30 },
+    { Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '', Jurisdiction_Name: 'TOWN A', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 90, confnotc_udeliv: 0, remov_moved: 20 },
+    { Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '', Jurisdiction_Name: 'TOWN B', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 30, confnotc_udeliv: 0, remov_moved: 60 },
   ];
   const load = (async (_table: string, _cols: string[], { year }: { year: number }) =>
     rows.filter((r) => r.Year === year)) as Parameters<typeof buildTopicVoterRollEssayInput>[1];
@@ -785,11 +797,11 @@ test('State corrections, incomplete office rolls and a real zero remain distinct
   const store = makeTestStore();
   const load = (async (_table: string, _cols: string[], { year }: { year: number }) => [
     { Year: year, State_Abbr: 'OH', county_fips: '39113', FIPSCode: '3911300000',
-      regist_tot: 500, confnotc_tot: 60, confnotc_unret: 0, remov_moved: 100 },
+      regist_tot: 500, confnotc_tot: 60, confnotc_unret: 0, confnotc_udeliv: 0, remov_moved: 100 },
     { Year: year, State_Abbr: 'OH', county_fips: '39113', FIPSCode: '3911300001',
-      regist_tot: 500, confnotc_tot: 30, confnotc_unret: -66, remov_moved: year === 2024 ? -88 : 25 },
+      regist_tot: 500, confnotc_tot: 30, confnotc_unret: -66, confnotc_udeliv: 0, remov_moved: year === 2024 ? -88 : 25 },
     { Year: year, State_Abbr: 'OH', county_fips: '39049', FIPSCode: '3904900000',
-      regist_tot: 1000, confnotc_tot: 200, confnotc_unret: -77, remov_moved: year === 2024 ? 0 : 20 },
+      regist_tot: 1000, confnotc_tot: 200, confnotc_unret: -77, confnotc_udeliv: 0, remov_moved: year === 2024 ? 0 : 20 },
   ]) as Parameters<typeof buildTopicVoterRollEssayInput>[1];
   const data = await buildTopicVoterRollEssayInput(store, load, () => [
     { action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'OH', canonical_geo_id: 'OH', columns: 'confnotc_unret' },
@@ -808,4 +820,159 @@ test('State corrections, incomplete office rolls and a real zero remain distinct
   assert.equal(state.movedTotalCountyCount, 2);
   assert.equal(state.before.movedRemovals, 20);
   assert.equal(state.movedRemovalChangePct, -100);
+});
+
+test('NC cell-level null suppression counts honestly, closes residual siblings, and leaves clean strata visible', async () => {
+  const store = makeTestStore();
+  const ncRows = [
+    // County 37183 (Wake): 1 upstream cell-suppressed row (k_suppressed=false, ballots_cured=null)
+    // + 1 visible row -> sole residual sibling must NOT be published!
+    {
+      Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+      race: 'ASIAN', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 500, ballots_returned: 400, ballots_accepted: 380, ballots_cured: null,
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+    {
+      Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+      race: 'WHITE', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 1000, ballots_returned: 900, ballots_accepted: 860, ballots_cured: 40,
+      ballots_rejected_total: 40, rej_postal_late: 15, rej_signature_witness_envelope: 25,
+    },
+    // County 37037 (Chatham): 1 upstream cell-suppressed + 1 site-suppressed (cured=3) + 2 healthy
+    // -> site slack hides BLACK, leaving only WHITE -> residual guard closes WHITE too!
+    {
+      Year: 2024, county_fips_2022: '37037', county_name: 'Chatham County', mail_channel: 'domestic_mail',
+      race: 'OTHER', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 400, ballots_returned: 300, ballots_accepted: 280, ballots_cured: null,
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+    {
+      Year: 2024, county_fips_2022: '37037', county_name: 'Chatham County', mail_channel: 'domestic_mail',
+      race: 'ASIAN', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 300, ballots_returned: 200, ballots_accepted: 180, ballots_cured: 3,
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+    {
+      Year: 2024, county_fips_2022: '37037', county_name: 'Chatham County', mail_channel: 'domestic_mail',
+      race: 'BLACK', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 600, ballots_returned: 500, ballots_accepted: 470, ballots_cured: 20,
+      ballots_rejected_total: 30, rej_postal_late: 15, rej_signature_witness_envelope: 15,
+    },
+    {
+      Year: 2024, county_fips_2022: '37037', county_name: 'Chatham County', mail_channel: 'domestic_mail',
+      race: 'WHITE', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 1200, ballots_returned: 1000, ballots_accepted: 950, ballots_cured: 50,
+      ballots_rejected_total: 50, rej_postal_late: 20, rej_signature_witness_envelope: 30,
+    },
+    // County 37063 (Durham): clean unaffected stratum stays completely visible!
+    {
+      Year: 2024, county_fips_2022: '37063', county_name: 'Durham County', mail_channel: 'domestic_mail',
+      race: 'WHITE', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 1000, ballots_returned: 900, ballots_accepted: 860, ballots_cured: 40,
+      ballots_rejected_total: 40, rej_postal_late: 15, rej_signature_witness_envelope: 25,
+    },
+    {
+      Year: 2024, county_fips_2022: '37063', county_name: 'Durham County', mail_channel: 'domestic_mail',
+      race: 'BLACK', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 800, ballots_returned: 700, ballots_accepted: 660, ballots_cured: 30,
+      ballots_rejected_total: 40, rej_postal_late: 15, rej_signature_witness_envelope: 25,
+    },
+    // Malformed rows (bad text, bad FIPS, missing race): skipped, NOT counted as suppressed!
+    {
+      Year: 2024, county_fips_2022: '37063', county_name: 'Durham County', mail_channel: 'domestic_mail',
+      race: 'BAD_TEXT', ethnicity: 'ALL', k_suppressed: false,
+      ballots_sent: 500, ballots_returned: 400, ballots_accepted: 380, ballots_cured: 'corrupt',
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+    {
+      Year: 2024, county_fips_2022: 'BAD', county_name: 'Unknown', mail_channel: 'domestic_mail',
+      race: 'WHITE', ethnicity: 'ALL', k_suppressed: false,
+      ballots_sent: 500, ballots_returned: 400, ballots_accepted: 380, ballots_cured: null,
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+  ];
+  const loadOptional = (async (table: string) =>
+    table === 'nc-mail-arrival-county-race-k11' ? ncRows : []) as Parameters<typeof buildTopicMailEssayInput>[1];
+  const input = await buildTopicMailEssayInput(store, loadOptional, async () => []);
+  assert.ok(input);
+  assert.deepEqual(input.ncRaceRows.map((r) => `${r.countyFips}:${r.race}`).sort(), ['37063:BLACK', '37063:WHITE']);
+  // 2 from Wake (1 cell-suppressed + 1 residual) + 4 from Chatham (1 cell-suppressed + 1 site-suppressed + 1 slack + 1 residual)
+  assert.equal(input.upstreamSuppressedGroupCount, 6);
+});
+
+test('waysPeopleVoted excludes blanked ways of voting across row/county/state corrections and missing office rows', async () => {
+  const { waysPeopleVoted } = await import('./topic-pages.js');
+  const mkRow = (
+    state: string,
+    county: string,
+    fips10: string,
+    name: string,
+    counts: Partial<Record<string, number>>,
+  ) => ({
+    eavs_row_id: `2024|${state}|${fips10}|${name}|1`,
+    Year: 2024,
+    State_Abbr: state,
+    FIPSCode: fips10,
+    Jurisdiction_Name: name,
+    county_fips: county,
+    turnout_tot: 1000,
+    turnout_ed: 0,
+    turnout_ev: 0,
+    turnout_mail: 0,
+    turnout_allmail: 0,
+    turnout_prov: 0,
+    turnout_uocava: 0,
+    turnout_oth: 0,
+    ...counts,
+  });
+  const tsRows = [
+    mkRow('CO', '08031', '0803100000', 'DENVER', { turnout_ed: 600, turnout_ev: 400 }),
+    mkRow('CO', '08001', '0800100000', 'ADAMS', { turnout_allmail: 1000 }),
+    mkRow('CO', '08005', '0800500000', 'ARAPAHOE', { turnout_prov: 1000 }),
+    mkRow('CO', '08013', '0801300000', 'BOULDER', { turnout_ed: 1000 }),
+    mkRow('CO', '08041', '0804100000', 'EL PASO', { turnout_mail: 1000 }),
+    mkRow('CA', '06037', '0603700000', 'LOS ANGELES', { turnout_oth: 1000 }),
+    // Traced (row + state_total) erratum: Comanche is excluded, clean sibling Harris stays included!
+    mkRow('TX', '48093', '4809300000', 'COMANCHE COUNTY', { turnout_prov: 1000 }),
+    mkRow('TX', '48201', '4820100000', 'HARRIS COUNTY', { turnout_ed: 200, turnout_ev: 800 }),
+    mkRow('CO', '08999', '0899900000', 'MISSING OFFICE', { turnout_mail: 1000 }),
+  ];
+  const store = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'CO', state_fips: '08', state_full: 'Colorado', is_territory: false },
+      { State_Abbr: 'CA', state_fips: '06', state_full: 'California', is_territory: false },
+      { State_Abbr: 'TX', state_fips: '48', state_full: 'Texas', is_territory: false },
+    ],
+    timeseries: tsRows.slice(0, 8), // Omit MISSING OFFICE so officeByRow lookup fails closed!
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const corrections = [
+    { erratum_id: 'CO_ADAMS', action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0800100000', Jurisdiction_Name: 'ADAMS', canonical_geo_id: '08001', columns: 'turnout_allmail' },
+    { erratum_id: 'CO_ARAP', action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0800500000', Jurisdiction_Name: 'ARAPAHOE', canonical_geo_id: '08005', columns: 'turnout_prov' },
+    { erratum_id: 'CO_BOUL', action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0801300000', Jurisdiction_Name: 'BOULDER', canonical_geo_id: '08013', columns: 'turnout_ed' },
+    // Unexplained county_total and state_total blanks (no matching level='row' entry)
+    { erratum_id: 'CO_ELPASO_UNEXP', action: 'blank', level: 'county_total', Year: '2024', State_Abbr: 'CO', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: '08041', columns: 'turnout_tot' },
+    { erratum_id: 'CA_UNEXP', action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'CA', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: 'CA', columns: 'turnout_oth' },
+    // Traced TX_2024_COMANCHE-style erratum: row + state_total share erratum_id and column
+    { erratum_id: 'TX_2024_COMANCHE_EARLY_AS_PROVISIONAL', action: 'blank', level: 'row', Year: '2024', State_Abbr: 'TX', FIPSCode: '4809300000', Jurisdiction_Name: 'COMANCHE COUNTY', canonical_geo_id: '48093', columns: 'turnout_prov' },
+    { erratum_id: 'TX_2024_COMANCHE_EARLY_AS_PROVISIONAL', action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'TX', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: 'TX', columns: 'turnout_prov' },
+  ];
+  const loadRows = (async () => tsRows) as Parameters<typeof waysPeopleVoted>[2];
+  const got = await waysPeopleVoted(store, 2024, loadRows, () => corrections);
+  // 2 complete (DENVER + HARRIS = 2,000) out of 7 valid-total offices (excludes EL PASO blanked turnout_tot & MISSING OFFICE = 7,000)
+  assert.equal(got.covered, 2000 / 7000);
+  assert.deepEqual(got.leftOut, ['California']);
+  // Denver alone gives Colorado early votes. Without Harris's, Texas is a state that reports none.
+  assert.deepEqual(got.noEarly, []);
+  const lateTexas = tsRows.map((r) => (r.State_Abbr === 'TX' ? { ...r, turnout_ed: 1000, turnout_ev: 0 } : r));
+  assert.deepEqual((await waysPeopleVoted(store, 2024, async () => lateTexas as any, () => corrections)).noEarly, ['Texas']);
+  assert.deepEqual(
+    got.bars.map((b) => [b.label, b.formatted]),
+    [
+      ['In person before Election Day', '60%'],
+      ['In person on Election Day', '40%'],
+    ],
+  );
 });

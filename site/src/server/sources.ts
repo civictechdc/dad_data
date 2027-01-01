@@ -7,6 +7,7 @@ export { mockStore } from '../mock-storage.js';
 export { FEED_REGISTRY } from '../poller.js';
 export { getDdkCatalog, loadOptionalParquetTable, loadParquetTable } from './ddk-client.js';
 
+export const loadDoubtfulRows = () => loadCsvFile('doubtful_numbers.csv');
 export const loadErrata = () => loadCsvFile('upstream_errata.csv');
 /** Survey numbers that are left out, one line per place. */
 export const loadCorrections = () => loadCsvFile('corrections.csv');
@@ -33,3 +34,6 @@ export function loadSiteTableCorrections() {
 export function loadBuildTableCorrections() {
   return loadSharedCsvFile('table_corrections.csv', 'answers_table_corrections.csv');
 }
+/** Optional HTTPS `GET /latest` endpoint for the live wait-time poller Worker (`WAIT_TIME_POLLER_LATEST_URL`). */
+export const getWaitTimePollerLatestUrl = (): string | null =>
+  process.env.WAIT_TIME_POLLER_LATEST_URL?.trim() || null;

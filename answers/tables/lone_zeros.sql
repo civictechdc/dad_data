@@ -22,10 +22,13 @@ WITH zeros AS (
 )
 SELECT z.*,
        'The office gave 0, but ' || with_commas(z.first_number) || ' in ' || CAST(z.first_year AS VARCHAR) || ' and ' || with_commas(z.second_number) || ' in '
-         || CAST(z.second_year AS VARCHAR) || '. In its state, ' || CAST(now.with_zero AS VARCHAR) || ' of ' || CAST(now.offices AS VARCHAR) || ' offices gave 0 in ' || CAST(z."Year" AS VARCHAR)
-         || CASE WHEN now.share < 0.1 THEN '. '
-              ELSE ', ' || CAST(one.with_zero AS VARCHAR) || ' of ' || CAST(one.offices AS VARCHAR) || ' in ' || CAST(z.first_year AS VARCHAR)
-                || ' and ' || CAST(two.with_zero AS VARCHAR) || ' of ' || CAST(two.offices AS VARCHAR) || ' in ' || CAST(z.second_year AS VARCHAR) || '. ' END
+         || CAST(z.second_year AS VARCHAR) || '. '
+         -- Where no other office gave a number, as in D.C. and the territories, there is no state to compare with.
+         || CASE WHEN now.offices = 1 THEN ''
+              ELSE 'In its state, ' || CAST(now.with_zero AS VARCHAR) || ' of ' || CAST(now.offices AS VARCHAR) || ' offices gave 0 in ' || CAST(z."Year" AS VARCHAR)
+                || CASE WHEN now.share < 0.1 THEN '. '
+                     ELSE ', ' || CAST(one.with_zero AS VARCHAR) || ' of ' || CAST(one.offices AS VARCHAR) || ' in ' || CAST(z.first_year AS VARCHAR)
+                       || ' and ' || CAST(two.with_zero AS VARCHAR) || ' of ' || CAST(two.offices AS VARCHAR) || ' in ' || CAST(z.second_year AS VARCHAR) || '. ' END END
          || 'The 0 can be a real count or stand for no answer.' AS evidence
 FROM between_numbers z
 JOIN shares now ON now.question = z.question AND now."State_Abbr" = z."State_Abbr" AND now."Year" = z."Year"

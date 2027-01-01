@@ -4,10 +4,52 @@
 
 import { cleanNumeric } from './analytics.js';
 import type { DdkCatalogState } from './catalog.js';
-import { COUNT_WORDS, listOf, type HeldCount } from './held-back.js';
+import { COUNT_WORDS, listOf, OWN_COUNT, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { capitalize } from './narrative.js';
 import { kindOf, officeRow, surveyNumber, type Count, type Office } from './offices.js';
 import { loadErrata, loadOptionalParquetTable, loadSurveyFiles } from './sources.js';
 import type { ComparedFile, InconsistentNumber } from './types.js';
+
+export type HeldBackNumbers = Pick<HeldBack, 'counts' | 'filed' | 'official'>;
+
+/** The same place's number in the elections before and after, where that number isn't inconsistent too. */
+export interface OtherYears {
+  years: ReadonlyMap<number, Partial<Record<HeldCount, number | null>>>;
+  year: number;
+}
+
+/** Counts that follow the voter list or the budget. The rest go up and down between presidential and other elections. */
+const STEADY_COUNTS: ReadonlySet<HeldCount> = new Set(['registered', 'active', 'polling_places', 'poll_workers', 'drop_boxes', 'drop_boxes_early']);
+
+/** The nearest elections before and after that have the number. A total that follows turnout is held against elections of the same kind first. */
+function nearestYears(count: HeldCount, { years, year }: OtherYears): number[] {
+  const has = [...years].filter(([y, counts]) => y !== year && counts[count]).map(([y]) => y);
+  const nearest = (list: number[]) => [Math.max(...list.filter((y) => y < year)), Math.min(...list.filter((y) => y > year))].filter(Number.isFinite);
+  const same = STEADY_COUNTS.has(count) ? [] : nearest(has.filter((y) => (y - year) % 4 === 0));
+  return same.length ? same : nearest(has);
+}
+
+/** Each inconsistent number of a place, as the federal file has it, next to what the same place reported in other years. */
+export function describeFiled(
+  held: HeldBackNumbers,
+  others: OtherYears,
+  path: string,
+  outside: Partial<Record<HeldCount, InconsistentNumber['others']>> = {},
+): InconsistentNumber[] {
+  return (Object.entries(held.filed ?? {}) as Array<[HeldCount, number]>).map(([count, filed]) => {
+    const near = nearestYears(count, others).map((y) => ({ label: `In ${y}`, value: others.years.get(y)![count]!.toLocaleString('en-US'), path: `${path}?year=${y}` }));
+    const official = held.official?.[count as keyof OfficialCounts];
+    return {
+      label: capitalize(COUNT_WORDS[count]),
+      filed: filed.toLocaleString('en-US'),
+      others: [
+        ...(official !== undefined ? [{ label: OWN_COUNT, value: official.toLocaleString('en-US') }] : []),
+        ...(outside[count] ?? []),
+        ...near,
+      ],
+    };
+  });
+}
 
 const SURVEY = 'timeseries';
 const COUNTY_VOTES = 'medsl-countypres-clean';
@@ -103,7 +145,8 @@ const TOGETHER: Array<{ about: HeldCount[]; answers: Array<Count | More> }> = [
   { about: ['registered', 'active'], answers: ['registered', 'active', 'inactive', 'ballots'] },
   { about: ['mail_sent', 'mail_returned', 'mail_rejected'], answers: ['mailSent', 'mailReturned', 'mailCounted', 'mailRejected', 'mailVoters'] },
   { about: ['removed', 'removed_not_voting'], answers: ['registered', 'removed', 'removedNotVoting'] },
-  { about: ['polling_places', 'poll_workers', 'drop_boxes'], answers: ['ballots', 'electionDay', 'pollingPlaces', 'pollWorkers'] },
+  { about: ['polling_places', 'poll_workers'], answers: ['ballots', 'electionDay', 'pollingPlaces', 'pollWorkers'] },
+  { about: ['drop_boxes', 'drop_boxes_early'], answers: ['pollingPlaces', 'dropBoxes', 'dropBoxesEarly'] },
   { about: ['provisional'], answers: ['ballots', 'provisionalCast', 'provisionalRejected'] },
 ];
 
@@ -121,6 +164,8 @@ const KIND_OF: Partial<Record<Count, HeldCount>> = {
   mailRejected: 'mail_rejected',
   pollingPlaces: 'polling_places',
   pollWorkers: 'poll_workers',
+  dropBoxes: 'drop_boxes',
+  dropBoxesEarly: 'drop_boxes_early',
   provisionalRejected: 'provisional',
 };
 const isMore = (answer: Count | More): answer is More => answer in MORE_ANSWERS;

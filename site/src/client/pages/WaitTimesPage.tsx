@@ -8,11 +8,14 @@ import { Breadcrumb, ErrorState, LoadingState, NewTabLink, ShowNumbersToggle, Un
 import { SortableTable } from '../components/SortableTable';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 
 const ELECTION_OFFICE_URL = 'https://www.usa.gov/state-election-office';
 const PLACE_LINK = 'inline-flex items-center min-h-[44px] min-w-[44px] text-[var(--blue)] hover:underline';
+/** The rest of the list opens from a button, so that the typical wait stays the first thing said. */
+const LONGEST_AT_FIRST = 3;
 const n = (v: number) => v.toLocaleString('en-US');
-const shareLabel = (share: number) => share > 0 && share < 0.001 ? '<0.1%' : `${(share * 100).toFixed(1)}%`;
+const shareLabel = (share: number) => percent(share, 1);
 
 type Feed = WaitTimesPayload['feeds'][number];
 const electionDayDashboard = (feed: Feed) =>
@@ -36,6 +39,7 @@ export function WaitTimesPage({
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   const [query, setQuery] = useState('');
+  const [allLongest, setAllLongest] = useState(false);
   usePageTitle('Live wait times');
 
   const load = () => {
@@ -74,7 +78,7 @@ export function WaitTimesPage({
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {past.longestCounties.map((c) => (
+            {(allLongest ? past.longestCounties : past.longestCounties.slice(0, LONGEST_AT_FIRST)).map((c) => (
               <Link
                 key={c.fips}
                 to={`/places/${c.stateAbbr.toLowerCase()}/${c.fips}?year=${past.year}`}
@@ -93,12 +97,17 @@ export function WaitTimesPage({
                 </div>
                 {c.over30Share !== null && (
                   <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-3 pt-2 border-t border-[var(--line)]">
-                    {Math.round(c.over30Share * 100)}% waited more than 30 minutes
+                    {percent(c.over30Share)} waited more than 30 minutes
                   </p>
                 )}
               </Link>
             ))}
           </div>
+          {past.longestCounties.length > LONGEST_AT_FIRST && (
+            <button type="button" onClick={() => setAllLongest((v) => !v)} aria-expanded={allLongest} className="dd-btn dd-btn-secondary mt-4 min-h-[44px]">
+              {allLongest ? `Show only ${LONGEST_AT_FIRST}` : `Show all ${n(past.longestCounties.length)}`}
+            </button>
+          )}
         </section>
   );
 
@@ -257,7 +266,7 @@ export function WaitTimesPage({
                     {f.waitOfState && <span className="block font-normal text-[12px] text-[var(--ink-soft)]">all of {f.waitOfState}</span>}
                   </td>
                   <td className="font-mono-data">
-                    {f.over30Share !== null ? `${Math.round(f.over30Share * 100)}%` : 'No average'}
+                    {f.over30Share !== null ? percent(f.over30Share) : 'No average'}
                     {f.waitOfState && f.over30Share !== null && (
                       <span className="block font-normal text-[12px] text-[var(--ink-soft)]">all of {f.waitOfState}</span>
                     )}

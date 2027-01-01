@@ -1,0 +1,57 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_tx_2024_vtd_county_summary",
+  "version": "1.0.0",
+  "name": "Silver Texas 2024 General VTD county election summary",
+  "status": "active",
+  "description": {
+    "purpose": "County-level vote summaries across all 254 Texas counties from the 2024 General Election VTD returns file, separating geographic VTDs from non-geographic, early, or mail VTD buckets.",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet. Filters strictly to 2024_General_Election_Returns.csv inside the multi-year Texas Legislative Council VTD archive so historical 2012-2022 elections never pool into 2024. In 2024_General_Election_Returns.csv, non_geo_early_mail_votes is 0 because Texas Legislative Council maps early and mail votes into numbered geographic VTDs with populated vtdkeyvalue (not zero early or mail voting)."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://data.capitol.texas.gov/dataset/2024_general#silver_tx_2024_vtd_county_summary"}],
+  "servers": [
+    {
+      "server": "silver-tx-2024-vtd-mirror",
+      "type": "api",
+      "location": "https://data.capitol.texas.gov/dataset/2024_general#silver_tx_2024_vtd_county_summary",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "197818812a33e86fb22ce6aec465771003d87dec2d7e1e522952195588c68fe0",
+            "mirror_key": "raw/dad_data_mirrors/197818812a33e86fb22ce6aec465771003d87dec2d7e1e522952195588c68fe0/silver_tx_2024_vtd_county_summary.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_tx_2024_vtd_county_summary",
+      "name": "silver_tx_2024_vtd_county_summary",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.county_fips_2022"},
+        {"name": "office_canonical", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical office bucket (PRESIDENT, US_SENATE, US_HOUSE, JUDICIAL, etc.).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "party_canonical", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical party bucket (DEM, REP, LIB, GRN, WRITEIN, IND_OR_UNA, UNKNOWN).", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "geo_vtd_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes allocated to mapped geographic voting tabulation districts (VTDs).", "required": true},
+        {"name": "non_geo_early_mail_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes allocated to non-geographic, early, mail, or unassigned VTD buckets.", "required": true},
+        {"name": "total_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Sum of geographic and non-geographic VTD votes.", "required": true},
+        {"name": "n_geo_vtds", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Distinct geographic VTDs reporting this office and party.", "required": true},
+        {"name": "n_non_geo_vtds", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Distinct non-geographic/early/mail VTD buckets reporting this office and party.", "required": true},
+        {"name": "n_candidates", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Distinct candidates aggregated into this office-party cell.", "required": true}
+      ]
+    }
+  ]
+}

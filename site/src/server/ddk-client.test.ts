@@ -249,6 +249,22 @@ test('filters options.year and options.questions before projecting safeColumns',
   assert.deepEqual(Object.keys(rows[0]!).sort(), ['State_Abbr', 'value']);
 });
 
+test('options.only keeps the rows that pass its test, which can look at columns that nobody asked for', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    clearDdkCacheForTest();
+  });
+  clearDdkCacheForTest();
+  globalThis.fetch = makeFetchRouter({}) as typeof fetch;
+
+  const read = (name: string, needs: string[], keeps: (r: Record<string, unknown>) => boolean) => loadParquetTable('sample-metrics', ['State_Abbr'], { only: { name, needs, keeps } });
+  assert.deepEqual(await read('all', ['value'], (r) => Number(r.value) > 0), [{ State_Abbr: 'OH' }, { State_Abbr: 'PA' }, { State_Abbr: 'MI' }]);
+  // Its name keeps it apart from the read before.
+  assert.deepEqual(await read('none', ['value'], () => false), []);
+  await assert.rejects(read('newer', ['newer_column'], () => true), /missing filter column\(s\) "newer_column"/);
+});
+
 test('namespaces tableCache by activeReleaseId, invalidates on rotation, and serves stale-while-error', async (t) => {
   const originalFetch = globalThis.fetch;
   const realDateNow = Date.now;

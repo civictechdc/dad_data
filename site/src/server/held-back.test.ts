@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { computeStateMetric, getMetricFromCounty, getMetricFromVcu } from './core-store.js';
-import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
+import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail, readOffices } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
-import type { StateMeasureCompare } from './types.js';
+import type { StateMeasureCompare, TownDetailResponse } from './types.js';
+import { readTownDetail } from '../client/api.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
-import { COUNT_WORDS, HELD_BACK, heldBackForCounty, heldBackForState, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
+import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, LOCAL_SWAPS, localSwapsFromCorrections, officeCode, staysInOneCounty, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
+import { errorsOfTown } from './known-errors.js';
 import { kindOf, officeRow, type Missing } from './offices.js';
 import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
@@ -460,7 +462,8 @@ test('An unusual number that nothing contradicts is told and still used', async 
     const offices = [...store.officesByStateYear].filter(([key]) => key.startsWith(`${year}:`)).flatMap(([, list]) => list);
     for (const office of offices) {
       for (const u of ofOffice(all, office)) {
-        assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
+        if (u.count === null) assert.ok(u.question && u.why, 'a separately reviewed question needs its explanation');
+        else assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
         assert.ok(u.why || u.number > 2 * u.others!.highest || 2 * u.number < u.others!.lowest, office.surveyRow);
         told += 1;
       }
@@ -522,8 +525,25 @@ test('A summary never rests on an unusual number, and the measure says so', asyn
   assert.deepEqual([...doubtful], ['mail_rejection_rate']);
   assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');
   assert.equal(measures[1]!.plainSentence, 'High.');
-  assert.equal(notInSummary(measures, doubtful), 'We leave out mail_rejection_rate here, because a number behind it is unusual, not proven wrong.');
+  assert.equal(notInSummary(measures, doubtful), 'Here we leave out the rate of rejected mail ballots, because a number behind it is unusual, not proven wrong.');
   assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], doubtful), '');
+  // Ratio measures never take "the rate of".
+  const ratio = (key: string, label: string) => ({ ...measure(key, 'higher'), label }) as unknown as StateMeasureCompare;
+  assert.equal(
+    notInSummary([ratio('voters_per_pollworker', 'Voters per poll worker')], new Set(['voters_per_pollworker'])),
+    'Here we leave out voters per poll worker, because a number behind it is unusual, not proven wrong.',
+  );
+  assert.equal(
+    notInSummary([ratio('voters_per_polling_place', 'Voters per polling place')], new Set(['voters_per_polling_place'])),
+    'Here we leave out voters per polling place, because a number behind it is unusual, not proven wrong.',
+  );
+  assert.equal(
+    notInSummary(
+      [measure('mail_rejection_rate', 'higher'), ratio('voters_per_pollworker', 'Voters per poll worker')],
+      new Set(['mail_rejection_rate', 'voters_per_pollworker']),
+    ),
+    'Here we leave out the rate of rejected mail ballots and voters per poll worker, because a number behind them is unusual, not proven wrong.',
+  );
 });
 
 test("A state's page explains every rate that it calls inconsistent", async () => {
@@ -532,6 +552,7 @@ test("A state's page explains every rate that it calls inconsistent", async () =
   for (const year of store.availableYears) {
     for (const abbr of store.statesByAbbr.keys()) {
       const state = (await getStateDetail(abbr, year))!;
+      assert.doesNotMatch(JSON.stringify([state.unusual, state.errata]), /[^.]\.\.(?!\.)/, `${abbr} ${year} has two periods in a row`);
       if (!state.measures.some((m) => m.statusLabel === INCONSISTENT)) continue;
       const box = state.inconsistent;
       assert.ok(box?.reasons.length && box.files.length, `${abbr} ${year} has no reason or file`);
@@ -571,4 +592,216 @@ test('Where every office sent a wrong total, no rate is said to leave some of th
     heldBackForState(2006, 'IN', 'Indiana', new Set(), everywhere, () => ({ ballots: 1_549_749 }))!.note;
   assert.match(note(new Set(['ballots'])), /Every office's number of ballots cast is wrong, so we don't work out any rate from them\.$/);
   assert.match(note(new Set()), /leave out the offices with missing or wrong numbers\.$/);
+});
+
+test('heldInCounty and heldInState match split county_total/state_total rows and intra-county swaps do not flag exclusions', () => {
+  // Intra-county trade (2024 VT Essex 5000724175 inside 50007): held on the town, not excluded from the county total.
+  const essexOffice = heldBackForOffice(2024, 'VT', '5000724175', '50007');
+  assert.ok(essexOffice.held.size > 0);
+  assert.equal(essexOffice.heldInCounty.size, 0);
+  const essexTown = { year: 2024, stateAbbr: 'VT', countyFips: '50007', heldBack: heldBackForTown(2024, 'VT', '5000724175', 'Essex') };
+  assert.equal(hasExcludedLocalAnswers([essexOffice], [essexTown]), false);
+
+  // Cross-county trades whose county_total row has reordered, subset, or expanded columns still hold in county.
+  const cases: Array<[number, string, string, string, HeldCount[]]> = [
+    [2022, 'CT', '0901586790', '09180', ['registered', 'active']],
+    // The other town of that trade. It moves its large county's total by half a percent, so no line marks the total.
+    [2022, 'CT', '0900387070', '09110', ['registered', 'active']],
+    [2020, 'RI', '4400378440', '44003', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
+    [2020, 'RI', '4400977000', '44009', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
+    [2020, 'CT', '0900532290', '09160', ['polling_places']],
+    [2008, 'VT', '5000153950', '50001', ['removed_not_voting']],
+  ];
+  for (const [year, abbr, code, county, expected] of cases) {
+    const res = heldBackForOffice(year, abbr, code, county);
+    for (const c of expected) assert.ok(res.heldInCounty.has(c), `${year} ${abbr} ${code} missing ${c} in heldInCounty`);
+    assert.equal(hasExcludedLocalAnswers([res], []), true, `${year} ${abbr} ${code} should report local exclusion`);
+  }
+  // VT 2008 Addison County (50001) also carries county_total remov_tot from VT_2008_REMOVALS_ABOVE_VOTERS,
+  // matching answers/tables/jurisdictions.sql's wrong_counties join.
+  assert.equal(heldBackForOffice(2008, 'VT', '5000153950', '50001').heldInCounty.has('removed'), true);
+  assert.equal(heldBackForOffice(2020, 'RI', '4400378440', '44003').heldInCounty.has('registered'), false);
+
+  // Without townCounty, heldInCounty stays conservative (matches held).
+  const conservative = heldBackForOffice(2024, 'VT', '5000724175');
+  assert.deepEqual([...conservative.heldInCounty].sort(), [...conservative.held].sort());
+
+  // cause === 'size' always remains in heldInCounty.
+  assert.ok(heldBackForOffice(2024, 'CT', '0900174190', '09120').heldInCounty.has('registered'));
+
+  // Split state_total row (MS 2014 Issaquena): early_voting stays in heldInState.
+  assert.ok(heldBackForOffice(2014, 'MS', '2805500000', '28055').heldInState.has('early_voting'));
+});
+
+test('a row that repeats other numbers says whose they are, and never counts in a rate', () => {
+  // Rock Island filed its voters of 2016 again. Hancock has Gilmer's removals, so those are in the file twice.
+  assert.match(heldBackForCounty(2018, 'IL', '17161', 'Rock Island County')!.note, /^The federal survey file for 2018 repeats numbers that Rock Island County gave in an earlier survey\. /);
+  assert.match(heldBackForCounty(2020, 'WV', '54029', 'Hancock County')!.note, /^The federal survey file for 2020 gives Hancock County the same numbers as another county\. /);
+  assert.ok(heldBackForOffice(2018, 'IL', '1716100000', '17161').heldInState.has('registered'));
+  assert.ok(heldBackForOffice(2020, 'WV', '5402900000', '54029').heldInState.has('removed'));
+  // Two towns that have each other's ballots still add up to the state's.
+  assert.equal(heldBackForOffice(2020, 'RI', '4400977000', '44009').heldInState.has('ballots'), false);
+});
+
+test('literal NA FIPSCode falls back to jurisdiction name without colliding across offices', () => {
+  for (const missing of ['', '   ', 'NA', ' na ', null, undefined]) {
+    assert.equal(officeCode(missing, 'BROWN COUNTY'), 'BROWN COUNTY');
+  }
+  assert.equal(officeCode('5500900000', 'BROWN COUNTY'), '5500900000');
+
+  // All 18 NA-FIPS rows in answers/assets/corrections.csv must key by jurisdiction name, never 'NA'.
+  // WI_2008_SOURCES_DO_NOT_FIT_ALL_FORMS splits across multiple rules because columns differ per county.
+  const wiOffices = HELD_BACK.filter((r) => r.erratumId === 'WI_2008_SOURCES_DO_NOT_FIT_ALL_FORMS').flatMap((r) => r.offices);
+  assert.ok(wiOffices.includes('BROWN COUNTY') && wiOffices.includes('DANE COUNTY'));
+  for (const rule of HELD_BACK) {
+    assert.equal(rule.offices.some((o) => o.trim().toUpperCase() === 'NA'), false, `${rule.erratumId} collided on NA`);
+  }
+  assert.equal(heldBackForOffice(2008, 'WI', 'NA').held.size, 0);
+
+  // readOffices preserves surveyRow YYYY|ST|NA|NAME while isolating code and sameOffice size history.
+  const rows = [
+    { eavs_row_id: '2008|WI|NA|BROWN COUNTY', Year: 2008, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'BROWN COUNTY', county_fips: '55009', regist_tot: 150_000 },
+    { eavs_row_id: '2008|WI|NA|DANE COUNTY', Year: 2008, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'DANE COUNTY', county_fips: '55025', regist_tot: 300_000 },
+    { eavs_row_id: '2010|WI|NA|BROWN COUNTY', Year: 2010, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'BROWN COUNTY', county_fips: '55009', regist_tot: null },
+    { eavs_row_id: '2010|WI|NA|DANE COUNTY', Year: 2010, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'DANE COUNTY', county_fips: '55025', regist_tot: 310_000 },
+  ];
+  const parsed = readOffices(rows, new Map(), []);
+  assert.deepEqual(parsed.map((o) => o.surveyRow), rows.map((r) => r.eavs_row_id));
+  assert.deepEqual(parsed.map((o) => o.code), ['55009', '55025', '55009', '55025']);
+  const brown2010 = parsed.find((o) => o.surveyRow === '2010|WI|NA|BROWN COUNTY')!;
+  const dane2010 = parsed.find((o) => o.surveyRow === '2010|WI|NA|DANE COUNTY')!;
+  assert.equal(brown2010.size, 150_000, 'Brown 2010 inherits Brown 2008, never Dane');
+  assert.equal(dane2010.size, 310_000);
+});
+
+test('LOCAL_SWAPS matches jurisdictions.sql across all corrections.csv errata and fails closed on planted edge cases', () => {
+  // Exact 100% parity with answers/tables/jurisdictions.sql local_swaps on live answers/assets/corrections.csv.
+  assert.deepEqual(
+    [...LOCAL_SWAPS].sort(),
+    [
+      '2008:CT:CT_2008_WINDSOR_MACHINES_TRADED',
+      '2020:CT:CT_2020_WINDSOR_MACHINES_TRADED',
+      '2022:CT:CT_2022_WINDSOR_MACHINES_TRADED',
+      '2022:VT:VT_2022_ESSEX_NUMBERS_ON_OTHER_ROW',
+      '2024:CT:CT_2024_WINDSOR_MACHINES_TRADED',
+      '2024:VT:VT_2024_ESSEX_NUMBERS_ON_OTHER_ROW',
+    ],
+  );
+
+  // Split/cross-county/county-total errata must never be misclassified as intra-county swaps.
+  for (const id of [
+    'CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW',
+    'CT_2018_TOTALS_ADDED_UP_OVER_TWO_TOWNS',
+    'CT_2024_SAME_DAY_VOTERS_TRADED',
+    'CT_2022_VOTERS_TRADED',
+    'CT_2020_GRANBY_AND_GOSHEN_TRADED',
+  ]) {
+    const matching = HELD_BACK.filter((r) => r.erratumId === id);
+    assert.ok(matching.length > 0, `expected rules for ${id}`);
+    for (const rule of matching) assert.equal(staysInOneCounty(rule), false, `${id} (${rule.places.join(',')})`);
+  }
+
+  // Real positive controls: VT 2022 & 2024 Essex intra-county swaps stay counted in Chittenden County (50007).
+  // In 2022, only election_day stays in heldInCounty because VT_2022_BALLOTS_TOO_HIGH marks county_total 50007 turnout_ed.
+  const essex2022Rule = HELD_BACK.find((r) => r.erratumId === 'VT_2022_ESSEX_NUMBERS_ON_OTHER_ROW')!;
+  assert.equal(staysInOneCounty(essex2022Rule), true);
+  const essex2022 = heldBackForOffice(2022, 'VT', '5000724175', '50007');
+  assert.ok(essex2022.held.has('registered') && essex2022.held.has('ballots') && essex2022.held.has('election_day'));
+  assert.deepEqual([...essex2022.heldInCounty], ['election_day']);
+  const essex2024 = heldBackForOffice(2024, 'VT', '5000724175', '50007');
+  assert.ok(essex2024.held.size > 0);
+  assert.equal(essex2024.heldInCounty.size, 0);
+  const essex2024Town = { year: 2024, stateAbbr: 'VT', countyFips: '50007', heldBack: heldBackForTown(2024, 'VT', '5000724175', 'Essex') };
+  assert.equal(hasExcludedLocalAnswers([essex2024], [essex2024Town]), false);
+
+  const row = (erratum_id: string, canonical_geo_id: string, overrides: Record<string, string> = {}) => ({
+    erratum_id,
+    Year: '2024',
+    State_Abbr: 'CT',
+    level: 'row',
+    canonical_geo_id,
+    cause: 'rows',
+    action: 'blank',
+    columns: 'turnout_tot',
+    ...overrides,
+  });
+
+  // Planted negative controls + synthetic positive control.
+  const swaps = localSwapsFromCorrections([
+    // 1. Split multi-county erratum: 2 towns in 09003 on one column group + 1 town in 09015 on another.
+    row('SPLIT_MULTI_COUNTY', '0900387000', { columns: 'turnout_tot;turnout_ed' }),
+    row('SPLIT_MULTI_COUNTY', '0900387070', { columns: 'turnout_tot;turnout_ed' }),
+    row('SPLIT_MULTI_COUNTY', '0901586790', { columns: 'turnout_tot' }),
+    // 2. Split erratum with 2 towns in one county plus a county_total row on different columns.
+    row('SPLIT_WITH_COUNTY_TOTAL', '0900387000', { columns: 'turnout_tot;turnout_ed' }),
+    row('SPLIT_WITH_COUNTY_TOTAL', '0900387070', { columns: 'turnout_tot;turnout_ed' }),
+    row('SPLIT_WITH_COUNTY_TOTAL', '09110', { level: 'county_total', columns: 'turnout_tot' }),
+    // 3. Single-place cause='rows' rule (even across two column-group rows for the same town).
+    row('SINGLE_PLACE', '0900387000', { columns: 'turnout_tot' }),
+    row('SINGLE_PLACE', '0900387000', { columns: 'regist_tot' }),
+    // 4. Non-10-digit municipal IDs that collide on .slice(0, 5) — including 10-char non-digit IDs!
+    row('ME_NON_FIPS', 'ME_NAME_01', { State_Abbr: 'ME' }),
+    row('ME_NON_FIPS', 'ME_NAME_02', { State_Abbr: 'ME' }),
+    row('IL_NON_FIPS', 'IL_BOARD_1', { State_Abbr: 'IL' }),
+    row('IL_NON_FIPS', 'IL_BOARD_2', { State_Abbr: 'IL' }),
+    row('WI_NON_FIPS', 'WI_02350', { State_Abbr: 'WI' }),
+    row('WI_NON_FIPS', 'WI_33475', { State_Abbr: 'WI' }),
+    row('NA_AND_BLANK', 'NA', { State_Abbr: 'WI' }),
+    row('NA_AND_BLANK', '', { State_Abbr: 'WI' }),
+    // 5. Positive control: 2 distinct 10-digit towns in the same county (even split across column groups).
+    row('VALID_INTRA_COUNTY', '5000724175', { State_Abbr: 'VT', columns: 'turnout_tot' }),
+    row('VALID_INTRA_COUNTY', '5000724400', { State_Abbr: 'VT', columns: 'turnout_tot;regist_tot' }),
+  ]);
+
+  for (const [stateAbbr, erratumId] of [
+    ['CT', 'SPLIT_MULTI_COUNTY'],
+    ['CT', 'SPLIT_WITH_COUNTY_TOTAL'],
+    ['CT', 'SINGLE_PLACE'],
+    ['ME', 'ME_NON_FIPS'],
+    ['IL', 'IL_NON_FIPS'],
+    ['WI', 'WI_NON_FIPS'],
+    ['WI', 'NA_AND_BLANK'],
+  ] as const) {
+    assert.equal(staysInOneCounty({ year: 2024, stateAbbr, erratumId, cause: 'rows' }, swaps), false, erratumId);
+  }
+  assert.equal(staysInOneCounty({ year: 2024, stateAbbr: 'VT', erratumId: 'VALID_INTRA_COUNTY', cause: 'rows' }, swaps), true);
+  assert.equal(staysInOneCounty({ year: 2024, stateAbbr: 'VT', erratumId: 'VALID_INTRA_COUNTY', cause: 'size' }, swaps), false);
+});
+
+test("A town's page tells the errors that name it, and not its neighbors' or its state's", async () => {
+  const told = async (id: string, year: number) => (await getTownDetail(id, year))!.errata.filter((e) => !e.shownInNotice).map((e) => e.issue);
+  // The survey has each of these two towns under the other's code. We put them right, so both pages say so.
+  for (const id of ['2301955225', '2303155085']) assert.match((await told(id, 2024)).join(' '), /Old Town and Old Orchard Beach stand under each other's place code.* we list each town under its own code/);
+  // Alton is in the same county as Old Town.
+  assert.deepEqual(await told('2301901115', 2024), []);
+  // An error in a number that the page has is in the notice at its top, and isn't told twice.
+  const essex = (await getTownDetail('5000724175', 2024))!;
+  assert.ok(essex.heldBack!.erratumIds.length > 0);
+  assert.ok(essex.errata.every((e) => e.shownInNotice), JSON.stringify(essex.errata));
+  // A new page can get an answer that an older version of the site saved, without this list.
+  const { errata: _, ...saved } = essex;
+  assert.deepEqual(readTownDetail(saved as TownDetailResponse).errata, []);
+  // Non-10-digit towns in corrections.csv (WI_*, IL_BOARD_*) still get their town-scoped known errors.
+  assert.match((await told('WI_00950', 2014)).join(' '), /zero|0|military and overseas/i);
+  assert.match((await told('IL_BOARD_AURORA', 2014)).join(' '), /zero|0|military and overseas/i);
+  // Municipal boards whose 10-digit code does not share a 5-digit prefix with countyFips still match non-corrections errata.
+  assert.match((await told('1728326000', 2020)).join(' '), /Election Day|Galesburg|empty/i);
+  assert.match((await told('1765000000', 2020)).join(' '), /Election Day|Rockford|empty/i);
+  // Superseded IL_2024_FAR_BELOW_USUAL is not duplicated below IL_2024_ROCKFORD_REMOVALS_TOO_LOW on Rockford 2024.
+  const rockford2024 = (await getTownDetail('1765000000', 2024))!;
+  assert.ok(rockford2024.heldBack?.erratumIds.includes('IL_2024_ROCKFORD_REMOVALS_TOO_LOW'));
+  assert.equal(
+    rockford2024.errata.some((e) => !e.shownInNotice && /Superseded by IL_2024_ROCKFORD_REMOVALS_TOO_LOW|IL_2024_FAR_BELOW_USUAL/i.test(`${e.item} ${e.issue} ${e.source}`)),
+    false,
+    JSON.stringify(rockford2024.errata),
+  );
+  // Planted negative controls: blank, NA, and 5-digit county FIPS never match town errata.
+  const allErrata = loadErrata();
+  for (const badId of ['', '   ', 'NA', 'na', '23019']) {
+    assert.deepEqual(
+      errorsOfTown(allErrata, { stateAbbr: 'WI', year: 2014, heldBack: null, countyFips: null, canonicalGeoId: badId }),
+      [],
+      `badId=${JSON.stringify(badId)}`,
+    );
+  }
 });

@@ -1,3 +1,4 @@
+import type { indexAuditability } from './auditability.js';
 import {
   computePeerBucket,
   cleanNumeric,
@@ -64,7 +65,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Mail return',
     unit: 'percent',
     topicSlug: 'mail-voting',
-    description: 'Of the mail ballots sent to voters, the share that came back.',
+    description: 'Of the mail ballots sent to voters, the share that came back. Places that mail every voter a ballot are compared only with each other, because many of those ballots go unused.',
     formula: 'Returned mail ballots ÷ Transmitted mail ballots (C1b ÷ C1a)',
     eavsItems: 'C1a, C1b',
     source: 'Federal election survey (EAVS)',
@@ -195,13 +196,13 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
   },
   dropboxes_per_100k: {
     key: 'dropboxes_per_100k',
-    label: 'Drop boxes per 100,000 voters',
+    label: 'Drop boxes before Election Day per 100,000 voters',
     shortLabel: 'Drop boxes',
     unit: 'per100k',
     topicSlug: 'polling-places',
-    description: 'Ballot drop boxes for every 100,000 active registered voters. Some states do not allow them.',
-    formula: '(Drop boxes ÷ Active registered voters) × 100,000 (C3a ÷ A1b)',
-    eavsItems: 'C3a, A1b',
+    description: 'Ballot drop boxes open before Election Day, for every 100,000 active registered voters. Boxes there on Election Day only are left out, because some places count one at every polling place and others do not. Some states do not allow drop boxes.',
+    formula: '(Drop boxes used before Election Day ÷ Active registered voters) × 100,000 (C5a ÷ A1b, or C3a where C5a is blank)',
+    eavsItems: 'C3a, C5a, A1b',
     source: 'Federal election survey (EAVS)',
     nounPlural: 'registered voters',
     levelSupport: 'both',
@@ -273,8 +274,6 @@ export interface CountyYearRecord extends RegistryMetrics {
   groupVoters: number | null;
   /** The county's survey rates, added up from its offices. */
   rates: Partial<Record<RateKey, Metric>>;
-  /** Set when a town was moved between this county and another. */
-  townsMovedNote: string | null;
   alfinHasCountyGov: boolean | null;
   alfinUnitScope: string | null;
   // Mart 2
@@ -404,17 +403,16 @@ export interface CoreStore {
   languageHelp: Array<Record<string, any>>;
   lawPanelByStateYear: Map<string, Record<string, any>>;
   lawEvents: Array<Record<string, any>>;
-  /** When and how each rule stopped, by event id. Rules still in force have no entry. */
   endedRules: Map<string, string>;
   purcellCases: Array<Record<string, any>>;
   vvInventory: Array<Record<string, any>>;
+  auditability: ReturnType<typeof indexAuditability>;
   vvDreAudit: Array<Record<string, any>>;
   /** Every county, with its own wait or its state's, or null where too few voters answered in both. */
   waitsByFips: Map<string, SurveyWait | null>;
   waitsByState: Map<string, SurveyWait>;
   /** Election year the wait-time table covers, read from its Year column. */
   waitYear: number;
-  /** Year of the newest Verified Voting inventory in the catalog. */
   equipmentYear: number;
   /** Years with at least one reported value, per measure. Filled on first use. */
   measureYears: Map<string, number[]>;
@@ -858,7 +856,6 @@ export function buildSyntheticCountyRecord(
     heldBack: null,
     groupVoters: null,
     rates: {},
-    townsMovedNote: null,
     alfinHasCountyGov: null,
     alfinUnitScope: null,
     mailTrans: null,

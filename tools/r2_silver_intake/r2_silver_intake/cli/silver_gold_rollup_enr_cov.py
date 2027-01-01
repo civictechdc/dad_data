@@ -26,11 +26,15 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     _RECON_RANK,
     _TRUST_RANK,
     _YEAR_IN_JSON_RE,
+    COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL,
     COVERAGE_SCHEMA,
+    ENR_ALL_PRECINCTS_REPORTED_COL,
     ENR_BALLOT_MODE_SCHEMA,
+    LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL,
+    read_reporting_flag,
 )
 from r2_silver_intake.intake.gold_bridge import infer_source_trust, resolve_silver_geo
-from r2_silver_intake.intake.gold_bridge_geo import (
+from r2_silver_intake.intake.gold_bridge_cycle import (
     MIN_ELECTION_YEAR,
     default_max_election_year,
 )
@@ -98,6 +102,7 @@ def _build_enr_rollup(
             COALESCE(CAST(choice_name AS VARCHAR), '') AS choice_name,
             COALESCE(CAST(party AS VARCHAR), '') AS party,
             COALESCE(CAST(vote_type AS VARCHAR), '') AS vote_type,
+            CAST(vote_for AS BIGINT) AS vote_for,
             COALESCE(CAST(votes AS BIGINT), 0) AS votes,
             CAST(precincts_participating AS BIGINT) AS precincts_participating,
             CAST(precincts_reported AS BIGINT) AS precincts_reported,
@@ -231,6 +236,7 @@ def _build_enr_rollup(
             lower(trim(r.party)) AS party_key,
             v.is_total,
             v.vt_canon AS vote_type_canonical,
+            BOOL_AND(r.vote_for IS NOT DISTINCT FROM 1) AS single_vote,
             SUM(r.votes) AS votes,
             MAX(r.precincts_participating) AS precincts_participating,
             MAX(r.precincts_reported) AS precincts_reported
@@ -343,8 +349,25 @@ def _build_enr_rollup(
         ).fetchall()[0][0]
     )
 
+    # Method counts alone cannot distinguish shared contests from disjoint races.
+    # Count the union after deduplication, while the normalized contest key is present.
     enr_rows = con.execute(
         """
+        WITH contests AS (
+            SELECT Year, State_Abbr, geo_code, election_date, election_type, contest_category,
+                   source_trust, contest_key, SUM(votes) AS contest_votes,
+                   BOOL_AND(single_vote) AS single_vote
+            FROM _enr_clean
+            GROUP BY ALL
+        ), scope AS (
+            SELECT Year, State_Abbr, geo_code, election_date, election_type, contest_category,
+                   source_trust,
+                   CASE WHEN BOOL_AND(contest_key <> '') THEN COUNT(*) END AS distinct_contests,
+                   MAX(contest_votes) FILTER (WHERE single_vote AND contest_category = 'candidate'
+                                              AND contest_key <> '') AS top_votes
+            FROM contests
+            GROUP BY ALL
+        )
         SELECT
             Year,
             State_Abbr,
@@ -366,9 +389,13 @@ def _build_enr_rollup(
             FIRST(precincts_reported ORDER BY fully_reported, precincts_participating DESC,
                   CASE WHEN fully_reported THEN -precincts_reported ELSE precincts_reported END
                   NULLS LAST) AS precincts_reported,
-            BOOL_AND(fully_reported) AS is_certified_complete,
-            CAST(COUNT(DISTINCT source_r2_key) AS BIGINT) AS source_r2_key_count
+            BOOL_AND(fully_reported) AS all_precincts_reported,
+            CAST(COUNT(DISTINCT source_r2_key) AS BIGINT) AS source_r2_key_count,
+            MAX(distinct_contests) AS n_contests_all_methods,
+            MAX(top_votes) AS top_contest_votes
         FROM _enr_clean
+        JOIN scope USING (Year, State_Abbr, geo_code, election_date, election_type,
+                          contest_category, source_trust)
         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
         ORDER BY 1, 2, 3, 4, 5, 6, 7, 8
         """
@@ -392,8 +419,10 @@ def _build_enr_rollup(
                 "n_contests": int(r[12]),
                 "precincts_participating": int(r[13]) if r[13] is not None else None,
                 "precincts_reported": int(r[14]) if r[14] is not None else None,
-                "is_certified_complete": bool(r[15]),
+                ENR_ALL_PRECINCTS_REPORTED_COL: bool(r[15]),
                 "source_r2_key_count": int(r[16]),
+                "n_contests_all_methods": int(r[17]) if r[17] is not None else None,
+                "top_contest_votes": int(r[18]) if r[18] is not None else None,
             }
             for r in enr_rows
         ],
@@ -581,7 +610,7 @@ def _build_coverage_rollup(
                 "cvr_residual_reporting_mode": None,
                 "cvr_reconciliation_grade": None,
                 "has_enr": False,
-                "enr_is_certified_complete": False,
+                COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL: False,
                 "enr_has_ballot_modes": False,
                 "official_pdf_doc_count": 0,
                 "official_audit_pdf_count": 0,
@@ -634,9 +663,14 @@ def _build_coverage_rollup(
         b = _ensure_bucket(
             pk, row["county_fips_2022"], str(row["geo_grain"]), str(row["canonical_geo_label"])
         )
-        b["enr_is_certified_complete"] = (
-            not b["has_enr"] or b["enr_is_certified_complete"]
-        ) and row["is_certified_complete"] is True
+        row_all_reported = read_reporting_flag(
+            row,
+            ENR_ALL_PRECINCTS_REPORTED_COL,
+            LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL,
+        )
+        b[COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL] = (
+            not b["has_enr"] or b[COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL]
+        ) and row_all_reported
         b["has_enr"] = True
         if str(row["vote_type_canonical"]) != "all_modes_unsplit":
             b["enr_has_ballot_modes"] = True

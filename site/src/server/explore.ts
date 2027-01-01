@@ -2,7 +2,6 @@
 // over the loaded store. `data-service.ts` loads it and calls these.
 
 import {
-  classifyVsPeers,
   cleanNumeric,
   computeQuantiles,
   erratumMatchesPlace,
@@ -10,7 +9,6 @@ import {
   formatWilsonCI,
   isMaterialPartialCounty,
   isShareUnit,
-  minGapFor,
   normalizeVcuSearchBaseName,
   standing,
   toCsv,
@@ -33,7 +31,7 @@ import {
 import { erratumAppliesTo } from './held-back.js';
 import { partialNote, showMetric } from './missing.js';
 import type { Metric } from './offices.js';
-import { comparedNumber, compareWithSimilar, compareWithState } from './peers.js';
+import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates } from './peers.js';
 import { adjustedValue, typicalCounty } from './small-counties.js';
 import { partialShare } from './state-rate-math.js';
 import type { WithBasis } from './turnout.js';
@@ -218,9 +216,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
       }
 
       // Compared with the other states, as on the state's own page.
-      const cmp = classifyVsPeers(mv.value, [...inStates].filter(([abbr]) => abbr !== st.abbr).map(([, m]) => m.value), {
-        minAbsoluteDiff: minGapFor(spec.unit),
-      });
+      const cmp = compareWithStates(store, st.abbr, year, measureKey, mv.value, inStates);
       rows.push({
         id: st.abbr,
         name: st.name,

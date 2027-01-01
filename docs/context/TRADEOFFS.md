@@ -34,7 +34,7 @@ Durable tradeoffs and rejected alternatives that span multiple pods in `dad_data
 
 ## 6. Fail-Closed Release Gates & Immutable Content-Addressed Catalogs
 
-- **Decision:** `publish.py` refuses both rehearsal and `--publish` unless (a) `out/answers/finished.json` matches current code + output checksums, (b) `wrong_rows` is empty, (c) replaced survey tables pass `survey.yml` rules, and (d) any value diff vs. live carries checksum-scoped reasons in `expected_changes.json`.
+- **Decision:** `publish.py` refuses both rehearsal and `--publish` unless (a) `out/answers/finished.json` matches current code + output checksums, (b) `wrong_rows` is empty, (c) replaced survey tables pass `survey.yml` rules, and (d) any value diff vs. live carries checksum-scoped reasons in `expected_changes.json`. `--publish` also needs the site's live tests to have passed on exactly that release (`out/rehearsal/tested.json`, same release number).
 - **Why:** Silent upstream truncation or accidental regression must never overwrite a published civic dataset. Immutable content-addressed file paths preserve earlier releases; `whole_answer` bypasses DDK's silent 8 MiB response truncation.
 
 ## 7. Conservative Thread Limits in DocSpec Jobs

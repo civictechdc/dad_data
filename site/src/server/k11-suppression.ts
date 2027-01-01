@@ -54,6 +54,15 @@ export interface K11CureSuppressionResult {
   readonly collapsedStratumCount: number;
 }
 
+export interface K11SuppressionOptions {
+  /** Upstream-suppressed row counts per stratum (`k11StratumKey`), covering `k_suppressed` and cell-level nulls. */
+  readonly upstreamSuppressedByStratum?: ReadonlyMap<string, number>;
+}
+
+/** Canonical stratum key shared across upstream accounting and site-side 2D closure. */
+export const k11StratumKey = (year: number, countyFips: string, mailChannel: string): string =>
+  `${year}|${countyFips}|${mailChannel}`;
+
 /** Fails closed unless threshold is a finite real integer >= 11. */
 export function validateKThreshold(threshold: number): number {
   if (typeof threshold !== 'number' || !Number.isInteger(threshold) || threshold < K_SUPPRESSION_THRESHOLD) {
@@ -176,6 +185,7 @@ function makeOpaqueSuppressedRow(
 export function applyK11CureSuppression(
   rows: readonly NcMailRaceInputRow[],
   threshold = K_SUPPRESSION_THRESHOLD,
+  options: K11SuppressionOptions = {},
 ): K11CureSuppressionResult {
   const k = validateKThreshold(threshold);
   rows.forEach((row, idx) => validateRowAccounting(row, idx));
@@ -186,7 +196,7 @@ export function applyK11CureSuppression(
 
   const strata = new Map<string, NcMailRaceInputRow[]>();
   for (const row of rows) {
-    const key = `${row.year}|${row.countyFips}|${row.mailChannel}`;
+    const key = k11StratumKey(row.year, row.countyFips, row.mailChannel);
     const list = strata.get(key) ?? [];
     list.push(row);
     strata.set(key, list);
@@ -195,7 +205,8 @@ export function applyK11CureSuppression(
   const output: NcMailRaceSuppressedRow[] = [];
   let collapsedStratumCount = 0;
 
-  for (const stratumRows of strata.values()) {
+  for (const [stratumKey, stratumRows] of strata.entries()) {
+    const upstreamSuppressedCount = options.upstreamSuppressedByStratum?.get(stratumKey) ?? 0;
     const suppressed = stratumRows.map((r) => isPrimaryRowSuppressed(r, k));
 
     let changed = true;
@@ -227,6 +238,15 @@ export function applyK11CureSuppression(
       }
     }
 
+    // Never leave exactly one hidden row (County_Total - sum(visible) recovers it) or a single
+    // unsuppressed residual sibling in a stratum that already has upstream-suppressed rows.
+    if (
+      (upstreamSuppressedCount === 1 && suppressed.every((s) => !s)) ||
+      (upstreamSuppressedCount > 0 && suppressed.filter((s) => !s).length === 1)
+    ) {
+      suppressed.fill(true);
+    }
+
     const anyLeaky = RAW_AND_COMPLEMENT_CHECKS.some((check) => {
       const hiddenVals = stratumRows
         .filter((_, i) => suppressed[i])
@@ -234,7 +254,7 @@ export function applyK11CureSuppression(
       return needsSlackSuppression(hiddenVals, k);
     });
 
-    if (anyLeaky) {
+    if (anyLeaky || (upstreamSuppressedCount > 0 && suppressed.every(Boolean))) {
       collapsedStratumCount += 1;
       output.push(makeOpaqueSuppressedRow(stratumRows[0]!, true));
       continue;

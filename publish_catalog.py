@@ -7,19 +7,31 @@ import json
 from pathlib import Path
 import re
 
+from ddk.catalog_access import CatalogError, _norm_etag
+from ddk.catalog_query import compute_parquet_footer_sha256
+from ddk.platform import ObjectStoragePort
+from ddk.publication import _ObjectStorageRangeFile
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, ROOT, contract_columns, contract_path
 from answers_io import file_sha256
 from catalog_links import column_of, link, link_id, with_concepts
 from publish_gates import SURVEY_TABLES
+from publisher_discovery import (
+    ASSEMBLY,
+    DISCOVERY,
+    EARLIER_TECHNICAL,
+    TECHNICAL,
+    apply_review,
+    reviewed_discovery,
+    technical_notes,
+)
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
 SITE = SETTINGS["destination"]["properties"]["public_base_url"]
 BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
 PLACEHOLDER = re.compile(r"\w+ column '[^']*' \(")  # such as "t column 'x' (x; unit/scale: count)."
 UNIT = re.compile(r" \(unit/scale: [^()]*\)")
-ASSEMBLY = "urn:ddk:catalog:assembly"
 
 
 def carried_contract(dataset: dict, definition: dict) -> dict:
@@ -62,7 +74,16 @@ def live_descriptor(manifest: dict, catalog: dict) -> dict:
         )
         for dataset in catalog["datasets"]
     }
-    member = ("remote_key", "url", "sha256", "size", "rows", "etag", "partition_values")
+    member = (
+        "remote_key",
+        "url",
+        "sha256",
+        "footer_sha256",
+        "size",
+        "rows",
+        "etag",
+        "partition_values",
+    )
     tables = [
         {
             "table_name": dataset["alias"],
@@ -120,21 +141,59 @@ def add_wording(tables: list[dict], wording: dict[str, dict]) -> None:
             table |= {key: words[key] for key in ("title", "description", "row_meaning")}
 
 
-def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, dict]) -> None:
+def _looks_like_plain_limitations(limitations: str, plain_limits: str, record: dict) -> bool:
+    """True when `limitations` matches current wording or prior non-technical plain cautions."""
+    if not limitations or limitations == plain_limits:
+        return True
+    prior_plain = {
+        c.get("details", "")
+        if c.get("summary") == "Read the full publisher warning about these figures."
+        else c.get("summary", "")
+        for c in record.get("cautions", [])
+        if not c.get("summary", "").startswith((TECHNICAL, EARLIER_TECHNICAL))
+    }
+    lines = [line for line in limitations.splitlines() if line]
+    return bool(lines) and all(line in prior_plain for line in lines)
+
+
+def add_sources(
+    descriptor: dict,
+    wording: dict[str, dict],
+    sources: dict[str, dict],
+    *,
+    replaced: Iterable[str] | None = None,
+) -> None:
     """Give every table its plain warnings, its original publishers and their licenses.
 
     The contract's `limitations` hold one plain warning a line. The text for analysts that was there
     moves to `technicalNotes` in the table's discovery record.
     """
-    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
-    records = {record["target"]["datasetId"]: record for record in discovery["records"]}
+    discovery = descriptor["extensions"][DISCOVERY]
+    records = {
+        r["target"]["datasetId"]: r
+        for r in discovery["records"]
+        if r["target"].get("kind", "dataset") == "dataset"
+    }
+    replaced_names = None if replaced is None else set(replaced)
     for table in descriptor["tables"]:
         name, record = table["contract_object"], records[table["catalog_id"]]
         words, description = wording[name], table["contract"]["description"]
         # A table built here comes with its technical text each time, any other only the first time.
-        if name in CONTRACTS or name in SURVEY_TABLES or "technicalNotes" not in record:
-            record["technicalNotes"] = description.get("limitations", "")
-        description["limitations"] = "\n".join(words["limitations"])
+        # Unreplaced survey tables still carry last release's plain limitations in `description`.
+        plain_limits = "\n".join(words["limitations"])
+        current_limits = description.get("limitations", "")
+        survey_reloaded = name in SURVEY_TABLES and (
+            name in replaced_names
+            if replaced_names is not None
+            else not _looks_like_plain_limitations(current_limits, plain_limits, record)
+        )
+        if name in CONTRACTS or survey_reloaded:
+            record["technicalNotes"] = current_limits
+        elif "terms" in discovery.get("defaults", {}):
+            record["technicalNotes"] = technical_notes(record)
+        else:
+            record.setdefault("technicalNotes", current_limits)
+        description["limitations"] = plain_limits
         record["cautions"] = [{"summary": warning} for warning in words["limitations"]]
         publishers = [sources["publishers"][key] for key in words["publishers"]]
         record["publishers"] = [
@@ -191,7 +250,14 @@ def use_plain_words(tables: list[dict], plain: dict[str, dict]) -> None:
                 column["description"] = own.get(column["name"], text)
 
 
-def add_texts(descriptor: dict, concepts: list[dict], *, root: Path = ROOT) -> None:
+def add_texts(
+    descriptor: dict,
+    concepts: list[dict],
+    *,
+    root: Path = ROOT,
+    settings: dict = SETTINGS,
+    replaced: Iterable[str] | None = None,
+) -> None:
     """Say what every table and column means, in the words that visitors read."""
     tables = descriptor["tables"]
     texts = {
@@ -200,8 +266,17 @@ def add_texts(descriptor: dict, concepts: list[dict], *, root: Path = ROOT) -> N
     }
     with_concepts(tables, concepts)
     add_wording(tables, texts["wording"])
-    add_sources(descriptor, texts["wording"], texts["publishers"])
+    project = {"id": descriptor["project_id"], "version": descriptor["version"]}
+    review = reviewed_discovery(root, project, settings["discovery_sha256"])
+    discovery = descriptor["extensions"][DISCOVERY]
+    previous = {
+        r["target"]["datasetId"]: r.copy()
+        for r in discovery["records"]
+        if r["target"]["kind"] == "dataset"
+    }
+    add_sources(descriptor, texts["wording"], texts["publishers"], replaced=replaced)
     ask_plainly(descriptor, texts["questions"])
+    descriptor["extensions"][DISCOVERY] = apply_review(discovery, review, previous)
     drop_placeholders(tables)
     describe_columns(tables, texts["columns"])
     use_plain_words(tables, texts["plain_words"])
@@ -213,6 +288,8 @@ def replace_file(
     """Point a table at a new file. Returns the file by its address, or nothing if it is the same."""
     digest = digests[file] if digests is not None and file in digests else file_sha256(file)
     if digest == table["members"][0]["sha256"]:
+        if not table["members"][0].get("footer_sha256"):
+            table["members"][0]["footer_sha256"] = compute_parquet_footer_sha256(file)
         return {}
     key = f"data/objects/{digest}/{file.name}"
     table["members"] = [
@@ -220,11 +297,38 @@ def replace_file(
             "remote_key": key,
             "url": f"{SITE}/{key}",
             "sha256": digest,
+            "footer_sha256": compute_parquet_footer_sha256(file),
             "size": file.stat().st_size,
             "rows": pq.read_metadata(file).num_rows,
         }
     ]
     return {key: file}
+
+
+def strong_etag(storage: ObjectStoragePort, key: str) -> str:
+    etag = storage.head_object(key).get("etag")
+    if _norm_etag(etag) is None:
+        raise CatalogError("CATALOG-REMOTE-INTEGRITY", f"{key} has no strong ETag")
+    return etag
+
+
+def backfill_carried_footers(descriptor: dict, storage: ObjectStoragePort) -> None:
+    """Hash missing Parquet footers in place after replacements and retirements."""
+    for table in descriptor["tables"]:
+        for member in table["members"]:
+            if member.get("footer_sha256"):
+                continue
+            key = member["remote_key"]
+            # Pin all three ranges (header, trailer, metadata) to the same object version.
+            etag = member.get("etag") or strong_etag(storage, key)
+            with _ObjectStorageRangeFile(
+                storage,
+                key,
+                expected_size=member["size"],
+                expected_sha256=member["sha256"],
+                expected_etag=etag,
+            ) as reader:
+                member["footer_sha256"] = compute_parquet_footer_sha256(reader, reader.size)
 
 
 def replace_carried(
@@ -356,8 +460,8 @@ def add_tables(
     What a contract can't say, such as the years that a table covers, comes from the table it is `like`.
     """
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
-    records = descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"]
-    topics = {topic["id"]: topic for record in records for topic in record["topics"]}
+    records = descriptor["extensions"][DISCOVERY]["records"]
+    topics = {topic["id"]: topic for record in records for topic in record.get("topics", [])}
     new = [name for name in added if name not in tables]
     for name, place in added.items():
         if name in tables:
@@ -455,7 +559,7 @@ def retire_tables(descriptor: dict, names: Iterable[str]) -> None:
     for item in descriptor["products"].values():
         for ports in item.keys() & {"inputPorts", "outputPorts"}:
             item[ports] = [port for port in item[ports] if port["contractId"] not in contracts]
-    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
+    discovery = descriptor["extensions"][DISCOVERY]
     discovery["records"] = [
         record
         for record in discovery["records"]

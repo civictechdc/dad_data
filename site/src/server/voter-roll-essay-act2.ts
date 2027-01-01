@@ -1,5 +1,6 @@
 /** Compare address-check notices for the same states in both elections. */
 import { sumPairedRatio } from './analytics.js';
+import type { StateComment } from './types.js';
 
 export const ACT2_COPY = {
   heading: 'How did address checks change after states left ERIC?',
@@ -26,6 +27,7 @@ export interface EricNoticeStateRow {
   readonly ericGroup: EricGroup;
   readonly registeredVoters: number;
   readonly confnotcTot: number | null;
+  /** Notices nobody replied to or the post office sent back. */
   readonly confnotcUnret: number | null;
   /** Only offices with both counts contribute to this pair. Missing metadata cannot establish a denominator. */
   readonly pairedUnretNum?: number | null;
@@ -56,8 +58,6 @@ interface MatchedNoticeState {
   readonly stateName: string;
   readonly before: NoticeCounts;
   readonly after: NoticeCounts;
-  readonly totalSent2024: number;
-  readonly registeredVoters2024: number;
 }
 
 interface NoticeSensitivity {
@@ -75,6 +75,18 @@ interface NoticeSensitivity {
   })[];
 }
 
+/** A state a reader should know about before comparing how many notices its group sent. */
+export interface NoticeRateState {
+  readonly stateAbbr: string;
+  readonly stateName: string;
+  /** The group's rates without this state, if its change then turns around or shrinks to less than half. */
+  readonly without: { readonly rate2020: number; readonly rate2024: number } | null;
+  /** The years in which its offices sent more notices than they had registered voters. */
+  readonly aboveRegistered: readonly { readonly year: number; readonly sent: number; readonly registered: number }[];
+  /** What the state wrote about these notices in the two surveys. */
+  readonly comments: readonly StateComment[];
+}
+
 export interface EricSlopeGroupSummary {
   readonly group: EricGroup;
   readonly label: string;
@@ -83,6 +95,7 @@ export interface EricSlopeGroupSummary {
   readonly noticeRate2020: number | null;
   readonly noticeRate2024: number | null;
   readonly deltaPp: number | null;
+  readonly rateStates: readonly NoticeRateState[];
   readonly unreturnedShare2020: number | null;
   readonly unreturnedShare2024: number | null;
   readonly unreturnedDeltaPp: number | null;
@@ -111,6 +124,8 @@ export interface EricExitStateSparkline {
 
 export interface Act2VoterRollInput {
   readonly rows: readonly EricNoticeStateRow[];
+  /** What the states in `rateStates` wrote about their notices, by state. */
+  readonly stateComments?: Readonly<Record<string, readonly StateComment[]>>;
   readonly hideOhio?: boolean;
   readonly excludedExitStates?: readonly string[];
 }
@@ -184,41 +199,69 @@ function unansweredCounts(r: NoticeRateRow): NoticeCounts | null {
   return { unanswered: n, sent: d };
 }
 
+type Ratio = readonly [part: number, whole: number];
+
 // Compare fractions exactly. A floating-point subtraction can push an exact half over the threshold.
-function shareChange(before: NoticeCounts, after: NoticeCounts) {
-  const a = BigInt(before.sent), b = BigInt(after.sent);
-  return { numerator: BigInt(after.unanswered) * a - BigInt(before.unanswered) * b, denominator: a * b };
+function change(before: Ratio, after: Ratio) {
+  const a = BigInt(before[1]), b = BigInt(after[1]);
+  return { numerator: BigInt(after[0]) * a - BigInt(before[0]) * b, denominator: a * b };
 }
 
-function noticeSensitivity(
-  states: readonly MatchedNoticeState[], before: NoticeCounts, after: NoticeCounts,
-): NoticeSensitivity | null {
-  if (states.length < 2) return null;
-  const pooled = shareChange(before, after);
-  if (pooled.numerator === 0n) return null;
-  const omit = (total: NoticeCounts, part: NoticeCounts) =>
-    ({ unanswered: total.unanswered - part.unanswered, sent: total.sent - part.sent });
+/** A group's ratios without one state, if less than half of the group's change is left then, or it turns around. */
+function withoutState(before: Ratio, after: Ratio, stateBefore: Ratio, stateAfter: Ratio) {
+  if (![...before, ...after, ...stateBefore, ...stateAfter].every(Number.isSafeInteger)) return null;
+  const pooled = change(before, after);
+  const first: Ratio = [before[0] - stateBefore[0], before[1] - stateBefore[1]];
+  const last: Ratio = [after[0] - stateAfter[0], after[1] - stateAfter[1]];
+  if (pooled.numerator === 0n || first[1] <= 0 || last[1] <= 0) return null;
+  const rest = change(first, last);
+  const twiceRemaining = 2n * rest.numerator * pooled.denominator;
+  const original = pooled.numerator * rest.denominator;
+  if (original > 0n ? twiceRemaining >= original : twiceRemaining <= original) return null;
+  return { before: first[0] / first[1], after: last[0] / last[1], reverses: rest.numerator * pooled.numerator < 0n };
+}
+
+function noticeSensitivity(states: readonly MatchedNoticeState[], before: NoticeCounts, after: NoticeCounts): NoticeSensitivity | null {
+  const ratio = (c: NoticeCounts): Ratio => [c.unanswered, c.sent];
   const drivers = states.flatMap(state => {
-    const first = omit(before, state.before);
-    const last = omit(after, state.after);
-    const rest = shareChange(first, last);
-    // Less than half the original change remains in its original direction, including a reversal.
-    const twiceRemaining = 2n * rest.numerator * pooled.denominator;
-    const original = pooled.numerator * rest.denominator;
-    if (original > 0n ? twiceRemaining >= original : twiceRemaining <= original) return [];
-    return [{
+    const rest = withoutState(ratio(before), ratio(after), ratio(state.before), ratio(state.after));
+    return rest ? [{
       ...state,
-      reversesDirection: rest.numerator * pooled.numerator < 0n,
-      withoutShare2020: first.unanswered / first.sent, withoutShare2024: last.unanswered / last.sent,
+      reversesDirection: rest.reverses, withoutShare2020: rest.before, withoutShare2024: rest.after,
       sentShare2020: state.before.sent / before.sent, sentShare2024: state.after.sent / after.sent,
       unansweredShare2020: before.unanswered ? state.before.unanswered / before.unanswered : null,
       unansweredShare2024: after.unanswered ? state.after.unanswered / after.unanswered : null,
-    }];
+    }] : [];
   });
   return drivers.length ? {
     pooledShare2020: before.unanswered / before.sent, pooledShare2024: after.unanswered / after.sent,
     states, drivers,
   } : null;
+}
+
+function noticeRateStates(
+  states: readonly { readonly before: NoticeRateRow; readonly after: NoticeRateRow }[], comments: Act2VoterRollInput['stateComments'],
+): NoticeRateState[] {
+  const ratio = (r: NoticeRateRow): Ratio => [r.confnotcTot, r.registeredVoters];
+  const total = (side: 'before' | 'after') =>
+    states.map((s) => ratio(s[side])).reduce<Ratio>((sum, r) => [sum[0] + r[0], sum[1] + r[1]], [0, 0]);
+  const before = total('before'), after = total('after');
+  return states.flatMap((s) => {
+    const rest = withoutState(before, after, ratio(s.before), ratio(s.after));
+    const aboveRegistered = [s.before, s.after].filter((r) => r.confnotcTot > r.registeredVoters)
+      .map((r) => ({ year: r.year, sent: r.confnotcTot, registered: r.registeredVoters }));
+    if (!rest && !aboveRegistered.length) return [];
+    const { stateAbbr, stateName } = s.after;
+    const without = rest && { rate2020: rest.before, rate2024: rest.after };
+    return [{ stateAbbr, stateName, without, aboveRegistered, comments: comments?.[stateAbbr] ?? [] }];
+  }).sort((a, b) => a.stateName.localeCompare(b.stateName));
+}
+
+/** The states whose own words belong next to their group's number of notices, with and without Ohio. */
+export function statesToExplain(input: Act2VoterRollInput): string[] {
+  const states = [false, true].flatMap((hideOhio) =>
+    buildAct2VoterRollEssay({ ...input, hideOhio }).slopeGroups.flatMap((g) => g.rateStates.map((s) => s.stateAbbr)));
+  return [...new Set(states)].sort();
 }
 
 export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRollModel {
@@ -248,7 +291,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
         year: row.year,
         filedUnreturned: row.confnotcUnret,
         filedTotalSent: row.confnotcTot,
-        plainExplanation: `${row.stateName} reported ${row.confnotcUnret.toLocaleString('en-US')} unreturned notices out of ${row.confnotcTot.toLocaleString('en-US')} notices sent in ${row.year}. We keep the filed count visible and exclude it from unreturned-share totals.`,
+        plainExplanation: `${row.stateName} reported ${row.confnotcUnret.toLocaleString('en-US')} unreturned notices out of ${row.confnotcTot.toLocaleString('en-US')} notices sent in ${row.year}.`,
       });
     }
     for (const c of row.impossibleCounties ?? []) {
@@ -260,7 +303,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
         year: row.year,
         filedUnreturned: c.filedUnreturned,
         filedTotalSent: c.filedTotalSent,
-        plainExplanation: `${c.countyName}, ${row.stateName} reported ${c.filedUnreturned.toLocaleString('en-US')} unanswered notices out of ${c.filedTotalSent.toLocaleString('en-US')} sent in ${row.year}. We leave both counts out of the unanswered share.`,
+        plainExplanation: `${c.countyName}, ${row.stateName} reported ${c.filedUnreturned.toLocaleString('en-US')} unanswered notices out of ${c.filedTotalSent.toLocaleString('en-US')} sent in ${row.year}.`,
       });
     }
   }
@@ -289,7 +332,6 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
       const last = unansweredCounts(after);
       return first && last ? [{
         stateAbbr: after.stateAbbr, stateName: after.stateName, before: first, after: last,
-        totalSent2024: after.confnotcTot, registeredVoters2024: after.registeredVoters,
       }] : [];
     }).sort((a, b) => a.stateAbbr.localeCompare(b.stateAbbr));
     function totals(side: 'before' | 'after') {
@@ -305,6 +347,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
     return {
       group, label: ERIC_GROUP_LABELS[group], stateCount: states.length, unreturnedStateCount: matched.length,
       noticeRate2020: a.rate, noticeRate2024: b.rate, deltaPp: difference(a.rate, b.rate),
+      rateStates: noticeRateStates(states, input.stateComments),
       unreturnedShare2020: a.unreturnedShare, unreturnedShare2024: b.unreturnedShare,
       unreturnedDeltaPp: difference(a.unreturnedShare, b.unreturnedShare),
       unreturnedSensitivity: a.counts && b.counts ? noticeSensitivity(matched, a.counts, b.counts) : null,

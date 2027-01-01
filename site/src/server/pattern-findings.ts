@@ -23,6 +23,7 @@ import {
   isPresent,
   KIND_LABEL,
   median,
+  NO_SECOND_SOURCE,
   pageOf,
   stateNameOf,
 } from './finding-rules.js';
@@ -37,6 +38,7 @@ import {
   yearSpan,
   capitalize,
 } from './narrative.js';
+import { paperlessSeries } from './paperless.js';
 import { buildMissingFinding } from './reporting.js';
 import type { CheckItem, ContextNote, FindingDetail, StateMultipleItem, TimeSeriesPoint } from './types.js';
 
@@ -115,10 +117,6 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
 
   const notVotingLeft = median(rates(left, year, 'nonvoting_removal_rate'));
   const notVotingStayed = median(rates(stayed, year, 'nonvoting_removal_rate'));
-  const churnRatio = (group: string[]) =>
-    median((store.countiesByYear.get(year) ?? []).filter((c) => group.includes(c.stateAbbr)).map((c) => c.purgeChurnRatio));
-  const churnLeft = churnRatio(left);
-  const churnStayed = churnRatio(stayed);
   const higher = (a: number | null, b: number | null) => (a === null || b === null ? null : a > b);
 
   // The headline is this gap, and people removed after no reply and no vote are part of it, so neither can check it.
@@ -138,9 +136,22 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
           : `Removals after no reply and no vote were ${notVotingLeft > notVotingStayed ? 'higher' : 'lower'} in states that left: ${perHundredShort(notVotingLeft)}, compared with ${perHundredShort(notVotingStayed)}.`,
       technicalDetail: `Median A12e ÷ A1a: left ${pct(notVotingLeft)}, stayed ${pct(notVotingStayed)}.`,
     },
+    {
+      id: 'level-before',
+      source: `Federal election survey, ${beforeYear}`,
+      plainSummary: `In ${beforeYear}, before most of them left, it was ${perHundredShort(before.groupA)} in the typical state that left and ${perHundredShort(before.groupB)} in the typical state that stayed.`,
+      technicalDetail: `Median A12a ÷ A1a: left ${pct(before.groupA)} (n=${before.groupACount}), stayed ${pct(before.groupB)} (n=${before.groupBCount}).`,
+    },
   ];
 
-  const checks: CheckItem[] = [
+  // "More now" would suggest that leaving caused it, so say so when the difference is older than that.
+  const olderGap = level === 'more' && gapBefore > tol && gapNow - gapBefore <= tol;
+  const churnOf = (group: string[], yr: number) =>
+    median((store.countiesByYear.get(yr) ?? []).filter((c) => group.includes(c.stateAbbr)).map((c) => c.purgeChurnRatio));
+  const churnYear = olderGap ? beforeYear : year;
+  const churnLeft = churnOf(left, churnYear);
+  const churnStayed = churnOf(stayed, churnYear);
+  const afterLeaving: CheckItem[] = [
     makeCheck(
       'change',
       `The election before, ${beforeYear}`,
@@ -161,10 +172,34 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
       higher(churnLeft, churnStayed),
       churnLeft === null || churnStayed === null
         ? 'We have no estimate of expected moves and deaths for one of the groups.'
-        : `Compared with how many people moved or died, the typical county removed ${churnLeft.toFixed(1)} times as many in states that left, and ${churnStayed.toFixed(1)} times as many in states that stayed.`,
+        : `Compared with how many people moved or died${olderGap ? ` before the ${beforeYear} election` : ''}, the typical county removed ${churnLeft.toFixed(1)} times as many in states that left, and ${churnStayed.toFixed(1)} times as many in states that stayed.`,
       `County median purge_vs_expected_churn_ratio: left ${churnLeft?.toFixed(2) ?? 'n/a'}, stayed ${churnStayed?.toFixed(2) ?? 'n/a'}.`,
     )),
   ];
+  const [change, eachState, expectedMoves] = afterLeaving as [CheckItem, CheckItem, CheckItem];
+  // Each title gets the checks that could prove it wrong. What happened after states left says nothing about a gap that is older.
+  const enough = (group: string[], n: number) => n >= FINDING_RULES.minYearCoverage * group.length;
+  const earlier = store.availableYears
+    .filter((yr) => yr < beforeYear)
+    .map((yr) => ({ yr, a: rates(left, yr, 'purge_rate'), b: rates(stayed, yr, 'purge_rate') }))
+    .filter(({ a, b }) => enough(left, a.length) && enough(stayed, b.length))
+    .map(({ yr, a, b }) => ({ yr, gap: median(a)! - median(b)! }))
+    .reverse();
+  const hadGap = earlier.filter((e) => e.gap > tol);
+  const checks = olderGap
+    ? [
+        makeCheck(
+          'earlier-elections',
+          `Elections before ${beforeYear}`,
+          earlier.length === 0 ? null : hadGap.length >= earlier.length * FINDING_RULES.mostYears,
+          earlier.length === 0
+            ? 'Too few of these states reported earlier elections.'
+            : `The typical state that later left had also taken more people off its list in ${hadGap.length} of the ${earlier.length} elections before ${beforeYear}${hadGap.length > 0 ? `: ${joinWords(hadGap.map((e) => String(e.yr)))}` : ''}.`,
+          `${earlier.map((e) => `${e.yr}: ${(e.gap * 100).toFixed(2)} points`).join(', ')}. It agrees if the gap was above ${(tol * 100).toFixed(2)} points in at least two in three.`,
+        ),
+        expectedMoves,
+      ]
+    : [change, eachState, expectedMoves];
   const counts = countChecks(checks);
 
   const makeItem = (abbr: string): StateMultipleItem | null => {
@@ -212,8 +247,6 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
         : `The gap was already there in ${beforeYear}, before most of them left, and it was wider then.`;
   const sentence = `In ${year}, the typical state that left ERIC took ${perHundred(now.groupA)} registered voters off its list. The typical state that stayed took ${perHundredShort(now.groupB)}.`;
   const id = `pattern-eric-removals-${year}`;
-  // "More now" would suggest that leaving caused it, so say so when the difference is older than that.
-  const olderGap = level === 'more' && gapBefore > tol && gapNow - gapBefore <= tol;
   const title = olderGap
     ? 'States that left a shared voter list program were already taking more people off their lists before most of them left'
     : level === 'about as many'
@@ -276,7 +309,11 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
     },
     basis,
     checks,
+    secondSource: NO_SECOND_SOURCE,
     context: [
+      ...(olderGap
+        ? [{ id: 'after-leaving', source: 'After they left', plainSummary: `${change.plainSummary} ${eachState.plainSummary}`, technicalDetail: `${change.technicalDetail} ${eachState.technicalDetail}` }]
+        : []),
       {
         id: 'who-left',
         source: 'ERIC membership records',
@@ -336,29 +373,7 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
     .filter((y) => y <= year)
     .slice(0, FINDING_RULES.patternElections)
     .sort((a, b) => a - b);
-  const series: TimeSeriesPoint[] = years.map((yr) => {
-    let using = 0;
-    let all = 0;
-    for (const st of store.statesByAbbr.values()) {
-      if (st.isTerritory) continue;
-      const row = store.mart5ByStateYear.get(`${yr}:${st.abbr}`);
-      const p = cleanNumeric(row?.eavs_paperless_dre_jurisdictions);
-      const t = cleanNumeric(row?.eavs_jurisdiction_count);
-      if (p !== null && t !== null && t > 0) {
-        using += p;
-        all += t;
-      }
-    }
-    return {
-      year: yr,
-      value: all > 0 ? using / all : null,
-      peerMedian: null,
-      peerP25: null,
-      peerP75: null,
-      numerator: using,
-      denominator: all,
-    };
-  });
+  const series = paperlessSeries(store, years);
   const last = series[series.length - 1];
   const first = series.find((s) => s.value !== null);
   const states = [...dre.standaloneStates].sort((a, b) => b.verifiedStandalone - a.verifiedStandalone);
@@ -463,6 +478,7 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
     csvExportUrl: `/api/findings/${id}/export.csv`,
     basis,
     checks,
+    secondSource: null,
     context: [
       ...(trend && first && last && first.value !== null && last.value !== null
         ? [

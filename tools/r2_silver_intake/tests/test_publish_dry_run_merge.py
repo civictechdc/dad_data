@@ -13,6 +13,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from r2_silver_intake.cli import DEFAULT_RAW_BUCKET, R2ObjectInfo, StreamVerificationResult
+from r2_silver_intake.cli._release_merge import _merge_live_catalog_entries
 from r2_silver_intake.cli.normalize_r2_silver import (
     TABULAR_INDEX_ARROW_SCHEMA,
     TABULAR_INDEX_COLUMNS,
@@ -131,7 +132,7 @@ def _write_schema_catalog(path: Path, keys: list[str]) -> Path:
                 "route": "tabular",
                 "declared_ext": ".csv",
                 "detected_format": "csv",
-                "license_class": "",
+                "license_class": "public_domain_state",
                 "stored_bytes": 100,
                 "pii_columns": "[]",
                 "quarantine_reason": "",
@@ -248,6 +249,7 @@ def test_dry_run_merge_live_simulates_without_writes_or_source_mutation(tmp_path
         "entries": [
             {
                 "r2_key": "companions-cache/example/pre.parquet",
+                "license_class": "public_domain_state",
                 "row_count": 50,
                 "parquet_bytes": 2048,
                 "parquet_sha256": "b" * 64,
@@ -353,7 +355,10 @@ def test_dry_run_merge_live_simulates_without_writes_or_source_mutation(tmp_path
     # Record exact source tree before dry-run (note: no _tabular_cluster_index.parquet yet!).
     before_snap = _snapshot_tree(silver_v1)
 
-    sc_path = _write_schema_catalog(tmp_path / "schema_catalog.parquet", ["raw/id/new.csv"])
+    sc_path = _write_schema_catalog(
+        tmp_path / "schema_catalog.parquet",
+        ["raw/id/new.csv", "raw/id/pre.csv", "companions-cache/example/pre.parquet"],
+    )
     out_dir = tmp_path / "dry_out"
     out_cat = out_dir / "silver_catalog.dry.v1.json"
 
@@ -434,3 +439,164 @@ def test_dry_run_merge_live_empty_bucket_stays_read_only(tmp_path: Path) -> None
     assert res["merged_index_families"] == []
     assert res["carried_forward_count"] == 0
     assert res["summary"]["total_silver_parquets"] == 2
+
+
+def test_public_merge_checks_ordinary_derived_and_truncated_sources(tmp_path: Path) -> None:
+    """Exercise release 3 -> 4 with hidden, quarantined and unverifiable inputs."""
+    client = _ReadOnlyMockR2Client()
+    clear_key = "raw/tx/counts.csv"
+    restricted = "raw/fetched-tier-bc/pa_voter_file/report.csv"
+    held = "raw/tx/pending.csv"
+    old: dict[str, Any] = {"release_ordinal": 3, "families": {}, "derived_families": {}}
+    prior: dict[str, Any] = {}
+
+    def seed(name: str, keys: list[str], *, derived: bool = False, **extra: Any) -> str:
+        family = "derived" if derived else "tabular"
+        key = f"silver/v1/{family}/{name}.parquet"
+        sha, md5, size = client.put_raw(key, b"synthetic prior artifact")
+        art = dict(
+            silver_r2_key=key,
+            receipt_r2_key=f"{key}.sha256.json",
+            adapter_id="tabular",
+            parser_version="v1",
+            row_count=7,
+            parquet_bytes=size,
+            parquet_sha256=sha,
+            parquet_md5=md5,
+            raw_r2_keys=keys,
+            **extra,
+        )
+        section = old["derived_families" if derived else "families"]
+        section.setdefault(family, {"artifacts": []})["artifacts"].append(art)
+        return key
+
+    keep = seed("keep", [clear_key])
+    denied = seed("restricted", [clear_key, restricted])
+    pending = seed("pending", [held], derived=True)
+    latched = seed("latched", ["raw/tx/reviewed.csv"])
+    client.put_raw(
+        "manifests/raw_archive_manifest.v1.json",
+        json.dumps(
+            {
+                "objects": [
+                    {"r2_key": "raw/tx/reviewed.csv", "disposition": "ring1_enclave_permanent"}
+                ]
+            }
+        ).encode(),
+    )
+    partial = seed("partial", [clear_key], raw_r2_keys_truncated=True, raw_r2_key_count=2)
+    concealed = seed("masked", [clear_key], raw_r2_keys_truncated=True, raw_r2_key_count=2)
+    prior[concealed] = dict(
+        silver_r2_key=concealed,
+        raw_r2_key_count=2,
+        raw_r2_keys=[clear_key, restricted],
+        raw_r2_keys_truncated=False,
+    )
+    legacy = seed("legacy", [])
+    client.put_raw(
+        f"{legacy}.sha256.json",
+        json.dumps({"raw_sha256": {"raw/pa/2024_Deficiency_List.pdf": "a" * 64}}).encode(),
+    )
+    client.put_raw("manifests/silver_catalog.v1.json", json.dumps(old).encode())
+    client.put_raw("manifests/silver_lineage.v1.json", json.dumps({"entries": prior}).encode())
+    idx_key = "silver/v1/tabular/_tabular_cluster_index.parquet"
+    client.put_raw(
+        idx_key,
+        _make_cluster_index_bytes(
+            [
+                dict(
+                    source_group="group",
+                    header_sig="s",
+                    silver_r2_key=denied,
+                    parquet_sha256="a" * 64,
+                    parquet_bytes=1,
+                    row_count=7,
+                    col_count=2,
+                    source_file_count=1,
+                    source_r2_keys_json=json.dumps([restricted]),
+                ),
+            ],
+            silver_r2_key=idx_key,
+        ),
+    )
+    root = tmp_path / "staged"
+    staged = _make_staged_tabular_parquet(
+        root / "tabular", filename="new.parquet", raw_key=clear_key, county="Test", votes=120
+    )
+    schema = _write_schema_catalog(tmp_path / "sc.parquet", [clear_key, held])
+    df = pd.read_parquet(schema)
+    df.loc[df.r2_key == held, "quarantine_reason"] = "incomplete review"
+    df.to_parquet(schema, index=False)
+    out = tmp_path / "report/silver_catalog.v1.json"
+    result = publish_silver_release(
+        silver_v1_root=root,
+        schema_catalog_path=schema,
+        out_catalog_path=out,
+        client=client,
+        dry_run=True,
+        merge_live=True,
+        run_odcs_gate=False,
+    )
+    assert client.write_ops == []
+    assert result["release_ordinal"] == 4
+    assert result["carried_forward_count"] == 1
+    catalog = json.loads(out.read_text(encoding="utf-8"))
+    exclusions = catalog["carry_forward_exclusions"]
+    assert {e["silver_r2_key"]: e["reason"] for e in exclusions} == {
+        denied: "ring1_enclave_permanent",
+        pending: "quarantine_unreviewed",
+        latched: "ring1_enclave_permanent",
+        partial: "raw_r2_keys_truncated",
+        concealed: "ring1_enclave_permanent",
+        legacy: "ring1_enclave_permanent",
+    }
+    assert sum(e["row_count"] for e in exclusions) == 42
+    assert result["carry_forward_exclusions"] == exclusions
+    assert restricted not in json.dumps(catalog)
+    assert not catalog["derived_families"]
+    arts = {a["silver_r2_key"]: a for a in catalog["families"]["tabular"]["artifacts"]}
+    assert set(arts) == {keep, idx_key, f"silver/v1/tabular/{staged.name}"}
+    assert arts[idx_key]["row_count"] == 1
+    assert catalog["summary"]["total_silver_rows"] == 9
+    lineage = json.loads((out.parent / "silver_lineage.v1.json").read_text(encoding="utf-8"))
+    assert set(lineage["entries"]) == set(arts)
+
+
+def test_public_merge_without_receipts_excludes_incomplete_or_held_siblings() -> None:
+    """Direct catalog merges have no client to fill in truncated or missing sources."""
+    clean = "raw/tx/counts.csv"
+    cases = {
+        "ok": {"raw_r2_keys": [clean]},
+        "review": {"raw_r2_keys": [clean], "allow_public_silver": False},
+        "blocked": {"raw_r2_keys": [clean, "raw/pa/2024_Deficiency_List.pdf"]},
+        "truncated": {"raw_r2_keys": [clean], "raw_r2_keys_truncated": True},
+        "short": {"raw_r2_keys": [clean], "raw_r2_key_count": 2},
+        "unknown": {},
+    }
+    keys = {name: f"silver/v1/tabular/{name}.parquet" for name in cases}
+    md5 = "a" * 32
+    arts = [
+        {"silver_r2_key": keys[name], "parquet_md5": md5, "row_count": 1, **fields}
+        for name, fields in cases.items()
+    ]
+    live = {"families": {"tabular": {"artifacts": arts}}}
+    before = json.dumps(live)
+    catalog: dict[str, Any] = {}
+    carried = _merge_live_catalog_entries(
+        catalog,
+        live_catalog=live,
+        existing_objects={k: R2ObjectInfo(key=k, size=1, etag=md5) for k in keys.values()},
+        staged_keys=set(),
+        staged_base_keys=set(),
+        explicit_prune_keys=set(),
+    )
+    assert carried == [keys["ok"]]
+    assert {e["silver_r2_key"]: e["reason"] for e in catalog["carry_forward_exclusions"]} == {
+        keys["review"]: "quarantine_unreviewed",
+        keys["blocked"]: "ring1_enclave_permanent",
+        keys["truncated"]: "raw_r2_keys_truncated",
+        keys["short"]: "raw_r2_keys_truncated",
+        keys["unknown"]: "missing_raw_sources",
+    }
+    assert catalog["summary"]["total_silver_rows"] == 1
+    assert json.dumps(live) == before

@@ -1,12 +1,14 @@
 -- The federal election survey with one row for each office and one column for each question. `survey_final_answers` holds the
--- numbers and `survey_words` the words. An answer below 0 is a code for why there is no number, so its cell stays empty.
+-- numbers and `survey_words` the words. Only known missing-value codes (-66, -77, -88, -99, -99999) stay empty; real negative
+-- counts stay visible as filed so corrections.csv and survey checks can flag and explain them.
 -- `nth` brings the answers of each office together first. Without it the wide table needs too much memory.
 WITH answers AS (
   SELECT line, question, answer, CAST(answer AS BIGINT) AS whole, CAST(NULL AS VARCHAR) AS words
   FROM survey_final_answers
-  WHERE answer >= 0
+  WHERE answer >= 0 OR answer NOT IN (-66, -77, -88, -99, -99999)
   UNION ALL
-  SELECT line, question, NULL, NULL, words
+  -- Keep the original text in survey_filed_words. Only the public copy hides contact details.
+  SELECT line, question, NULL, NULL, survey_public_text(words)
   FROM survey_words
 ), given AS (
   SELECT *, row_number() OVER (PARTITION BY line) AS nth

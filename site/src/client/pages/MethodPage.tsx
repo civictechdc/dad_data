@@ -11,6 +11,7 @@ import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_COVERAGE, MIN_FULL_STA
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { CONTACT_EMAIL, ERRATA_EDIT_URL, SITE_NAME, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 
 /** The list of known errors is over a thousand lines long, so the page opens with the first few. */
 const FIRST_ERRATA = 10;
@@ -54,7 +55,6 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
   if (!data) return <LoadingState message="Loading how we know..." />;
 
   const n = (v: number) => v.toLocaleString('en-US');
-  const percent = (share: number) => `${Math.round(share * 100)}%`;
   const r = data.rules;
 
   const steps = [
@@ -66,17 +66,17 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     {
       title: 'Compare fairly',
       body: 'Each county is compared with similar counties, with the rest of its state, and with its own past.',
-      detail: `Similar means about as many registered voters and about as rural or urban. “Its own past” is the last ${r.historyElections} federal elections it reported.`,
+      detail: `Similar means about as many registered voters and about as rural or urban. “Its own past” is the last ${r.historyElections} elections of the same kind that it reported: presidential years with presidential years, midterms with midterms. For the share of mail ballots sent back, places that mail every voter a ballot are compared only with each other.`,
     },
     {
       title: 'Check it other ways',
-      body: 'The headline is always a comparison with similar counties or other states. Do other comparisons point the same way? Some use the same federal survey. Others use separate records, such as state files, the Postal Service, moves and deaths, and voting machine inventories. Each comparison is a “check.”',
-      detail: 'A number can’t check itself, so we show what the headline is based on but don’t count it. A check can come out either way. If we have no record for a check, we say so, and it does not count as agreeing.',
+      body: 'The headline is always a comparison with similar counties or other states. Does it stand out in other comparisons too? Some use the same federal survey. Others use separate records, such as state files, the Postal Service, moves and deaths, and voting machine inventories.',
+      detail: 'The headline’s own comparison is shown but not counted. The others can come out either way. If we have no record for one, we say so, and it never counts in a finding’s favor. For most findings we have no second source for the number itself, and the page says so.',
     },
     {
-      title: 'Count the checks that agree',
-      body: 'Findings are ranked by how many checks agree, then by what share of them do.',
-      detail: `A finding is listed only if more than half of its checks agree, and a pattern also needs at least ${r.minPatternChecks}. State rules and reporting scores are shown for context and never counted. When counties tie, we first list the one where the parts of its number stand out too, then the one furthest from similar counties. When patterns tie, the one that covers more states comes first. We list at most ${r.maxPlacesPerQuestion} counties for each question, from different states. The front page shows the first two counties, on different topics, that have a check from outside the federal survey, and the first pattern.`,
+      title: 'Count the comparisons',
+      body: 'Findings are ranked by how many comparisons they stand out in, then by what share that is.',
+      detail: `A county is listed only if it stands out in more than half of them. A pattern has to hold up in more than half, and in at least ${r.minPatternChecks}. State rules and reporting scores are shown for context and never counted. When counties tie, one that stands out in a separate record too comes first, then the one furthest from similar counties. When patterns tie, the one that covers more states comes first. We list at most ${r.maxPlacesPerQuestion} counties for each question, from different states. The front page shows the first two counties, on different topics, that stand out in a record from outside the federal survey, and the first pattern.`,
     },
     {
       title: 'Show our work',
@@ -108,14 +108,14 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     {
       name: UNUSUAL,
       table: 'survey-unusual-numbers',
-      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing we found proves it wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office contradicts a number, it doesn't get this label by itself. We read some of those one by one. Where we couldn't tell which answer is wrong, the label stands with what we compared. A number also gets this label if the state's own file has a very different count of mail ballots, or if the office itself called it an estimate. So does a 0 if the office gave at least 20 in the surveys before and after, or if at most one in a hundred offices with about as many voters gave 0. A state's total gets it if it is more than 5 times above or below all of the state's other surveys.",
+      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing we found proves it wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office doesn't fit such a number either, the page names that answer too. Some parts that are above their own total get this label too, where we can't tell which of the two is wrong. We also read some numbers one by one. Where we couldn't tell which of two answers is wrong, the label stands with what we compared. A number also gets this label if the state's own file has a very different count of mail ballots, or if the office itself called it an estimate. So does a 0 if the office gave at least 20 in the surveys before and after, or if at most one in a hundred offices with about as many voters gave 0. A state's total gets it if it is more than 5 times above or below all of the state's other surveys.",
     },
   ];
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const citation = `${SITE_NAME}. Data release ${data.catalogVersion}.${origin ? ` ${origin}` : ''}`;
   const apiExamples = [
-    { path: '/api/findings', what: 'Every finding, with its checks' },
+    { path: '/api/findings', what: 'Every finding, with its comparisons' },
     { path: `/api/explore?measure=mail_rejection_rate&level=county&year=${data.latestYear}`, what: 'One measure for every county' },
     { path: `/api/explore/export.csv?measure=mail_rejection_rate&level=state&year=${data.latestYear}`, what: 'The same table as a CSV file' },
     { path: `/api/places/states?year=${data.latestYear}`, what: 'Every state for one election' },
@@ -129,8 +129,8 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           <h1 className="font-serif text-[clamp(32px,4.5vw,48px)] font-semibold m-0 mb-4">How do we know?</h1>
           <p className="text-[18px] text-[var(--ink-soft)] m-0 max-w-[70ch] leading-relaxed">
             Here's how a finding gets on our list. We don't rank findings by the most shocking
-            number. A finding moves up when more checks point the same way. It is left out when
-            the records behind it are thin or known to have errors.
+            number. A finding moves up when it stands out in more comparisons. It is left out when
+            the records behind it are thin, known to have errors or marked as unusual.
             {test && ` To test how well we spot mistakes, we put ${test.planted} made-up ones into a copy of the survey. Our checks caught ${test.caught}.`}
           </p>
         </header>
@@ -163,7 +163,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             </div>
             <div className="dd-card p-6">
               <p className="eyebrow m-0 mb-2 text-[var(--orange-deep)]">One place stands out · {r.placesNow} now</p>
-              <h3 className="font-serif text-[23px] font-semibold m-0 mb-2">Several checks flag the same county</h3>
+              <h3 className="font-serif text-[23px] font-semibold m-0 mb-2">One county stands out in several comparisons</h3>
               <p className="text-[15px] text-[var(--ink-soft)] m-0">
                 Useful for residents and reporters: the number is unusual, and it's worth asking the
                 election office why.
@@ -285,7 +285,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
         <UnknownsBox
           heading="How do we avoid getting it wrong?"
           items={[
-            'Many checks compare the same federal survey with other places or other years. They show that a number is unusual, but they cannot rule out a mistake in what an office reported.',
+            'Many comparisons set the same federal survey against other places or other years. They show that a number is unusual, but they cannot rule out a mistake in what an office reported.',
             'A pattern is not proof. Findings say “look here”, never “this was illegal” or “this caused that”.',
             `Small places can swing a lot from one odd year. To be listed, a county needs at least ${n(r.placeMinimums.mailBallots)} mail ballots sent back, ${n(r.placeMinimums.registeredVoters)} registered voters, ${n(r.placeMinimums.votesCast)} votes cast or ${n(r.placeMinimums.pollingPlaces)} polling places, depending on the measure. For a share of ballots or voters, even the low end of its rate adjusted for county size has to be higher than nine in ten similar counties.`,
             `Known reporting errors are left out of findings, totals and rates. The page of a place still shows the number as the federal file has it, marked “inconsistent”, next to what it conflicts with. We keep a public list of ${n(data.errata.length)} known or likely errors, with the reason for each. One can affect many numbers.`,

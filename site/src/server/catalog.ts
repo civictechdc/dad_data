@@ -163,6 +163,24 @@ function joinsByTable(catalog: Json) {
   return index;
 }
 
+/** D36 puts licenses and overflow credits in source notes. Decode our own display format only. */
+function sourceCredits(record: Json): CatalogPublisher[] {
+  const credits = new Map<string, CatalogPublisher>();
+  for (const publisher of record.publishers ?? []) credits.set(publisher.name, publisher);
+  for (const note of record.cautions ?? []) {
+    if (!note.summary?.startsWith('Source terms for publishers ')) continue;
+    for (const line of String(note.details ?? '').split('\n')) {
+      const match = /^(.+) — (.+?)(?: (https?:\/\/\S+))?$/.exec(line);
+      if (!match) continue;
+      const [, name, label, url] = match;
+      if (!name || !label || credits.get(name)?.license) continue;
+      const source = credits.get(name) ?? { name, url: note.evidence?.find((e: Json) => e.label === name)?.url };
+      credits.set(name, { ...source, license: { name: label, ...(url ? { url } : {}) } });
+    }
+  }
+  return [...credits.values()];
+}
+
 /** What the catalog says about where each table came from, by the table's id. */
 export function catalogRecords(catalog: Json): (id: string, alias: string, limitations: string) => Pick<
   CatalogDatasetMeta,
@@ -179,12 +197,24 @@ export function catalogRecords(catalog: Json): (id: string, alias: string, limit
   return (id, alias, limitations) => {
     const record = records.get(id) ?? {};
     const related = joins.get(alias);
-    const isPlain = typeof record.technicalNotes === 'string';
+    const reviewed = Array.isArray(discovery.defaults?.terms);
+    const isPlain = reviewed || typeof record.technicalNotes === 'string';
+    const notes = reviewed
+      ? (record.cautions ?? []).filter((c: Json) => c.summary?.startsWith('Publisher technical notes, part '))
+          .map((c: Json) => c.details).join('')
+      : record.technicalNotes;
+    const publishers = reviewed ? sourceCredits(record) : record.publishers ?? [];
+    const warnings = isPlain ? limitations.split('\n').filter(Boolean) : [];
+    if (reviewed) {
+      for (const term of record.terms ?? discovery.defaults.terms) {
+        if (term.scope === 'data' && term.label && !warnings.includes(term.label)) warnings.push(term.label);
+      }
+    }
     const [start, end] = [record.coverage?.period?.start, record.coverage?.period?.end].map((d) => String(d ?? '').slice(0, 4));
     return {
-      warnings: isPlain ? limitations.split('\n').filter(Boolean) : [],
-      technicalNotes: isPlain ? record.technicalNotes : limitations,
-      publishers: (record.publishers ?? []).filter((p: Json) => p.name && !makers.has(p.url)),
+      warnings,
+      technicalNotes: isPlain ? notes : limitations,
+      publishers: publishers.filter((p: Json) => p.name && !makers.has(p.url)),
       madeFrom: links.filter((l) => l.downstream === alias).map((l) => String(l.upstream)),
       ...(related ? { joins: () => related } : {}),
       geography: String(record.coverage?.geography ?? ''),
@@ -200,10 +230,12 @@ export interface RowChoice {
   year?: number;
   /** Only the rows about these survey questions. */
   questions?: readonly string[];
+  /** Only the rows that `keeps` lets through, which looks at the columns in `needs`. The name tells this read from others. */
+  only?: { name: string; needs: readonly string[]; keeps: (row: Record<string, unknown>) => boolean };
 }
 
 /** Names one read of a table: the table, the columns and, if only some were asked for, the rows. */
-export function tableKey(tableName: string, columns?: string[], { year, questions }: RowChoice = {}): string {
+export function tableKey(tableName: string, columns?: string[], { year, questions, only }: RowChoice = {}): string {
   const key = columns && columns.length > 0 ? `${tableName}::${columns.join(',')}` : tableName;
-  return [key, ...(year === undefined ? [] : [year]), ...(questions ? [questions.join(',')] : [])].join('::');
+  return [key, ...(year === undefined ? [] : [year]), ...(questions ? [questions.join(',')] : []), ...(only ? [only.name] : [])].join('::');
 }

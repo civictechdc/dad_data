@@ -4,15 +4,17 @@ import { api } from '../api';
 import type { TownDetailResponse } from '../../server/types';
 import { countyPath, statePath } from '../../places';
 import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
+import { ActiveOnly, ActiveOnlyYears } from '../components/ActiveOnly';
 import { ApiLink } from '../components/ApiLink';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
-import { MeasureList } from '../components/PlaceSections';
+import { KnownErrors, MeasureList } from '../components/PlaceSections';
 import { ErrorState, LoadingState, ShowNumbersToggle } from '../components/UiPrimitives';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 
-const linkClass = 'text-[var(--blue)] hover:underline';
+const linkClass = 'text-[var(--blue)] underline underline-offset-2';
 
 /** One city, town or other office that runs its own elections and reports on its own. */
 export function TownPage() {
@@ -116,11 +118,12 @@ export function TownPage() {
               ['Registered voters', data.shown.registered],
               ['Ballots cast', data.shown.ballots],
               ['Mail ballots sent back', data.shown.mailReturned],
-              ['Reporting score', data.reportingPct !== null ? `${Math.round(data.reportingPct * 100)}%` : 'Not scored'],
+              ['Reporting score', data.reportingPct !== null ? percent(data.reportingPct) : 'Not scored'],
             ].map(([label, value]) => (
               <div key={label} className="dd-card p-4">
                 <dt className="eyebrow">{label}</dt>
                 <dd className="font-serif text-[26px] font-semibold m-0 mt-1"><Count unusual={isUnusual(data.unusual, label!)}>{value}</Count></dd>
+                {label === 'Registered voters' && <ActiveOnly as="dd" note={data.shown.activeOnly} />}
               </div>
             ))}
           </dl>
@@ -175,7 +178,10 @@ export function TownPage() {
               )}
             </SortableTable>
           </div>
+          <ActiveOnlyYears history={data.history} />
         </section>
+
+        <KnownErrors place={data.name} errata={data.errata.filter((e) => !e.shownInNotice)} />
 
         <section aria-labelledby="town-next-heading" className="border-t border-[var(--line)] pt-8">
           <h2 id="town-next-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">

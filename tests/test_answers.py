@@ -207,6 +207,7 @@ def test_recipe_includes_answers_ddk_and_limits() -> None:
     before = answers.recipe()
     assert len(before) == 64
     assert (answers.ROOT / "answers_io.py").is_file()
+    assert (answers.ROOT / "answers_receipts.py").is_file()
     assert (answers.ROOT / "answers.ddk.json").is_file()
     assert (answers.HERE / "limits.json").is_file()
 
@@ -256,6 +257,23 @@ def test_a_missing_file_stops_the_build_unless_it_is_optional(folders, capsys) -
     assert not [name for name in optional if f"{name} (" in str(error.value)]
     answers.job(*folders, ["law_in_force_master_panel"], allow_missing=True)
     assert "law_in_force_elections" in capsys.readouterr().err
+
+
+def test_a_table_lacks_files_if_a_table_that_it_reads_does(folders) -> None:
+    given = {n for n in answers.SOURCES if n != "silver_enr_ballot_mode_rollup"}
+
+    def planned() -> dict:
+        job = answers.job(
+            *folders, ["stage_reconciliation_county", "dim_state"], allow_missing=True
+        )
+        return job | {"inputs": [{"name": f"{name}_file_0"} for name in sorted(given)]}
+
+    assert answers.without_files(planned()) == {
+        "enr_ballot_mode_county_summary",
+        "stage_reconciliation_county",
+    }
+    given.add("silver_enr_ballot_mode_rollup")
+    assert answers.without_files(planned()) == set()
 
 
 def test_a_source_reads_the_newest_file(folders) -> None:
@@ -570,7 +588,10 @@ def test_main_unlinks_stale_unused_corrections_when_not_planned(tmp_path, monkey
     stale.write_bytes(b"stale-parquet")
     monkeypatch.setattr(answers, "OUT", out_dir)
     monkeypatch.setattr(answers, "WORK", work_dir)
-    monkeypatch.setattr(answers, "job", lambda *args, **kwargs: {"outputs": []})
+    monkeypatch.setattr(
+        answers, "job", lambda *_a, **_kw: {"inputs": [], "steps": [], "outputs": []}
+    )
+    monkeypatch.setattr(answers, "empty_tables", lambda *_: [])
     monkeypatch.setattr(answers, "wrong_rows", lambda *_: [])
     monkeypatch.setattr(
         subprocess,
@@ -947,7 +968,7 @@ def test_full_build_refuses_zero_row_contract_table(tmp_path, monkeypatch) -> No
     monkeypatch.setattr(
         answers,
         "job",
-        lambda *_a, **_kw: {"inputs": [], "outputs": []},
+        lambda *_a, **_kw: {"inputs": [], "steps": [], "outputs": []},
     )
     monkeypatch.setattr(
         answers.subprocess,
@@ -964,3 +985,59 @@ def test_full_build_refuses_zero_row_contract_table(tmp_path, monkeypatch) -> No
     monkeypatch.setattr(answers.sys, "argv", ["answers.py", "--allow-missing"])
     answers.main()
     assert not (out_answers / answers.FINISHED).exists()
+
+
+def test_allow_missing_summary_classifies_all_four_table_states(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    names = ["full_ok", "partly_ok", "empty_missing", "empty_unexplained"]
+    empty = ["empty_missing", "empty_unexplained"]
+    lacking = {"partly_ok", "empty_missing"}
+    lines = answers.allow_missing_summary(names, empty, lacking)
+    assert lines == [
+        "Tables with rows: full_ok partly_ok",
+        "Empty, since a file is missing: empty_missing",
+        "Built without a file: partly_ok",
+    ]
+    filled_set, empty_missing_set, partly_set = (
+        set(line.split(": ", 1)[1].split()) for line in lines
+    )
+    # `empty_missing` is disjoint from both filled and partly; `partly` stays inside `filled` so a
+    # previously populated partial table cannot remain exempted across future PRs.
+    assert empty_missing_set.isdisjoint(filled_set)
+    assert empty_missing_set.isdisjoint(partly_set)
+    assert partly_set <= filled_set
+    assert "empty_unexplained" not in (filled_set | empty_missing_set | partly_set)
+
+    # Also verify empty lists emit clean labels without trailing spaces.
+    assert answers.allow_missing_summary([], [], set()) == [
+        "Tables with rows:",
+        "Empty, since a file is missing:",
+        "Built without a file:",
+    ]
+
+    # Wire check through `answers.main()` with `--allow-missing`.
+    out_answers = tmp_path / "out" / "answers"
+    work_answers = tmp_path / "work" / "answers"
+    out_answers.mkdir(parents=True)
+    work_answers.mkdir(parents=True)
+    monkeypatch.setattr(answers, "OUT", tmp_path / "out")
+    monkeypatch.setattr(answers, "WORK", tmp_path / "work")
+    monkeypatch.setattr(answers, "CONTRACTS", {name: tmp_path / f"{name}.json" for name in names})
+    monkeypatch.setattr(answers, "recipe", lambda: "recipe-sha")
+    monkeypatch.setattr(
+        answers, "job", lambda *_a, **_kw: {"inputs": [], "steps": [], "outputs": []}
+    )
+    monkeypatch.setattr(answers, "empty_tables", lambda *_a, **_kw: empty)
+    monkeypatch.setattr(answers, "without_files", lambda *_a, **_kw: lacking)
+    monkeypatch.setattr(answers, "wrong_rows", lambda *_a, **_kw: [])
+    monkeypatch.setattr(
+        answers.subprocess,
+        "run",
+        lambda *_a, **_kw: type("Done", (), {"returncode": 0, "stdout": "{}", "stderr": ""})(),
+    )
+    monkeypatch.setattr(answers.sys, "argv", ["answers.py", "--allow-missing"])
+    answers.main()
+    stdout = capsys.readouterr().out.splitlines()
+    for expected in lines:
+        assert expected in stdout

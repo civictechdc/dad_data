@@ -2,6 +2,7 @@
 -- A total is empty when offices with more than a tenth of the state's voters gave no answer.
 -- `state_rates` says which rates enough offices back. Their values come from the totals here.
 -- A state's own count of its ballots, where `corrections` has one, goes before the sum of its offices.
+-- Totals keep an office's number that is marked as wrong, turnout doesn't count it.
 WITH totals AS (
   SELECT "Year", "State_Abbr",
          count(*) AS jurisdictions,
@@ -9,9 +10,6 @@ WITH totals AS (
          unless(few_answered(sum(voters) FILTER (WHERE turnout_tot IS NOT NULL), sum(voters)), sum(turnout_tot)) AS turnout_tot,
          unless(few_answered(sum(voters) FILTER (WHERE regist_tot IS NOT NULL), sum(voters)), sum(regist_tot)) AS regist_tot,
          unless(few_answered(sum(voters) FILTER (WHERE regist_actv IS NOT NULL), sum(voters)), sum(regist_actv)) AS regist_actv,
-         -- Ballots and voters of the offices that gave both.
-         sum(turnout_tot) FILTER (WHERE regist_tot IS NOT NULL) AS rate_ballots,
-         sum(regist_tot) FILTER (WHERE turnout_tot IS NOT NULL) AS rate_voters,
          count(regist_tot) = count(*) AND count(turnout_tot) = count(*) AS all_paired,
          -- Empty when no jurisdiction answered the question.
          CASE WHEN count(drenovvpat_use) > 0 THEN count(*) FILTER (WHERE drenovvpat_use > 0) END AS paperless_dre,
@@ -22,6 +20,16 @@ WITH totals AS (
          bool_or(regexp_like('trans_tot', wrong_state) OR regexp_like('retrn_tot', wrong_state)
                  OR regexp_like('count_tot', wrong_state) OR regexp_like('rej_tot', wrong_state)) IS TRUE AS is_overseas_wrong
   FROM state_rows
+  GROUP BY "Year", "State_Abbr"
+), paired AS (
+  -- Ballots and voters of the offices that gave both, without numbers that are marked as wrong.
+  -- Requires 80% of voters (matching site/ and state_survey_ratios); `registered` is empty if an office's voters are missing or marked.
+  SELECT "Year", "State_Abbr",
+         unless((coalesce(sum(voters) FILTER (WHERE turnout_tot IS NOT NULL AND regist_tot IS NOT NULL), 0.0) < 0.8 * sum(voters)) IS TRUE,
+                share(sum(turnout_tot) FILTER (WHERE regist_tot IS NOT NULL),
+                      sum(regist_tot) FILTER (WHERE turnout_tot IS NOT NULL))) AS rate,
+         CASE WHEN count(regist_tot) = count(*) THEN sum(regist_tot) END AS registered
+  FROM state_unmarked_rows
   GROUP BY "Year", "State_Abbr"
 ), answered AS (
   -- The share of offices that gave the number, also where their sum can't be right.
@@ -38,19 +46,19 @@ WITH totals AS (
   FROM corrections WHERE action = 'set' AND level = 'state_total' AND columns = 'turnout_tot'
   GROUP BY "Year", "State_Abbr"
 ), counted AS (
-  -- The official count covers every office. Use it in the rate only if every pair survived blanking.
-  SELECT t.* EXCEPT (all_paired)
-           REPLACE (coalesce(o.turnout_tot, t.turnout_tot) AS turnout_tot,
-                    t.is_turnout_all_zero AND o.turnout_tot IS NULL AS is_turnout_all_zero,
-                    coalesce(CASE WHEN t.all_paired THEN o.turnout_tot END, t.rate_ballots) AS rate_ballots),
+  -- The official count covers every office. Use it in the rate only if every office gave both numbers.
+  SELECT t.* EXCEPT (all_paired) REPLACE (coalesce(o.turnout_tot, t.turnout_tot) AS turnout_tot,
+                      t.is_turnout_all_zero AND o.turnout_tot IS NULL AS is_turnout_all_zero),
+         coalesce(CASE WHEN t.all_paired THEN share(o.turnout_tot, p.registered) END, p.rate) AS rate,
          a.regist_coverage, a.turnout_coverage
   FROM totals t
   JOIN answered a ON a."Year" = t."Year" AND a."State_Abbr" = t."State_Abbr"
+  JOIN paired p ON p."Year" = t."Year" AND p."State_Abbr" = t."State_Abbr"
   LEFT JOIN official o ON o."Year" = t."Year" AND o."State_Abbr" = t."State_Abbr"
 )
-SELECT t.* EXCEPT (rate_ballots, rate_voters), r."Year" IS NOT NULL AS has_state_rates, r.cvap_est,
+SELECT t.* EXCEPT (rate), r."Year" IS NOT NULL AS has_state_rates, r.cvap_est,
        unless(r.registration_rate IS NULL, share(t.regist_tot, r.cvap_est)) AS registration_rate,
-       unless(n.published > 0 AND r.turnout_rate IS NULL OR t.turnout_tot IS NULL OR t.regist_tot IS NULL, share(t.rate_ballots, t.rate_voters)) AS turnout_rate,
+       unless(n.published > 0 AND r.turnout_rate IS NULL OR t.turnout_tot IS NULL OR t.regist_tot IS NULL, t.rate) AS turnout_rate,
        r.turnout_rate_coverage_share,
        unless(r.turnout_rate_cvap IS NULL, share(t.turnout_tot, r.cvap_est)) AS turnout_rate_cvap,
        r.turnout_rate_cvap_coverage_share,

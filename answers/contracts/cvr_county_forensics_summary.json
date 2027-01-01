@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How often ballots show a blank or too many marks in single-winner contests, by county, city or state. Each ballot counts once per eligible contest. For ranked-choice contests with labeled ranks, only the first choice counts.",
-    "limitations": "Archived cast vote records cover 38 U.S. states and D.C. from 2004 to 2026. The sample does not represent the nation. Official records, civic references and third-party mirrors stay in separate trust lanes. The totals exclude contests labeled for multiple seats because unused choices can look like blank votes. To screen for unlabeled exports that add several ranks together, the totals also exclude counts more than 10% above the official benchmark. Without a benchmark, the cutoff is 15% above the largest ballot count shared by at least three contests within 0.1%, when available. Files that list only candidate selections leave residual counts and rates empty."
+    "limitations": "Archived cast vote records cover 35 U.S. states from 2004 to 2026. The sample does not represent the nation. Official records, civic references and third-party mirrors stay in separate trust lanes. The totals exclude contests labeled for multiple seats because unused choices can look like blank votes. To screen for unlabeled exports that add several ranks together, the totals also exclude counts more than 10% above the official benchmark. Without a benchmark, the cutoff is 15% above the largest ballot count shared by at least three contests within 0.1%, when available. Files that list only candidate selections leave residual counts and rates empty."
   },
   "schema": [
     {
@@ -49,9 +49,17 @@
         {"name": "benchmark_eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Federal election survey turnout count for the same place and year."},
         {"name": "reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "How closely the ballot count agrees with official results, left empty when the count is hidden for privacy.", "quality": [{"id": "reconciliation_grade:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["overcount_quarantined", "partial_cvr", "reconciled_strict_1pct", "reconciled_within_5pct", "unbenchmarked", "undercount_partial_masked"]}, "mustBe": 0}]},
         {"name": "cvr_vs_official_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ratio of top-contest ballot evaluations to the official certified vote total."},
-        {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived source files combined into this row.", "required": true}
+        {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived source files combined into this row.", "required": true},
+        {"name": "is_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when we hide the overvote count and its matching undervotes to prevent subtraction. Positive counts below 11, including fractional estimates, are private. A reported zero stays zero.", "required": true}
       ],
       "quality": [
+        {
+          "id": "overvotes_k11",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE is_suppressed IS NULL OR (all_contests_overvotes > 0 AND all_contests_overvotes < 11) OR (is_suppressed AND (all_contests_overvotes IS NOT NULL OR all_contests_undervotes IS NOT NULL OR (top_contest_residual_votes > 0 AND top_contest_residual_votes < 11) OR (top_contest_residual_votes IS NULL AND top_contest_residual_vote_rate IS NOT NULL) OR all_contests_residual_votes < 11 OR (all_contests_residual_votes IS NULL AND all_contests_residual_vote_rate IS NOT NULL)))",
+          "mustBe": 0,
+          "description": "A hidden split cannot be reconstructed from residual votes, rates or its other component."
+        },
         {
           "id": "row_count",
           "type": "library",

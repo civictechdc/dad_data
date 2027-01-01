@@ -32,6 +32,8 @@ export interface Part {
   county: string;
   /** Why it has no number to add, or null where it has one. */
   missing: Missing | null;
+  /** Set where the area lacks its number even if it answered that the question does not apply. */
+  isNeeded?: boolean;
 }
 
 export interface Coverage {
@@ -49,21 +51,21 @@ export interface Coverage {
   hasNumbers: boolean;
 }
 
-/** An office with no mail ballots, or where a question does not apply (-88), takes nothing away from the area's rate. */
+/** An office with no mail ballots, or where a question does not apply (-88), takes nothing away from the area's rate, unless its number `isNeeded`. */
 export const takesNothingAway = (missing: Missing): boolean => missing === 'none_to_count' || missing === 'not_applicable';
 
 export function coverageOf(parts: readonly Part[]): Coverage {
   const without = new Map<Missing, number>();
   const missingIn = new Map<string, number>();
   let [used, unused, voters, hasNumbers] = [0, 0, 0, false];
-  for (const { size, county, missing } of parts) {
+  for (const { size, county, missing, isNeeded } of parts) {
     voters += size;
     if (missing === null) {
       [used, hasNumbers] = [used + size, true];
       continue;
     }
     without.set(missing, (without.get(missing) ?? 0) + size);
-    if (takesNothingAway(missing)) continue;
+    if (missing === 'none_to_count' || (missing === 'not_applicable' && !isNeeded)) continue;
     unused += size;
     missingIn.set(county, (missingIn.get(county) ?? 0) + size);
   }
@@ -170,7 +172,8 @@ export const partOfPlace = ({ metric, size, county }: Place): Part => ({ size, c
 
 /**
  * A state's ratio from its counties or towns: all of the one number over all of the other, so that every voter counts
- * once. Only places that gave both numbers are in either sum. `spread` keeps how the places differ.
+ * once. Only places that gave both numbers are in either sum. `spread` keeps how the places differ,
+ * which one place alone can't.
  */
 export function weightedRatio(places: readonly Place[], unit: Unit): Metric {
   if (places.length === 0) return noMetric('no_counties');
@@ -179,7 +182,7 @@ export function weightedRatio(places: readonly Place[], unit: Unit): Metric {
   const paired = places.map((p) => p.metric).filter((m) => m.value !== null && m.denominator);
   const [numerator, denominator] = [paired.reduce((sum, m) => sum + m.numerator!, 0), paired.reduce((sum, m) => sum + m.denominator!, 0)];
   const { p25, median, p75, count } = computeQuantiles(paired.map((m) => m.value))!;
-  return { value: numerator / denominator, numerator, denominator, coverage: coverage.share, missing: null, spread: { p25, median, p75, places: count, unit } };
+  return { value: numerator / denominator, numerator, denominator, coverage: coverage.share, missing: null, ...(count > 1 ? { spread: { p25, median, p75, places: count, unit } } : {}) };
 }
 
 /** Two ways to work out how many voters were taken off the list, and a check against active voters. */

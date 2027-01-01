@@ -1,7 +1,7 @@
 // How a place compares with others like it: a county with similar counties anywhere, a town with the other offices in
 // its state. Every page, chart, ranking and download asks here, so none labels the same number differently.
 
-import { classifyVsPeers, minGapFor } from './analytics.js';
+import { classifyVsPeers, cleanNumeric, minGapFor } from './analytics.js';
 import { getMetricFromCounty, getMetricFromVcu, is50StateOrDc, MEASURE_SPECS, MIN_TOWN_BASE, peerGroupOf, type CoreStore, type CountyYearRecord } from './core-store.js';
 import { missingTag, showMetric } from './missing.js';
 import type { Metric } from './offices.js';
@@ -30,18 +30,68 @@ function similarGroups(store: CoreStore, year: number): Map<string, CountyYearRe
   return groups;
 }
 
+/** Mirrors `answers/tables/law_in_force.sql` (`lif_all_mail_voting_flag`) for statewide-only rows like AK. */
+function lawAllMail(row: Record<string, unknown> | undefined): boolean | null {
+  if (!row) return null;
+  const auto = typeof row.tpm_mail_automatic === 'string' ? row.tpm_mail_automatic.trim().toLowerCase() : '';
+  if (auto === 'ballots_mailed') return true;
+  if (auto === 'none' || auto === 'applications_mailed') return false;
+  const covi = cleanNumeric(row.covi_no_all_mail_voting);
+  return covi === 0 ? true : covi === 1 ? false : null;
+}
+
+/**
+ * Tri-state all-mail status per state-year: `true` if every county mails everyone a ballot,
+ * `false` if none does, `null` if the law is unknown or counties disagree.
+ * Statewide-only states with zero county rows (e.g. AK) fall back to `lawPanelByStateYear`.
+ */
+export function allMailByState(store: CoreStore, year: number): ReadonlyMap<string, boolean | null> {
+  const result = new Map<string, boolean | null>();
+  for (const c of store.countiesByYear.get(year) ?? []) {
+    const val = c.lifAllMail === true ? true : c.lifAllMail === false ? false : null;
+    if (!result.has(c.stateAbbr)) result.set(c.stateAbbr, val);
+    else if (result.get(c.stateAbbr) !== val) result.set(c.stateAbbr, null);
+  }
+  for (const st of store.statesByAbbr.values()) {
+    if (st.isTerritory || result.has(st.abbr)) continue;
+    result.set(st.abbr, lawAllMail(store.lawPanelByStateYear?.get(`${year}:${st.abbr}`)));
+  }
+  return result;
+}
+
+/** The states and areas where the law has every voter mailed a ballot that year. */
+export function mailingEveryone(store: CoreStore, year: number): ReadonlySet<string> {
+  return new Set([...allMailByState(store, year)].flatMap(([abbr, mailed]) => (mailed === true ? [abbr] : [])));
+}
+
+/**
+ * Whether two places can be compared on a measure. Where every voter is mailed a ballot, many go unused, so the share
+ * sent back says how many voted by mail. Elsewhere it says how many used the ballot that they asked for.
+ * Unknown law (`null` or `undefined`) is never lumped with opt-in mail.
+ */
+const isAlike = (measureKey: string, mailed: boolean | null | undefined, otherMailed: boolean | null | undefined): boolean =>
+  measureKey !== 'mail_return_rate' || (mailed != null && mailed === otherMailed);
+
 /** One comparison for every page that shows a county, so no two pages label the same number differently. */
 export function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerComparison {
   const unit = MEASURE_SPECS[measureKey]!.unit;
   const metric = getMetricFromCounty(rec, measureKey);
   const tooFew = unit === 'percent' && metric.value !== null && metric.denominator !== null && metric.denominator < MIN_TOWN_BASE;
   // Most counties show their state's average wait, so comparing counties would compare states.
-  const peers = tooFew || measureKey === 'wait_minutes' ? [] : similarCounties(store, rec);
+  const peers = tooFew || measureKey === 'wait_minutes' ? [] : similarCounties(store, rec).filter((p) => isAlike(measureKey, rec.lifAllMail, p.lifAllMail));
   return classifyVsPeers(
     metric.value,
     peers.map((p) => getMetricFromCounty(p, measureKey).value),
     { minAbsoluteDiff: minGapFor(unit) },
   );
+}
+
+/** One comparison for every page that shows a state: the other states' numbers for the same measure and year. */
+export function compareWithStates(store: CoreStore, abbr: string, year: number, measureKey: string, value: number | null, states: ReadonlyMap<string, Metric>): PeerComparison {
+  const mailed = allMailByState(store, year);
+  const selfMailed = mailed.get(abbr) ?? null;
+  const peers = [...states].filter(([other]) => other !== abbr && isAlike(measureKey, selfMailed, mailed.get(other) ?? null));
+  return classifyVsPeers(value, peers.map(([, m]) => m.value), { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
 }
 
 const townValuesCache = new WeakMap<CoreStore, Map<string, Array<number | null>>>();

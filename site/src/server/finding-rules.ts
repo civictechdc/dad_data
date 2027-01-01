@@ -22,16 +22,24 @@ export function isListed(f: Pick<FindingDetail, 'kind' | 'checksAgree' | 'checks
   return f.checksAgree * 2 > f.checksTotal && (f.kind === 'place' || f.checksAgree >= FINDING_RULES.minPatternChecks);
 }
 
-/** Most agreeing checks first, then the larger share. Counties then go by distance from similar ones, patterns by how many states they name. */
-export function byChecks(a: FindingDetail, b: FindingDetail): number {
-  const share = (f: FindingDetail) => (f.checksTotal > 0 ? f.checksAgree / f.checksTotal : 0);
+type Strength = Pick<FindingDetail, 'checksAgree' | 'checksTotal' | 'outsideAgree' | 'zScore'>;
+
+/**
+ * Most agreeing checks first, then the larger share. On a tie, one that a second source supports comes first, then the
+ * one furthest from similar counties. The same order picks the counties of each question and ranks the whole list.
+ */
+export function byStrength(a: Strength, b: Strength): number {
+  const share = (f: Strength) => (f.checksTotal > 0 ? f.checksAgree / f.checksTotal : 0);
   return (
     b.checksAgree - a.checksAgree ||
     share(b) - share(a) ||
-    Math.abs(b.zScore ?? 0) - Math.abs(a.zScore ?? 0) ||
-    b.statesNamed.length - a.statesNamed.length
+    Number(b.outsideAgree > 0) - Number(a.outsideAgree > 0) ||
+    Math.abs(b.zScore ?? 0) - Math.abs(a.zScore ?? 0)
   );
 }
+
+/** Patterns that still tie go by how many states they name. */
+export const byChecks = (a: FindingDetail, b: FindingDetail): number => byStrength(a, b) || b.statesNamed.length - a.statesNamed.length;
 
 /** What a state's page says above its findings. Null when a county finding is there to speak for itself. */
 export function findingsNote(store: CoreStore, stateAbbr: string, year: number): string | null {

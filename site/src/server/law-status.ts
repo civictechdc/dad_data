@@ -3,7 +3,7 @@
 
 import { boolVal, str } from './core-store.js';
 
-type LawEvent = Record<string, unknown>;
+export type LawEvent = Record<string, unknown>;
 
 const HOW_IT_ENDED: Record<string, string> = {
   stayed: 'Put on hold by a court',
@@ -62,12 +62,18 @@ export function rulesNoLongerInForce(events: LawEvent[], today = new Date().toIS
 }
 
 /** Whether a state shared voter lists through ERIC on Election Day. */
-export function wasInEric(timeline: Array<Record<string, string>>, abbr: string, year: number): boolean {
+export const wasInEric = (timeline: Array<Record<string, string>>, abbr: string, year: number): boolean => inEricOn(timeline, abbr, electionDayOf(year));
+
+/** The Tuesday after the first Monday in November, as "2024-11-05". */
+export function electionDayOf(year: number): string {
   const nov2 = new Date(Date.UTC(year, 10, 2)).getUTCDay();
-  const electionDay = `${year}-11-0${2 + ((9 - nov2) % 7)}`;
+  return `${year}-11-0${2 + ((9 - nov2) % 7)}`;
+}
+
+export function inEricOn(timeline: Array<Record<string, string>>, abbr: string, day: string): boolean {
   return timeline.some((r) => {
     // A state can stop sharing its list before it formally leaves.
     const end = r.exit_operational_date || r.exit_effective_date;
-    return r.state_abbr === abbr && !!r.join_date && r.join_date <= electionDay && (!end || end > electionDay);
+    return r.state_abbr === abbr && !!r.join_date && r.join_date <= day && (!end || end > day);
   });
 }

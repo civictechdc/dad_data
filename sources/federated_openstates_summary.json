@@ -1,0 +1,59 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:federated_openstates_summary",
+  "version": "1.0.0",
+  "name": "Active state legislators, executives, and election committees from OpenStates",
+  "status": "active",
+  "description": {
+    "purpose": "State-level counts of active state legislators, state executives, legislative committees, and election, voting, ethics, or rules committees (with Open Civic Data organization IDs) built offline from SpicyGov OpenStates tables with zero email PII.",
+    "limitations": "Covers the 50 U.S. states, D.C., and Puerto Rico (52 jurisdictions); AS, GU, MP, and VI are not in OpenStates. Excludes federal Congress rows (state_code = 'US') and retired officials."
+  },
+  "authoritativeDefinitions": [
+    {"type": "canonicalUrl", "url": "https://data.spicygov.ai/ddk-catalogs/spicy-regs/current.json"}
+  ],
+  "servers": [
+    {
+      "server": "federated-mirror",
+      "type": "api",
+      "location": "https://github.com/civictechdc/dad_data#federated_openstates_summary",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "53e22c524c71f81be2d7674ba437b9872bb68324d6788fe861ad1cf331628158",
+            "mirror_key": "raw/dad_data_mirrors/53e22c524c71f81be2d7674ba437b9872bb68324d6788fe861ad1cf331628158/federated_openstates_summary.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "federated_openstates_summary",
+      "name": "federated_openstates_summary",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 50, "description": "Covers at least the 50 U.S. states (52 jurisdictions with DC and PR)."},
+        {"id": "no_federal_us_rows", "description": "Federal Congress rows (state_code = 'US') must be excluded.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE \"State_Abbr\" = 'US') AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "no_email_pii", "description": "Zero '@' email characters in committee text fields.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE coalesce(election_committee_names, '') LIKE '%@%' OR coalesce(election_committee_ocd_ids, '') LIKE '%@%') AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.state_abbr"},
+        {"name": "active_state_officials_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Count of active state officials in OpenStates (state_code <> 'US' and record_status = 'active').", "required": true, "transformLogic": "whole(raw.active_state_officials_count)"},
+        {"name": "active_legislators_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Count of active state legislators (role_bucket = 'legislature').", "required": true, "transformLogic": "whole(raw.active_legislators_count)"},
+        {"name": "active_executives_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Count of active state executive officials (role_bucket = 'executive').", "required": true, "transformLogic": "whole(raw.active_executives_count)"},
+        {"name": "state_committees_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Total state legislative committees listed in OpenStates.", "required": true, "transformLogic": "whole(raw.state_committees_count)"},
+        {"name": "election_committees_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Count of state legislative committees covering elections, voting, ethics, rules, or redistricting.", "required": true, "transformLogic": "whole(raw.election_committees_count)"},
+        {"name": "election_committee_names", "logicalType": "string", "physicalType": "Utf8", "description": "Up to ten sorted election, voting, ethics, or rules committee names separated by semicolons."},
+        {"name": "election_committee_ocd_ids", "logicalType": "string", "physicalType": "Utf8", "description": "Up to ten sorted Open Civic Data organization IDs for election, voting, ethics, or rules committees."},
+        {"name": "source_release_id", "logicalType": "string", "physicalType": "Utf8", "description": "Pinned SpicyGov catalog release identifier used to build this mirror.", "required": true}
+      ]
+    }
+  ]
+}

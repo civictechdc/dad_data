@@ -6,7 +6,7 @@
   "name": "What election offices wrote about their survey numbers",
   "status": "active",
   "description": {
-    "purpose": "Every comment that an election office or its state wrote into the federal election survey from 2010 to 2024, next to the numbers it is about. An office can say there why its numbers don't add up, what it counted, or that it doesn't keep the number."
+    "purpose": "Every comment that an election office or its state wrote into the federal election survey from 2010 to 2024, next to the numbers it is about. An office can say there why its numbers don't add up, what it counted, or that it doesn't keep the number. For 2010 to 2016 it also has which voters each office said it counts as registered: active ones only, or inactive ones too. The last comment box is for the election as a whole, such as long lines or trouble with voting machines."
   },
   "schema": [
     {
@@ -61,7 +61,7 @@
           "name": "eavs_row_id",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The office's row in the survey table. Empty for Wisconsin's wards in 2012, since the table has whole towns, and for a few places that have no row."
+          "description": "The office's row in the survey table. Wisconsin's 2012 ward comments link to their parent town row by county and name (avoiding colliding 5-digit ward suffixes). Empty for a few offices that have no row or that we can't match."
         },
         {
           "name": "place_id",
@@ -93,14 +93,14 @@
           "name": "comment",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The comment as written, without its phone numbers and e-mail addresses.",
+          "description": "The comment as written, without its phone numbers and e-mail addresses. For question A2 of 2010 to 2016, the option that the office picked, next to its comment if it wrote one.",
           "required": true
         },
         {
           "name": "offices_with_same_comment",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "How many offices of the state have the same words on the same questions that year. Above 1, the comment most likely comes from the state.",
+          "description": "How many offices of the state have the same words on the same questions that year. Above 1, the comment most likely comes from the state, or is an option that offices could pick (question A2 of 2010 to 2016).",
           "required": true,
           "logicalTypeOptions": {
             "minimum": 1
@@ -145,9 +145,9 @@
         {
           "id": "offices_are_found",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", count(*) AS comments, count(eavs_row_id) AS with_a_row FROM ${object} WHERE NOT (\"Year\" = 2012 AND \"State_Abbr\" = 'WI') GROUP BY \"Year\", \"State_Abbr\" HAVING count(*) > 100 AND 2 * count(eavs_row_id) < count(*)) AS wrong_rows",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", count(*) AS comments, count(eavs_row_id) AS with_a_row FROM ${object} GROUP BY \"Year\", \"State_Abbr\" HAVING count(*) > 100 AND 2 * count(eavs_row_id) < count(*)) AS wrong_rows",
           "mustBe": 0,
-          "description": "In each state and year, most comments belong to an office in the survey table. Wisconsin's wards of 2012 are the exception.",
+          "description": "In each state and year, most comments belong to an office in the survey table.",
           "customProperties": [
             {
               "vendor": "ddk",
@@ -164,6 +164,22 @@
           "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", place_name, questions, comment FROM ${object} WHERE numbers_unanswered > 0 AND LOWER(comment) LIKE '%true zero%') AS wrong_rows",
           "mustBe": 0,
           "description": "We never read a 0 as no answer where the office or its state says that it is a real 0.",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "comments_stand_at_their_office",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (WITH wrote AS (SELECT DISTINCT \"Year\", \"State_Abbr\", survey_code, regexp_replace(upper(comment), '[^A-Z0-9]', '', 'g') AS letters FROM ${object} WHERE length(comment) > 9), offices AS (SELECT \"State_Abbr\", letters, survey_code, min(\"Year\") AS \"Year\", count(*) AS years, count(*) OVER (PARTITION BY \"State_Abbr\", letters) AS offices FROM wrote GROUP BY \"State_Abbr\", letters, survey_code) SELECT once.\"Year\", once.\"State_Abbr\", count(DISTINCT once.survey_code) AS comments FROM offices once JOIN offices often ON often.\"State_Abbr\" = once.\"State_Abbr\" AND often.letters = once.letters AND often.years > 1 LEFT JOIN wrote same ON same.\"Year\" = once.\"Year\" AND same.survey_code = often.survey_code AND same.letters = often.letters WHERE once.years = 1 AND once.offices <= 3 AND same.letters IS NULL GROUP BY once.\"Year\", once.\"State_Abbr\" HAVING count(DISTINCT once.survey_code) > 5) AS wrong_rows",
+          "mustBe": 0,
+          "description": "In no state and year do more than five offices have words that another office wrote in other years. That is what a list on the wrong rows looks like, as Maine's was in 2010.",
           "customProperties": [
             {
               "vendor": "ddk",

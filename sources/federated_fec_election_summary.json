@@ -1,0 +1,71 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:federated_fec_election_summary",
+  "version": "1.0.0",
+  "name": "Federal campaign finance and election outcomes by cycle, state, office, and district",
+  "status": "active",
+  "description": {
+    "purpose": "Compact public-domain FEC summary combining general-election ballot-line vote totals, Schedule E independent expenditures (support/oppose), electioneering communications, outside-spending and candidate financial profiles, active committee counts, and FEC legal/audit counts by (source_cycle, State_Abbr, office, district).",
+    "limitations": "Read from our SHA-256-pinned federated rollup mirror Parquet built from spicygov release ff9165190032139925d171323053e27c6c1d9551c3e117fc2215287dec7b345e. Excludes raw donor/payee/treasurer/completing PII columns, fec-inaugural-donations, and fec-election-workbook-rows. General-election votes strictly select stage='general', row_kind='candidate', and vote_basis='ballot_line' so overlapping vote bases are never double-counted. As-filed FEC Schedule E bulk filings include known unverified/fictitious multi-billion-dollar committee entries; ie_has_extreme_outlier_filing flags cells with any single filing above $100M without silently altering as-filed sums. Preserves as-filed FEC legacy/territory two-letter state codes (such as 'NB' and 'PW') alongside states, D.C., and 'US' (national presidential rows) without silently rewriting filed codes. State-level committee and legal/audit columns (state_*) repeat across districts in a state-cycle and MUST NEVER be summed across districts."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.fec.gov/data/browse-data/"}],
+  "servers": [
+    {
+      "server": "federated-mirror",
+      "type": "api",
+      "location": "https://data.spicygov.ai/ddk-catalogs/spicy-regs/current.json#federated_fec_election_summary",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "60692a8be367ed237da4c4d944eb795c8777c8ea46c5594b641fe11ce2a91986",
+            "mirror_key": "raw/dad_data_mirrors/60692a8be367ed237da4c4d944eb795c8777c8ea46c5594b641fe11ce2a91986/federated_fec_election_summary.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "federated_fec_election_summary",
+      "name": "federated_fec_election_summary",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 100, "description": "At least 100 cycle-state-office-district rows."}
+      ],
+      "properties": [
+        {"name": "source_cycle", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 2000}, "description": "Two-year federal election cycle year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "office", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^(P|S|H|U)$"}, "description": "Federal office code: P (President), S (Senate), H (House), or U (unspecified office on electioneering communications).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "district", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}, "description": "Two-digit congressional district ('00' for President, Senate, at-large House, or unspecified office).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "general_votes_total", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Official FEC general-election ballot-line candidate votes aggregated at this race grain."},
+        {"name": "general_full_term_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Official FEC general-election ballot-line votes for full-term (or presidential) seats."},
+        {"name": "general_candidate_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Distinct general-election candidates with ballot-line vote records."},
+        {"name": "ie_support_usd", "logicalType": "number", "physicalType": "Float64", "description": "As-filed FEC Schedule E independent expenditures supporting candidates (USD; check ie_has_extreme_outlier_filing)."},
+        {"name": "ie_oppose_usd", "logicalType": "number", "physicalType": "Float64", "description": "As-filed FEC Schedule E independent expenditures opposing candidates (USD; check ie_has_extreme_outlier_filing)."},
+        {"name": "ie_filing_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of Schedule E independent expenditure rows aggregated."},
+        {"name": "ie_distinct_spender_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of distinct spending committees filing Schedule E independent expenditures."},
+        {"name": "ie_has_extreme_outlier_filing", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when any single as-filed Schedule E independent expenditure in this cell exceeds $100,000,000 (flags known unverified/fictitious bulk FEC entries).", "required": true},
+        {"name": "ec_allocated_disbursements_usd", "logicalType": "number", "physicalType": "Float64", "description": "Candidate-allocated FEC Electioneering Communications disbursements (USD)."},
+        {"name": "ec_reported_disbursements_usd", "logicalType": "number", "physicalType": "Float64", "description": "Raw reported FEC Electioneering Communications disbursements (USD; may overlap across multi-candidate ads)."},
+        {"name": "ec_filing_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of FEC Electioneering Communications filings aggregated."},
+        {"name": "outside_spending_profile_support_usd", "logicalType": "number", "physicalType": "Float64", "description": "Curated FEC outside-spending profile support total (USD)."},
+        {"name": "outside_spending_profile_oppose_usd", "logicalType": "number", "physicalType": "Float64", "description": "Curated FEC outside-spending profile oppose total (USD)."},
+        {"name": "candidate_profile_receipts_usd", "logicalType": "number", "physicalType": "Float64", "description": "Selected FEC candidate financial profile receipts aggregated to this race grain (USD)."},
+        {"name": "candidate_profile_disbursements_usd", "logicalType": "number", "physicalType": "Float64", "description": "Selected FEC candidate financial profile disbursements aggregated to this race grain (USD)."},
+        {"name": "state_active_committee_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Distinct active FEC committees registered in State_Abbr for source_cycle (state-level context; non-summable across districts)."},
+        {"name": "state_committee_receipts_usd", "logicalType": "number", "physicalType": "Float64", "description": "Selected FEC committee financial profile receipts in State_Abbr for source_cycle (state-level context; non-summable across districts)."},
+        {"name": "state_committee_disbursements_usd", "logicalType": "number", "physicalType": "Float64", "description": "Selected FEC committee financial profile disbursements in State_Abbr for source_cycle (state-level context; non-summable across districts)."},
+        {"name": "state_fec_legal_matter_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Distinct FEC legal, enforcement, audit, or administrative-fine matters linked to committees in State_Abbr for source_cycle (state-level context; non-summable)."},
+        {"name": "state_fec_audit_finding_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of FEC audit findings linked via legal matters to committees in State_Abbr for source_cycle (state-level context; non-summable)."},
+        {"name": "state_fec_fine_amount_usd", "logicalType": "number", "physicalType": "Float64", "description": "FEC final-determination or payment fine dollars linked to committees in State_Abbr for source_cycle (state-level context; non-summable)."}
+      ]
+    }
+  ]
+}

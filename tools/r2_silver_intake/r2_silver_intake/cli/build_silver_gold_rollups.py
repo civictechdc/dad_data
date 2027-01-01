@@ -162,6 +162,7 @@ def validate_rollups_and_gates(
     max_full_parquet_bytes: int | None = None,
     max_canary_parquet_bytes: int | None = None,
     max_election_year: int | None = None,
+    allow_legacy_reporting_columns: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Run all 10 fail-closed gates on staged Parquets and manifest."""
     return _validate_rollups_and_gates(
@@ -178,6 +179,7 @@ def validate_rollups_and_gates(
             else max_canary_parquet_bytes
         ),
         max_election_year=max_election_year,
+        allow_legacy_reporting_columns=allow_legacy_reporting_columns,
     )
 
 
@@ -245,12 +247,17 @@ def build_rollups_from_local_files(
         "input_silver_r2_keys": sorted(str(k) for k in input_silver_r2_keys),
         "determinism_mismatches": [],
     }
+    # A reader could subtract visible counties from either total to recover a hidden count.
+    persisted_metrics = dict(build_metrics)
+    if build_metrics["rcv_k11_masked"]:
+        persisted_metrics["rcv_rank1_raw_votes"] = None
+        persisted_metrics["rcv_rank1_retained_votes"] = None
     manifest: dict[str, Any] = {
         "schema_version": "silver_gold_mirror_manifest.v1",
         "catalog_release_ordinal": int(catalog_release_ordinal),
         "canary_targets": bool(canary_targets),
         "artifacts": artifacts,
-        "metrics": build_metrics,
+        "metrics": persisted_metrics,
     }
     gates_report = validate_rollups_and_gates(
         mirror_stage_dir,

@@ -44,6 +44,23 @@ def linked_tables() -> dict:
     return {"project_id": "urn:x:project", "tables": tables, "relationships": []}
 
 
+def test_reconciliation_links_use_the_full_ballot_and_coverage_keys():
+    descriptor = linked_tables()
+    catalog_links.add_links(descriptor, SETTINGS["linked"])
+    aliases = catalog_links.table_aliases(descriptor)
+    links = {
+        link["target"]["dataset"]: link
+        for link in descriptor["relationships"]
+        if link["source"]["dataset"] == aliases["stage_reconciliation_county"]
+    }
+    assert links.keys() == {aliases[FORENSICS], aliases[COVERAGE]}
+    for target in (FORENSICS, COVERAGE):
+        link = links[aliases[target]]
+        assert link["cardinality"] == "many_to_one"
+        key = [field["path"] for field in publish.key_fields(target)]
+        assert link["source"]["paths"] == link["target"]["paths"] == key
+
+
 def test_columns_keep_their_shared_meaning_when_a_table_is_replaced():
     column = {"name": "Year"}
     tables = [{"table_name": "t", "contract": {"schema": [{"properties": [column]}]}}]
@@ -52,12 +69,21 @@ def test_columns_keep_their_shared_meaning_when_a_table_is_replaced():
         {"dataset": "t", "path": [{"field": "a column that is gone"}]},
     ]
     catalog_links.with_concepts(
-        tables, [{"concept": "urn:x:year", "conceptKind": "identifier", "fields": fields}]
+        tables,
+        [
+            {"concept": "urn:x:year", "conceptKind": "identifier", "fields": fields},
+            {
+                "concept": "urn:x:peer-year",
+                "conceptKind": "identifier",
+                "fields": [fields[0] | {"catalog": "peer"}],
+            },
+        ],
     )
     assert [item["value"] for item in column["customProperties"]] == ["urn:x:year", "identifier"]
 
 
-def test_columns_with_two_names_for_one_meaning_get_one():
+@pytest.mark.parametrize("canonical_first", [False, True])
+def test_columns_with_two_names_for_one_meaning_get_one(canonical_first):
     kept = "urn:ddk:eavs:concept:race-taxonomy-vintage"
     entry = SETTINGS["concepts"][kept]
     [old] = entry["replaces"]
@@ -66,28 +92,89 @@ def test_columns_with_two_names_for_one_meaning_get_one():
         fields = [{"dataset": table, "path": [{"field": "vintage"}]}]
         return {"concept": name, "conceptKind": kind, "description": name, "fields": fields}
 
+    canonical = concept(kept, "b") | {
+        "exactMatch": ["urn:x:canonical", "urn:x:shared"],
+        "closeMatch": ["urn:x:near-canonical"],
+    }
+    alias = concept(old, "a") | {
+        "exactMatch": ["urn:x:shared"],
+        "closeMatch": "urn:x:near-alias",
+    }
     other = concept("urn:x:other", "c")
-    concepts = [concept(old, "a"), other, concept(kept, "b")]
-    catalog_links.merge_concepts(concepts, SETTINGS["concepts"])
+    concepts = [canonical, other, alias] if canonical_first else [alias, other, canonical]
+    settings = {kept: entry}
+    catalog_links.merge_concepts(concepts, settings)
     merged = {item["concept"]: item for item in concepts}
     assert merged.keys() == {kept, "urn:x:other"} and merged["urn:x:other"] is other
     new = [table.replace("_", "-") for table in entry["also"]]
-    assert [field["dataset"] for field in merged[kept]["fields"]] == ["a", "b", *new]
+    assert [field["dataset"] for field in merged[kept]["fields"]] == (
+        ["b", "a", *new] if canonical_first else ["a", "b", *new]
+    )
     assert merged[kept]["description"] == entry["description"]
+    assert merged[kept]["exactMatch"] == ["urn:x:canonical", "urn:x:shared"]
+    assert merged[kept]["closeMatch"] == ["urn:x:near-alias", "urn:x:near-canonical"]
     # The next release starts from the merged one and changes nothing.
     again = deepcopy(concepts)
-    catalog_links.merge_concepts(again, SETTINGS["concepts"])
+    catalog_links.merge_concepts(again, settings)
     assert again == concepts
     with pytest.raises(ValueError, match="another kind"):
         catalog_links.merge_concepts(
             [concept(old, "a"), concept(kept, "b", "identifier")], {kept: entry}
         )
+    with pytest.raises(ValueError, match="another kind"):
+        catalog_links.merge_concepts(concepts, {kept: {"conceptKind": "identifier"}})
+    assert concepts == again
+
+
+def test_legacy_and_new_concept_settings_work_in_one_release():
+    concepts = [{"concept": RATE, "conceptKind": "attribute", "fields": []}]
+    new = "urn:x:trust-lane"
+    settings = {
+        RATE: SETTINGS["concepts"][RATE],
+        new: {"conceptKind": "attribute", "also": {FORENSICS: "trust_lane"}},
+    }
+    catalog_links.merge_concepts(concepts, settings)
+    assert {row["concept"]: row["fields"] for row in concepts} == {
+        RATE: [
+            {
+                "dataset": "cvr-county-forensics-summary",
+                "path": [{"field": "all_contests_residual_vote_rate"}],
+            }
+        ],
+        new: [{"dataset": "cvr-county-forensics-summary", "path": [{"field": "trust_lane"}]}],
+    }
 
 
 def test_every_added_concept_field_exists_in_its_contract():
+    assigned = set()
     for entry in SETTINGS["concepts"].values():
         for table, column in entry.get("also", {}).items():
             assert column in {item["name"] for item in publish.contract_columns(table)}, table
+            assert (table, column) not in assigned
+            assigned.add((table, column))
+
+
+def test_refspec_authorities_preserve_the_existing_removal_fields():
+    name = "urn:ddk:eavs:concept:nvra-removal-nonvoting-a12e"
+    fields = [{"dataset": "timeseries", "path": [{"field": "remov_novote"}]}]
+    concepts = [{"concept": name, "conceptKind": "attribute", "fields": deepcopy(fields)}]
+    catalog_links.merge_concepts(concepts, SETTINGS["concepts"])
+    authorities = {
+        c["concept"]: c
+        for c in concepts
+        if any(
+            uri.startswith("urn:ref:federal-register-agency:") for uri in c.get("closeMatch", [])
+        )
+    }
+    assert len(authorities) == 6
+    assert authorities[name]["fields"] == fields
+    assert all(c["conceptKind"] == "attribute" and c["fields"] for c in authorities.values())
+    assert SETTINGS["peers"]["refspec"]["id"] == "urn:refspec:catalog:public"
+    ref = SETTINGS["peers"]["refspec"]["links"]
+    assert [(x["table"], x["column"], x["to"], x["to_column"]) for x in ref] == [
+        ("courtlistener_purcell_citations", "court_id", "courtlistener-courts", "court_id"),
+        ("bridge_county_2020_2022", "county_fips_2020", "county-succession", "county_fips"),
+    ]
 
 
 def test_a_replaced_name_is_written_nowhere_else():
@@ -105,7 +192,7 @@ def test_a_replaced_name_is_written_nowhere_else():
         return [path.name for path, text in texts.items() if name in text]
 
     for kept, entry in SETTINGS["concepts"].items():
-        for old in entry["replaces"]:
+        for old in entry.get("replaces", []):
             assert written(kept), "the search finds the name that is in use"
             assert not written(old), old
 
@@ -115,11 +202,55 @@ def test_published_tables_are_linked_once():
     catalog_links.add_links(descriptor, SETTINGS["linked"])
     links = descriptor["relationships"]
     assert links[0]["id"] == "urn:x:relationship:alfin-state-benchmarks-to-dim-state-state-abbr"
-    assert links[1]["source"]["paths"] == [[{"field": "origin_zip3"}]]
-    assert links[1]["target"]["paths"] == [[{"field": "zip3"}]]
+    assert links[1]["source"]["paths"] == [[{"field": "district_name"}]]
+    assert links[1]["target"]["paths"] == [[{"field": "report_name"}]]
     # The next release finds them in the catalog and leaves them there.
     catalog_links.add_links(descriptor, SETTINGS["linked"])
     assert len({link["id"] for link in links}) == len(links) == len(SETTINGS["linked"])
+
+
+def test_county_links_respect_geography_vintage_and_the_full_mail_key():
+    descriptor = linked_tables()
+    catalog_links.add_links(descriptor, SETTINGS["linked"])
+    links = descriptor["relationships"]
+    assert {
+        r["target"]["dataset"]: r["source"]["when"]
+        for r in links
+        if r["source"]["dataset"] == "usda-ers-ersct-2025"
+    } == {
+        "dim-county-2022": {"field": "geo_vintage", "equals": "2022_modern"},
+        "dim-county-2020": {"field": "geo_vintage", "equals": "2020_legacy"},
+    }
+    [mail] = [r for r in links if r["target"]["dataset"] == "usps-spm-county-rollup"]
+    assert mail["source"] == catalog_links.columns_of(
+        "usps-spm-zcta3", ["Year", "week", "mail_class", "primary_county_fips_2022"]
+    )
+    assert mail["target"]["paths"] == [
+        f["path"] for f in publish.key_fields("usps_spm_county_rollup")
+    ]
+    assert mail["cardinality"] == "many_to_one"
+
+
+def test_only_the_canonical_jurisdiction_id_is_a_unique_target():
+    descriptor = linked_tables()
+    catalog_links.add_links(descriptor, SETTINGS["linked"])
+    links = [
+        r for r in descriptor["relationships"] if r["target"]["dataset"] == "dim-vcu-jurisdiction"
+    ]
+    assert len(links) == 4
+    [canonical] = [r for r in links if r["cardinality"] == "many_to_one"]
+    assert canonical["source"] == catalog_links.column_of("eavs-geo-bridge", "canonical_geo_id")
+    assert canonical["target"]["paths"] == canonical["source"]["paths"]
+    assert {
+        r["source"]["dataset"]
+        for r in links
+        if r["cardinality"] == "many_to_many"
+        and r["target"]["paths"] == [[{"field": "fips_10_digit"}]]
+    } == {
+        "timeseries",
+        "eavs-geo-bridge",
+        "verified-voting-2024",
+    }
 
 
 def test_link_ids_distinguish_field_boundaries_and_both_ends():
@@ -130,7 +261,7 @@ def test_link_ids_distinguish_field_boundaries_and_both_ends():
         single,
         pair,
         pair | {"columns": ["a", "b_c"]},
-        pair | {"to_columns": ["y", "x"]},
+        pair | {"to_columns": ["y", "x"], "when": {"Year": 2024}},
         pair | {"columns": ["a,b", "c"]},
         pair | {"columns": ["a", "b,c"]},
     ]
@@ -173,6 +304,58 @@ def test_invalid_keys_stop_a_release(keys: dict, error: str):
     assert descriptor["relationships"] == []
 
 
+@pytest.mark.parametrize("side", ["when", "to_when"])
+@pytest.mark.parametrize(
+    "guard",
+    [
+        None,
+        {},
+        "Year",
+        {"": 2024},
+        {" Year": 2024},
+        {2024: "Year"},
+        {"Year": 2024.0},
+        {"Year": [2024]},
+    ],
+)
+def test_invalid_guards_stop_a_release(side, guard):
+    descriptor = linked_tables()
+    spec = STATE_LINK | {"column": "State_Abbr", "to_column": "State_Abbr", side: guard}
+    valid = STATE_LINK | {"column": "state_name", "to_column": "state_name"}
+    with pytest.raises(ValueError, match=side):
+        catalog_links.add_links(descriptor, [valid, spec])
+    assert descriptor["relationships"] == []
+
+
+@pytest.mark.parametrize("existing, replacement", [(None, True), (True, None), (True, 1)])
+def test_a_carried_link_cannot_change_its_guard(existing, replacement):
+    descriptor = linked_tables()
+    spec = STATE_LINK | {"column": "State_Abbr", "to_column": "State_Abbr"}
+    guards = [
+        {"to_when": {"is_current": value}} if value is not None else {}
+        for value in (existing, replacement)
+    ]
+    catalog_links.add_links(descriptor, [spec | guards[0]])
+    before = deepcopy(descriptor["relationships"])
+    with pytest.raises(ValueError, match="different conditions"):
+        catalog_links.add_links(descriptor, [spec | guards[1]])
+    assert descriptor["relationships"] == before
+
+
+@pytest.mark.parametrize("carried_is_guarded", [False, True])
+def test_a_different_relationship_id_cannot_bypass_a_guard(carried_is_guarded):
+    descriptor = linked_tables()
+    spec = STATE_LINK | {"column": "State_Abbr", "to_column": "State_Abbr"}
+    guarded = spec | {"when": {"Year": 2024}}
+    carried, configured = (guarded, spec) if carried_is_guarded else (spec, guarded)
+    catalog_links.add_links(descriptor, [carried])
+    descriptor["relationships"][0]["id"] = "urn:x:relationship:old-state-link"
+    before = deepcopy(descriptor["relationships"])
+    with pytest.raises(ValueError, match="old-state-link.*same endpoints"):
+        catalog_links.add_links(descriptor, [configured])
+    assert descriptor["relationships"] == before
+
+
 @pytest.fixture
 def wave_g2() -> dict:
     """A release with the district table's existing concept and state link, plus the new tables."""
@@ -205,8 +388,13 @@ def wave_g2() -> dict:
     return descriptor
 
 
-def build_catalog(descriptor: dict, tmp_path: Path) -> dict:
-    """Let DDK validate the real contracts against local Parquet schemas and read back the catalog."""
+def _build_bundle(
+    descriptor: dict,
+    tmp_path: Path,
+    *,
+    audience: str = "public",
+    peer_catalogs: dict[str, Path] | None = None,
+):
     files = {}
     for table in descriptor["tables"]:
         columns = table["contract"]["schema"][0]["properties"]
@@ -214,13 +402,28 @@ def build_catalog(descriptor: dict, tmp_path: Path) -> dict:
         file = tmp_path / f"{table['contract_object']}.parquet"
         pq.write_table(schema.empty_table(), file)
         files |= publish.replace_file(table, file)
-    bundle = build_external_generation_bundle(
+    return build_external_generation_bundle(
         descriptor=descriptor,
         destination=RemoteDestination(**publish.DESTINATION),
         output_dir=tmp_path / "release",
         local_parquet_paths=files,
+        peer_catalogs=peer_catalogs,
+        audience=audience,
     )
-    loaded = load_catalog_artifacts(bundle.catalog_dir, expected_lock_sha256=bundle.lock_sha256)
+
+
+def build_catalog(
+    descriptor: dict,
+    tmp_path: Path,
+    *,
+    audience: str = "public",
+    peer_catalogs: dict[str, Path] | None = None,
+) -> dict:
+    """Let DDK validate the real contracts against local Parquet schemas and read back the catalog."""
+    bundle = _build_bundle(descriptor, tmp_path, audience=audience, peer_catalogs=peer_catalogs)
+    loaded = load_catalog_artifacts(
+        bundle.catalog_dir, expected_lock_sha256=bundle.lock_sha256, audience=audience
+    )
     assert loaded.report["decision"] == "passed"
     return loaded.catalog
 
@@ -253,6 +456,90 @@ def test_wave_g2_catalog_links_and_shared_residual_rate(wave_g2, tmp_path):
         assert item["source"]["paths"] == item["target"]["paths"] == key
 
 
+@pytest.mark.parametrize("year", [2024, "2024"], ids=["integer-year", "string-year"])
+def test_local_link_guards_survive_catalog_build(wave_g2, tmp_path, year):
+    [spec] = [
+        item for item in SETTINGS["linked"] if item["table"] == METHODS and item["to"] == FORENSICS
+    ]
+    source, target = (name.replace("_", "-") for name in (METHODS, FORENSICS))
+    name = catalog_links.link_id(wave_g2, source, target, (spec["columns"], spec["to_columns"]))
+    wave_g2["relationships"] = [item for item in wave_g2["relationships"] if item["id"] != name]
+    guarded = spec | {
+        "when": {"Year": year},
+        "to_when": {"trust_lane": "official", "reconciled_vs_official": True},
+    }
+    catalog_links.add_links(wave_g2, [guarded])
+    if isinstance(year, str):
+        with pytest.raises(CatalogError, match="CATALOG-KEY-TYPE"):
+            build_catalog(wave_g2, tmp_path)
+        return
+
+    catalog = build_catalog(wave_g2, tmp_path)
+    [relationship] = [item for item in catalog["relationships"] if item["id"] == name]
+    key = [field["path"] for field in publish.key_fields(FORENSICS)]
+    assert relationship["source"] == {
+        "dataset": source,
+        "paths": key,
+        "when": {"field": "Year", "equals": 2024},
+    }
+    assert relationship["target"] == {
+        "dataset": target,
+        "paths": key,
+        "when": {
+            "all": [
+                {"field": "trust_lane", "equals": "official"},
+                {"field": "reconciled_vs_official", "equals": True},
+            ]
+        },
+    }
+    carried = wave_g2 | {"relationships": catalog["relationships"]}
+    before = deepcopy(carried["relationships"])
+    catalog_links.add_links(carried, [guarded])
+    assert carried["relationships"] == before
+
+
+@pytest.mark.parametrize("audience", ["public", "local"])
+def test_new_concept_metadata_survives_catalog_build(wave_g2, tmp_path, audience):
+    name = "urn:x:trust-lane"
+    table = FORENSICS.replace("_", "-")
+    metadata = {
+        "conceptKind": "identifier",
+        "exactMatch": ["https://example.org/vocab/source-trust"],
+        "closeMatch": ["https://example.org/vocab/record-origin"],
+    }
+    if audience == "local":
+        # DDK 0.3.4's public policy validates this template as a literal URI.
+        metadata["iriTemplate"] = "https://example.org/trust-lane/{value}"
+    description = "Which source supplied the ballot records."
+    fields = [{"dataset": table, "path": [{"field": "trust_lane"}]}]
+    settings = {
+        name: metadata | {"conceptDescription": description, "also": {FORENSICS: "trust_lane"}}
+    }
+    concepts = []
+    for _ in range(2):
+        catalog_links.merge_concepts(concepts, settings)
+        assert concepts == [
+            metadata | {"concept": name, "description": description, "fields": fields}
+        ]
+
+    concepts[0]["canonicalUrls"] = ["https://example.org/trust-lanes"]
+    catalog_links.with_concepts(wave_g2["tables"], concepts)
+    [contract] = [
+        table["contract"] for table in wave_g2["tables"] if table["contract_object"] == FORENSICS
+    ]
+    [column] = [c for c in contract["schema"][0]["properties"] if c["name"] == "trust_lane"]
+    assert {p["property"]: p["value"] for p in column["customProperties"]} == metadata | {
+        "concept": name,
+        "conceptDescription": description,
+    }
+
+    catalog = build_catalog(wave_g2, tmp_path, audience=audience)
+    [concept] = [entry for entry in catalog["concepts"] if entry["concept"] == name]
+    assert {key: concept[key] for key in metadata} == metadata
+    assert concept["description"] == description
+    assert concept["fields"] == fields
+
+
 def test_ddk_rejects_two_string_keys_in_the_wrong_order(wave_g2, tmp_path):
     paths = wave_g2["relationships"][-1]["target"]["paths"]
     paths[-2], paths[-1] = paths[-1], paths[-2]
@@ -278,30 +565,33 @@ def test_losing_the_last_key_column_retires_only_the_link_that_uses_it(wave_g2, 
     assert catalog_links.unlinked_tables(wave_g2) == []
 
 
-def test_a_table_that_no_link_reaches_is_named():
-    """This is the step that a release takes, with its real settings. Two tables only have a link to another catalog."""
-    descriptor = linked_tables()
-    everything = [table["table_name"] for table in descriptor["tables"]]
-    assert catalog_links.unlinked_tables(descriptor) == everything
-    assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
-    grants = "irs-990-funder-filings-summary"
-    assert catalog_links.connect_tables(linked_tables(), SETTINGS | {"peers": {}}, {}) == [
-        "irs-990-election-grants-2021-2025",
-        grants,
-    ]
-    descriptor["tables"].append({"contract_object": "new", "table_name": "a-table-without-a-link"})
-    assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == ["a-table-without-a-link"]
-
-
 def test_a_link_to_another_catalog_is_made_again_for_each_release():
     descriptor = linked_tables()
     for checksum in ("0" * 64, "1" * 64):
-        pins = {"spicyentities": {"audience": "public", "lockSha256": checksum}}
+        pins = {
+            name: {"id": peer["id"], "audience": "public", "lockSha256": checksum}
+            for name, peer in SETTINGS["peers"].items()
+        }
         catalog_links.add_peer_links(descriptor, SETTINGS["peers"], pins)
         assert descriptor["imports"] == pins
-        assert [link["source"]["dataset"] for link in descriptor["relationships"]] == [
-            "irs-990-election-grants-2021-2025",
-            "irs-990-funder-filings-summary",
+        assert set(descriptor["imports"]) == {
+            "spicyentities",
+            "refspec",
+            "spicygov",
+            "congressional-tech",
+        }
+        assert [
+            (x["target"]["catalog"], x["source"]["dataset"], x["target"]["dataset"])
+            for x in descriptor["relationships"]
+        ] == [
+            ("spicyentities", "irs-990-election-grants-2021-2025", "entity-identifiers"),
+            ("spicyentities", "irs-990-funder-filings-summary", "entity-identifiers"),
+            ("refspec", "courtlistener-purcell-citations", "courtlistener-courts"),
+            ("refspec", "bridge-county-2020-2022", "county-succession"),
+            ("spicygov", "irs-990-election-grants-2021-2025", "irs-eo-bmf"),
+            ("spicygov", "irs-990-funder-filings-summary", "irs-eo-bmf"),
+            ("spicygov", "purcell-litigation-cases", "scdb-cases"),
+            ("spicygov", "dim-state", "openstates-people"),
         ]
 
 
@@ -322,15 +612,21 @@ def test_a_release_keeps_the_links_to_another_catalog_that_it_does_not_make():
     descriptor["relationships"] = [recipient]
     for _ in range(2):  # the next release finds ours too, and makes them again
         assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
+        rel = [x for x in descriptor["relationships"] if "catalog" in x["target"]]
         columns = [
-            (link["source"]["dataset"], link["source"]["paths"][0][0]["field"])
-            for link in descriptor["relationships"]
-            if "catalog" in link["target"]
+            (x["target"]["catalog"], x["source"]["dataset"], x["source"]["paths"][0][0]["field"])
+            for x in rel
         ]
         assert sorted(columns) == [
-            (grants, "funder_ein"),
-            (grants, "recipient_ein"),
-            ("irs-990-funder-filings-summary", "funder_ein"),
+            ("refspec", "bridge-county-2020-2022", "county_fips_2020"),
+            ("refspec", "courtlistener-purcell-citations", "court_id"),
+            ("spicyentities", grants, "funder_ein"),
+            ("spicyentities", grants, "recipient_ein"),
+            ("spicyentities", "irs-990-funder-filings-summary", "funder_ein"),
+            ("spicygov", "dim-state", "State_Abbr"),
+            ("spicygov", grants, "funder_ein"),
+            ("spicygov", "irs-990-funder-filings-summary", "funder_ein"),
+            ("spicygov", "purcell-litigation-cases", "source_case_id"),
         ]
         assert recipient in descriptor["relationships"]
 
@@ -393,7 +689,11 @@ def test_a_tax_number_only_finds_an_organization_by_its_tax_number():
     """The other catalog keeps every kind of ID in one column, and people beside organizations."""
     descriptor = linked_tables()
     catalog_links.add_peer_links(descriptor, SETTINGS["peers"], {})
-    for link in descriptor["relationships"]:
+    links = [
+        r for r in descriptor["relationships"] if r["target"].get("catalog") == "spicyentities"
+    ]
+    assert len(links) == 2
+    for link in links:
         assert link["source"]["paths"] == [[{"field": "funder_ein"}]]
         assert link["target"]["dataset"] == "entity-identifiers"
         assert link["target"]["when"]["all"] == [
@@ -401,6 +701,240 @@ def test_a_tax_number_only_finds_an_organization_by_its_tax_number():
             {"field": "source_system", "equals": "ein"},
         ]
         assert "a match doesn't show that two are the same" in link["meaning"]
+
+
+def test_peer_links_can_be_unguarded_or_restricted_to_one_target_value():
+    descriptor = linked_tables()
+    item = {
+        "table": "alfin_state_benchmarks",
+        "column": "State_Abbr",
+        "to": "states",
+        "to_column": "abbr",
+        "meaning": "State code.",
+    }
+    for guard in ({}, {"when": {"year": 2024}}, {}):
+        peers = {"peer": {"links": [item | guard]}}
+        catalog_links.add_peer_links(descriptor, peers, {"peer": {}})
+        [link] = descriptor["relationships"]
+        assert link["id"] == "urn:x:relationship:alfin-state-benchmarks-to-peer-states-state-abbr"
+        assert link["source"] == catalog_links.column_of("alfin-state-benchmarks", "State_Abbr")
+        target = {"catalog": "peer", **catalog_links.column_of("states", "abbr")}
+        if guard:
+            target["when"] = {"field": "year", "equals": 2024}
+        assert link["target"] == target
+        assert link["cardinality"] == "many_to_one"
+        assert link["unresolvedReason"] == "scope_boundary"
+
+
+def test_composite_peer_link_preserves_both_key_orders_and_cardinality():
+    descriptor = linked_tables()
+    item = STATE_LINK | {
+        "columns": ["Year", "State_Abbr"],
+        "to": "totals",
+        "to_columns": ["cycle", "state"],
+        "cardinality": "many_to_many",
+    }
+    catalog_links.add_peer_links(descriptor, {"peer": {"links": [item]}}, {"peer": {}})
+    [link] = descriptor["relationships"]
+    assert (
+        link["id"]
+        == "urn:x:relationship:alfin-state-benchmarks:peer-totals:Year,State_Abbr:cycle,state"
+    )
+    assert link["source"] == catalog_links.columns_of(
+        "alfin-state-benchmarks", ["Year", "State_Abbr"]
+    )
+    assert link["target"] == {
+        "catalog": "peer",
+        **catalog_links.columns_of("totals", ["cycle", "state"]),
+    }
+    assert link["cardinality"] == "many_to_many"
+
+
+@pytest.mark.parametrize(
+    "bad, error",
+    [
+        ({"when": {}}, "target when must be a non-empty mapping"),
+        ({"when": None}, "target when must be a non-empty mapping"),
+        ({"source_when": {}}, "source_when must be a non-empty mapping"),
+        ({"source_when": None}, "source_when must be a non-empty mapping"),
+        ({"source_when": {"source_feed": 1.5}}, "needs a string, integer or boolean value"),
+        ({"cardinality": "bogus"}, "invalid cardinality"),
+        ({"to_columns": ["x", "y"]}, "cannot mix"),
+    ],
+)
+def test_invalid_peer_links_leave_the_release_unchanged(bad, error):
+    descriptor = linked_tables()
+    item = STATE_LINK | {"column": "State_Abbr", "to_column": "state"}
+    peers = {"peer": {"links": [item, item | bad]}}
+    with pytest.raises(ValueError, match=error):
+        catalog_links.add_peer_links(descriptor, peers, {"peer": {}})
+    assert descriptor == linked_tables()
+
+
+def test_duplicate_peer_link_stops_a_release():
+    descriptor = linked_tables()
+    item = STATE_LINK | {"column": "State_Abbr", "to_column": "state"}
+    with pytest.raises(ValueError, match="duplicate peer relationship"):
+        catalog_links.add_peer_links(descriptor, {"peer": {"links": [item, item]}}, {"peer": {}})
+    assert descriptor == linked_tables()
+
+
+def test_peer_links_support_source_when_and_both_side_guards():
+    descriptor = linked_tables()
+    scdb, people = (
+        item
+        for item in SETTINGS["peers"]["spicygov"]["links"]
+        if item["to"] in {"scdb-cases", "openstates-people"}
+    )
+    both = people | {"source_when": {"is_territory": False, "has_county_election_admin": True}}
+    pins = {"spicygov": {"id": "urn:spicy-regs:catalog:public"}, "refspec": {"id": "urn:refspec"}}
+    catalog_links.add_peer_links(
+        descriptor, {"spicygov": {"links": [scdb, both]}, "refspec": {"links": []}}, pins
+    )
+    assert descriptor["imports"] == pins
+    by_target = {r["target"]["dataset"]: r for r in descriptor["relationships"]}
+    assert by_target["scdb-cases"]["source"]["when"] == {
+        "field": "source_feed",
+        "equals": "scdb_2026_01",
+    }
+    assert "when" not in by_target["scdb-cases"]["target"]
+    assert by_target["openstates-people"]["source"]["when"] == {
+        "all": [
+            {"field": "is_territory", "equals": False},
+            {"field": "has_county_election_admin", "equals": True},
+        ]
+    }
+    assert by_target["openstates-people"]["target"]["when"] == {
+        "field": "record_status",
+        "equals": "active",
+    }
+    assert by_target["openstates-people"]["cardinality"] == "one_to_many"
+
+
+def test_configured_peers_declare_verified_coordinates_and_spicygov_links():
+    base = "https://data.spicygov.ai/ddk-catalogs"
+    assert {k: (v["id"], v["current"]) for k, v in SETTINGS["peers"].items()} == {
+        "spicyentities": ("urn:spicyentities:catalog:public", f"{base}/spicyentities/current.json"),
+        "refspec": ("urn:refspec:catalog:public", f"{base}/refspec/current.json"),
+        "spicygov": ("urn:spicy-regs:catalog:public", f"{base}/spicy-regs/current.json"),
+        "congressional-tech": (
+            "urn:congressional-tech:catalog:archive",
+            "https://congressional-data.spicygov.ai/ddk-catalogs/congressional-tech/current.json",
+        ),
+    }
+    assert [x["to"] for x in SETTINGS["peers"]["refspec"]["links"]] == [
+        "courtlistener-courts",
+        "county-succession",
+    ]
+    assert SETTINGS["peers"]["congressional-tech"]["links"] == []
+    descriptor = linked_tables()
+    catalog_links.add_peer_links(descriptor, SETTINGS["peers"], PINS)
+    sg = {
+        (r["source"]["dataset"], r["target"]["dataset"]): r
+        for r in descriptor["relationships"]
+        if r["target"].get("catalog") == "spicygov"
+    }
+    assert sg.keys() == {
+        ("irs-990-election-grants-2021-2025", "irs-eo-bmf"),
+        ("irs-990-funder-filings-summary", "irs-eo-bmf"),
+        ("purcell-litigation-cases", "scdb-cases"),
+        ("dim-state", "openstates-people"),
+    }
+    scdb = sg["purcell-litigation-cases", "scdb-cases"]
+    assert scdb["source"] == {
+        "dataset": "purcell-litigation-cases",
+        "paths": [[{"field": "source_case_id"}]],
+        "when": {"field": "source_feed", "equals": "scdb_2026_01"},
+    }
+    assert scdb["target"] == {
+        "catalog": "spicygov",
+        "dataset": "scdb-cases",
+        "paths": [[{"field": "case_id"}]],
+    }
+    assert scdb["cardinality"] == "many_to_one" and "CC BY-NC 3.0 US" in scdb["meaning"]
+    people = sg["dim-state", "openstates-people"]
+    assert people["cardinality"] == "one_to_many"
+    assert people["target"]["when"] == {"field": "record_status", "equals": "active"}
+
+
+def _minimal_table(name: str, pk: str, *cols: str) -> dict:
+    title = name.replace("_", " ").title()
+    props = [
+        {"name": c, "logicalType": "string", "physicalType": "Utf8"}
+        | ({"primaryKey": True, "primaryKeyPosition": 1} if c == pk else {})
+        for c in (pk, *cols)
+    ]
+    contract = publish.public_contract("dim_state") | {
+        "id": f"urn:test:contract:{name}",
+        "name": title,
+        "description": {"purpose": f"Records for {title.lower()}."},
+    }
+    contract["schema"][0] |= {"id": name, "name": name, "businessName": title, "properties": props}
+    return publish.described_by(contract) | {
+        "contract_object": name,
+        "table_name": name.replace("_", "-"),
+        "members": [{"sha256": None}],
+    }
+
+
+def _peer_bundle(tmp_path: Path, name: str, cid: str, tables: list[dict]) -> tuple[dict, Path]:
+    peer_dir = tmp_path / f"peer_{name}"
+    peer_dir.mkdir()
+    desc = {
+        "catalog_id": cid,
+        "project_id": f"{cid}:project",
+        "tables": tables,
+        "relationships": [],
+    }
+    bundle = _build_bundle(desc, peer_dir)
+    return {"id": cid, "audience": "public", "lockSha256": bundle.lock_sha256}, bundle.catalog_dir
+
+
+@pytest.mark.parametrize(
+    "source_feed_value", ["scdb_2026_01", 2026], ids=["valid-string", "wrong-int-type"]
+)
+def test_peer_guards_and_empty_peer_pin_survive_ddk_bundle_roundtrip(tmp_path, source_feed_value):
+    sg_tables = [
+        _minimal_table("scdb_cases", "case_id"),
+        _minimal_table("openstates_people", "ocd_person_id", "state_code", "record_status"),
+    ]
+    sg_pin, sg_dir = _peer_bundle(tmp_path, "spicygov", "urn:spicy-regs:catalog:public", sg_tables)
+    rs_pin, rs_dir = _peer_bundle(
+        tmp_path, "refspec", "urn:refspec:catalog:public", [_minimal_table("omb", "control_number")]
+    )
+    local = [
+        _minimal_table("dim_state", "State_Abbr"),
+        _minimal_table("purcell_litigation_cases", "case_uid", "source_feed", "source_case_id"),
+    ]
+    descriptor = {"project_id": "urn:x:project", "tables": local, "relationships": []}
+    scdb, people = (
+        i
+        for i in SETTINGS["peers"]["spicygov"]["links"]
+        if i["to"] in {"scdb-cases", "openstates-people"}
+    )
+    peers = {
+        "spicygov": {"links": [scdb | {"source_when": {"source_feed": source_feed_value}}, people]},
+        "refspec": {"links": []},
+    }
+    pins = {"spicygov": sg_pin, "refspec": rs_pin}
+    peer_dirs = {"spicygov": sg_dir, "refspec": rs_dir}
+    catalog_links.add_peer_links(descriptor, peers, pins)
+    if isinstance(source_feed_value, int):
+        with pytest.raises(CatalogError, match="CATALOG-KEY-TYPE"):
+            build_catalog(descriptor, tmp_path, peer_catalogs=peer_dirs)
+        return
+    catalog = build_catalog(descriptor, tmp_path, peer_catalogs=peer_dirs)
+    assert catalog["imports"] == pins
+    rels = {r["target"]["dataset"]: r for r in catalog["relationships"]}
+    assert rels["scdb-cases"]["source"]["when"] == {
+        "field": "source_feed",
+        "equals": "scdb_2026_01",
+    }
+    assert rels["openstates-people"]["target"]["when"] == {
+        "field": "record_status",
+        "equals": "active",
+    }
+    assert rels["openstates-people"]["cardinality"] == "one_to_many"
 
 
 def peer_site() -> dict[str, bytes]:

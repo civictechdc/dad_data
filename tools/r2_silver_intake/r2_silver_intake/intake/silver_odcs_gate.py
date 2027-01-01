@@ -500,6 +500,8 @@ def run_silver_odcs_quality_gate(
     families: Sequence[str] | None = None,
     require_all_families: bool = False,
     contracts_dir: Path | None = None,
+    include_curated: bool = False,
+    heterogeneous_families: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Run compiled ODCS v3.2.0 quality counters across canonical Silver v1 Parquet families."""
     if families is not None and (unknown := sorted(set(families) - set(SILVER_FAMILIES))):
@@ -660,11 +662,42 @@ def run_silver_odcs_quality_gate(
                 "DDK catalog conformance reported missing or non-passed checks.",
             )
         )
+    curated_report: dict[str, Any] | None = None
+    if include_curated or heterogeneous_families is not None:
+        from r2_silver_intake.intake.silver_odcs_curated import (
+            HETEROGENEOUS_SILVER_FAMILIES,
+            run_curated_silver_odcs_gate,
+        )
+
+        curated_report = run_curated_silver_odcs_gate(
+            root,
+            engine=engine,
+            memory_limit=memory_limit,
+            threads=threads,
+            max_temp_directory_size=max_temp_directory_size,
+            timeout=timeout,
+            include_sqlite_evid=include_curated,
+            include_heterogeneous=True,
+            heterogeneous_families=(
+                tuple(heterogeneous_families)
+                if heterogeneous_families is not None
+                else HETEROGENEOUS_SILVER_FAMILIES
+            ),
+            contracts_dir=contracts_dir,
+        )
+        all_failures.extend(curated_report["failures"])
     total_rules = sum(f["total_rule_count"] for f in family_reports.values())
     passed_rules = sum(f["passed_rule_count"] for f in family_reports.values())
     failed_rules = sum(f["failed_rule_count"] for f in family_reports.values()) + (
         1 if targets_checked == 0 else 0
     )
+    if curated_report is not None:
+        sq = curated_report["sqlite_evid"]
+        total_rules += int(sq["total_rule_count"])
+        passed_rules += int(sq["passed_rule_count"])
+        failed_rules += int(sq["failed_rule_count"]) + len(
+            curated_report["heterogeneous"]["failures"]
+        )
     verdict = (
         "PASS"
         if not failed_rules
@@ -674,7 +707,7 @@ def run_silver_odcs_quality_gate(
         and conformance["decision"] == "passed"
         else "FAIL"
     )
-    return dict(
+    receipt = dict(
         verdict=verdict,
         engine=engine_name,
         memory_limit=memory_limit,
@@ -690,6 +723,9 @@ def run_silver_odcs_quality_gate(
         families=family_reports,
         failures=all_failures,
     )
+    if curated_report is not None:
+        receipt["curated"] = curated_report
+    return receipt
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -725,6 +761,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Fail closed if any selected Silver target has zero Parquet files.",
     )
+    parser.add_argument(
+        "--include-curated",
+        action="store_true",
+        help="Also validate curated silver_sqlite_evid ODCS and per-file heterogeneous families.",
+    )
+    parser.add_argument(
+        "--heterogeneous-families",
+        nargs="+",
+        choices=["tabular", "excel", "tar_bundle"],
+        help="Optional subset of heterogeneous Silver families to validate per file.",
+    )
     return parser
 
 
@@ -736,6 +783,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         memory_limit=args.memory_limit,
         families=args.families,
         require_all_families=args.require_all_families,
+        include_curated=args.include_curated,
+        heterogeneous_families=args.heterogeneous_families,
     )
     rendered = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
     if args.out is not None:

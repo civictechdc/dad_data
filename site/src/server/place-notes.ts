@@ -15,7 +15,9 @@ export function fixRuleSentence(stateName: string, year: number, rule: unknown, 
   }
   const days = cleanNumeric(daysRaw);
   const problem = String(rule) === 'cure_mismatch_only' ? "a signature that didn't match" : 'a ballot problem';
-  return `In ${year}, ${stateName} had a statewide rule for telling voters about ${problem} and giving them ${days ? countOf(Math.round(days), 'day') : 'time'} to fix it.`;
+  const told = `In ${year}, ${stateName} had a statewide rule for telling voters about ${problem}`;
+  // The table counts the days from Election Day, not from when the voter was told.
+  return days ? `${told}. They had until ${countOf(Math.round(days), 'day')} after Election Day to fix it.` : `${told} and giving them time to fix it.`;
 }
 
 /** Said on a finding unless the county appears in the `offices_asked.json` allowlist. */
@@ -36,7 +38,8 @@ export function sayWhoseWait(
 }
 
 /** Where everyone gets a ballot in the mail, a low share sent back is normal, not a sign that ballots went missing. */
-export const sayEveryoneMailed = (sentence: string): string => `${sentence} Every voter here is mailed a ballot, so many go unused.`;
+export const sayEveryoneMailed = ({ plainSentence, peerMedian }: { plainSentence: string; peerMedian: number | null }, tooFew = false): string =>
+  `${plainSentence} Every voter here is mailed a ballot, so many go unused.${tooFew ? '' : ` ${peerMedian === null ? 'Too few similar places do the same to compare it with.' : 'We compare it only with places that do the same.'}`}`;
 
 export { withArticle } from '../place-name.js';
 

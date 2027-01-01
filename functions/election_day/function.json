@@ -3,7 +3,7 @@
   "version": "1",
   "kind": "scalar",
   "description": "The day of the November general election: the Tuesday after the first Monday.",
-  "expression": "CAST(CAST(make_date(year, 11, 2) AS INT) + CAST(9 - date_part('dow', make_date(year, 11, 2)) AS INT) % 7 AS DATE)",
+  "expression": "make_date(year, 11, 2 + CAST(9 - date_part('dow', make_date(year, 11, 2)) AS INT) % 7)",
   "arguments": [
     {
       "name": "year",

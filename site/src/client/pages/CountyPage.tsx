@@ -1,3 +1,5 @@
+import { possibleExplanations, voteCountExplanation } from '../../server/epistemic-signals';
+import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import { withArticle } from '../../place-name';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -5,6 +7,7 @@ import { api, type ZipLookup } from '../api';
 import { SHOW_LIVE_WAIT_TIMES } from '../../server/topics';
 import type { CountyDetailResponse } from '../../server/types';
 import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
+import { ActiveOnly, ActiveOnlyYears } from '../components/ActiveOnly';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -23,6 +26,7 @@ import { countyPath, districtPath, townPath } from '../../places';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { roughShare, zipIn } from '../zip';
+import { percent } from '../../percent';
 
 export function CountyPage({ initialData = null }: { initialData?: CountyDetailResponse | null } = {}) {
   const { fips = '' } = useParams();
@@ -60,6 +64,11 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
   if (!data || data.fips !== fips.padStart(5, '0')) return <LoadingState message="Loading this county..." />;
 
   const view: MeasureView = { level: 'county', state: data.stateAbbr, year: data.year };
+  const explanations = [...new Set([
+    ...voteCountExplanation(data.auditability),
+    ...(data.unusual?.explanations ?? []),
+    ...data.measures.flatMap((measure) => measure.value === null ? [] : possibleExplanations(measure.key)),
+  ])];
   const townView: MeasureView = { ...view, level: 'town' };
   const county = { fips: data.fips, name: data.countyName, stateAbbr: data.stateAbbr, stateName: data.stateName };
   // Only say something about a ZIP code that really reaches this county.
@@ -70,11 +79,11 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
       <header className="border-b border-[var(--line)] py-10 sm:py-12">
         <div className="dd-container">
           <nav aria-label="Breadcrumb" className="text-[13px] font-mono-data text-[var(--ink-muted)] mb-4 flex flex-wrap gap-2">
-            <Link to="/places" className="text-[var(--blue)] hover:underline">
+            <Link to="/places" className="text-[var(--blue)] underline underline-offset-2">
               Places
             </Link>
             <span aria-hidden="true">/</span>
-            <Link to={`/places/${data.stateAbbr.toLowerCase()}?year=${data.year}`} className="text-[var(--blue)] hover:underline">
+            <Link to={`/places/${data.stateAbbr.toLowerCase()}?year=${data.year}`} className="text-[var(--blue)] underline underline-offset-2">
               {data.stateName}
             </Link>
             <span aria-hidden="true">/</span>
@@ -156,6 +165,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               <div className="font-serif text-[26px] font-semibold mt-1">
                 <Count unusual={isUnusual(data.unusual, 'Registered voters')}>{data.shown.registered}</Count>
               </div>
+              <ActiveOnly note={data.shown.activeOnly} />
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">Ballots cast</div>
@@ -166,7 +176,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
             <div className="dd-card p-4">
               <div className="eyebrow">Reporting score</div>
               <div className="font-serif text-[26px] font-semibold mt-1">
-                {data.reportingPct !== null ? `${Math.round(data.reportingPct * 100)}%` : 'Not scored'}
+                {data.reportingPct !== null ? percent(data.reportingPct) : 'Not scored'}
               </div>
             </div>
             <div className="dd-card p-4">
@@ -275,9 +285,12 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
 
         {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
 
-        {data.unknowns && data.unknowns.length > 0 && (
+        <AuditabilityBackdrop data={data.auditability} year={data.year} />
+
+        {((data.unknowns?.length ?? 0) > 0 || explanations.length > 0) && (
           <UnknownsBox
-            items={data.unknowns}
+            items={data.unknowns ?? []}
+            explanations={explanations}
             except={data.stateAbbr}
             link={
               data.isStatisticalCountyRollup
@@ -411,7 +424,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               {data.stateName} reports as a whole, not area by area.{' '}
               <Link
                 to={`/places/${data.stateAbbr.toLowerCase()}?year=${data.year}`}
-                className="font-semibold text-[var(--blue)] hover:underline"
+                className="font-semibold text-[var(--blue)] underline underline-offset-2"
               >
                 See {data.stateName}
               </Link>
@@ -453,6 +466,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               </SortableTable>
             </div>
           )}
+          <ActiveOnlyYears history={data.history} />
         </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">

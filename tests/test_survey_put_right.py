@@ -42,12 +42,18 @@ FILED = [
     ("2020", "WI", "77300", "TOWN OF STETTIN - MARATHON COUNTY", {}),
     ("2020", "ME", "2300000000", "UOCAVA-ME", {}),
 ]
-# The answers in words, by line of the file. The first two offices have each other's comments too.
+# The answers in words, by line of the file. The first two offices have each other's comments too. Able wrote the same in 2016.
 WORDS = [
     (1, "turnout_com", "N/A"),
     (2, "turnout_com", "Able counts by hand"),
     (3, "turnout_com", "None"),
+    (5, "turnout_com", "Able counts by hand!"),
 ]
+# The comments in the government's file for one year alone, where Able's stands on its own row.
+COMMENTS = (
+    "year fipscode field value jurisdiction jurisdictionname jurisdiction_name",
+    [(2018, "0900100000", "F1Comments", "ABLE COUNTS  BY HAND.", None, None, "ABLE")],
+)
 PLACES = {
     "survey_listed_places": (
         (
@@ -109,22 +115,33 @@ def project():
     return load_project(ROOT / "project.ddk.json")
 
 
-CHANGES = ["survey_changed_values", "survey_missing_answers"]
+CHANGES = ["survey_changed_values", "survey_changed_words", "survey_missing_answers"]
 
 
-def build(project, folder: Path, made=CHANGES, moved=MOVED, sums=SUMS, zeros=ZEROS):
+def build(
+    project,
+    folder: Path,
+    made=CHANGES,
+    moved=MOVED,
+    sums=SUMS,
+    zeros=ZEROS,
+    filed=FILED,
+    words=WORDS,
+    comments=COMMENTS,
+):
     """Every table that starts from the government's file, and the rows that break a rule."""
     offices, given = [], []
-    for line, (year, state, code, name, found) in enumerate(FILED, start=1):
+    for line, (year, state, code, name, found) in enumerate(filed, start=1):
         offices.append((line, year, state, code, name))
         given += [(line, question, value) for question, value in found.items()]
     raw = {
         "survey_filed": ("line question value", given),
-        "survey_filed_words": ("line question value", WORDS),
+        "survey_filed_words": ("line question value", words),
         "survey_offices": ("line year state_abbr fipscode jurisdiction_name", offices),
         "survey_moved_rows": ("line eavs_row_id numbers_are_on columns", numbered(moved)),
         "survey_added_up_again": ("year state total parts", sums),
         "survey_zeros_2006": ("line column state counties", numbered(zeros)),
+        "survey_comments": comments,
     } | PLACES
     files = {}
     for name, (columns, rows) in raw.items():
@@ -195,6 +212,8 @@ def test_the_published_table_has_a_column_for_each_question(built) -> None:
         (BAKER, "turnout_mail"): 7,
         (BAKER, "turnout_tot"): 17,
         (DELTA, "remov_tot"): 3,
+        # Real non-sentinel negative counts stay visible as filed (only -66/-77/-88/-99/-99999 are dropped).
+        (DELTA, "turnout_tot"): -2,
         (EARLIER_ABLE, "turnout_ed"): 21,
         (ECHO, "remov_tot"): 6,
         (OLD_ABLE, "turnout_tot"): 8,
@@ -204,6 +223,7 @@ def test_the_published_table_has_a_column_for_each_question(built) -> None:
         (AUTAUGA, "pworker_tot"): 2.5,
         # The words move with the numbers. "None" is an answer, and N/A isn't.
         (ABLE, "turnout_com"): "Able counts by hand",
+        (EARLIER_ABLE, "turnout_com"): "Able counts by hand!",
         (CHARLIE, "turnout_com"): "None",
     }
     assert (
@@ -271,6 +291,64 @@ def test_each_change_says_where_the_number_was_and_why(built) -> None:
     )
     # Echo has no code either, but it is another place.
     assert "2016" not in changed[DELTA, "remov_tot"]["evidence"]
+
+
+def test_each_moved_text_says_where_it_was_and_whose_it_is(built) -> None:
+    tables, _ = built
+    changed = {row["eavs_row_id"]: row for row in tables["survey_changed_words"]}
+    found = {
+        key: (row["question"], row["filed_words"], row["words"], row["filed_on"], row["belongs_to"])
+        for key, row in changed.items()
+    }
+    # Able's own row says N/A, which is no answer.
+    assert found == {
+        ABLE: ("turnout_com", None, "Able counts by hand", BAKER, None),
+        BAKER: ("turnout_com", "Able counts by hand", None, ABLE, ABLE),
+    }
+    assert changed[ABLE]["evidence"] == (
+        "The federal file has this office's words on the row of Baker, the next one. "
+        "That row also has 1 of this office's numbers. "
+        "The federal file has the same words on this office's own row in other answers (2016). "
+        "The federal file for 2018 alone has the words on this office's row."
+    )
+    assert changed[BAKER]["evidence"] == (
+        "The words on this office's row belong to Able. "
+        "This office's own answers are on the row of Able, which has no words here. "
+        "That row also has 1 of this office's numbers."
+    )
+
+
+@pytest.mark.parametrize("towns", [3, 8])
+def test_words_move_without_numbers_only_with_another_reason(project, tmp_path, towns) -> None:
+    """All towns have their comments one row too low. For a few of them that can be chance."""
+    ids = [f"2010|ME|23001{n:05}|TOWN {n}|1" for n in range(1, towns + 1)]
+    tables, broken = build(
+        project,
+        tmp_path,
+        moved=[*MOVED, *zip(ids, [*ids[1:], None], ["sdr_com"] * towns, strict=True)],
+        filed=[*FILED, *(("2010", "ME", *town.split("|")[2:4], {}) for town in ids)],
+        words=[
+            *WORDS,
+            *((len(FILED) + n, "sdr_com", f"Town {n - 1}") for n in range(2, towns + 1)),
+        ],
+    )
+    if towns == 3:
+        assert broken.keys() == {"survey_changed_words_shown_whose_they_are"}
+        return
+    assert not broken
+    evidence = {
+        row["eavs_row_id"]: row["evidence"]
+        for row in tables["survey_changed_words"]
+        if row["question"] == "sdr_com"
+    }
+    assert evidence[ids[0]] == (
+        "The federal file has this office's words on the row of Town 2, the next one. "
+        "For 6 more offices of the state, this question's answers are on another row too."
+    )
+    assert evidence[ids[-1]] == (
+        "The words on this office's row belong to Town 7. "
+        "If this office wrote an answer of its own, the federal file doesn't have it."
+    )
 
 
 def test_missing_answers_are_counted_by_reason(built) -> None:
@@ -445,3 +523,85 @@ def test_put_right_guards_negative_sentinels_and_null_filed_total(tmp_path: Path
     assert by_key[1, "turnout_tot"]["filed_number"] is None
     assert by_key[1, "turnout_tot"]["number"] is None
     assert (3, "turnout_tot") not in by_key
+
+
+def test_public_words_hide_contacts_and_decode_once_without_changing_filed_text(project, tmp_path):
+    raw = (
+        "A &amp; B &lt; 11 &gt; 0 &amp;lt; &HS; â€“ \ufffd "
+        "desk@example.invalid (555) 123-4567/555-123-4568"
+    )
+    public = (
+        "A & B < 11 > 0 &lt; &HS; – [unreadable] "
+        "[e-mail address left out] [phone number left out]/[phone number left out]"
+    )
+    tables, broken = build(
+        project,
+        tmp_path,
+        made=["timeseries", "survey_changed_words"],
+        words=[
+            (1, "turnout_com", "N/A"),
+            (2, "turnout_com", raw),
+            (3, "regist_oth_str", raw),
+            # This earlier answer looks identical only after redaction.
+            (5, "turnout_com", raw.replace("desk@", "other@")),
+        ],
+    )
+    assert not broken
+    rows = {row["eavs_row_id"]: row for row in tables["timeseries"]}
+    assert rows[ABLE]["turnout_com"] == rows[CHARLIE]["regist_oth_str"] == public
+    changes = {row["eavs_row_id"]: row for row in tables["survey_changed_words"]}
+    assert changes[ABLE]["words"] == changes[BAKER]["filed_words"] == public
+    assert changes[ABLE]["filed_on"] == BAKER
+    assert rows[EARLIER_ABLE]["turnout_com"] == public
+    assert "in other answers" not in changes[ABLE]["evidence"]
+    assert any(row["words"] == raw for row in tables["survey_filed_words"])
+
+
+@pytest.mark.parametrize(
+    ("annual", "series", "office", "expected"),
+    [
+        (
+            "Mail &amp; In-Person. Call 555-123-4567 or desk@example.invalid",
+            "Mail &amp; In-Person. Call 555-123-4567 or desk@example.invalid",
+            ABLE,
+            "this office's row.",
+        ),
+        ("County’s count", "County\ufffds count", BAKER, "that other row too."),
+        ("County\ufffds count", "County’s count", ABLE, "this office's row."),
+    ],
+)
+def test_annual_evidence_follows_the_cleaned_moved_comment(
+    project, tmp_path, annual, series, office, expected
+):
+    code, name = office.split("|")[2:4]
+    tables, broken = build(
+        project,
+        tmp_path,
+        made=["survey_changed_words"],
+        words=[(2, "turnout_com", series)],
+        comments=(COMMENTS[0], [(2018, code, "F1Comments", annual, None, None, name)]),
+    )
+    assert not broken
+    [change] = [r for r in tables["survey_changed_words"] if r["eavs_row_id"] == ABLE]
+    assert change["filed_on"] == BAKER
+    assert change["evidence"].endswith(
+        f"The federal file for 2018 alone has the words on {expected}"
+    )
+
+
+def test_distinct_email_only_comments_supply_no_annual_evidence(project, tmp_path):
+    annual = (2018, "0900300000", "F1Comments", "first@example.invalid", None, None, "BAKER")
+    tables, broken = build(
+        project,
+        tmp_path,
+        made=["survey_changed_words"],
+        words=[(2, "turnout_com", "second@example.invalid")],
+        comments=(COMMENTS[0], [annual]),
+    )
+    assert not broken
+    [comment] = tables["survey_comments"]
+    [change] = [r for r in tables["survey_changed_words"] if r["eavs_row_id"] == ABLE]
+    assert change["filed_on"] == BAKER
+    assert comment["comment"] == change["words"] == "[e-mail address left out]"
+    assert "of this office's numbers." in change["evidence"]
+    assert "The federal file for 2018 alone" not in change["evidence"]

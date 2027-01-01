@@ -121,10 +121,14 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
       { State_Abbr: 'ME', state_fips: '23', state_full: 'Maine', is_territory: false },
       { State_Abbr: 'NC', state_fips: '37', state_full: 'North Carolina', is_territory: false },
       { State_Abbr: 'ND', state_fips: '38', state_full: 'North Dakota', is_territory: false },
+      { State_Abbr: 'NV', state_fips: '32', state_full: 'Nevada', is_territory: false },
       { State_Abbr: 'PA', state_fips: '42', state_full: 'Pennsylvania', is_territory: false },
       { State_Abbr: 'VA', state_fips: '51', state_full: 'Virginia', is_territory: false },
     ],
-    dimCounties: [{ county_fips_2022: '42003', State_Abbr: 'PA', county_name: 'ALLEGHENY COUNTY' }],
+    dimCounties: [
+      { county_fips_2022: '32031', State_Abbr: 'NV', county_name: 'WASHOE COUNTY' },
+      { county_fips_2022: '42003', State_Abbr: 'PA', county_name: 'ALLEGHENY COUNTY' },
+    ],
     errataRows: [],
     ericTimeline: [],
   });
@@ -156,12 +160,31 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
     const stateName = row[0]!.text;
     assert.ok(!seenStates.has(stateName), `duplicate state row ${stateName}`);
     seenStates.add(stateName);
-    if (['North Carolina', 'Georgia', 'Maine'].includes(stateName)) {
+    assert.notEqual(stateName, 'Nevada', 'only Washoe County is in the file');
+    if (stateName.endsWith(' (military and overseas)')) {
+      assert.equal(row[5]!.text, 'Military and overseas only', stateName);
+    } else if (stateName.endsWith(' (without military and overseas)')) {
+      assert.equal(row[5]!.text, 'Mail only (drop box separated)', stateName);
+    } else if (['North Carolina', 'Georgia', 'Maine', 'Washoe County, Nevada'].includes(stateName)) {
       assert.equal(row[5]!.text, 'Mail incl. military/overseas; drop box separated', stateName);
     } else {
       assert.equal(row[5]!.text, 'Mail and drop box combined', stateName);
     }
   }
+
+  // In the seven states' files only a count that we hide, or one marked as wrong, is missing for returns.
+  assert.doesNotMatch(funnelPanel.note!, /doesn’t give a complete return count/);
+  const hiddenRows = funnelPanel.table.rows.filter((r) => r[2]!.text === 'Hidden');
+  assert.ok(hiddenRows.length > 0, 'expected live mail panel to include at least one privacy-hidden place');
+  const hiddenSentence = funnelPanel.note!.match(/We hide some counts for [^.]+\./)?.[0] ?? '';
+  assert.ok(hiddenSentence, 'expected live mail panel note to include the hidden-counts sentence');
+  for (const row of hiddenRows) {
+    assert.ok(hiddenSentence.includes(row[0]!.text), `the hidden-counts sentence names ${row[0]!.text}`);
+  }
+  const washoeRow = funnelPanel.table.rows.find((r) => r[0]!.text === 'Washoe County, Nevada');
+  assert.ok(washoeRow, 'expected live mail panel to include Washoe County, Nevada');
+  assert.deepEqual(washoeRow.slice(2, 5).map((c) => c.text), ['Hidden', 'Not given', 'Not given']);
+  assert.match(funnelPanel.note!, /The file of Washoe County, Nevada doesn’t say how many were rejected\./);
 
   const spmPanel = mail.panels.find((p) => p.id === 'usps-spm-delivery')!;
   assert.ok(spmPanel.table);
@@ -174,7 +197,7 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
 
   const budgetPanel = money.panels.find((p) => p.id === 'county-budgets-harmonized')!;
   assert.ok(budgetPanel.table);
-  assert.match(budgetPanel.text, /^6 states have county election budgets we can compare for some years, and 1 of them for the four years to 2024\./);
+  assert.match(budgetPanel.text, /^7 states have county election budgets we can compare for some years, and 1 of them for the four years to 2024\./);
   assert.equal(budgetPanel.table.columns[1], 'Years we can compare');
   assert.doesNotMatch(JSON.stringify(budgetPanel.table.rows), /2014–2025/);
 
@@ -444,6 +467,7 @@ test('Strict -88 (Does not apply) vs -99 (Not available) vs blank vs genuine 0.0
         countyFips: '99001',
         statewide: false,
         held: new Set(),
+        heldInCounty: new Set(),
         heldInState: new Set(),
         official: new Set(),
         replaced: {},
@@ -463,6 +487,7 @@ test('Strict -88 (Does not apply) vs -99 (Not available) vs blank vs genuine 0.0
         countyFips: '99002',
         statewide: false,
         held: new Set(),
+        heldInCounty: new Set(),
         heldInState: new Set(),
         official: new Set(),
         replaced: {},

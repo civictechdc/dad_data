@@ -7,6 +7,7 @@ import { MEASURE_SPECS } from './core-store.js';
 import { COUNT_WORDS, type HeldBack } from './held-back.js';
 import { isRateKey, kindOf, RATES, type Count, type Metric, type Missing, type Office } from './offices.js';
 import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, partialShare, type Area } from './state-rate-math.js';
+import { percent } from '../percent.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'No number',
@@ -48,8 +49,6 @@ const countWords = (count: Count): string => OTHER_COUNTS[count] ?? COUNT_WORDS[
 /** The reason in a few words, for a tag next to the full one. */
 export const missingTag = (missing: Missing | null): string =>
   MISSING_LABEL[missing === 'few_counties' || missing === 'few_towns' ? 'few_offices' : (missing ?? 'not_reported')];
-
-const percent = (share: number) => `${Math.round(share * 100)}%`;
 
 /** Whether a measure is worked out from the federal survey's own answers. */
 export const isSurvey = (key: string): boolean => isRateKey(key) || MEASURE_SPECS[key]?.source === MEASURE_SPECS.mail_rejection_rate!.source;
@@ -171,15 +170,35 @@ export function isNoRegistrationRule(
   return earliestRule?.value === 'no_registration' && year < earliestRule.year;
 }
 
+/** From this share of a place's registered voters on, a page says that its inactive voters are left out. */
+const MIN_LEFT_OUT = 0.01;
+
+/**
+ * Said where offices gave their active voters as all of their registered voters, and counted the inactive ones apart. From 2010
+ * to 2016 the survey asked which of the two an office does (question A2), so a list can look far larger from one election to the next.
+ */
+export function activeOnlyNote(offices: readonly Office[]): string | null {
+  const counted = offices.filter((o) => (o.registered ?? 0) > 0 && !o.held.has('registered'));
+  const activeOnly = counted.filter(
+    (o) => !o.held.has('active') && !o.inactiveHeld && o.registered === o.active && (o.inactive ?? 0) > 0,
+  );
+  const add = (of: readonly Office[], count: 'inactive' | 'registered') => of.reduce((sum, o) => sum + (o[count] ?? 0), 0);
+  if (!activeOnly.length || add(activeOnly, 'inactive') < MIN_LEFT_OUT * add(counted, 'registered')) return null;
+  const where = activeOnly.length === counted.length ? '' : ` at ${activeOnly.length} of ${counted.length} offices`;
+  return `Active voters only${where}. Inactive voters, who can still vote, were counted apart, so shares of registered voters come out higher.`;
+}
+
 /** The totals as tables write them, preserving sentinel reasons when every office agrees. */
 export function shownTotals(
   registered: number | null,
   ballots: number | null,
   held: Pick<HeldBack, 'filed'> | null,
   offices: readonly Office[] = [],
-): { registered: string; ballots: string } {
+): { registered: string; activeOnly?: string; ballots: string } {
+  const activeOnly = registered === null ? null : activeOnlyNote(offices);
   return {
     registered: showCount(registered, held?.filed?.registered, countMissingReason(offices, 'registered')),
+    ...(activeOnly && { activeOnly }),
     ballots: showCount(ballots, held?.filed?.ballots, countMissingReason(offices, 'ballots')),
   };
 }

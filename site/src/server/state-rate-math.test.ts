@@ -18,7 +18,7 @@ import type { StateMeasureCompare } from './types.js';
 
 const office = (size: number, counts: Partial<Office> = {}): Office => ({
   year: 2024, stateAbbr: 'TX', code: '48001', surveyRow: '', name: 'Test', countyFips: '48001', statewide: false,
-  held: new Set(), heldInState: new Set(), official: new Set(), replaced: {}, rejected: new Set(), zeros: new Set(), size, ...counts,
+  held: new Set(), heldInCounty: new Set(), heldInState: new Set(), official: new Set(), replaced: {}, rejected: new Set(), zeros: new Set(), size, ...counts,
 });
 const near = (actual: number | null, expected: number, within = 5e-5) => assert.ok(actual !== null && Math.abs(actual - expected) < within, `${actual} is not ${expected}`);
 
@@ -55,6 +55,7 @@ test("a state's ratio counts every voter once, and keeps how its counties differ
   assert.deepEqual([texas.numerator, texas.denominator, texas.spread!.places], [4_908_183, 20_030, 12]);
   assert.deepEqual(spreadLine(texas, 'voters_per_pollworker'), { label: 'Typical county range (middle half of offices)', value: '25 to 248' });
   assert.equal(spreadLine({ ...texas, spread: undefined }, 'voters_per_pollworker'), null);
+  assert.equal(ratio([[196_000, 1_719]]).spread, undefined, 'D.C. is one county, so it has no range');
 });
 
 test('only places that gave both numbers are in either sum of a ratio', () => {
@@ -206,6 +207,26 @@ test("the few offices that a question applies to can't speak for their state", (
   // Where nobody has a number, the question just doesn't apply. And a county's towns skip it where they had nothing to count.
   assert.equal(addUp([not(400), not(401)], 'nonvoting_removal_rate', 'state').missing, 'not_applicable');
   assert.equal(addUp([applies, not(401)], 'nonvoting_removal_rate').value, 0);
+});
+
+test('an office with a voter list that says removals do not apply to it leaves its state short of a number', () => {
+  // As in Texas in 2016: 46 of 254 counties gave their registered voters and -88 for the voters taken off, and other counties' numbers are marked.
+  const gave = office(790, { registered: 790, removed: 79 });
+  const not = (size: number, registered: number | null, extra: Partial<Office> = {}) =>
+    office(size, { registered, removed: null, notApplicable: new Set(['removed']), ...extra });
+  const state = (...others: Office[]) => {
+    const { value, coverage, missing } = addUp([gave, ...others], 'purge_rate', 'state');
+    return [value, coverage, missing];
+  };
+  assert.deepEqual(state(not(105, 105), not(105, 105)), [null, 0.79, 'few_counties']);
+  // Bell County TX 2016: regist_tot = -99 (not available) and remov_tot = -88 (does not apply) still lowers state coverage.
+  assert.deepEqual(state(not(210, null, { notAvailable: new Set(['registered']) })), [null, 0.79, 'few_counties']);
+  // A zero-registered office still takes nothing away even though purge_rate alwaysApplies.
+  assert.deepEqual(state(office(210, { registered: 0, removed: 0 })), [0.1, 1, null]);
+  // Without voter registration, there is no list to take anyone off.
+  assert.deepEqual(state(not(210, null, { notApplicable: new Set(['registered', 'removed']) })), [0.1, 1, null]);
+  // Its own page still says what it answered.
+  assert.equal(addUp([not(105, 105)], 'purge_rate').missing, 'not_applicable');
 });
 
 test('a code stays with its own row where two rows have the same code and name, whichever comes first', () => {
@@ -373,10 +394,10 @@ test('an office that says 400 people voted by mail and nobody was sent a ballot 
 test('the reasons for rejection leave out a county where the mail counts of one office contradict each other', () => {
   // They are known for the whole county only. In the second one, 20 of the 40 late ballots are from the office that can't be right.
   const offices = ([['0100100000', [1200, 1000, 950, 50, 9000]], ['0100300000', [1200, 1000, 950, 50, 9000]], ['0100300001', [120, 100, 100, 20, 900]]] satisfies Array<[string, MailOffice]>)
-    .map(([code, counts]) => ({ ...mailRow(code, counts), county_fips: code.slice(0, 5), mail_rej_late: 20 }));
+    .map(([code, counts]) => ({ ...mailRow(code, counts), Year: 2024, county_fips: code.slice(0, 5), mail_rej_late: 20 }));
   const county = (county_fips_2022: string, eavs_mail_ret: number, eavs_mail_rej_tot: number, late: number) =>
     ({ Year: 2024, State_Abbr: 'AL', county_fips_2022, eavs_mail_ret, eavs_mail_rej_tot, eavs_mail_rej_late: late, eavs_mail_rej_nomatchsign: 10, eavs_mail_rejection_rate: 0.05 });
-  const store = alabama(2024, offices, { mart2: [county('01001', 1000, 50, 20), county('01003', 1100, 70, 40)], mailReasonRows: offices, mailReasonsYear: 2024 });
+  const store = alabama(2024, offices, { mart2: [county('01001', 1000, 50, 20), county('01003', 1100, 70, 40)], mailReasonRows: offices });
   const read = (fips: string) => {
     const { rates, mailRejLate, mailRejMismatch, mailRejReasons } = store.countyYearMap.get(`2024:${fips}`)!;
     return [rates.mail_rejection_rate!.value, mailRejLate, mailRejMismatch, mailRejReasons?.map((r) => r.count) ?? null];

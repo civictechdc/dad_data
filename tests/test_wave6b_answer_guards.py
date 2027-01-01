@@ -367,6 +367,7 @@ def test_official_ballots_require_every_office_after_blanking(engine: str, tmp_p
     inputs = {
         "jurisdictions": filed,
         "state_rows": pa.Table.from_pylist(counted),
+        "state_unmarked_rows": pa.Table.from_pylist(counted),
         "state_rates": guards._empty(
             ints="Year",
             strs="State_Abbr",
@@ -496,7 +497,7 @@ def test_county_offices_and_statewide_marks(engine: str, tmp_path: Path) -> None
         for r in result["office_errors"]
         if r["fips_10_digit"] is None
     ]
-    assert len(local) == len(set(local)) == 421
+    assert len(local) == len(set(local)) == 488
     assert ("ME", 2016, "ME_NAME_UOCAVA_ME") in local
     states = {(r["State_Abbr"], r["Year"]): r for r in result["state_errors"]}
     assert ("ME", 2016) not in states
@@ -678,3 +679,40 @@ def test_district_rates_joins_non_fips_office_errors(engine: str, tmp_path: Path
     # ME_NAME_BENEDICTA_TOWNSHIP (fips_10_digit=None) is 100% of CD 2306 -> purge_rate suppressed cleanly.
     assert ("2306", "purge_rate") not in by_key
     assert by_key[("2306", "turnout_rate_registered")]["cd_metric_point_safe"] is not None
+
+
+def test_credits_keep_their_sign_without_becoming_headline_costs(engine: str, tmp_path: Path):
+    inputs = _budgets()
+    inputs["dim_county_2022"] = _rows(
+        "county_fips_2022 county_name", [("26001", "County"), ("06081", "County")]
+    )
+    inputs["state_audit_budgets"] = pa.Table.from_pylist(
+        [
+            {
+                "Year": y,
+                "fiscal_year": y,
+                "State_Abbr": "MI",
+                "county_fips_2022": "26001",
+                "source_system": "mi_treasury_f65",
+                "coa_scope_grade": "election_only",
+                "tier": "county_plus_muni_twp_total",
+                "revenue_source": "unsplit",
+                "total": -3442.0 if y == 2016 else 5000.0,
+                "adds_up": True,
+            }
+            for y in range(2013, 2017)
+        ],
+        schema=inputs["state_audit_budgets"].schema,
+    )
+    rows = _published(engine, tmp_path, inputs, BUDGETS)
+    mi, ca = (
+        next(r for r in rows if r["Year"] == 2016 and r["State_Abbr"] == st) for st in ("MI", "CA")
+    )
+    assert mi["election_spend_total_usd"] == -3442
+    assert mi["data_quality_flag"] == "negative_net_spend"
+    assert not mi["is_preferred_source"] and not mi["is_headline_comparable"]
+    assert mi["cycle4_total_spend_usd"] is mi["cycle4_total_spend_per_active_voter"] is None
+    assert mi["election_share_of_county_budget"] is None
+    assert ca["election_spend_capital_usd"] == -3836
+    assert ca["cycle4_capital_spend_usd"] == -836
+    assert ca["cycle4_total_spend_usd"] == 39164

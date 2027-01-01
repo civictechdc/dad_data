@@ -336,7 +336,22 @@
       "verifier_all_mail_ballot": "flag",
       "fips_10_digit": "text",
       "verifier_jurisdiction": "text",
-      "verifier_dre_models": "text"
+      "verifier_dre_models": "text",
+      "verifier_ed_marking_method": {"rule": "text", "missing": "NULL"},
+      "verifier_ed_tabulation": {"rule": "text", "missing": "NULL"},
+      "verifier_has_barcode": {"rule": "yes_no", "missing": "NULL"},
+      "verifier_has_day_standard": {"rule": "yes_no", "missing": "NULL"},
+      "verifier_has_early_standard": {"rule": "yes_no", "missing": "NULL"}
+    }
+  },
+  "verified_voting_marking": {
+    "files": ["verified_voting_2024.parquet", "verified_voting_panel.parquet", "verified_voting_2*.parquet", "verifier_*.parquet"],
+    "except": ["*audit_laws*", "*dre_audit*"],
+    "all": true,
+    "columns": {
+      "Year": {"rule": "year", "from": ["Year", "year"]},
+      "State_Abbr": {"rule": "state", "from": ["State_Abbr", "state_abbr", "state"]},
+      "verifier_ed_marking_method": {"rule": "text", "missing": "NULL"}
     }
   },
   "verified_voting_audit_laws": {
@@ -350,7 +365,8 @@
       "has_rla": "yes_no",
       "is_binding": "yes_no",
       "all_ballots_audited": "yes_no",
-      "audit_main_text": "text"
+      "audit_main_text": "text",
+      "audit_main_code": {"rule": "text", "missing": "NULL"}
     }
   },
   "eac_voting_systems": {
@@ -1270,48 +1286,6 @@
         "rule": "number",
         "from": [
           "ballots_returned"
-        ]
-      }
-    }
-  },
-  "nc_mail": {
-    "made_by": "companions/state_admin/race_nc.py",
-    "files": [
-      "nc_absentee_agg*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "ballots": {
-        "rule": "number",
-        "from": [
-          "ballot_count"
-        ]
-      },
-      "request": {
-        "rule": "text",
-        "from": [
-          "ballot_req_type"
-        ],
-        "missing": "'MAIL'"
-      },
-      "status": {
-        "rule": "text",
-        "from": [
-          "ballot_rtn_status"
         ]
       }
     }
@@ -3032,9 +3006,14 @@
     "files": [
       "purcell_litigation_cases.parquet"
     ],
+    "keys": [
+      "State_Abbr"
+    ],
     "columns": {
+      "Year": "year",
       "State_Abbr": "state",
       "source_feed": "text",
+      "federal_circuit": "text",
       "case_name": "text",
       "date_filed": "text",
       "date_decided": "text",
@@ -3182,26 +3161,6 @@
       "origin_zip3": "text",
       "dest_zip3": "text",
       "fcm_service_standard": "number"
-    }
-  },
-  "washoe_mail_ballots": {
-    "made_by": "not recorded",
-    "optional": "It has a row for each voter, so it is not shared.",
-    "files": [
-      "nv_washoe_mail_panel.parquet"
-    ],
-    "columns": {
-      "voter_hmac": "text",
-      "election": "text",
-      "report_type": "text",
-      "last_snapshot_date": "text",
-      "voting_method": "text",
-      "ballot_status": "text",
-      "cure_status": "text",
-      "status_reason": "text",
-      "uocava_flag": "flag",
-      "ballot_mail_date": "date",
-      "ballot_returned_date": "date"
     }
   },
   "pa_mail_ballots_by_status": {
@@ -3909,6 +3868,22 @@
       "regupd_stagncy": "number"
     }
   },
+  "survey_changed_words": {
+    "files": [
+      "survey_changed_words.parquet"
+    ],
+    "keys": [
+      "eavs_row_id",
+      "question"
+    ],
+    "columns": {
+      "eavs_row_id": "text",
+      "Year": "year",
+      "question": "text",
+      "words": "text",
+      "filed_on": "text"
+    }
+  },
   "survey_comments": {
     "files": [
       "survey_comments.parquet"
@@ -3933,7 +3908,8 @@
       "last_year": "year",
       "questions": "text",
       "topic": "text",
-      "numbers": "text"
+      "numbers": "text",
+      "comments": "text"
     }
   },
   "corrections": {
@@ -4112,9 +4088,7 @@
     }
   },
   "silver_enr_ballot_mode_rollup": {
-    "files": [
-      "silver_enr_ballot_mode_rollup.parquet"
-    ],
+    "files": ["silver_enr_ballot_mode_rollup.parquet"],
     "keys": [
       "Year",
       "State_Abbr"
@@ -4133,9 +4107,11 @@
       "canonical_geo_label": "text",
       "total_votes": "number",
       "n_contests": "number",
+      "n_contests_all_methods": {"rule": "number", "missing": "NULL"},
+      "top_contest_votes": {"rule": "number", "missing": "NULL"},
       "precincts_participating": "number",
       "precincts_reported": "number",
-      "is_certified_complete": "flag",
+      "all_precincts_reported": {"rule": "flag", "from": ["all_precincts_reported", "is_certified_complete"]},
       "source_r2_key_count": "number"
     }
   },
@@ -4160,11 +4136,270 @@
       "cvr_residual_reporting_mode": "text",
       "cvr_reconciliation_grade": "text",
       "has_enr": "flag",
-      "enr_is_certified_complete": "flag",
+      "enr_all_precincts_reported": {"rule": "flag", "from": ["enr_all_precincts_reported", "enr_is_certified_complete"]},
       "enr_has_ballot_modes": "flag",
       "official_pdf_doc_count": "number",
       "official_audit_pdf_count": "number",
       "official_canvass_pdf_count": "number"
+    }
+  },
+  "nv_washoe_mail_k11_rollup": {
+    "files": [
+      "nv_washoe_mail_k11_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr",
+      "county_fips_2022"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "county_fips_2022": "county",
+      "election": "text",
+      "voting_method": "text",
+      "ballot_status": "text",
+      "ballot_records": "number",
+      "distinct_voters": "number",
+      "k_suppressed": "flag",
+      "suppression_kind": "text"
+    }
+  },
+  "nv_washoe_mail_cure_k11_rollup": {
+    "files": [
+      "nv_washoe_mail_cure_k11_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr",
+      "county_fips_2022"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "county_fips_2022": "county",
+      "election": "text",
+      "cure_status": "text",
+      "ballot_records": "number",
+      "distinct_voters": "number",
+      "k_suppressed": "flag",
+      "suppression_kind": "text"
+    }
+  },
+  "nv_washoe_mail_transit_k11_rollup": {
+    "files": [
+      "nv_washoe_mail_transit_k11_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr",
+      "county_fips_2022"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "county_fips_2022": "county",
+      "election": "text",
+      "transit_day_bucket": "text",
+      "ballot_records": "number",
+      "distinct_voters": "number",
+      "k_suppressed": "flag",
+      "suppression_kind": "text"
+    }
+  },
+  "nv_washoe_mail_uocava_k11_rollup": {
+    "files": [
+      "nv_washoe_mail_uocava_k11_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr",
+      "county_fips_2022"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "county_fips_2022": "county",
+      "election": "text",
+      "uocava_flag": "text",
+      "ballot_records": "number",
+      "distinct_voters": "number",
+      "k_suppressed": "flag",
+      "suppression_kind": "text"
+    }
+  },
+  "me_absentee_panel_k11_rollup": {
+    "files": [
+      "me_absentee_panel_k11_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr",
+      "county_fips_2022"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "snapshot_date": "text",
+      "county_fips_2022": "county",
+      "ballot_status": "text",
+      "party": "text",
+      "status_reason": "text",
+      "panel_ballot_records": "number",
+      "k_suppressed": "flag",
+      "suppression_kind": "text",
+      "panel_only_dimension": "text",
+      "gold_overlap_guard": "text"
+    }
+  },
+  "me_absentee_panel_trajectory_k11_rollup": {
+    "files": [
+      "me_absentee_panel_trajectory_k11_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr",
+      "county_fips_2022"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "snapshot_date": "text",
+      "county_fips_2022": "county",
+      "ballot_status": "text",
+      "panel_ballot_records": "number",
+      "k_suppressed": "flag",
+      "suppression_kind": "text",
+      "panel_only_dimension": "text",
+      "gold_overlap_guard": "text"
+    }
+  },
+  "ut_nvra_panel_k11_rollup": {
+    "files": [
+      "ut_nvra_panel_k11_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr",
+      "county_fips_2022"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "county_fips_2022": "county",
+      "snapshot_date": "text",
+      "removal_reason": "text",
+      "panel_removal_records": "number",
+      "k_suppressed": "flag",
+      "suppression_kind": "text",
+      "panel_only_dimension": "text",
+      "gold_overlap_guard": "text"
+    }
+  },
+  "census_cd_zcta_manski": {
+    "files": [
+      "census_cd_zcta_manski.parquet"
+    ],
+    "keys": [
+      "congress",
+      "zcta5",
+      "cd_geoid"
+    ],
+    "columns": {
+      "congress": "year",
+      "zcta5": "text",
+      "cd_geoid": "text",
+      "vap_in_pair": "number",
+      "zcta_total_vap": "number",
+      "cd_total_vap": "number",
+      "is_split_zcta": "flag",
+      "hud_contradicted_zip": "flag",
+      "hud_tract_file_disagrees": "flag"
+    }
+  },
+  "legiscan_election_bills_summary": {
+    "files": [
+      "legiscan_election_bills_summary.parquet"
+    ],
+    "keys": [
+      "Year",
+      "jurisdiction_code"
+    ],
+    "columns": {
+      "Year": "year",
+      "jurisdiction_code": "text",
+      "State_Abbr": "state",
+      "is_federal_congress": "flag",
+      "session_id": "number",
+      "primary_sponsor_party": "text",
+      "election_match_category": "text",
+      "bill_count": "number",
+      "enacted_count": "number",
+      "rollcall_bill_count": "number",
+      "html_text_count": "number"
+    }
+  },
+  "legiscan_election_rollcalls": {
+    "files": [
+      "legiscan_election_rollcalls.parquet"
+    ],
+    "keys": [
+      "Year",
+      "jurisdiction_code"
+    ],
+    "columns": {
+      "roll_call_id": "number",
+      "bill_id": "number",
+      "session_id": "number",
+      "Year": "year",
+      "jurisdiction_code": "text",
+      "State_Abbr": "state",
+      "is_federal_congress": "flag"
+    }
+  },
+  "legiscan_bill_texts_2025_2026_index": {
+    "files": [
+      "legiscan_bill_texts_2025_2026_index.parquet"
+    ],
+    "keys": [
+      "Year",
+      "jurisdiction_code"
+    ],
+    "columns": {
+      "doc_id": "number",
+      "bill_id": "number",
+      "session_id": "number",
+      "Year": "year",
+      "jurisdiction_code": "text",
+      "State_Abbr": "state",
+      "is_federal_congress": "flag",
+      "is_non_pdf_html": "flag"
+    }
+  },
+  "federated_fjc_judges": {
+    "files": [
+      "federated_fjc_judges.parquet"
+    ],
+    "keys": [
+      "Year",
+      "federal_circuit",
+      "State_Abbr",
+      "court_level"
+    ],
+    "columns": {
+      "Year": "year",
+      "federal_circuit": "text",
+      "State_Abbr": "state",
+      "court_level": "text",
+      "active_judge_count": "number",
+      "senior_judge_count": "number",
+      "total_serving_judge_count": "number",
+      "active_dem_appointed_count": "number",
+      "active_rep_appointed_count": "number",
+      "active_dem_appointed_share": "number",
+      "active_rep_appointed_share": "number",
+      "senior_status_transitions_in_year": "number",
+      "vacancy_events_in_year": "number"
     }
   }
 }

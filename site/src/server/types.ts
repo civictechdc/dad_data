@@ -1,10 +1,12 @@
 import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
+import type { KnownError } from './known-errors.js';
 import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
-import type { CountyPressKitProvenance, PressKitErratumInput, PressKitMeasureSource } from './county-press-kit.js';
+import type { CountyPressKitProvenance, PressKitMeasureSource } from './county-press-kit.js';
 import type { TrendView } from './survey-series.js';
 import type { TurnoutKpis, WithBasis } from './turnout.js';
+import type { DistrictSummary } from './types-companions.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -53,7 +55,7 @@ export interface WilsonCI {
 
 export type CheckVerdict = 'agrees' | 'differs' | 'no_data';
 
-/** One comparison with another place, another year or a separate record. Only these are counted in "N of M checks agree". */
+/** One comparison with another place, another year or a separate record. Only these are counted in "stands out in N of M comparisons". */
 export interface CheckItem {
   id: string;
   source: string;
@@ -71,11 +73,6 @@ export interface ContextNote {
   source: string;
   plainSummary: string;
   technicalDetail: string;
-}
-
-/** Part of the headline's own number. `standsOut` is true when that part is unusual too. */
-export interface BasisNote extends ContextNote {
-  standsOut?: boolean;
 }
 
 export interface FindingAction {
@@ -153,7 +150,18 @@ export interface StateMultiplesSection {
   items: StateMultipleItem[];
 }
 
+export interface AuditabilityDetails {
+  marking: string[];
+  law: string;
+  results: string[];
+  countyResults: string[];
+  voteCountDifference: number | null;
+  records: string;
+  county: boolean;
+}
+
 export interface FindingDetail extends FindingCardSummary {
+  auditability?: AuditabilityDetails;
   subtitle: string;
   measureKey: string;
   measureLabel: string;
@@ -189,8 +197,10 @@ export interface FindingDetail extends FindingCardSummary {
   };
   stateMultiples?: StateMultiplesSection;
   /** The headline's own comparison and the parts of its number. Shown, never counted. */
-  basis: BasisNote[];
+  basis: ContextNote[];
   checks: CheckItem[];
+  /** What another record gives for the very same number, or that we have none. Null where the checks already say it. */
+  secondSource: string | null;
   context: ContextNote[];
   unknowns: string[];
   action: FindingAction;
@@ -404,14 +414,12 @@ export interface TopicDetailResponse extends QuestionDetailResponse {
   notListed: FindingCardSummary[];
 }
 
-export interface DistrictSummary {
-  geoid: string;
-  stateAbbr: string;
-  stateName: string;
-  name: string;
-  /** The part of the address after /districts/. */
-  code: string;
-}
+export type {
+  DistrictDetailResponse,
+  DistrictManskiBounds,
+  DistrictMeasure,
+  DistrictSummary,
+} from './types-companions.js';
 
 export interface ZipPlace {
   zip: string;
@@ -439,51 +447,6 @@ export interface ZipAreaResponse {
   /** Lowest and highest weekly share of election mail delivered on time, in percent. */
   electionMail: { from: string; to: string; weeks: number; lowPct: number; highPct: number } | null;
   zips: Record<string, ZipPlace>;
-}
-
-export interface DistrictMeasure {
-  key: string;
-  topicSlug: string;
-  label: string;
-  /** The estimate, or null when only a range can be given. */
-  formattedValue: string | null;
-  formattedRange: string | null;
-  isExact: boolean;
-  status: PeerStatus;
-  statusLabel: string;
-  formattedMedian: string;
-  value: number | null;
-  low: number | null;
-  high: number | null;
-  median: number | null;
-  p25: number | null;
-  p75: number | null;
-  plainSentence: string;
-}
-
-export interface DistrictDetailResponse extends DistrictSummary {
-  congress: number;
-  year: number;
-  availableYears: number[];
-  /** True when the election was held under older district lines. */
-  usesLaterLines: boolean;
-  /** The offices whose reports make up the numbers. `whole` is a state with one district. */
-  offices: { kind: 'county' | 'town' | 'whole'; count: number | null; splitCount: number | null };
-  /** Counties with adults in the district, most adults first. Rates are for the whole county. */
-  counties: Array<{
-    fips: string;
-    name: string;
-    /** The share of the district's adults who live in this county. */
-    shareOfDistrict: number;
-    /** The share of the county's adults who live in this district. */
-    shareOfCounty: number;
-    mailRejectionRate: number | null;
-    purgeRate: number | null;
-    /** The numbers as a table writes them, with the reason where one is missing. */
-    shown: Record<string, string>;
-  }>;
-  measures: DistrictMeasure[];
-  neighbors: DistrictSummary[];
 }
 
 export interface ElectionResultsResponse {
@@ -590,6 +553,7 @@ export interface InconsistentNumber {
   /** What it counts. */
   label: string;
   filed: string;
+  comparison?: string;
   /** Numbers to hold it against: another source's, or the same place's in other years. */
   others: Array<{ label: string; value: string; /** The page that has this number. */ path?: string }>;
   /** The same office's number in each of its other surveys. */
@@ -609,6 +573,25 @@ export interface ComparedFile {
   rows: string[];
 }
 
+/** What offices wrote into the survey about the questions behind a box's numbers. */
+export interface OfficeComment {
+  /** The survey's numbers for the questions, such as "A9" or "B5 to B8". */
+  questions: string;
+  /** What the questions are about. */
+  topic: string;
+  /** The comment as the office wrote it. */
+  words: string;
+  /** The offices of this page with these words. Empty where the page is about one office. */
+  offices: string[];
+  /** How many offices of the state have the same words there, these included. */
+  alike: number;
+}
+
+/** What a state wrote about its offices' numbers in one election. */
+export interface StateComment extends OfficeComment {
+  year: number;
+}
+
 /** What a place's page says about its inconsistent numbers. */
 export interface InconsistentNumbers {
   /** What is wrong, and what the page does about it. */
@@ -618,6 +601,8 @@ export interface InconsistentNumbers {
   reasons: string[];
   /** The office's answers to related questions in the same survey. */
   answers?: string | null;
+  /** What the offices wrote about these numbers in the same survey. */
+  comments?: OfficeComment[];
   /** The places whose inconsistent numbers are in this total. */
   towns?: Array<{ name: string; path: string }>;
   /** Where to look the numbers up. */
@@ -634,12 +619,15 @@ export interface ChangedNumbers extends InconsistentNumbers {
 
 /** What a place's page says about numbers that are far from the same office's other surveys, and still used. */
 export interface UnusualNumbers {
+  explanations?: string[];
   note: string;
   /** The counts that are unusual here, by the name the site's code gives them. */
   counts: string[];
   numbers: InconsistentNumber[];
   /** What we found for the numbers that we read one by one. */
   reasons: string[];
+  /** What the offices wrote about these numbers in the same survey. */
+  comments?: OfficeComment[];
   /** The offices behind a county or a state, with the numbers' names. */
   places: Array<{ name: string; path: string | null; numbers: string }>;
   /** Where to look the numbers up. */
@@ -758,6 +746,7 @@ export interface TownDetailResponse {
   inconsistent: InconsistentNumbers | null;
   changed: ChangedNumbers | null;
   unusual: UnusualNumbers | null;
+  errata: KnownError[];
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   measures: StateMeasureCompare[];
@@ -782,7 +771,16 @@ export interface VcuListResponse {
   rows: VcuJurisdictionRow[];
 }
 
+/** A state's rule at one election. `since` says what replaced it, where something has. */
+export interface StateRule {
+  label: string;
+  value: string;
+  source: string;
+  since?: string;
+}
+
 export interface StateDetailResponse {
+  auditability?: AuditabilityDetails;
   stateAbbr: string;
   stateName: string;
   stateFips: string;
@@ -827,7 +825,7 @@ export interface StateDetailResponse {
   /** No measure has a number for any of its areas that year, as where a state files one report. */
   noAreaNumbers: boolean;
   furthestCounties: CountyGridTile[];
-  rules: Array<{ label: string; value: string; source: string }>;
+  rules: StateRule[];
   changeLog: Array<{
     date: string;
     category: 'law' | 'eric' | 'court';
@@ -841,12 +839,7 @@ export interface StateDetailResponse {
   /** Court cases on record. The change list has only the newest. */
   courtCaseTotal: number;
   companionTables: TableSummary[];
-  errata: Array<{
-    year: string;
-    item: string;
-    issue: string;
-    source: string;
-  }>;
+  errata: KnownError[];
 }
 
 // Official 2026 lists shown as background, separate from the survey for the selected year.
@@ -860,6 +853,7 @@ export interface RegistryMetrics {
 }
 
 export interface CountyDetailResponse extends RegistryMetrics {
+  auditability?: AuditabilityDetails;
   fips: string;
   countyName: string;
   stateAbbr: string;
@@ -919,7 +913,7 @@ export interface CountyDetailResponse extends RegistryMetrics {
     turnoutTotal: number | null;
   }>;
   findings: FindingCardSummary[];
-  rules: Array<{ label: string; value: string; source: string }>;
+  rules: StateRule[];
   changeLog: Array<{
     date: string;
     category: 'law' | 'eric' | 'court';
@@ -935,7 +929,7 @@ export interface CountyDetailResponse extends RegistryMetrics {
   companionTables: TableSummary[];
   activeReleaseId?: string | null;
   pressKitProvenance?: CountyPressKitProvenance;
-  errata: Array<PressKitErratumInput & { shownInNotice?: boolean }>;
+  errata: KnownError[];
 }
 
 export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore.js';
@@ -943,6 +937,8 @@ export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore.js';
 export interface SearchResponse {
   query: string;
   jargonNote: string | null;
+  /** Set where the places only match by name, and none is clearly the one meant. */
+  placesNote?: string | null;
   bestMatch: {
     kind: string;
     title: string;

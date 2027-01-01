@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
-import type { ChangedNumbers, ChangeList, ComparedFile, InconsistentNumbers, UnusualNumbers } from '../../server/types';
-import { INCONSISTENT, splitMark, UNUSUAL } from '../../inconsistent';
+import type { ChangedNumbers, ChangeList, ComparedFile, InconsistentNumbers, OfficeComment, UnusualNumbers } from '../../server/types';
+import { INCONSISTENT, NAMES_SHOWN, questionsOf, splitMark, UNUSUAL } from '../../inconsistent';
 
 /** Whether the office's page lists this number as unusual. The label is the number's name in that list. */
 export const isUnusual = (data: UnusualNumbers | null, label: string) => Boolean(data?.numbers.some((n) => n.label === label));
@@ -79,6 +79,7 @@ function FiledNumbers({ data, why, line }: { data: Pick<InconsistentNumbers, 'nu
           {data.numbers.map((n) => (
             <div key={n.label} className={`border-t pt-2 ${line}`}>
               <dt className="font-semibold">{n.label}</dt>
+              {n.comparison && <dd className="m-0 text-[var(--ink-soft)]">{n.comparison}</dd>}
               <dd className="m-0 flex justify-between gap-4">
                 <span>In the federal file</span>
                 <strong className="font-mono-data">{n.filed}</strong>
@@ -129,6 +130,55 @@ function FiledNumbers({ data, why, line }: { data: Pick<InconsistentNumbers, 'nu
   );
 }
 
+const COMMENTS_SHOWN = 3;
+/** So many offices don't write the same sentence by chance. */
+const STATEWIDE = 10;
+
+/** One comment in the office's own words, with the question and the survey it stands in. */
+export function Quote({ comment: c, year }: { comment: OfficeComment; year: number }) {
+  const from = c.offices.length > NAMES_SHOWN ? `${c.offices.length} offices here` : c.offices.join(', ');
+  return (
+    <figure className="m-0 mt-3 max-w-[75ch]">
+      <blockquote className="m-0 pl-3 border-l-2 border-[var(--ink-muted)] whitespace-pre-line break-words">“{c.words}”</blockquote>
+      <figcaption className="mt-1 text-[13px] text-[var(--ink-soft)]">
+        {from ? `${from}, on ` : 'On '}
+        {questionsOf(c)}, {year} survey.
+        {c.alike > 1 && ` ${c.alike.toLocaleString('en-US')} offices of the state filed the same words${c.alike > STATEWIDE ? ', so the state may have written them' : ''}.`}
+      </figcaption>
+    </figure>
+  );
+}
+
+/** What the offices wrote about a box's numbers. It's their account, so it stands as a quotation. */
+function OfficeWords({ comments = [], year }: { comments?: OfficeComment[]; year: number }) {
+  if (!comments.length) return null;
+  const more = comments.slice(COMMENTS_SHOWN);
+  return (
+    <>
+      <h2 className="text-[15px] font-semibold m-0 mt-4 mb-1">What the {comments.some((c) => c.offices.length) ? 'offices' : 'office'} wrote</h2>
+      <p className="m-0 max-w-[75ch] text-[var(--ink-soft)]">
+        The survey has a box for comments under each group of questions. What an office writes there is about the whole group, and we haven’t checked it.{' '}
+        <Link className={LINK} to="/data/survey-office-comments">
+          Every comment, next to its numbers
+        </Link>
+      </p>
+      {comments.slice(0, COMMENTS_SHOWN).map((c) => (
+        <Quote key={`${c.questions}|${c.words}`} comment={c} year={year} />
+      ))}
+      {more.length > 0 && (
+        <details className="mt-3">
+          <summary className="cursor-pointer min-h-[44px] inline-flex items-center">
+            Show {more.length} more {more.length === 1 ? 'comment' : 'comments'}
+          </summary>
+          {more.map((c) => (
+            <Quote key={`${c.questions}|${c.words}`} comment={c} year={year} />
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
+
 /** The numbers that conflict with other records: what the file has, what it conflicts with, and why. */
 export function InconsistentBox({ data, year }: { data: InconsistentNumbers; year: number }) {
   return (
@@ -139,6 +189,7 @@ export function InconsistentBox({ data, year }: { data: InconsistentNumbers; yea
       <p className="m-0 max-w-[80ch]">{data.note}</p>
       <FiledNumbers data={data} why="What they conflict with" line="border-[var(--orange)]" />
       {data.answers && <p className="m-0 mt-3 max-w-[80ch] text-[var(--ink-soft)]">{data.answers}</p>}
+      <OfficeWords comments={data.comments} year={year} />
       {data.towns && (
         <details className="mt-3 text-[var(--ink-soft)]">
           <summary className="cursor-pointer">
@@ -212,20 +263,21 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
       </Link>
       {' · '}
       <Link className={LINK} to="/data/survey-unusual-numbers">
-        Every number with this label
+        Published list of unusual numbers
       </Link>
     </p>
   );
-  const box = 'mt-5 border border-dashed border-[var(--ink-muted)] p-4 rounded-[6px] text-[15px] text-[var(--ink)]';
+  const box = 'mt-5 [overflow-wrap:anywhere] border border-dashed border-[var(--ink-muted)] p-4 rounded-[6px] text-[15px] text-[var(--ink)]';
   if (!data.places.length) {
     return (
       <details className={box}>
-        <summary className="cursor-pointer max-w-[80ch]">
+        <summary className="cursor-pointer min-h-11 max-w-[75ch]">
           <strong>{UNUSUAL}:</strong> {data.numbers.map((n) => unusualLine(n, year)).join('; ')}.{' '}
           <span className={LINK}>See why.</span>
         </summary>
         <p className="m-0 mt-4 max-w-[80ch]">{data.note}</p>
         <FiledNumbers data={data} why="What we could compare" line="border-[var(--line)]" />
+        <OfficeWords comments={data.comments} year={year} />
         <Files files={data.files} />
         {links}
       </details>
@@ -233,8 +285,12 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
   }
   return (
     <details className={box}>
-      <summary className="cursor-pointer max-w-[80ch]">{data.note}</summary>
-      <ul className="m-0 mt-4 pl-5 space-y-1 text-[var(--ink-soft)]">
+      <summary className="cursor-pointer min-h-11 max-w-[75ch]">
+        <strong>{UNUSUAL}</strong> · {data.places.length} {data.places.length === 1 ? 'office' : 'offices'} in {year}.{' '}
+        <span className={LINK}>See why.</span>
+      </summary>
+      <p className="m-0 mt-4 max-w-[75ch]">{data.note}</p>
+      <ul className="m-0 mt-4 pl-5 space-y-1 max-w-[75ch] text-[var(--ink-soft)]">
         {data.places.map((p, i) => (
           <li key={`${p.name}${i}`}>
             {p.path ? (
@@ -248,6 +304,7 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
           </li>
         ))}
       </ul>
+      <OfficeWords comments={data.comments} year={year} />
       <Files files={data.files} />
       {links}
     </details>

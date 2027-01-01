@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { SortableTable } from './SortableTable';
 import type { ElectionResultsResponse } from '../../server/types';
+import { percent } from '../../percent';
 
-const share = (votes: number, total: number) => (total > 0 ? `${((votes / total) * 100).toFixed(1)}%` : 'No number');
+const share = (votes: number, total: number) => (total > 0 ? percent(votes / total, 1) : 'No number');
 
 /** Presidential results as background. Closed until the reader opens it, and in alphabetical order until the reader sorts it. */
 export function ElectionResultsBox() {

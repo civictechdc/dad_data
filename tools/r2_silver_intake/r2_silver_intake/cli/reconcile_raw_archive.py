@@ -33,6 +33,13 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
     verify_etag_and_size,
 )
+from r2_silver_intake.cli.raw_disposition_taxonomy import (
+    assert_manifest_pii_dispositions,
+    build_etag_duplicate_summary,
+    classify_extended_raw_license,
+    classify_raw_object_disposition,
+    verify_cumberland_nj_2024_pii_guard,
+)
 from r2_silver_intake.intake.path_safety import run_checked_cli, safe_files
 
 EXCLUDED_SCRATCH_JSONS = frozenset(
@@ -47,17 +54,11 @@ EXCLUDED_SCRATCH_JSONS = frozenset(
     }
 )
 
-REPORT_SUCCESS_STATUSES = frozenset(
-    {
-        "uploaded",
-        "uploaded_chunked",
-        "uploaded_local_reuse",
-    }
-)
+REPORT_SUCCESS_STATUSES = frozenset({"uploaded", "uploaded_chunked", "uploaded_local_reuse"})
 
 
 def _status_priority(status: str | None) -> int:
-    if status in {"uploaded", "uploaded_chunked", "uploaded_local_reuse"}:
+    if status in REPORT_SUCCESS_STATUSES:
         return 3
     if status == "already_in_r2_skip_redownload":
         return 1
@@ -140,10 +141,18 @@ def _merge_report_entry(
         )
         return merged
 
-    cur_prio = _status_priority(existing.get("status"))
-    new_prio = _status_priority(incoming.get("status"))
-    primary = dict(incoming if new_prio > cur_prio else existing)
-    secondary = existing if new_prio > cur_prio else incoming
+    prefer_incoming = _status_priority(incoming.get("status")) > _status_priority(
+        existing.get("status")
+    )
+    primary = dict(incoming if prefer_incoming else existing)
+    secondary = existing if prefer_incoming else incoming
+    # Upload priority must never discard a privacy hold in the other result.
+    if key := primary.get("r2_key"):
+        disp = classify_raw_object_disposition(
+            key, entry_metadata=primary, report_metadata=secondary
+        )
+        if disp.disposition in {"ring1_enclave_permanent", "quarantine_unreviewed"}:
+            primary["disposition"] = disp.disposition
 
     for field in (
         "url",
@@ -407,6 +416,7 @@ def verify_reconciliation(
             f"+ silver({live_silver_bytes}) != live({live_total_bytes})"
         )
 
+    assert_manifest_pii_dispositions(manifest)
     assert_no_private_leaks(manifest, label="raw_archive_manifest.v1.json")
     return {
         "live_total_objects": len(live_objects),
@@ -695,13 +705,15 @@ def reconcile_raw_archive(
             (old_obj or {}).get("license_class")
             or (rep_obj or {}).get("license_class")
             or (sinfo or {}).get("license_class")
+            or classify_extended_raw_license(rk)
             or classify_license(rk)
         )
-
+        disp = classify_raw_object_disposition(rk, entry_metadata=old_obj, report_metadata=rep_obj)
         rec: dict[str, Any] = {
             "r2_key": rk,
             "category": category,
             "source_group": source_group,
+            "disposition": disp.disposition,
             "license_class": lic,
             "bytes": int(res["bytes"]),
             "sha256": str(res["sha256"]),
@@ -709,6 +721,8 @@ def reconcile_raw_archive(
             "etag_verified": bool(res.get("etag_verified")),
             "duplicate_group_size": sha_counts[res["sha256"]],
         }
+        if disp.disposition == "quarantine_unreviewed":
+            rec["pii_status"] = disp.reason
         if res.get("md5"):
             rec["md5"] = str(res["md5"])
 
@@ -787,6 +801,7 @@ def reconcile_raw_archive(
 
     by_category: dict[str, dict[str, int]] = defaultdict(lambda: {"files": 0, "bytes": 0})
     by_license: dict[str, dict[str, int]] = defaultdict(lambda: {"files": 0, "bytes": 0})
+    by_disposition: dict[str, dict[str, int]] = defaultdict(lambda: {"files": 0, "bytes": 0})
     seen_sha: set[str] = set()
     dup_files = 0
     dup_bytes = 0
@@ -797,6 +812,8 @@ def reconcile_raw_archive(
         total_bytes += sz
         by_category[rec["category"]]["files"] += 1
         by_category[rec["category"]]["bytes"] += sz
+        by_disposition[rec["disposition"]]["files"] += 1
+        by_disposition[rec["disposition"]]["bytes"] += sz
         by_license[rec["license_class"]]["files"] += 1
         by_license[rec["license_class"]]["bytes"] += sz
         if rec["sha256"] in seen_sha:
@@ -818,7 +835,10 @@ def reconcile_raw_archive(
             "duplicate_file_copies": dup_files,
             "duplicate_bytes": dup_bytes,
             "by_category": dict(sorted(by_category.items())),
+            "by_disposition": dict(sorted(by_disposition.items())),
             "by_license_class": dict(sorted(by_license.items())),
+            "etag_duplicate_summary": build_etag_duplicate_summary(data_objects.values()),
+            "cumberland_nj_2024_pii_guard": verify_cumberland_nj_2024_pii_guard(),
             "excluded_control_plane_keys": sorted(excluded_control_plane_objects),
             "excluded_control_plane_objects": excluded_control_plane_objects,
             "excluded_control_plane_bytes": excluded_bytes,

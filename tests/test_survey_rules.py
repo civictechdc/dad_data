@@ -31,7 +31,7 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
           CASE WHEN year % 4 = 0 THEN 7000 ELSE 5000 END AS ballots
           FROM counties, range(2004, 2026, 2) years(year);
         CREATE TABLE survey_place_codes AS SELECT eavs_row_id, left(eavs_row_id, 5) AS place_id,
-          left(eavs_row_id, 5) AS county_fips_2022 FROM survey_counts;
+          left(eavs_row_id, 5) AS county_fips_2022, left(eavs_row_id, 5) AS county_fips_2020 FROM survey_counts;
         CREATE TABLE presidential_votes AS SELECT year AS "Year", county_fips_2022, State_Abbr,
           6900 AS votes FROM counties, (VALUES (2020), (2024)) years(year);
         CREATE TABLE midterm_votes AS SELECT year AS "Year", county_fips_2022, State_Abbr,
@@ -120,14 +120,14 @@ ONE = "WHERE eavs_row_id = '010032014'"
         # A town that no county counts, as New Hampshire's cities were in 2004.
         (
             """INSERT INTO survey_counts VALUES ('0100399992014', 2014, 'AL', 'DAPHNE', 9, 5);
-            INSERT INTO survey_place_codes VALUES ('0100399992014', 'AL_NAME_DAPHNE', NULL)""",
+            INSERT INTO survey_place_codes VALUES ('0100399992014', 'AL_NAME_DAPHNE', NULL, NULL)""",
             "every_row_in_a_county",
         ),
         # A town in the surveys of 2012 and 2016, but not in the one between.
         (
             """INSERT INTO survey_counts VALUES ('01003999992012', 2012, 'AL', 'DAPHNE', 9, 5),
               ('01003999992016', 2016, 'AL', 'DAPHNE', 9, 5);
-            INSERT INTO survey_place_codes SELECT eavs_row_id, '0100399999', '01003'
+            INSERT INTO survey_place_codes SELECT eavs_row_id, '0100399999', '01003', '01003'
               FROM survey_counts WHERE office_name = 'DAPHNE'""",
             "every_office",
         ),
@@ -135,7 +135,7 @@ ONE = "WHERE eavs_row_id = '010032014'"
         (
             """INSERT INTO survey_counts VALUES ('01003999992020', 2020, 'AL', 'DAPHNE', 9, 5),
               ('01003999992022', 2022, 'AL', 'DAPHNE', 9, 5);
-            INSERT INTO survey_place_codes SELECT eavs_row_id, '0100399999', '01003'
+            INSERT INTO survey_place_codes SELECT eavs_row_id, '0100399999', '01003', '01003'
               FROM survey_counts WHERE office_name = 'DAPHNE'""",
             "every_office",
         ),
@@ -1623,7 +1623,7 @@ def test_nd_2006_zero_registration_keeps_turnout_voters_and_flags_zero_ballots()
         ALTER TABLE timeseries_ext RENAME TO timeseries;
         CREATE TABLE eavs_geo_bridge (eavs_row_id VARCHAR, canonical_geo_id VARCHAR, geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR);
         CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN);
-        CREATE TABLE corrections ("Year" BIGINT, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, cause VARCHAR, action VARCHAR, columns VARCHAR, correct_value DOUBLE);
+        CREATE TABLE corrections ("Year" BIGINT, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, cause VARCHAR, action VARCHAR, columns VARCHAR, correct_value DOUBLE, erratum_id VARCHAR);
         CREATE TABLE jurisdictions AS {jsql}
     """)
     rows = {

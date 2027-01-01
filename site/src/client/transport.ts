@@ -7,6 +7,7 @@ import { createDdkSearchClient, isLiveDdkSearchEnabled } from '../server/ddk-sea
 import type { SearchIndex } from '../server/search';
 import { fits, savedAnswer, type SavedAnswer } from '../static/files';
 import { answerFrom, pastYearsFile, readPastYears } from '../static/past-years';
+import { trackDataPerf } from './telemetry';
 
 export const IS_STATIC = import.meta.env?.MODE === 'static';
 
@@ -66,15 +67,37 @@ export function useIsWorking(): boolean {
 
 // Only static builds substitute the file-backed sources for Node's server dependencies.
 const loadEngine = IS_STATIC ? () => import('../server/api-routes') : null;
+let engineBootReported = false;
 
 /** Runs the same code as the server, here in the browser. It downloads the data on first use. */
 async function workOut(url: URL): Promise<ApiResult> {
   if (!loadEngine) throw new Error('The browser data engine is only available on the static site.');
+  const reportBoot = !engineBootReported;
+  if (reportBoot) engineBootReported = true;
+  const startedAt = reportBoot && typeof performance !== 'undefined' ? performance.now() : 0;
   setWorking(1);
   try {
     const { handleApi } = await loadEngine();
     const result = await handleApi(url.pathname, url.searchParams);
+    if (reportBoot) {
+      trackDataPerf({
+        surface: 'browser_engine',
+        engine_path: 'static-engine-boot',
+        status: result ? 'ok' : 'not_found',
+        latency_ms: typeof performance !== 'undefined' ? Math.max(0, Math.round(performance.now() - startedAt)) : 0,
+      });
+    }
     return result ?? { status: 404, error: 'Not found' };
+  } catch (error) {
+    if (reportBoot) {
+      trackDataPerf({
+        surface: 'browser_engine',
+        engine_path: 'static-engine-boot',
+        status: 'error',
+        latency_ms: typeof performance !== 'undefined' ? Math.max(0, Math.round(performance.now() - startedAt)) : 0,
+      });
+    }
+    throw error;
   } finally {
     setWorking(-1);
   }

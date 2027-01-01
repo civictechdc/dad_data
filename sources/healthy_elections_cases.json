@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://healthyelections-case-tracker.stanford.edu/"}],
   "servers": [
-    {"server": "cases", "type": "api", "location": "https://healthyelections-case-tracker.stanford.edu/ajax.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "form": {"functionName": "getData", "pageSize": "1000"}, "rows": "data", "columns": ["core_case_id", "name", "state", "status", "filing_date_formatted", "last_order_formatted", "summary", "issues"]}}]}
+    {"server": "cases", "type": "api", "location": "https://healthyelections-case-tracker.stanford.edu/ajax.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "form": {"functionName": "getData", "pageSize": "1000"}, "rows": "data", "columns": ["core_case_id", "name", "state", "status", "filing_date_formatted", "last_order_formatted", "summary", "issues", "documents"]}}]}
   ],
   "schema": [
     {
@@ -36,6 +36,7 @@
         {"name": "summary_excerpt", "logicalType": "string", "physicalType": "Utf8", "description": "Short plain-text summary of the case.", "transformLogic": "nullif(left(trim(regexp_replace(coalesce(raw.summary, ''), '(<[^>]*>|&nbsp;|\\s)+', ' ', 'g')), 400), '')"},
         {"name": "date_filed", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was filed, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "required": true, "transformLogic": "CAST(to_date(raw.filing_date_formatted, '%m/%d/%Y') AS VARCHAR)"},
         {"name": "date_decided", "logicalType": "string", "physicalType": "Utf8", "description": "The day of the last order, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "transformLogic": "CAST(to_date(raw.last_order_formatted, '%m/%d/%Y') AS VARCHAR)"},
+        {"name": "document_html", "logicalType": "string", "physicalType": "Utf8", "description": "Source markup that contains links to court filings. The combined case table extracts the links before publication.", "transformLogic": "raw.documents"},
         {"name": "case_text", "logicalType": "string", "physicalType": "Utf8", "description": "What the publisher says about the case. `purcell_litigation_cases` looks for legal terms in it.", "transformLogic": "regexp_replace(concat_ws(' ', raw.name, raw.summary, raw.issues), '(<[^>]*>|&nbsp;|[\\\\](n|r|t|xa0)|\\s)+', ' ', 'g')"}
       ]
     }

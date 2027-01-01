@@ -1,8 +1,11 @@
+import { possibleExplanations, voteCountExplanation } from '../../server/epistemic-signals';
+import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { formatMeasureValue, formatWilsonCI } from '../../server/analytics';
 import { countyPath } from '../../places';
+import { countyOfFinding, OffTheList } from '../components/OffTheList';
 import { PlaceText } from '../components/PlaceText';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -17,6 +20,7 @@ import {
   UnknownsBox,
 } from '../components/UiPrimitives';
 import { BandChart, BeforeAfterChart, StateMultiplesGrid } from '../components/Charts';
+import { percent } from '../../percent';
 
 const VERDICTS: Record<CheckVerdict, { label: string; bg: string; fg: string }> = {
   agrees: { label: 'Agrees', bg: 'var(--orange-soft)', fg: 'var(--orange-deep)' },
@@ -68,6 +72,8 @@ export function FindingDetailPage({
     load();
   }, [id]);
 
+  const fips = countyOfFinding(id);
+  if (error && fips && /not found$/i.test(error)) return <OffTheList key={fips} fips={fips} />;
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!finding) return <LoadingState message="Loading this finding..." />;
 
@@ -84,16 +90,16 @@ export function FindingDetailPage({
       <header className="border-b border-[var(--line)] py-10 sm:py-12">
         <div className="dd-container">
           <nav aria-label="Breadcrumb" className="text-[13px] font-mono-data text-[var(--ink-muted)] mb-4 flex flex-wrap gap-2">
-            <Link to="/findings" className="text-[var(--blue)] hover:underline">
+            <Link to="/findings" className="text-[var(--blue)] underline underline-offset-2">
               Findings
             </Link>
             <span aria-hidden="true">/</span>
-            <Link to={`/topics/${finding.topicSlug}`} className="text-[var(--blue)] hover:underline">
+            <Link to={`/topics/${finding.topicSlug}`} className="text-[var(--blue)] underline underline-offset-2">
               {finding.topicName}
             </Link>
             <span aria-hidden="true">/</span>
             {finding.countyFips && finding.stateAbbr ? (
-              <Link to={countyPath(finding.stateAbbr, finding.countyFips)} className="text-[var(--blue)] hover:underline">
+              <Link to={countyPath(finding.stateAbbr, finding.countyFips)} className="text-[var(--blue)] underline underline-offset-2">
                 {finding.placeName}
               </Link>
             ) : (
@@ -175,13 +181,15 @@ export function FindingDetailPage({
                       : '95% Wilson interval'
                     : finding.zScore !== null
                       ? 'Robust z score vs. peer group'
-                      : 'This compares medians of states'}
+                      : finding.groupComparison
+                        ? 'This compares medians of states'
+                        : 'This is a count, so it has no range'}
                 </div>
               </div>
               <div>
                 <div className="eyebrow">Reporting score</div>
                 <div className="font-mono-data text-[20px] font-semibold text-[var(--ink)] mt-1">
-                  {finding.reportingScore !== null ? `${Math.round(finding.reportingScore * 100)}%` : 'Varies by state'}
+                  {finding.reportingScore !== null ? percent(finding.reportingScore) : 'Varies by state'}
                 </div>
                 <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
                   Share of the survey's main questions answered
@@ -236,8 +244,9 @@ export function FindingDetailPage({
           </div>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
             {isPlace
-              ? "These checks show that the number stands out. They can't rule out a reporting mistake."
-              : "These checks look for the same pattern in other records and other years. They can't show why it happened."}
+              ? "These comparisons show whether the number stands out. They can't rule out a reporting mistake."
+              : "These comparisons look for the same pattern in other records and other years. They can't show why it happened."}
+            {finding.secondSource && ` ${finding.secondSource}`}
             {noData > 0 && finding.checks.length > 1 ? ` We had too little data for ${noData === 1 ? 'one of them' : `${noData} of them`}.` : ''}
           </p>
 
@@ -271,7 +280,7 @@ export function FindingDetailPage({
             <>
               <h3 className="font-serif text-[19px] font-semibold m-0 mt-8 mb-1">What is the headline based on?</h3>
               <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4">
-                A number can't check itself, so we don't count {finding.basis.length === 1 ? 'this' : 'these'}.
+                {finding.basis.length === 1 ? "This comparison is the headline, so we don't count it." : "The headline is made of these, so we don't count them."}
               </p>
               <Notes notes={finding.basis} showNumbers={showNumbers} except={finding.stateAbbr} />
             </>
@@ -284,14 +293,27 @@ export function FindingDetailPage({
               What else should I know?
             </h2>
             <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4">
-              Background for this finding. We don't count these as checks.
+              Background for this finding. We don't count these.
             </p>
             <Notes notes={finding.context} showNumbers={showNumbers} except={finding.stateAbbr} />
           </section>
         )}
 
+        <AuditabilityBackdrop
+          data={finding.auditability}
+          year={finding.year}
+          multiplePlaces={new Set([...finding.statesNamed, finding.stateAbbr].filter(Boolean)).size}
+        />
+
         {/* What don't we know? */}
-        <UnknownsBox items={finding.unknowns} except={finding.stateAbbr} />
+        <UnknownsBox
+          items={finding.unknowns}
+          except={finding.stateAbbr}
+          explanations={[
+            ...(finding.value === null ? [] : possibleExplanations(finding.measureKey)),
+            ...voteCountExplanation(finding.auditability),
+          ]}
+        />
 
         {/* What can I do? */}
         <section aria-labelledby="do-heading" className="night-band rounded-[6px] p-6 sm:p-8">

@@ -11,6 +11,7 @@ import type {
 import { formatMeasureValue } from '../../server/analytics';
 import { chartHeight, labelFits, logTicks, rangeTicks, useChartWidth, zeroAxis } from '../chart-scale';
 import { SortableTable } from './SortableTable';
+import { percent } from '../../percent';
 
 /** A mark on an axis, with only the decimals that its step needs. */
 export function formatTick(v: number, unit: string): string {
@@ -599,7 +600,7 @@ export function StateTileMap({
                     onMouseLeave={() => setPointedAt(null)}
                     onBlur={() => setPointedAt(null)}
                     title={isPartial && datum ? coverageNote(datum).replace(/^, /, '') : undefined}
-                    aria-label={`${datum?.stateName ?? cell.abbr}: ${datum?.formattedValue ?? 'No usable number'}${datum ? coverageNote(datum) : ''}`}
+                    aria-label={`${cell.abbr}${isPartial ? '*' : ''} ${datum?.value !== null && datum ? `${datum.formattedValue.replace(' per 1,000', '')} — ${datum.stateName}${datum.formattedValue.includes(' per 1,000') ? `, ${datum.formattedValue}` : ''}${coverageNote(datum)}` : `— ${datum?.stateName ?? cell.abbr}: ${datum?.formattedValue ?? 'No usable number'}${datum ? coverageNote(datum) : ''}`}`}
                     className="flex flex-col items-center justify-center min-h-[46px] rounded-[4px] no-underline state-tile transition-transform hover:scale-[1.04]"
                     style={{
                       gridColumn: cell.col,
@@ -613,7 +614,7 @@ export function StateTileMap({
                     <span className="font-mono-data text-[13px] font-semibold leading-none">
                       {cell.abbr}
                       {isPartial ? '*' : ''}
-                    </span>
+                    </span>{' '}
                     <span className="state-tile-value font-mono-data text-[12px] tracking-tighter leading-tight">
                       {datum?.value !== null && datum ? datum.formattedValue.replace(' per 1,000', '') : '—'}
                     </span>
@@ -663,9 +664,7 @@ export function StateTileMap({
                 {!bare && <td className="font-mono-data text-[12px] text-[var(--ink-muted)]">{s.statusLabel}</td>}
                 {!bare && (
                   <td className="font-mono-data">
-                    {s.reportingPct !== null && s.reportingPct !== undefined
-                      ? `${Math.round(s.reportingPct * 100)}%`
-                      : '—'}
+                    {s.reportingPct !== null && s.reportingPct !== undefined ? percent(s.reportingPct) : '—'}
                   </td>
                 )}
               </tr>

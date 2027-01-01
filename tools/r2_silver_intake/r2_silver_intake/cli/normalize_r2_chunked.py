@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import bz2
-import codecs
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -47,6 +46,18 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     load_r2_token,
     sha256_and_md5_file,
+)
+from r2_silver_intake.cli._cvr_archive_helpers import (
+    _SKIP_ARCHIVE_MEMBER_EXTS as _SKIP_ARCHIVE_MEMBER_EXTS,
+)
+from r2_silver_intake.cli._cvr_archive_helpers import (
+    _detect_stream_encoding_and_validate as _detect_stream_encoding_and_validate,
+)
+from r2_silver_intake.cli._cvr_archive_helpers import (
+    _iter_text_lines_from_binary_stream as _iter_text_lines_from_binary_stream,
+)
+from r2_silver_intake.cli._cvr_archive_helpers import (
+    _PrefixBinaryStream as _PrefixBinaryStream,
 )
 from r2_silver_intake.cli._runner_common import (
     _PROVENANCE_NULL_EXCLUDE_COLS,
@@ -98,10 +109,9 @@ from r2_silver_intake.common import (
 )
 from r2_silver_intake.compression_utils import (
     CorruptCompressedStreamError,
-    decompress_bytes_if_needed,
-    decompress_member_bytes,
     read_decompressed_head,
 )
+from r2_silver_intake.intake.adapters.archive_unpacker import _text_sample_pii_columns
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
@@ -123,6 +133,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     is_votekit_non_cvr_member,
     load_la_vsap_candidate_codes,
     parse_la_vsap_cvr_bytes,
+    sniff_cvr_vendor_and_delimiter,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
@@ -149,6 +160,24 @@ from r2_silver_intake.intake.adapters.tabular import (
     normalize_empty_strings_to_null,
     read_excel_workbook_calamine,
     strip_rla_ballot_serial_cols,
+)
+from r2_silver_intake.intake.archive_safety import (
+    MAX_DECOMPRESSED_XML_BYTES,
+    MAX_TAR_BUNDLE_TOTAL_BYTES,
+    MAX_TAR_MEMBER_BYTES,
+    PDF_SNIFF_BYTES,
+    TarArchiveBudget,
+    UnsafeElectionMember,
+    ZipMemberBudget,
+    check_ooxml_zip_budget,
+    copy_stream_bounded,
+    is_archive_safety_error,
+    is_pdf_magic_bytes,
+    is_real_pdf_bytes,
+    is_real_pdf_path,
+    is_real_pdf_zip_member,
+    read_bounded_path,
+    read_bounded_zip_member,
 )
 from r2_silver_intake.intake.gold_bridge import infer_source_trust
 from r2_silver_intake.intake.json_pii_scan import is_pii_refusal_error
@@ -307,74 +336,6 @@ def _summarize_skipped_members(
         counts[_normalize_skip_reason(reason)] += 1
     return {k: counts[k] for k in sorted(counts)}
 
-
-_SKIP_ARCHIVE_MEMBER_EXTS: frozenset[str] = frozenset(
-    {
-        ".dta",
-        ".rds",
-        ".rdata",
-        ".rda",
-        ".sav",
-        ".sas7bdat",
-        ".r",
-        ".rmd",
-        ".do",
-        ".ado",
-        ".ipynb",
-        ".py",
-        ".pyc",
-        ".js",
-        ".ts",
-        ".css",
-        ".scss",
-        ".html",
-        ".htm",
-        ".md",
-        ".markdown",
-        ".rst",
-        ".sh",
-        ".bash",
-        ".yml",
-        ".yaml",
-        ".toml",
-        ".lock",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".ico",
-        ".svg",
-        ".eps",
-        ".ps",
-        ".tif",
-        ".tiff",
-        ".bmp",
-        ".webp",
-        ".woff",
-        ".woff2",
-        ".ttf",
-        ".otf",
-        ".mp4",
-        ".mp3",
-        ".wav",
-        ".tex",
-        ".bib",
-        ".log",
-        ".aux",
-        ".out",
-        ".exe",
-        ".dll",
-        ".so",
-        ".dylib",
-        ".o",
-        ".a",
-        ".class",
-        ".jar",
-        ".db",
-        ".sqlite",
-        ".sqlite3",
-    }
-)
 
 _CVR_SKIP_MEMBER_MARKERS: tuple[str, ...] = (
     "manifest",
@@ -1242,108 +1203,6 @@ def _source_urls_for(archive: ChunkedArchive, bucket: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-class _PrefixBinaryStream(io.RawIOBase):
-    """Stream adapter that replays an already-read prefix before continuing from ``rest``."""
-
-    def __init__(self, prefix: bytes, rest: Any) -> None:
-        self._prefix = prefix
-        self._pos = 0
-        self._rest = rest
-
-    def readable(self) -> bool:
-        return True
-
-    def readinto(self, b: bytearray | memoryview) -> int:  # type: ignore[override]
-        n = len(b)
-        if self._pos < len(self._prefix):
-            avail = len(self._prefix) - self._pos
-            take = min(n, avail)
-            b[:take] = self._prefix[self._pos : self._pos + take]
-            self._pos += take
-            return take
-        chunk = self._rest.read(n)
-        if not chunk:
-            return 0
-        k = len(chunk)
-        b[:k] = chunk
-        return k
-
-
-def _detect_stream_encoding_and_validate(head: bytes, *, hint_encoding: str = "") -> str:
-    """Validate text prefix fail-closed on binary magic/nulls/control bytes and return encoding."""
-    if head[:4] in (b"PK\x03\x04", b"PK00", b"%PDF", b"PAR1"):
-        raise ValueError("binary_container_not_text")
-    if head[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        raise ValueError("ole2_xls_not_text")
-
-    if head[:2] in (b"\xff\xfe", b"\xfe\xff") or hint_encoding.lower().startswith("utf-16"):
-        enc = "utf-16"
-    elif head[:3] == b"\xef\xbb\xbf":
-        enc = "utf-8-sig"
-    else:
-        try:
-            codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
-            enc = "utf-8"
-        except UnicodeDecodeError:
-            enc = "cp1252"
-
-    probe = head.decode(enc, errors="replace").lstrip("\ufeff")[:8192]
-    if probe:
-        null_count = probe.count("\x00")
-        if null_count > 0:
-            if (null_count / len(probe)) >= 0.01:
-                raise ValueError("binary_null_bytes_in_text")
-            probe = probe.replace("\x00", "")
-        ctrl = sum(
-            1 for ch in probe if (ord(ch) < 32 and ch not in ("\n", "\r", "\t")) or ch == "\ufffd"
-        )
-        if probe and (ctrl / len(probe)) > 0.02:
-            raise ValueError("binary_control_bytes_in_text")
-    return enc
-
-
-def _iter_text_lines_from_binary_stream(
-    raw_fh: io.BufferedIOBase | Any,
-    *,
-    hint_encoding: str = "",
-) -> Iterator[str]:
-    """Lazily yield decoded text lines from plain, gzip, or bzip2 streams under bounded RAM."""
-    head = raw_fh.read(8192)
-    if not head:
-        return
-    chained = io.BufferedReader(_PrefixBinaryStream(head, raw_fh))
-    is_gz, is_bz = head[:2] == b"\x1f\x8b", head[:3] == b"BZh"
-    comp = (
-        gzip.GzipFile(fileobj=chained, mode="rb")
-        if is_gz
-        else (bz2.BZ2File(chained, "rb") if is_bz else None)
-    )
-    src: Any = comp if comp is not None else chained
-    label = "gzip" if is_gz else "bz2"
-    try:
-        try:
-            sample = src.read(8192) if comp is not None else head
-        except (OSError, EOFError, zlib.error, ValueError) as exc:
-            raise CorruptCompressedStreamError(f"corrupt_{label}_stream:{exc}") from exc
-        if not sample:
-            return
-        enc = _detect_stream_encoding_and_validate(sample, hint_encoding=hint_encoding)
-        buf = io.BufferedReader(_PrefixBinaryStream(sample, src)) if comp is not None else chained
-        wrapper = io.TextIOWrapper(buf, encoding=enc, errors="replace", newline="")
-        try:
-            for idx, line in enumerate(wrapper):
-                yield (line.lstrip("\ufeff") if idx == 0 else line).replace("\x00", "")
-        except (OSError, EOFError, zlib.error, ValueError) as exc:
-            if comp is None or is_pii_refusal_error(exc):
-                raise
-            raise CorruptCompressedStreamError(f"corrupt_{label}_stream:{exc}") from exc
-        finally:
-            wrapper.detach()
-    finally:
-        if comp is not None:
-            comp.close()
-
-
 def _collapse_cvr_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
     """Groupby-sum canonical CVR frames and enforce P0 hygiene before Parquet emission."""
     non_empty = [f for f in frames if not f.empty]
@@ -1379,12 +1238,14 @@ def _aggregate_cvr_delimited_stream(
     source_sha256: str,
     source_trust: str,
     jurisdiction_name: str = "",
+    require_dominion: bool = False,
 ) -> pd.DataFrame:
     """Stream-aggregate a CSV/TSV/JSONL CVR stream without materializing the full file in RAM."""
     line_iter = _iter_text_lines_from_binary_stream(raw_fh)
     head_lines: list[str] = []
     scanned = 0
-    while len(head_lines) < 4 and scanned < 64:
+    need_lines = 8 if require_dominion else 4
+    while len(head_lines) < need_lines and scanned < 64:
         try:
             ln = next(line_iter)
         except StopIteration:
@@ -1397,6 +1258,14 @@ def _aggregate_cvr_delimited_stream(
 
     first_stripped = head_lines[0].lstrip()
     chained = itertools.chain(head_lines, line_iter)
+
+    if not first_stripped.startswith("{"):
+        pii_hits = _text_sample_pii_columns("".join(head_lines[:20]))
+        if pii_hits:
+            raise ValueError(f"pii_columns_in_cvr:{','.join(pii_hits[:3])}")
+
+    if require_dominion and sniff_cvr_vendor_and_delimiter(head_lines)[0] != "dominion_csv_4row":
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
     if first_stripped.startswith("{") and any(
         tok in head_lines[0] for tok in ("_record_type", "ballotInternalUuid", "votedFor")
@@ -1424,7 +1293,9 @@ def _aggregate_cvr_delimited_stream(
             jurisdiction_name=jurisdiction_name,
             reconciled_vs_official=False,
         )
-    except ValueError:
+    except ValueError as exc:
+        if is_pii_refusal_error(exc) or is_archive_safety_error(exc):
+            raise
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
 
@@ -1442,6 +1313,7 @@ def _stream_cvr_zip_path(
     max_depth: int = 3,
     skipped_members: list[dict[str, Any]] | None = None,
     member_stats: dict[str, int] | None = None,
+    budget: ZipMemberBudget | None = None,
 ) -> pd.DataFrame:
     """Stream one CVR ZIP archive from disk (including nested ZIPs) with bounded RAM & disk.
 
@@ -1450,6 +1322,7 @@ def _stream_cvr_zip_path(
     so intact sibling members still extract cleanly. Fails closed if the Central Directory
     itself is corrupt OR if corrupt members exist and 0 members succeed.
     """
+    eff_budget = budget if budget is not None else ZipMemberBudget(raise_unsafe=True)
     frames: list[pd.DataFrame] = []
     xml_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
     dom_raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = (
@@ -1519,8 +1392,10 @@ def _stream_cvr_zip_path(
                 continue
 
             is_nested_zip = nl.endswith(".zip") and depth < max_depth
+            is_pdf_ext = nl.endswith((".pdf", ".pdf.gz", ".pdf.bz2"))
             is_supported_ext = (
                 is_nested_zip
+                or is_pdf_ext
                 or nl.endswith((".xlsx", ".xls"))
                 or nl.endswith((".xml", ".xml.gz", ".xml.bz2"))
                 or nl.endswith((".jsonl", ".jsonl.gz", ".jsonl.bz2"))
@@ -1531,16 +1406,34 @@ def _stream_cvr_zip_path(
             )
             if not is_supported_ext:
                 continue
-            if not is_nested_zip:
+            if not is_nested_zip and not is_pdf_ext:
                 eligible_members += 1
 
             part_df: pd.DataFrame | None = None
             try:
-                if is_nested_zip:
+                if is_pdf_ext:
+                    if is_real_pdf_zip_member(zf, info):
+                        continue
+                    eligible_members += 1
+                    raw_pdf = eff_budget.read(zf, info, decompress=True)
+                    part_df = _aggregate_cvr_delimited_stream(
+                        io.BytesIO(raw_pdf),
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        jurisdiction_name=jurisdiction_name,
+                        require_dominion=True,
+                    )
+                    if part_df is not None and not part_df.empty:
+                        succeeded_members += 1
+                elif is_nested_zip:
                     nested_path = tmp_root / f"nested_cvr_{depth}_{idx}.zip"
                     try:
+                        cap = eff_budget.reserve(info)
                         with zf.open(info, "r") as src_fh, nested_path.open("wb") as dst_fh:
-                            shutil.copyfileobj(src_fh, dst_fh, length=4 * 1024 * 1024)
+                            copy_stream_bounded(
+                                src_fh, dst_fh, max_bytes=cap, context=name, raise_unsafe=True
+                            )
                         part_df = _stream_cvr_zip_path(
                             nested_path,
                             source_r2_key=source_r2_key,
@@ -1553,6 +1446,7 @@ def _stream_cvr_zip_path(
                             max_depth=max_depth,
                             skipped_members=skipped_members,
                             member_stats=member_stats,
+                            budget=eff_budget,
                         )
                     finally:
                         nested_path.unlink(missing_ok=True)
@@ -1560,8 +1454,16 @@ def _stream_cvr_zip_path(
                     ext = ".xlsx" if nl.endswith(".xlsx") else ".xls"
                     xls_path = tmp_root / f"cvr_member_{depth}_{idx}{ext}"
                     try:
+                        cap = eff_budget.reserve(info)
                         with zf.open(info, "r") as src_fh, xls_path.open("wb") as dst_fh:
-                            shutil.copyfileobj(src_fh, dst_fh, length=4 * 1024 * 1024)
+                            copy_stream_bounded(
+                                src_fh, dst_fh, max_bytes=cap, context=name, raise_unsafe=True
+                            )
+                        if ext == ".xlsx":
+                            eff_budget.charge_expansion(
+                                info,
+                                check_ooxml_zip_budget(xls_path, max_bytes=cap, raise_unsafe=True),
+                            )
                         part_df = aggregate_ess_xlsx_cvr(
                             xls_path,
                             source_r2_key=source_r2_key,
@@ -1575,7 +1477,7 @@ def _stream_cvr_zip_path(
                     if part_df is not None and not part_df.empty:
                         succeeded_members += 1
                 elif nl.endswith((".xml", ".xml.gz", ".xml.bz2")):
-                    raw_xml = decompress_member_bytes(zf.read(info))
+                    raw_xml = eff_budget.read(zf, info, decompress=True, xml_cap=True)
                     prev_xml_total = xml_counts.total()
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
                     if xml_counts.total() > prev_xml_total:
@@ -1593,7 +1495,7 @@ def _stream_cvr_zip_path(
                     if part_df is not None and not part_df.empty:
                         succeeded_members += 1
                 elif nl.endswith((".json", ".json.gz", ".json.bz2")):
-                    raw_json = decompress_member_bytes(zf.read(info))
+                    raw_json = eff_budget.read(zf, info, decompress=True)
                     if (
                         b'"_record_type"' in raw_json[:2048]
                         or b'"ballotInternalUuid"' in raw_json[:2048]
@@ -1639,6 +1541,8 @@ def _stream_cvr_zip_path(
                         )
                     if part_df is not None and not part_df.empty:
                         succeeded_members += 1
+            except UnsafeElectionMember:
+                raise
             except (
                 zipfile.BadZipFile,
                 gzip.BadGzipFile,
@@ -1651,7 +1555,9 @@ def _stream_cvr_zip_path(
                 _record_corrupt(name, exc)
                 continue
             except Exception as exc:
-                if isinstance(exc, ValueError) and is_pii_refusal_error(exc):
+                if is_archive_safety_error(exc) or (
+                    isinstance(exc, ValueError) and is_pii_refusal_error(exc)
+                ):
                     raise
                 if skipped_members is not None:
                     skipped_members.append(
@@ -1715,6 +1621,8 @@ def _stream_cvr_tar_path(
     source_trust: str,
     tmp_root: Path,
     jurisdiction_name: str = "",
+    max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
+    max_member_bytes: int = MAX_TAR_MEMBER_BYTES,
 ) -> pd.DataFrame:
     """Stream one `.tar` / `.tar.gz` CVR archive member-by-member."""
     frames: list[pd.DataFrame] = []
@@ -1729,6 +1637,14 @@ def _stream_cvr_tar_path(
     dom_ranks_by_contest: dict[str, set[int]] = defaultdict(set)
     dom_election_hint = ""
     dom_jur_hint = ""
+    tar_budget = TarArchiveBudget(max_total_bytes, max_member_bytes, raise_unsafe=True)
+    manifest_targets = {
+        "contestmanifest.json": c_map,
+        "candidatemanifest.json": cand_map,
+        "precinctportionmanifest.json": p_map,
+        "countinggroupmanifest.json": cg_map,
+        "ballottypemanifest.json": cg_map,
+    }
 
     def _merge_manifest(raw_m: bytes, target: dict[str, str]) -> None:
         try:
@@ -1742,31 +1658,20 @@ def _stream_cvr_tar_path(
 
     with tarfile.open(tar_path, "r:*") as tf:
         for idx, member in enumerate(tf):
+            mbudget = tar_budget.reserve(member)
             if not member.isfile():
                 continue
             nl = member.name.replace("\\", "/").lower()
             base = _member_basename_lower(member.name)
             if base.startswith(".") or detect_pii_zip_members([member.name]):
                 continue
-            if base in (
-                "contestmanifest.json",
-                "candidatemanifest.json",
-                "precinctportionmanifest.json",
-                "countinggroupmanifest.json",
-                "ballottypemanifest.json",
-            ):
+            if base in manifest_targets:
                 try:
-                    fh = tf.extractfile(member)
-                    if fh is not None:
-                        raw_m = fh.read()
-                        if base == "contestmanifest.json":
-                            _merge_manifest(raw_m, c_map)
-                        elif base == "candidatemanifest.json":
-                            _merge_manifest(raw_m, cand_map)
-                        elif base == "precinctportionmanifest.json":
-                            _merge_manifest(raw_m, p_map)
-                        else:
-                            _merge_manifest(raw_m, cg_map)
+                    raw_m = tar_budget.read_member(tf, member, mbudget, decompress=False)
+                    if raw_m is not None:
+                        _merge_manifest(raw_m, manifest_targets[base])
+                except UnsafeElectionMember:
+                    raise
                 except Exception:
                     continue
                 continue
@@ -1777,26 +1682,53 @@ def _stream_cvr_tar_path(
             ext = Path(base).suffix
             if ext in _SKIP_ARCHIVE_MEMBER_EXTS:
                 continue
-            if nl.endswith((".xml", ".xml.gz", ".xml.bz2")):
+            if nl.endswith((".pdf", ".pdf.gz", ".pdf.bz2")):
                 try:
-                    fh = tf.extractfile(member)
-                    if fh is None:
-                        continue
-                    raw_xml = decompress_bytes_if_needed(fh.read())
-                    accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                    raw_pdf = tar_budget.read_member(
+                        tf,
+                        member,
+                        mbudget,
+                        decompress=True,
+                        sniff_head_fn=lambda head: not is_real_pdf_bytes(head),
+                        sniff_bytes=PDF_SNIFF_BYTES,
+                    )
+                    if raw_pdf is not None and not is_pdf_magic_bytes(raw_pdf):
+                        part_df = _aggregate_cvr_delimited_stream(
+                            io.BytesIO(raw_pdf),
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            jurisdiction_name=jurisdiction_name,
+                            require_dominion=True,
+                        )
+                        if not part_df.empty:
+                            frames.append(part_df)
+                except UnsafeElectionMember:
+                    raise
                 except Exception as exc:
                     if isinstance(exc, ValueError) and is_pii_refusal_error(exc):
                         raise
-                    continue
+                continue
+            if nl.endswith((".xml", ".xml.gz", ".xml.bz2")):
+                try:
+                    raw_xml = tar_budget.read_member(
+                        tf, member, mbudget, decompress=True, xml_cap=True
+                    )
+                    if raw_xml is not None:
+                        accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                except UnsafeElectionMember:
+                    raise
+                except Exception as exc:
+                    if isinstance(exc, ValueError) and is_pii_refusal_error(exc):
+                        raise
                 continue
             if nl.endswith((".json", ".json.gz", ".json.bz2")) and not nl.endswith(
                 (".jsonl", ".jsonl.gz", ".jsonl.bz2")
             ):
                 try:
-                    fh = tf.extractfile(member)
-                    if fh is None:
+                    raw_json = tar_budget.read_member(tf, member, mbudget, decompress=True)
+                    if raw_json is None:
                         continue
-                    raw_json = decompress_bytes_if_needed(fh.read())
                     if (
                         b'"_record_type"' in raw_json[:2048]
                         or b'"ballotInternalUuid"' in raw_json[:2048]
@@ -1827,18 +1759,26 @@ def _stream_cvr_tar_path(
                             dom_election_hint = hint_label
                         if not dom_jur_hint and hint_jur:
                             dom_jur_hint = hint_jur
+                except UnsafeElectionMember:
+                    raise
                 except Exception as exc:
                     if isinstance(exc, ValueError) and is_pii_refusal_error(exc):
                         raise
-                    continue
                 continue
             extracted = tmp_root / f"tar_cvr_{idx}{ext or '.bin'}"
             try:
                 fh = tf.extractfile(member)
                 if fh is None:
                     continue
-                with extracted.open("wb") as out_fh:
-                    shutil.copyfileobj(fh, out_fh, length=4 * 1024 * 1024)
+                with fh, extracted.open("wb") as out_fh:
+                    copy_stream_bounded(
+                        fh,
+                        out_fh,
+                        max_bytes=mbudget.cap,
+                        context=member.name,
+                        raise_unsafe=True,
+                        kind="TAR",
+                    )
                 part_df = _parse_cvr_file_path(
                     extracted,
                     declared_name=member.name,
@@ -1852,6 +1792,8 @@ def _stream_cvr_tar_path(
                     frames.append(part_df)
                     if len(frames) >= 64:
                         frames = [_collapse_cvr_frames(frames)]
+            except UnsafeElectionMember:
+                raise
             except Exception as exc:
                 if isinstance(exc, ValueError) and is_pii_refusal_error(exc):
                     raise
@@ -1899,8 +1841,10 @@ def _parse_cvr_file_path(
 ) -> pd.DataFrame:
     """Dispatch a single reassembled CVR file on disk by magic bytes + filename."""
     with path.open("rb") as fh:
-        head = fh.read(512)
+        head = fh.read(PDF_SNIFF_BYTES)
     nl = declared_name.lower()
+    if is_real_pdf_path(path):
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
     if head[:4] in (b"PK\x03\x04", b"PK00") or nl.endswith(".zip"):
         is_xlsx = nl.endswith((".xlsx", ".xlsm"))
@@ -1959,7 +1903,7 @@ def _parse_cvr_file_path(
         )
 
     if nl.endswith((".xml", ".xml.gz", ".xml.bz2")) or head.lstrip().startswith(b"<"):
-        raw_xml = decompress_member_bytes(path.read_bytes())
+        raw_xml = read_bounded_path(path, max_bytes=MAX_DECOMPRESSED_XML_BYTES, raise_unsafe=True)
         return _collapse_cvr_frames(
             [
                 aggregate_nist_or_hart_xml(
@@ -1976,7 +1920,7 @@ def _parse_cvr_file_path(
     if nl.endswith((".json", ".json.gz", ".json.bz2")) and not nl.endswith(
         (".jsonl", ".jsonl.gz", ".jsonl.bz2")
     ):
-        raw_json = decompress_member_bytes(path.read_bytes())
+        raw_json = read_bounded_path(path, raise_unsafe=True)
         if b'"_record_type"' in raw_json[:2048] or b'"ballotInternalUuid"' in raw_json[:2048]:
             return _collapse_cvr_frames(
                 [
@@ -2012,6 +1956,7 @@ def _parse_cvr_file_path(
                     source_sha256=source_sha256,
                     source_trust=source_trust,
                     jurisdiction_name=jurisdiction_name,
+                    require_dominion=nl.endswith((".pdf", ".pdf.gz", ".pdf.bz2")),
                 )
             ]
         )
@@ -2093,11 +2038,8 @@ def extract_cvr_archive(
             enforce_license_gate=enforce_license_gate,
             source_group=part.source_group or archive.source_group,
         )
-    with raw_path.open("rb") as fh:
-        magic4 = fh.read(4)
-
-    # Route PDF-format CVRs safely to pdf_reports summary/index (never pollute cvr_canonical!).
-    if magic4 == b"%PDF" or archive.base_key.lower().endswith(".pdf"):
+    # Route genuine PDF-format CVRs safely to pdf_reports (never misroute disguised CSV .pdf!).
+    if is_real_pdf_path(raw_path):
         sz = raw_path.stat().st_size
         if sz > MAX_PDF_CVR_BYTES:
             return {
@@ -3049,7 +2991,9 @@ def extract_gis_archive(
                         skipped_members.append({"member": mname, "reason": "oversized_block_blob"})
                         continue
                     try:
-                        raw_csv = zf.read(info)
+                        raw_csv = read_bounded_zip_member(
+                            zf, info, limit=MAX_DRA_BLOB_BYTES, decompress=False
+                        )
                         df = _read_delimited_bytes(raw_csv, delimiter="", header_row_index=0)
                         df = _coerce_frame_to_arrow_strings(df)
                         if df.empty or detect_pii_columns(
@@ -3063,6 +3007,8 @@ def extract_gis_archive(
                             df["_source_member"] = mname
                             tab_frames.append(df)
                     except Exception as exc:
+                        if is_archive_safety_error(exc):
+                            raise
                         skipped_members.append(
                             {"member": mname, "reason": f"csv_err:{redact_error(exc, max_len=80)}"}
                         )

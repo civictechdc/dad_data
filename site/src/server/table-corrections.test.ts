@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 import { getCoreStore, getStateDetail } from './data-service.js';
-import { getDdkCatalog, loadParquetTable } from './ddk-client.js';
+import { activeFetch, getDdkCatalog, loadParquetTable } from './ddk-client.js';
 import { buildElectionResults } from './election-results.js';
 import { wasInEric } from './law-status.js';
 import { correctTable, TABLE_CORRECTIONS } from './table-corrections.js';
@@ -14,7 +14,7 @@ import { urgentRequests } from './topic-pages.js';
 test('every correction still changes the published table', async () => {
   const catalog = await getDdkCatalog();
   for (const table of new Set(TABLE_CORRECTIONS.map((c) => c.table))) {
-    const file = await (await fetch(catalog.tableMap.get(table)!.url)).arrayBuffer();
+    const file = await (await activeFetch()(catalog.tableMap.get(table)!.url)).arrayBuffer();
     const unused = correctTable(table, await parquetReadObjects({ file, compressors }));
     // A name here means the source was fixed: remove its line from table_corrections.csv.
     assert.deepEqual(unused.map((c) => JSON.stringify(c.key)), [], table);

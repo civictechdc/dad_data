@@ -497,6 +497,7 @@ def _eval_survey_unusual_numbers(
               eavs_row_id VARCHAR, question VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
               place_id VARCHAR, place_name VARCHAR, number DOUBLE, evidence VARCHAR
             );
+            CREATE TABLE lists_not_adding_up AS FROM few_active_voters;
             CREATE TABLE doubtful_numbers (
               eavs_row_id VARCHAR, "Year" VARCHAR, "State_Abbr" VARCHAR,
               question VARCHAR, number DOUBLE, unusual VARCHAR
@@ -644,6 +645,7 @@ def _eval_survey_unusual_numbers(
             "('mail_trans_tot', 2024, 'VA', 99999.0, 'State jump.')"
         )
 
+        con.execute(f"CREATE TABLE survey_totals AS {(TABLES / 'survey_totals.sql').read_text()}")
         sql = compile_audit_sql(TABLES / "survey_unusual_numbers.sql", ts_cols, det_cols)
         rows = con.execute(
             f"SELECT level, eavs_row_id, place_id, question, reason, evidence FROM ({sql})"
@@ -670,6 +672,10 @@ def _eval_survey_unusual_numbers(
             ("office", "c_ok", "37013", "remov_convic"), ("", "")
         )[0]
         == "far_from_other_surveys",
+        "contradicted_odd_says_so": by_key.get(
+            ("office", "c_bad", "37011", "turnout_tot"), ("", "")
+        )[0]
+        == "contradicted_by_own_answers",
         "doubtful_state_checked": by_key.get(("state", None, "NC", "mail_ret"), ("", ""))[0]
         == "checked_one_by_one",
         "unusual_states_passthrough": by_key.get(("state", None, "VA", "mail_trans_tot"), ("", ""))[
@@ -681,7 +687,6 @@ def _eval_survey_unusual_numbers(
         "deaths_low_multi_office_suppressed": ("office", "d_mo_a", "37005", "remov_death")
         not in by_key,
         "state_is_off_suppressed": ("office", "m_off", "37009", "mail_count") not in by_key,
-        "contradicted_odd_suppressed": ("office", "c_bad", "37011", "turnout_tot") not in by_key,
         "inconsistent_dedup_suppressed": ("office", "c_inc", "37015", "remov_convic") not in by_key,
     }
     return _score_table(checks, controls)

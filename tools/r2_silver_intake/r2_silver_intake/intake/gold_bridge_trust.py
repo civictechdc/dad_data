@@ -34,6 +34,8 @@ _VDB_LEAF_RE = re.compile(r"^vdb_", re.IGNORECASE)
 
 _CIVIC_ACADEMIC_SUBSTRINGS: tuple[str, ...] = (
     "openelections",
+    "openelex",
+    "jcervas",
     "medsl",
     "fairvote",
     "democracy_fund_voter_study_group",

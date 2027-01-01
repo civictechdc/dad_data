@@ -43,6 +43,7 @@ cases AS (
     topics,
     summary_excerpt,
     case_text,
+    document_html,
     false AS is_emergency
   FROM democracy_docket_cases
   UNION ALL BY NAME
@@ -92,6 +93,7 @@ cases AS (
     topics,
     summary_excerpt,
     case_text,
+    document_html,
     false AS is_emergency
   FROM healthy
   UNION ALL BY NAME
@@ -151,6 +153,31 @@ cases AS (
     false AS is_emergency
   FROM fjc
 ),
+-- Healthy Elections lists filings separately. The Democracy Docket article
+-- also links to news and commentary, so take only PDF links from it.
+anchors AS (
+  SELECT source_feed, case_id, source_url,
+         unnest(string_to_array(document_html, 'href="')) AS fragment
+  FROM cases
+  WHERE document_html IS NOT NULL
+),
+links AS (
+  SELECT source_feed, case_id, source_url,
+         replace(split_part(fragment, '"', 1), '&amp;', '&') AS href
+  FROM anchors
+),
+documents AS (
+  SELECT DISTINCT source_feed, case_id,
+         CASE WHEN href ~ '^file[?]id=[0-9]+$' THEN source_url || href ELSE href END AS url
+  FROM links
+  WHERE (source_feed = 'healthy_elections_2020' AND href ~ '^(https?://[^\s<>"]+|file[?]id=[0-9]+)$')
+     OR (source_feed = 'democracy_docket' AND href ~* '^https?://[^\s<>"]+[.]pdf([?#][^\s<>"]*)?$')
+),
+orders AS (
+  SELECT source_feed, case_id, CAST(string_agg(url, ' | ' ORDER BY url) AS VARCHAR) AS court_order_urls
+  FROM documents
+  GROUP BY source_feed, case_id
+),
 dated AS (
   SELECT
     *,
@@ -160,9 +187,9 @@ dated AS (
   FROM cases
 )
 SELECT
-  source_feed || ':' || case_id AS case_uid,
-  source_feed,
-  case_id,
+  dated.source_feed || ':' || dated.case_id AS case_uid,
+  dated.source_feed,
+  dated.case_id,
   source_url,
   "State_Abbr",
   federal_circuit,
@@ -175,6 +202,7 @@ SELECT
   CAST(left(effective_date, 4) AS BIGINT) AS "Year",
   date_filed,
   date_decided,
+  date_decided < date_filed AS decision_before_filing,
   effective_date,
   end_date,
   CASE WHEN end_date IS NOT NULL THEN end_reason END AS ends_kind,
@@ -184,7 +212,8 @@ SELECT
   -- "Purcell" alone is often a person's name, so it needs a legal word beside it.
   coalesce(case_text ~* '\b(purcell (principle|doctrine|rule|bar|factor|v[.] gonzalez|stay|limit|restraint|exception|concern|standard|rationale|precedent)|(citing|under|invok(e|ed|es|ing)|barred by|pursuant to) purcell|549 u[.]s[.] 1|helen purcell.{0,80}gonzalez)\b', false) AS purcell_mentioned_flag,
   is_emergency OR coalesce(case_text ~* '\b(emergency (stay|application|injunction|relief)|preliminary injunction|temporary restraining order|writ of injunction|stay (granted|denied|pending)|enjoined|vacate stay|shadow docket)\b', false) AS emergency_relief_flag,
+  court_order_urls,
   citation_primary,
   summary_excerpt,
   data_license
-FROM dated
+FROM dated LEFT JOIN orders USING (source_feed, case_id)

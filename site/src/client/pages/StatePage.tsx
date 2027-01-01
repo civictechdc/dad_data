@@ -1,3 +1,5 @@
+import { possibleExplanations, voteCountExplanation } from '../../server/epistemic-signals';
+import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import { withArticle } from '../../place-name';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -11,6 +13,7 @@ import {
   LoadingState,
   ShowNumbersToggle,
   StatusChip,
+  UnknownsBox,
 } from '../components/UiPrimitives';
 import { CompanionDatasets } from '../components/DataPanels';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks, YearNotice } from '../components/PlaceSections';
@@ -19,6 +22,7 @@ import { UNUSUAL } from '../../inconsistent';
 import { SHOW_LIVE_WAIT_TIMES, TERRITORIES, TOPIC_BY_SLUG } from '../../server/topics';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 
 const placeKind = (abbr: string) => (abbr === 'DC' ? 'Federal district' : TERRITORIES.includes(abbr) ? 'Territory' : 'State');
 
@@ -60,13 +64,20 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
     setSearchParams(sp);
   };
 
+  const explanations = [...new Set([
+    ...voteCountExplanation(data.auditability),
+    ...possibleExplanations(data.measures.some((measure) => measure.key === data.measureKey && measure.value !== null) ? data.measureKey : ''),
+    ...(data.unusual?.explanations ?? []),
+    ...(data.unusualTotal?.explanations ?? []),
+  ])];
+
   return (
     <div>
       {/* State header */}
       <header className="border-b border-[var(--line)] py-10 sm:py-12">
         <div className="dd-container">
           <nav aria-label="Breadcrumb" className="text-[13px] font-mono-data text-[var(--ink-muted)] mb-4 flex gap-2">
-            <Link to="/places" className="text-[var(--blue)] hover:underline">
+            <Link to="/places" className="text-[var(--blue)] underline underline-offset-2">
               Places
             </Link>
             <span aria-hidden="true">/</span>
@@ -114,7 +125,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             <div className="dd-card p-4">
               <div className="eyebrow">Reporting score</div>
               <div className="font-serif text-[28px] font-semibold text-[var(--ink)] mt-1">
-                {data.kpis.reportingPct !== null ? `${Math.round(data.kpis.reportingPct * 100)}%` : 'Not scored'}
+                {data.kpis.reportingPct !== null ? percent(data.kpis.reportingPct) : 'Not scored'}
               </div>
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
                 Share of the survey's main questions answered
@@ -130,7 +141,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                   ? 'No voter registration in this state'
                   : data.kpis.shown.registered === EAVS_SENTINEL_LABELS.not_available
                     ? `Marked “not available” in ${data.year}`
-                    : `On the list in ${data.year}, with inactive voters where offices count them`}
+                    : data.kpis.shown.activeOnly ?? `On the list in ${data.year}, with inactive voters where offices count them`}
               </div>
             </div>
             <div className="dd-card p-4">
@@ -151,8 +162,6 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           </div>
 
           {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
-          {data.unusualTotal && <UnusualBox data={data.unusualTotal} year={data.year} />}
-          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
           {data.changed && <ChangedBox data={data.changed} year={data.year} />}
 
           {data.governanceBanner && (
@@ -184,7 +193,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           {data.findings.length > 0 ? (
             <>
               <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
-                {data.findings.length > 1 && 'Ranked by how many checks agree. '}
+                {data.findings.length > 1 && 'Ranked by how many comparisons they stand out in. '}
                 <Link to="/how-we-know" className="text-[var(--blue)] underline">
                   How this works
                 </Link>
@@ -197,7 +206,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             </>
           ) : (
             <p className="text-[15px] text-[var(--ink-soft)] m-0">
-              We list a number only if it is unusual and more than half of its checks agree.
+              We list a number only if it is unusual next to similar counties and also stands out in more than half of our other comparisons.
               {hasGridNumbers && data.countyGrid.length > 1 && ' You can still compare every county below.'}
             </p>
           )}
@@ -212,6 +221,8 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             The shaded bar is where the middle half of states fall. The line is the typical state.
           </p>
           <MeasureList measures={data.measures} showNumbers={showNumbers} typicalLabel="Typical state" view={{ level: 'state', year: data.year }} />
+          {data.unusualTotal && <UnusualBox data={data.unusualTotal} year={data.year} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
         </section>
 
         {/* County grid. A state with one county, such as D.C., has nothing to compare inside it. */}
@@ -404,6 +415,10 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           <RulesCard stateName={data.stateName} rules={data.rules} year={data.year} />
           <ChangesCard stateName={data.stateName} changes={data.changeLog} courtCaseTotal={data.courtCaseTotal} />
         </div>
+
+        <AuditabilityBackdrop data={data.auditability} year={data.year} />
+
+        {explanations.length > 0 && <UnknownsBox items={[]} explanations={explanations} except={data.stateAbbr} />}
 
         <KnownErrors place={data.stateName} errata={data.errata} />
 
