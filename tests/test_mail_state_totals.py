@@ -615,51 +615,51 @@ def test_end_to_end_duckdb_chain_publishes_safe_states_and_blocks_all_attacks() 
 
 
 def test_r2_blocker1_substituted_in_person_blocks_mb_rb_and_not_back_leaks() -> None:
-    # Exploit 1 (|D|=0, |B|=2): B1=(35,5,0,5,sub=30), B2=(55,20,13,7,sub=35).
-    # Without sub_b, M_B - R_B = 90 - 25 = 65 >= 12 would leak r1=5, r2=20 exactly.
+    # Exploit 1 (|D|=0, |B|=2): B1=(45,15,10,5,sub=30), B2=(55,20,13,7,sub=35) (both m - sub >= 11).
+    # Without sub_b, M_B - R_B = 100 - 35 = 65 >= 12 would leak r1=15, r2=20 exactly.
     counties_1 = [
         (1000, 800, 750, 50, None, 0, 0, True),
-        (35, None, None, None, None, 0, 30, True),
+        (45, None, None, None, None, 0, 30, True),
         (55, None, None, None, None, 0, 35, True),
     ]
-    whole_1 = (1090, 825, 763, 62)
+    whole_1 = (1100, 835, 773, 62)
     row_1 = totals(whole_1, counties_1)
-    assert [row_1[name] for name in COUNTS] == [1090, None, None, None]
+    assert [row_1[name] for name in COUNTS] == [1100, None, None, None]
     assert _rule_violations("no_total_gives_a_hidden_count_away", counties_1, whole_1) == 1
     assert (
-        _rule_violations("no_total_gives_a_hidden_count_away", counties_1, (None, 825, 763, 62))
+        _rule_violations("no_total_gives_a_hidden_count_away", counties_1, (None, 835, 773, 62))
         == 1
     )
 
-    # Exploit 1D (|D|=2, |B|=2 with sub): not_back_safe MUST subtract sub_not_back so joint
-    # publication cannot pin m_i - r_i - sub_i across B U D.
+    # Exploit 1D (|D|=2, |B|=2 with sub, all B counties m - sub >= 11): not_back_safe MUST subtract
+    # sub_not_back so joint publication cannot pin m_i - r_i - sub_i across B U D.
     counties_1d = [
         (1000, 800, 750, 50, None, 0, 0, True),
-        (35, None, None, None, None, 0, 30, True),  # m-r-sub = 0
-        (55, None, None, None, None, 0, 35, True),  # m-r-sub = 0
+        (45, None, None, None, None, 0, 30, True),  # true (45,15,10,5,sub=30): m-r-sub = 0
+        (55, None, None, None, None, 0, 35, True),  # true (55,20,13,7,sub=35): m-r-sub = 0
         (None, None, None, None, None, 0, 50, True),  # true (100,50,40,10,sub=50): m-r-sub = 0
         (None, None, None, None, None, 0, 45, True),  # true (100,50,40,10,sub=45): m-r-sub = 5
     ]
-    whole_1d = (1290, 925, 843, 82)
+    whole_1d = (1300, 935, 853, 82)
     row_1d = totals(whole_1d, counties_1d)
-    assert [row_1d[name] for name in COUNTS] == [None, 925, 843, 82]
+    assert [row_1d[name] for name in COUNTS] == [None, 935, 853, 82]
     assert _rule_violations("no_total_gives_a_hidden_count_away", counties_1d, whole_1d) == 1
     assert (
-        _rule_violations("no_total_gives_a_hidden_count_away", counties_1d, (None, 925, 843, 82))
+        _rule_violations("no_total_gives_a_hidden_count_away", counties_1d, (None, 935, 853, 82))
         == 0
     )
 
-    # Exploit 1E (mixed |B|=2, |C|=1, |D|=1 with sub): joint publication suppressed and caught.
+    # Exploit 1E (mixed |B|=2, |C|=1, |D|=1 with sub, all B counties m - sub >= 11): joint publication suppressed and caught.
     counties_1e = [
         (1000, 800, 750, 50, None, 0, 0, True),
-        (35, None, None, None, None, 0, 30, True),
+        (45, None, None, None, None, 0, 30, True),
         (55, None, None, None, None, 0, 35, True),
         (None, 50, 40, 10, None, 0, 50, True),  # C1: true m=100, r=50, sub=50
         (None, None, None, None, None, 0, 45, True),  # D1: true m=100, r=50, sub=45
     ]
-    whole_1e = (1290, 925, 843, 82)
+    whole_1e = (1300, 935, 853, 82)
     row_1e = totals(whole_1e, counties_1e)
-    assert [row_1e[name] for name in COUNTS] == [None, 925, 843, 82]
+    assert [row_1e[name] for name in COUNTS] == [None, 935, 853, 82]
     assert _rule_violations("no_total_gives_a_hidden_count_away", counties_1e, whole_1e) == 1
 
 
@@ -789,3 +789,109 @@ def test_r2_note4_zero_mailed_with_null_outcomes_cannot_pad_hidden_count() -> No
         (1200, None, None, 70),
     ):
         assert _rule_violations("no_total_gives_a_hidden_count_away", counties_4, forced) == 1
+
+
+def test_r3_blocker_tight_b_county_cannot_unmask_lone_d_county() -> None:
+    # Exploits 4A & 4B (end-to-end 4-table NC pipeline): B1 with m - sub = 2 or m - cured = 2
+    # paired with lone completely hidden D1. nc_flags.hide_cure_sub must suppress B1's sub/cured
+    # AND mail_ballot_state_totals / contract rule must reject any B county with
+    # stage_3_mailed - sub - cured < 11 when paired with hidden outcomes.
+    for label, b1_tuple in (
+        ("4A_m_minus_sub_2", (22, 22, 2, 2, 0, 20, 0, 2)),
+        ("4B_m_minus_cured_2", (27, 27, 27, 27, 25, 0, 25, 2)),
+    ):
+        con = _mail_sources()
+        add_functions(con, "enough_voters", "enough_left_over")
+        con.execute("""
+            DROP TABLE north_carolina_mail_ballots;
+            CREATE TABLE north_carolina_mail_ballots (
+              "Year" INT, election_date VARCHAR, county_fips_2022 VARCHAR, county_name VARCHAR,
+              mail_channel VARCHAR, ballots_requested DOUBLE, ballots_sent DOUBLE,
+              ballots_returned DOUBLE, ballots_flagged_defect DOUBLE, ballots_cured DOUBLE,
+              ballots_substituted_in_person DOUBLE, ballots_accepted DOUBLE,
+              ballots_rejected_total DOUBLE, ballots_undeliverable DOUBLE,
+              ballots_spoiled_or_cancelled DOUBLE, rej_postal_late DOUBLE,
+              rej_signature_mismatch DOUBLE, rej_signature_missing DOUBLE,
+              rej_envelope_objective DOUBLE, rej_other_admin DOUBLE, returned_with_dates INT,
+              share_arrived_by_t7 DOUBLE, share_arrived_by_t3 DOUBLE, share_arrived_by_t1 DOUBLE,
+              share_arrived_by_t0 DOUBLE, share_arrived_post_eday DOUBLE,
+              median_send_to_return_days DOUBLE
+            );
+            DELETE FROM georgia_mail_ballots;
+            DELETE FROM maine_ballots_by_county;
+            DELETE FROM pa_mail_ballots_by_status;
+            DELETE FROM pennsylvania_mail_totals;
+            DELETE FROM florida_mail_ballots;
+            DELETE FROM california_mail_ballots;
+            DELETE FROM jurisdictions;
+            DELETE FROM eavs_geo_bridge;
+        """)
+        req, sent, ret, flg, cured, sub, acc, rej = b1_tuple
+        for fips, cname, vals in (
+            ("37001", "A1", (1000, 1000, 800, 50, 0, 0, 750, 50)),
+            ("37003", "B1", (req, sent, ret, flg, cured, sub, acc, rej)),
+            ("37005", "D1", (40, 40, 35, 10, 0, 0, 25, 10)),
+        ):
+            con.execute(
+                """
+                INSERT INTO north_carolina_mail_ballots VALUES
+                  (2026, '2026-11-03', ?, ?, 'domestic_mail', ?, ?, ?, ?, ?, ?, ?, ?,
+                   0, 0, 0, 0, 0, 0, 0, ?, 0.2, 0.5, 0.8, 1.0, 0.0, 4.0)
+                """,
+                [fips, cname, *vals, int(vals[2])],
+            )
+        for table in (
+            "mail_ballots_by_status",
+            "mail_ballot_totals",
+            "mail_lifecycle_funnel_7state",
+            "mail_ballot_state_totals",
+        ):
+            con.execute(f"CREATE TABLE {table} AS {_duck_answer_sql(table)}")
+        b1_funnel = con.execute("""
+            SELECT stage_6a_cured_accepted, stage_6b_substituted_in_person
+            FROM mail_lifecycle_funnel_7state
+            WHERE county_fips_2022 = '37003'
+        """).fetchone()
+        assert b1_funnel == (None, None), label
+        for name, query in RULES.items():
+            assert con.execute(
+                query.replace("${object}", "mail_ballot_state_totals")
+            ).fetchone() == (0,), f"{label}:{name}"
+
+    # Direct defense-in-depth in mail_ballot_state_totals.sql + contract rule:
+    # Exploit 4C (m - sub = 0 / m - cured = 0 width-0 unmasking) and Exploit 4D (m = 10 < 11).
+    for counties, whole in (
+        (
+            [
+                (1000, 800, 750, 50, None, 0, 0, True),
+                (20, None, None, None, None, 0, 20, True),  # m - sub = 0
+                (None, None, None, None, None, 0, 0, True),  # lone D1 (200,150,130,20)
+            ],
+            (1220, 950, 880, 70),
+        ),
+        (
+            [
+                (1000, 800, 750, 50, None, 0, 0, True),
+                (25, None, None, None, None, 25, 0, True),  # m - cured = 0
+                (None, None, None, None, None, 0, 0, True),  # lone D1 (200,150,130,20)
+            ],
+            (1225, 975, 905, 70),
+        ),
+        (
+            [
+                (1000, 800, 750, 50, None, 0, 0, True),
+                (10, None, None, None, None, 0, 0, True),  # m = 10 < 11
+                (None, None, None, None, None, 0, 0, True),  # lone D1 (200,155,135,20)
+            ],
+            (1210, 955, 885, 70),
+        ),
+    ):
+        row = totals(whole, counties, state="NC")
+        assert [row[name] for name in COUNTS] == [None, None, None, None]
+        for forced in (
+            (None, whole[1], whole[2], whole[3]),
+            (None, whole[1], None, None),
+            (None, None, whole[2], None),
+            (None, None, None, whole[3]),
+        ):
+            assert _rule_violations("no_total_gives_a_hidden_count_away", counties, forced) == 1
