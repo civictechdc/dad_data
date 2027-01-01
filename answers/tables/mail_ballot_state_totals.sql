@@ -38,9 +38,13 @@ WITH whole_states AS (
          count(*) - count(stage_4_returned - stage_7_counted - stage_8_rejected_total) AS no_unexplained,
          count(CASE WHEN stage_3_mailed IS NOT NULL AND stage_4_returned IS NULL THEN 1 END) AS n_b,
          coalesce(sum(CASE WHEN stage_3_mailed IS NOT NULL AND stage_4_returned IS NULL THEN stage_3_mailed END), 0) AS mailed_b,
-         coalesce(sum(CASE WHEN stage_3_mailed IS NULL AND stage_4_returned IS NOT NULL THEN stage_4_returned END), 0) AS returned_c,
+         coalesce(sum(CASE WHEN stage_3_mailed IS NOT NULL AND stage_4_returned IS NULL THEN coalesce(stage_6b_substituted_in_person, 0) END), 0) AS sub_b,
+         coalesce(sum(CASE WHEN stage_3_mailed IS NULL OR stage_4_returned IS NULL THEN coalesce(stage_6b_substituted_in_person, 0) END), 0) AS sub_not_back,
+         coalesce(sum(CASE WHEN stage_3_mailed IS NULL THEN greatest(coalesce(stage_4_returned, 0), coalesce(stage_7_counted, 0) + coalesce(stage_8_rejected_total, 0), coalesce(stage_6a_cured_accepted, 0) + coalesce(stage_8_rejected_total, 0)) + coalesce(stage_6b_substituted_in_person, 0) END), 0) AS mailed_hidden_floor,
          count(CASE WHEN stage_3_mailed IS NULL AND stage_4_returned IS NULL THEN 1 END) AS n_d,
          coalesce(sum(CASE WHEN stage_7_counted IS NULL THEN stage_6a_cured_accepted END), 0) AS cured_in_hidden_c,
+         count(CASE WHEN stage_8_rejected_total IS NULL AND stage_5_flagged_defect IS NOT NULL THEN 1 END) AS flagged_without_rejected,
+         count(CASE WHEN stage_3_mailed = 0 AND (stage_4_returned IS NULL OR stage_7_counted IS NULL OR stage_8_rejected_total IS NULL) THEN 1 END) AS zero_mailed_hidden_outcome,
          coalesce(sum(stage_3_mailed), 0) AS mailed, coalesce(sum(stage_4_returned), 0) AS returned,
          coalesce(sum(stage_7_counted), 0) AS counted, coalesce(sum(stage_8_rejected_total), 0) AS rejected,
          coalesce(sum(stage_3_mailed - stage_4_returned), 0) AS not_back,
@@ -65,8 +69,10 @@ WITH whole_states AS (
                 OR w.mailed < 0 OR w.returned < 0 OR w.counted < 0 OR w.rejected < 0) IS NOT TRUE AS counts_fit,
          no_mailed >= 2
            AND enough_left_over(w.mailed - s.mailed, no_mailed)
-           AND enough_left_over(w.mailed - s.mailed - s.returned_c, no_mailed) AS mailed_alone_safe,
-         (no_returned = 0 OR (no_returned >= 2 AND enough_left_over(w.returned - s.returned, no_returned)))
+           AND enough_left_over(w.mailed - s.mailed - s.mailed_hidden_floor, no_mailed) AS mailed_alone_safe,
+         flagged_without_rejected = 0
+           AND zero_mailed_hidden_outcome = 0
+           AND (no_returned = 0 OR (no_returned >= 2 AND enough_left_over(w.returned - s.returned, no_returned)))
            AND (no_counted = 0 OR (no_counted >= 2 AND enough_left_over(w.counted - s.counted, no_counted)
                                    AND enough_left_over(w.counted - s.counted - s.cured_in_hidden_c, no_counted)))
            AND (no_rejected = 0 OR (no_rejected >= 2 AND enough_left_over(w.rejected - s.rejected, no_rejected)))
@@ -76,8 +82,8 @@ WITH whole_states AS (
                     AND (enough_left_over(w.returned - w.counted - w.rejected - s.unexplained, no_unexplained)
                          OR (w.returned - w.counted - w.rejected - s.unexplained = 0
                              AND no_returned = no_unexplained AND no_counted = no_unexplained AND no_rejected = no_unexplained))))
-           AND (n_d > 0 OR n_b = 0 OR (n_b >= 2 AND enough_left_over(s.mailed_b - (w.returned - s.returned), n_b))) AS outcome_is_safe,
-         no_not_back = 0 OR (no_not_back >= 2 AND enough_left_over(w.mailed - w.returned - s.not_back, no_not_back)) AS not_back_safe
+           AND (n_d > 0 OR n_b = 0 OR (n_b >= 2 AND enough_left_over(s.mailed_b - s.sub_b - (w.returned - s.returned), n_b))) AS outcome_is_safe,
+         no_not_back = 0 OR (no_not_back >= 2 AND enough_left_over(w.mailed - w.returned - s.not_back - s.sub_not_back, no_not_back)) AS not_back_safe
   FROM shown s
   LEFT JOIN whole_states w ON w."State_Abbr" = s."State_Abbr" AND w."Year" = s."Year" AND w.election_id = s.election_id AND w.mail_channel = s.mail_channel
 ), totals AS (

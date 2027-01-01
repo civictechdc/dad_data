@@ -20,13 +20,16 @@ COUNTS = ("ballots_sent", "ballots_returned", "ballots_counted", "ballots_reject
 
 
 def _unpack_county(county: tuple) -> tuple:
-    """Support 5-tuples (m, r, c, j, fits) and 6-tuples (m, r, c, j, cured, fits)."""
+    """Support 5-tuples (m, r, c, j, fits), 6-tuples (+cured), and 8-tuples (+flagged, cured, sub)."""
     if len(county) == 5:
         m, r, c, j, fits = county
-        return (m, r, c, j, None, fits)
+        return (m, r, c, j, None, None, None, fits)
     if len(county) == 6:
+        m, r, c, j, cured, fits = county
+        return (m, r, c, j, None, cured, None, fits)
+    if len(county) == 8:
         return county
-    raise ValueError(f"Expected 5 or 6 elements per county, got {len(county)}")
+    raise ValueError(f"Expected 5, 6, or 8 elements per county, got {len(county)}")
 
 
 def totals(
@@ -44,7 +47,8 @@ def totals(
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, election_date VARCHAR,
               mail_channel VARCHAR, issuance_regime VARCHAR, source_dataset_id VARCHAR,
               county_fips_2022 VARCHAR, funnel_identity_ok BOOLEAN,
-              stage_3_mailed BIGINT, stage_4_returned BIGINT, stage_6a_cured_accepted BIGINT,
+              stage_3_mailed BIGINT, stage_4_returned BIGINT, stage_5_flagged_defect BIGINT,
+              stage_6a_cured_accepted BIGINT, stage_6b_substituted_in_person BIGINT,
               stage_7_counted BIGINT, stage_8_rejected_total BIGINT
             );
             CREATE TABLE mail_ballots_by_status (
@@ -58,14 +62,14 @@ def totals(
             );
         """)
         for number, county in enumerate(counties):
-            m, r, c, j, cured, fits = _unpack_county(county)
+            m, r, c, j, flagged, cured, sub, fits = _unpack_county(county)
             con.execute(
                 """
                 INSERT INTO mail_lifecycle_funnel_7state
                 VALUES (?, 2026, '2026_general', '2026-11-03', 'domestic_mail',
-                        'no_excuse_absentee', 'file', ?, ?, ?, ?, ?, ?, ?)
+                        'no_excuse_absentee', 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                [state, f"{number:05}", fits, m, r, cured, c, j],
+                [state, f"{number:05}", fits, m, r, flagged, cured, sub, c, j],
             )
         if whole is not None and state == "NC":
             con.execute(
@@ -104,7 +108,9 @@ def _rule_violations(
             CREATE TABLE mail_lifecycle_funnel_7state (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
               funnel_identity_ok BOOLEAN, stage_3_mailed BIGINT, stage_4_returned BIGINT,
-              stage_6a_cured_accepted BIGINT, stage_7_counted BIGINT, stage_8_rejected_total BIGINT
+              stage_5_flagged_defect BIGINT, stage_6a_cured_accepted BIGINT,
+              stage_6b_substituted_in_person BIGINT, stage_7_counted BIGINT,
+              stage_8_rejected_total BIGINT
             );
             CREATE TABLE answer (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
@@ -114,10 +120,10 @@ def _rule_violations(
             );
         """)
         for county in counties:
-            m, r, c, j, cured, fits = _unpack_county(county)
+            m, r, c, j, flagged, cured, sub, fits = _unpack_county(county)
             con.execute(
-                "INSERT INTO mail_lifecycle_funnel_7state VALUES ('GA', 2026, 'e', 'm', ?, ?, ?, ?, ?, ?)",
-                [fits, m, r, cured, c, j],
+                "INSERT INTO mail_lifecycle_funnel_7state VALUES ('GA', 2026, 'e', 'm', ?, ?, ?, ?, ?, ?, ?, ?)",
+                [fits, m, r, flagged, cured, sub, c, j],
             )
         con.execute(
             "INSERT INTO answer VALUES ('GA', 2026, 'e', 'm', ?, ?, ?, ?, ?, ?, ?)",
@@ -399,7 +405,8 @@ def test_blocker6_nc_upstream_null_never_understates_whole_state_sum() -> None:
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, election_date VARCHAR,
               mail_channel VARCHAR, issuance_regime VARCHAR, source_dataset_id VARCHAR,
               county_fips_2022 VARCHAR, funnel_identity_ok BOOLEAN,
-              stage_3_mailed BIGINT, stage_4_returned BIGINT, stage_6a_cured_accepted BIGINT,
+              stage_3_mailed BIGINT, stage_4_returned BIGINT, stage_5_flagged_defect BIGINT,
+              stage_6a_cured_accepted BIGINT, stage_6b_substituted_in_person BIGINT,
               stage_7_counted BIGINT, stage_8_rejected_total BIGINT
             );
             CREATE TABLE mail_ballots_by_status (
@@ -412,9 +419,9 @@ def test_blocker6_nc_upstream_null_never_understates_whole_state_sum() -> None:
               ballots_accepted DOUBLE, ballots_rejected_total DOUBLE
             );
             INSERT INTO mail_lifecycle_funnel_7state VALUES
-              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37001', true, 1000, 800, 0, 750, 50),
-              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37003', true, NULL, NULL, NULL, NULL, NULL),
-              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37005', true, NULL, NULL, NULL, NULL, NULL);
+              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37001', true, 1000, 800, 50, 0, 0, 750, 50),
+              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37003', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37005', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
             -- County 2 has an upstream NULL ballots_sent (would understate state sum if sum() were unguarded).
             INSERT INTO north_carolina_mail_ballots VALUES
               (2026, 'domestic_mail', 1000, 800, 750, 50),
@@ -605,3 +612,180 @@ def test_end_to_end_duckdb_chain_publishes_safe_states_and_blocks_all_attacks() 
         None,
         None,
     )
+
+
+def test_r2_blocker1_substituted_in_person_blocks_mb_rb_and_not_back_leaks() -> None:
+    # Exploit 1 (|D|=0, |B|=2): B1=(35,5,0,5,sub=30), B2=(55,20,13,7,sub=35).
+    # Without sub_b, M_B - R_B = 90 - 25 = 65 >= 12 would leak r1=5, r2=20 exactly.
+    counties_1 = [
+        (1000, 800, 750, 50, None, 0, 0, True),
+        (35, None, None, None, None, 0, 30, True),
+        (55, None, None, None, None, 0, 35, True),
+    ]
+    whole_1 = (1090, 825, 763, 62)
+    row_1 = totals(whole_1, counties_1)
+    assert [row_1[name] for name in COUNTS] == [1090, None, None, None]
+    assert _rule_violations("no_total_gives_a_hidden_count_away", counties_1, whole_1) == 1
+    assert (
+        _rule_violations("no_total_gives_a_hidden_count_away", counties_1, (None, 825, 763, 62))
+        == 1
+    )
+
+    # Exploit 1D (|D|=2, |B|=2 with sub): not_back_safe MUST subtract sub_not_back so joint
+    # publication cannot pin m_i - r_i - sub_i across B U D.
+    counties_1d = [
+        (1000, 800, 750, 50, None, 0, 0, True),
+        (35, None, None, None, None, 0, 30, True),  # m-r-sub = 0
+        (55, None, None, None, None, 0, 35, True),  # m-r-sub = 0
+        (None, None, None, None, None, 0, 50, True),  # true (100,50,40,10,sub=50): m-r-sub = 0
+        (None, None, None, None, None, 0, 45, True),  # true (100,50,40,10,sub=45): m-r-sub = 5
+    ]
+    whole_1d = (1290, 925, 843, 82)
+    row_1d = totals(whole_1d, counties_1d)
+    assert [row_1d[name] for name in COUNTS] == [None, 925, 843, 82]
+    assert _rule_violations("no_total_gives_a_hidden_count_away", counties_1d, whole_1d) == 1
+    assert (
+        _rule_violations("no_total_gives_a_hidden_count_away", counties_1d, (None, 925, 843, 82))
+        == 0
+    )
+
+    # Exploit 1E (mixed |B|=2, |C|=1, |D|=1 with sub): joint publication suppressed and caught.
+    counties_1e = [
+        (1000, 800, 750, 50, None, 0, 0, True),
+        (35, None, None, None, None, 0, 30, True),
+        (55, None, None, None, None, 0, 35, True),
+        (None, 50, 40, 10, None, 0, 50, True),  # C1: true m=100, r=50, sub=50
+        (None, None, None, None, None, 0, 45, True),  # D1: true m=100, r=50, sub=45
+    ]
+    whole_1e = (1290, 925, 843, 82)
+    row_1e = totals(whole_1e, counties_1e)
+    assert [row_1e[name] for name in COUNTS] == [None, 925, 843, 82]
+    assert _rule_violations("no_total_gives_a_hidden_count_away", counties_1e, whole_1e) == 1
+
+
+def test_r2_blocker2_nc_flagged_hidden_on_hide_outcome_and_defense_in_depth() -> None:
+    # Part A: Full NC 4-table chain verifies mail_ballot_totals.sql suppresses B1.flagged
+    # when hide_outcome is true (r - c - j = 5 in [1, 10]), even though flagged=35, cured=20,
+    # flagged - cured = 15, flagged - j = 20, flagged - cured - j = 0.
+    con = _mail_sources()
+    add_functions(con, "enough_voters", "enough_left_over")
+    con.execute("""
+        DROP TABLE north_carolina_mail_ballots;
+        CREATE TABLE north_carolina_mail_ballots (
+          "Year" INT, election_date VARCHAR, county_fips_2022 VARCHAR, county_name VARCHAR,
+          mail_channel VARCHAR, ballots_requested DOUBLE, ballots_sent DOUBLE,
+          ballots_returned DOUBLE, ballots_flagged_defect DOUBLE, ballots_cured DOUBLE,
+          ballots_substituted_in_person DOUBLE, ballots_accepted DOUBLE,
+          ballots_rejected_total DOUBLE, ballots_undeliverable DOUBLE,
+          ballots_spoiled_or_cancelled DOUBLE, rej_postal_late DOUBLE,
+          rej_signature_mismatch DOUBLE, rej_signature_missing DOUBLE,
+          rej_envelope_objective DOUBLE, rej_other_admin DOUBLE, returned_with_dates INT,
+          share_arrived_by_t7 DOUBLE, share_arrived_by_t3 DOUBLE, share_arrived_by_t1 DOUBLE,
+          share_arrived_by_t0 DOUBLE, share_arrived_post_eday DOUBLE,
+          median_send_to_return_days DOUBLE
+        );
+        DELETE FROM georgia_mail_ballots;
+        DELETE FROM maine_ballots_by_county;
+        DELETE FROM pa_mail_ballots_by_status;
+        DELETE FROM pennsylvania_mail_totals;
+        DELETE FROM florida_mail_ballots;
+        DELETE FROM california_mail_ballots;
+        DELETE FROM jurisdictions;
+        DELETE FROM eavs_geo_bridge;
+        INSERT INTO north_carolina_mail_ballots VALUES
+          (2026, '2026-11-03', '37001', 'A', 'domestic_mail',
+           1000, 1000, 800, 50, 0, 0, 750, 50, 0, 0, 0, 0, 0, 0, 0, 800, 0.2, 0.5, 0.8, 1.0, 0.0, 4.0),
+          (2026, '2026-11-03', '37003', 'B1', 'domestic_mail',
+           200, 200, 120, 35, 20, 0, 100, 15, 0, 0, 0, 0, 0, 0, 0, 120, 0.2, 0.5, 0.8, 1.0, 0.0, 4.0),
+          (2026, '2026-11-03', '37005', 'B2', 'domestic_mail',
+           200, 200, 120, 3, 0, 0, 110, 3, 0, 0, 0, 0, 0, 0, 0, 120, 0.2, 0.5, 0.8, 1.0, 0.0, 4.0);
+    """)
+    for table in (
+        "mail_ballots_by_status",
+        "mail_ballot_totals",
+        "mail_lifecycle_funnel_7state",
+        "mail_ballot_state_totals",
+    ):
+        con.execute(f"CREATE TABLE {table} AS {_duck_answer_sql(table)}")
+    b1_funnel = con.execute("""
+        SELECT stage_4_returned, stage_5_flagged_defect, stage_7_counted, stage_8_rejected_total
+        FROM mail_lifecycle_funnel_7state
+        WHERE county_fips_2022 = '37003'
+    """).fetchone()
+    assert b1_funnel == (None, None, None, None)
+    for name, query in RULES.items():
+        assert con.execute(query.replace("${object}", "mail_ballot_state_totals")).fetchone() == (
+            0,
+        ), name
+
+    # Part B: Direct defense-in-depth in mail_ballot_state_totals.sql + contract rule:
+    # if a county row ever exposes stage_5_flagged_defect while stage_8_rejected_total is NULL,
+    # outcomes MUST fail closed to NULL even when every residual slack check passes.
+    counties_2 = [
+        (1000, 800, 750, 50, 50, 0, 0, True),
+        (200, None, None, None, 35, 20, 0, True),
+        (200, None, None, None, None, 0, 0, True),
+    ]
+    whole_2 = (1400, 1040, 960, 68)
+    row_2 = totals(whole_2, counties_2, state="NC")
+    assert [row_2[name] for name in COUNTS] == [1400, None, None, None]
+    for forced in (
+        whole_2,
+        (1400, 1040, None, None),
+        (1400, None, 960, None),
+        (1400, None, None, 68),
+    ):
+        assert _rule_violations("no_total_gives_a_hidden_count_away", counties_2, forced) == 1
+
+
+def test_r2_blocker3_mailed_alone_safe_enforces_hidden_mailed_floor() -> None:
+    # Exploit 3: C1=(NULL,32,12,20,cured=0) + D1=(NULL,NULL,NULL,NULL,cured=50).
+    # Without mailed_hidden_floor on D1, w.mailed - s.mailed - returned_c = 82 - 32 = 50 >= 12
+    # would publish ballots_sent=1082 and force m_C1=32, m_D1=50 exactly.
+    counties_3 = [
+        (1000, 800, 750, 50, None, 0, 0, True),
+        (None, 32, 12, 20, None, 0, 0, True),
+        (None, None, None, None, None, 50, 0, True),
+    ]
+    whole_3 = (1082, 882, 812, 70)
+    row_3 = totals(whole_3, counties_3)
+    assert row_3["ballots_sent"] is None
+    assert (
+        _rule_violations("no_total_gives_a_hidden_count_away", counties_3, (1082, None, None, None))
+        == 1
+    )
+
+    # Also verify stage_6b_substituted_in_person on a hidden-mailed D county counts in mailed_hidden_floor.
+    counties_3_sub = [
+        (1000, 800, 750, 50, None, 0, 0, True),
+        (None, 32, 12, 20, None, 0, 0, True),
+        (None, None, None, None, None, 0, 50, True),
+    ]
+    row_3_sub = totals((1082, 832, 762, 70), counties_3_sub)
+    assert row_3_sub["ballots_sent"] is None
+    assert (
+        _rule_violations(
+            "no_total_gives_a_hidden_count_away", counties_3_sub, (1082, None, None, None)
+        )
+        == 1
+    )
+
+
+def test_r2_note4_zero_mailed_with_null_outcomes_cannot_pad_hidden_count() -> None:
+    # A county with stage_3_mailed = 0 and NULL outcomes has forced r=c=j=0 and must never
+    # pad no_returned/no_counted/no_rejected >= 2 to unmask a lone real hidden county.
+    counties_4 = [
+        (1000, 800, 750, 50, None, 0, 0, True),
+        (0, None, None, None, None, 0, 0, True),  # forced (0,0,0,0)
+        (200, None, None, None, None, 0, 0, True),  # lone real hidden county (200,150,130,20)
+    ]
+    whole_4 = (1200, 950, 880, 70)
+    row_4 = totals(whole_4, counties_4)
+    assert [row_4[name] for name in COUNTS] == [1200, None, None, None]
+    for forced in (
+        whole_4,
+        (1200, 950, None, None),
+        (1200, None, 880, None),
+        (1200, None, None, 70),
+    ):
+        assert _rule_violations("no_total_gives_a_hidden_count_away", counties_4, forced) == 1

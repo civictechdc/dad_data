@@ -223,7 +223,7 @@ WITH cells AS (
          CASE WHEN NOT hide_sent THEN ballots_sent END AS issued,
          CASE WHEN NOT hide_sent THEN ballots_sent END AS mailed,
          CASE WHEN NOT hide_outcome THEN ballots_returned END AS returned,
-         CASE WHEN NOT (flag_small OR hide_cure_sub OR flag_gap_small) THEN ballots_flagged_defect END AS flagged,
+         CASE WHEN NOT (hide_outcome OR flag_small OR hide_cure_sub OR flag_gap_small) THEN ballots_flagged_defect END AS flagged,
          CASE WHEN NOT hide_cure_sub THEN ballots_cured END AS cured,
          CASE WHEN NOT hide_cure_sub THEN coalesce(ballots_substituted_in_person, 0.0) END AS substituted,
          CASE WHEN NOT hide_outcome THEN ballots_accepted END AS counted,
