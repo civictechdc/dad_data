@@ -41,7 +41,7 @@ const WORDS = [
   { word: 'Comparison', meaning: 'One way of testing a finding, such as setting a county against its own past. Standing out in more of them makes a stronger finding.' },
   { word: 'No number', meaning: "We don't have it, most often because nobody reported it. It does not mean zero." },
   { word: 'Inconsistent', meaning: 'A reported number conflicts with another official record, fails basic arithmetic (such as more rejections than returns), or matches a documented filing error. We show the number as filed next to the conflicting evidence, and leave it out of rates, totals, and findings.' },
-  { word: 'Unusual, not proven wrong', meaning: 'A reported number stands far outside what the office reported in other surveys or comparison records, without enough outside proof to declare it wrong. We keep the rate visible with a note beside it, do not badge it as standing out, and leave it out when selecting findings.' },
+  { word: 'Unusual, not proven wrong', meaning: 'A reported number stands far outside what the office reported in other surveys or comparison records, without enough outside proof to declare it wrong. We still show the rate, with a note beside it. We don\'t call it higher or lower than most, or pick a finding by it.' },
 ];
 
 const LINK = 'font-semibold text-[var(--blue)] underline';

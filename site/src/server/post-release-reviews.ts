@@ -4,7 +4,7 @@
 
 import { cleanNumeric, str, toCsv } from './analytics.js';
 import { loadAllDoubtful, parseDoubtful, type DoubtfulNumber } from './doubtful-numbers.js';
-import { getDdkCatalog, loadDoubtfulRows, loadOptionalParquetTable, loadStateFiles } from './sources.js';
+import { getDdkCatalog, loadDoubtfulRows, loadOptionalParquetTable } from './sources.js';
 
 export interface PostReleaseReviewRecord {
   readonly year: number;
@@ -19,7 +19,6 @@ export interface PostReleaseReviewRecord {
 
 export interface PostReleaseReviewsPayload {
   readonly releaseId: string;
-  readonly updatedDate: string;
   readonly count: number;
   readonly jsonPath: string;
   readonly csvPath: string;
@@ -28,7 +27,6 @@ export interface PostReleaseReviewsPayload {
 
 export interface PostReleaseReviewsMeta {
   readonly count: number;
-  readonly updatedDate: string;
   readonly jsonPath: string;
   readonly csvPath: string;
 }
@@ -45,12 +43,6 @@ export const postReleaseCellKey = (r: {
 }): string => [r.Year, r.State_Abbr, r.level, r.eavs_row_id ?? '', r.question].join('|');
 
 const reviewCellKey = postReleaseCellKey;
-
-/** Latest review supplement date, derived from curated state-files review date. */
-export function postReleaseUpdatedDate(): string {
-  const latest = loadStateFiles().at(-1)?.date?.trim();
-  return latest && /^\d{4}-\d{2}-\d{2}$/.test(latest) ? latest : '2026-12-27';
-}
 
 const PUBLISHED_UNUSUAL_COLUMNS = ['Year', 'State_Abbr', 'level', 'eavs_row_id', 'question', 'number', 'evidence'];
 
@@ -158,7 +150,6 @@ export async function buildPostReleaseReviewsPayload(
   const rows = diffPostReleaseReviews(published, reviewed);
   return {
     releaseId: catalog.activeReleaseId,
-    updatedDate: postReleaseUpdatedDate(),
     count: rows.length,
     jsonPath: POST_RELEASE_JSON_PATH,
     csvPath: POST_RELEASE_CSV_PATH,
@@ -171,7 +162,6 @@ export function postReleaseMeta(count: number): PostReleaseReviewsMeta | undefin
   if (count <= 0) return undefined;
   return {
     count,
-    updatedDate: postReleaseUpdatedDate(),
     jsonPath: POST_RELEASE_JSON_PATH,
     csvPath: POST_RELEASE_CSV_PATH,
   };

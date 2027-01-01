@@ -9,6 +9,7 @@ import { readTownDetail } from '../client/api.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
+import { officialCountExample } from './official-count-example.js';
 import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, LOCAL_SWAPS, localSwapsFromCorrections, officeCode, staysInOneCounty, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
 import { errorsOfTown } from './known-errors.js';
 import { kindOf, officeRow, type Missing } from './offices.js';
@@ -531,25 +532,25 @@ test('A summary never rests on an unusual number, and the measure says so', asyn
   assert.equal(measures[1]!.plainSentence, 'High.');
   assert.equal(
     notInSummary(measures, stoodOut),
-    'We show the rate of rejected mail ballots below so you can examine it, but we do not badge it as standing out or use it to select findings because a number behind it is unusual, not proven wrong.',
+    "We also show the rate of rejected mail ballots below. We don't call it higher or lower than most, or pick a finding by it, because a number behind it is unusual, not proven wrong.",
   );
   assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], new Set()), '');
   // Ratio measures never take "the rate of".
   const ratio = (key: string, label: string) => ({ ...measure(key, 'higher'), label }) as unknown as StateMeasureCompare;
   assert.equal(
     notInSummary([ratio('voters_per_pollworker', 'Voters per poll worker')], new Set(['voters_per_pollworker'])),
-    'We show voters per poll worker below so you can examine it, but we do not badge it as standing out or use it to select findings because a number behind it is unusual, not proven wrong.',
+    "We also show voters per poll worker below. We don't call it higher or lower than most, or pick a finding by it, because a number behind it is unusual, not proven wrong.",
   );
   assert.equal(
     notInSummary([ratio('voters_per_polling_place', 'Voters per polling place')], new Set(['voters_per_polling_place'])),
-    'We show voters per polling place below so you can examine it, but we do not badge it as standing out or use it to select findings because a number behind it is unusual, not proven wrong.',
+    "We also show voters per polling place below. We don't call it higher or lower than most, or pick a finding by it, because a number behind it is unusual, not proven wrong.",
   );
   assert.equal(
     notInSummary(
       [measure('mail_rejection_rate', 'higher'), ratio('voters_per_pollworker', 'Voters per poll worker')],
       new Set(['mail_rejection_rate', 'voters_per_pollworker']),
     ),
-    'We show the rate of rejected mail ballots and voters per poll worker below so you can examine them, but we do not badge them as standing out or use them to select findings because a number behind them is unusual, not proven wrong.',
+    "We also show the rate of rejected mail ballots and voters per poll worker below. We don't call them higher or lower than most, or pick a finding by them, because a number behind them is unusual, not proven wrong.",
   );
 });
 
@@ -807,4 +808,16 @@ test("A town's page tells the errors that name it, and not its neighbors' or its
       `badId=${JSON.stringify(badId)}`,
     );
   }
+});
+
+test('The example that opens "How do we know?" is the same pair of numbers as on that county\'s page', async () => {
+  const store = await getCoreStore();
+  const example = officialCountExample(store)!;
+  assert.ok(example, 'no county of the newest year uses the state\'s own count');
+  const [, , , fips] = example.path.split('/');
+  const held = store.countyYearMap.get(`${store.latestYear}:${fips}`)!.heldBack!;
+  assert.equal(held.filed!.mail_rejected, example.filed);
+  assert.equal(held.official!.mail_rejected, example.official);
+  assert.notEqual(example.filed, example.official);
+  assert.equal(officialCountExample({ ...store, countiesByYear: new Map() }), null);
 });

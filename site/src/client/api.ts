@@ -58,6 +58,8 @@ export interface AllStatesSummaryResponse {
 export interface MethodPayload {
   /** The newest test of the survey checks: how many planted mistakes they caught. */
   checkTest: { date?: string; planted?: string; caught?: string } | null;
+  /** A county whose count in the survey the state's own file contradicts. Older saved answers don't have it. */
+  example?: import('../server/official-count-example').OfficialCountExample | null;
   /** How many of the survey's numbers without a mark are within 5% of the count that the state publishes itself. */
   stateFiles: {
     date?: string;

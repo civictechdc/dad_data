@@ -21,6 +21,7 @@ import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
 import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
 import { mailReasonsContradict } from './site-integrity.js';
+import { officialCountExample } from './official-count-example.js';
 import { buildPostReleaseReviewsPayload, formatPostReleaseReviewsCsv } from './post-release-reviews.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
 import { rulesNoLongerInForce } from './law-status.js';
@@ -2553,7 +2554,7 @@ export async function getPostReleaseReviews() {
 export async function exportPostReleaseReviewsCsv(): Promise<{ filename: string; csv: string }> {
   const payload = await buildPostReleaseReviewsPayload();
   return {
-    filename: `data-and-democracy_post-release-reviews_${payload.updatedDate}.csv`,
+    filename: `data-and-democracy_post-release-reviews_${payload.releaseId.slice(0, 12)}.csv`,
     csv: formatPostReleaseReviewsCsv(payload.rows),
   };
 }
@@ -2684,6 +2685,7 @@ export async function getMethodPayload() {
       columnCount: d.columns.length,
     })),
     checkTest: loadCheckTests().at(-1) ?? null,
+    example: officialCountExample(store),
     stateFiles: loadStateFiles().at(-1) ?? null,
     postReleaseReviews: await buildPostReleaseReviewsPayload(),
     errata: activeErrata(store.errataRows).map((e) => ({ ...e, evidence_summary: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || ''), e) })),

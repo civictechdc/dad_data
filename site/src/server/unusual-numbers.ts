@@ -192,7 +192,7 @@ export function notInSummary(measures: StateMeasureCompare[], stoodOut: Readonly
     ...other,
   ];
   const pronoun = picked.length === 1 ? 'it' : 'them';
-  return `We show ${joinMeasures(parts)} below so you can examine ${pronoun}, but we do not badge ${pronoun} as standing out or use ${pronoun} to select findings because a number behind ${pronoun} is ${QUIET}.`;
+  return `We also show ${joinMeasures(parts)} below. We don't call ${pronoun} higher or lower than most, or pick a finding by ${pronoun}, because a number behind ${pronoun} is ${QUIET}.`;
 }
 const say = (n: number) => n.toLocaleString('en-US');
 
