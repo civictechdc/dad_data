@@ -66,14 +66,6 @@ export function mailingEveryone(store: CoreStore, year: number): ReadonlySet<str
 }
 
 /**
- * Whether two places can be compared on a measure. Where every voter is mailed a ballot, many go unused, so the share
- * sent back says how many voted by mail. Elsewhere it says how many used the ballot that they asked for.
- * Unknown law (`null` or `undefined`) is never lumped with opt-in mail.
- */
-const isAlike = (measureKey: string, mailed: boolean | null | undefined, otherMailed: boolean | null | undefined): boolean =>
-  measureKey !== 'mail_return_rate' || (mailed != null && mailed === otherMailed);
-
-/**
  * The counties that a county is compared with on a measure. Each state's budgets count different costs as election
  * spending, so that is compared with all other counties of the same state. Few states have enough similar ones.
  */
@@ -87,6 +79,14 @@ export function peerWords(measureKey: string): string {
   if (isWithinState(measureKey)) return 'the other counties in the state';
   return measureKey === 'mail_return_rate' ? 'similar counties that send mail ballots the same way' : 'similar counties in every state';
 }
+
+/**
+ * Whether two places can be compared on a measure. Where every voter is mailed a ballot, many go unused, so the share
+ * sent back says how many voted by mail. Elsewhere it says how many used the ballot that they asked for.
+ * Unknown law (`null` or `undefined`) is never lumped with opt-in mail.
+ */
+const isAlike = (measureKey: string, mailed: boolean | null | undefined, otherMailed: boolean | null | undefined): boolean =>
+  measureKey !== 'mail_return_rate' || (mailed != null && mailed === otherMailed);
 
 /** One comparison for every page that shows a county, so no two pages label the same number differently. */
 export function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerComparison {
