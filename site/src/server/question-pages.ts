@@ -51,6 +51,7 @@ import { isWithinState } from '../within-state.js';
 import { checkTestWords, type CheckTest } from '../check-test.js';
 import { percent } from '../percent.js';
 import { lawEventSource } from '../safe-url.js';
+import { whatLawDid } from './rule-changes.js';
 
 export type Kpis = QuestionDetailResponse['kpis'];
 
@@ -757,7 +758,7 @@ export function buildPage(
         isJudicialOverride: Boolean(e.is_judicial_override),
         ended: store.endedRules.get(str(e.event_id)) ?? '',
         ...(source ? { source } : {}),
-        notes: str(e.notes),
+        notes: whatLawDid(e),
       };
     });
 

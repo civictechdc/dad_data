@@ -109,7 +109,7 @@ import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState,
 import { buildZipArea } from './zip-codes.js';
 import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, reportingBars } from './topic-pages.js';
-import { RULE_COLUMNS } from './rule-changes.js';
+import { RULE_COLUMNS, whatLawDid } from './rule-changes.js';
 import { countyLanguageHelp, formatTribalLandValue, LANGUAGE_HELP_COLUMNS, languageTowns } from './equal-access-panels.js';
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
@@ -1409,7 +1409,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('mart-9-vcu-jurisdictions', [...PARQUET_TABLE_COLUMNS['mart-9-vcu-jurisdictions']]),
       loadParquetTable('transparency-scorecard-state', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-state']]),
       loadParquetTable('transparency-scorecard-jurisdiction', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-jurisdiction']]),
-      loadParquetTable('law-in-force-events', [...PARQUET_TABLE_COLUMNS['law-in-force-events']]),
+      loadParquetTable('law-in-force-events', [...PARQUET_TABLE_COLUMNS['law-in-force-events'], 'source_summary'], { optionalColumns: ['source_summary'] }),
       loadParquetTable('law-in-force-master-panel', [...PARQUET_TABLE_COLUMNS['law-in-force-master-panel']]),
       loadParquetTable('purcell-litigation-cases', [...PARQUET_TABLE_COLUMNS['purcell-litigation-cases']]),
       loadParquetTable(`verified-voting-${equipmentYear}`, [...PARQUET_TABLE_COLUMNS['verified-voting-2024']]),
@@ -1917,7 +1917,7 @@ export async function getStateDetail(
       title: `${formatPolicyName(pKey)}: ${formatPolicyRuleValue(e.value, undefined, pKey)}`,
       byCourt: Boolean(e.is_judicial_override),
       ended: store.endedRules.get(str(e.event_id)),
-      detail: str(e.notes),
+      detail: whatLawDid(e),
       ...(source ? { source } : {}),
     });
   }
