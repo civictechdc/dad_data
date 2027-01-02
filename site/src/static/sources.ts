@@ -16,7 +16,7 @@ import retiredCorrectionsCsv from '../../../answers/assets/until_release/correct
 import retiredErrataCsv from '../../../answers/assets/until_release/upstream_errata.csv?raw';
 import feeds from '../data/feeds.json';
 import officesAsked from '../data/offices_asked.json';
-import { parseCsv, withRetiredMarks } from '../csv-parse';
+import { keep, parseCsv, withRetiredMarks } from '../csv-parse';
 import type { FeedRegistry } from '../normalize';
 import { tableKey, type DdkCatalogState } from '../server/catalog';
 import type { LoadParquetOptions } from '../server/ddk-client';
@@ -28,8 +28,8 @@ declare const __BUILD_ID__: string;
 export { mockStore } from '../mock-storage';
 export const FEED_REGISTRY = feeds as unknown as FeedRegistry;
 export const loadDoubtfulRows = () => parseCsv(doubtfulCsv);
-export const loadErrata = () => withRetiredMarks(parseCsv(errataCsv), parseCsv(retiredErrataCsv));
-export const loadCorrections = () => withRetiredMarks(parseCsv(correctionsCsv), parseCsv(retiredCorrectionsCsv));
+export const loadErrata = keep(() => withRetiredMarks(parseCsv(errataCsv), parseCsv(retiredErrataCsv)));
+export const loadCorrections = keep(() => withRetiredMarks(parseCsv(correctionsCsv), parseCsv(retiredCorrectionsCsv)));
 /** The browser never needs the whole list: every group of ZIP codes has a saved answer. */
 export const loadZipPlaces = async (): Promise<Array<Record<string, string>>> => {
   throw new Error('ZIP codes are answered from saved files');

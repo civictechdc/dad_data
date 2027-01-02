@@ -1,7 +1,87 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadDoubtfulRows, loadErrata } from './sources.js';
+import { keep, withRetiredMarks } from '../csv-parse.js';
+import { loadCorrections, loadDoubtfulRows, loadErrata } from './sources.js';
 import { plainErratum, withBasis } from './errata-text.js';
+
+test('The long lists of errors are read once per mode, frozen, and never serve stale retired marks across DAD_REHEARSAL_DIR toggles', (t) => {
+  const prior = process.env.DAD_REHEARSAL_DIR;
+  t.after(() => {
+    if (prior === undefined) delete process.env.DAD_REHEARSAL_DIR;
+    else process.env.DAD_REHEARSAL_DIR = prior;
+  });
+
+  delete process.env.DAD_REHEARSAL_DIR;
+  const liveErrata = loadErrata();
+  const liveCorrections = loadCorrections();
+  assert.equal(loadErrata(), liveErrata);
+  assert.equal(loadCorrections(), liveCorrections);
+  assert.equal(Object.isFrozen(liveErrata), true);
+  assert.equal(Object.isFrozen(liveCorrections), true);
+
+  process.env.DAD_REHEARSAL_DIR = 'rehearsal-toggle-test';
+  const rehearsalErrata = loadErrata();
+  const rehearsalCorrections = loadCorrections();
+  assert.notEqual(rehearsalErrata, liveErrata);
+  assert.notEqual(rehearsalCorrections, liveCorrections);
+  assert.equal(loadErrata(), rehearsalErrata);
+  assert.equal(loadCorrections(), rehearsalCorrections);
+  assert.equal(Object.isFrozen(rehearsalErrata), true);
+
+  process.env.DAD_REHEARSAL_DIR = '   ';
+  assert.equal(loadErrata(), liveErrata);
+  assert.equal(loadCorrections(), liveCorrections);
+
+  // Verify retired marks are dropped when DAD_REHEARSAL_DIR turns on and restored when it turns off.
+  let reads = 0;
+  const key = () => Boolean(process.env.DAD_REHEARSAL_DIR?.trim());
+  const loadDemo = keep(() => {
+    reads += 1;
+    const retired = key() ? [] : [{ erratum_id: 'RETIRED_MARK', evidence_summary: 'Waiting for release' }];
+    return withRetiredMarks([{ erratum_id: 'BASE_MARK', evidence_summary: 'Active' }], retired);
+  }, key);
+
+  delete process.env.DAD_REHEARSAL_DIR;
+  const withRetired = loadDemo();
+  assert.deepEqual(withRetired.map((r) => r.erratum_id), ['BASE_MARK', 'RETIRED_MARK']);
+  assert.equal(loadDemo(), withRetired);
+  assert.equal(reads, 1);
+
+  process.env.DAD_REHEARSAL_DIR = 'rehearsal-toggle-test';
+  const withoutRetired = loadDemo();
+  assert.deepEqual(withoutRetired.map((r) => r.erratum_id), ['BASE_MARK']);
+  assert.equal(loadDemo(), withoutRetired);
+  assert.equal(reads, 2);
+
+  delete process.env.DAD_REHEARSAL_DIR;
+  assert.equal(loadDemo(), withRetired);
+  assert.equal(reads, 2);
+});
+
+test('keep() caches an empty list after one read and retries cleanly after a thrown read', () => {
+  let emptyReads = 0;
+  const loadEmpty = keep(() => {
+    emptyReads += 1;
+    return [];
+  });
+  const firstEmpty = loadEmpty();
+  assert.deepEqual(firstEmpty, []);
+  assert.equal(loadEmpty(), firstEmpty);
+  assert.equal(emptyReads, 1);
+  assert.equal(Object.isFrozen(firstEmpty), true);
+
+  let attempts = 0;
+  const loadFlaky = keep(() => {
+    attempts += 1;
+    if (attempts === 1) throw new Error('transient read error');
+    return [{ erratum_id: 'OK_1' }];
+  });
+  assert.throws(() => loadFlaky(), /transient read error/);
+  const ok = loadFlaky();
+  assert.deepEqual(ok, [{ erratum_id: 'OK_1' }]);
+  assert.equal(loadFlaky(), ok);
+  assert.equal(attempts, 2);
+});
 
 const said = loadErrata().map((e) => plainErratum(e.evidence_summary || e.pipeline_handling || ''));
 
