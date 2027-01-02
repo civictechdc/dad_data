@@ -320,3 +320,119 @@ def test_cvr_forensics_contract_top_residual_rejects_exact_pin_12(
         assert (
             con.execute(query.replace("${object}", f"({row})")).fetchone()[0] == expected_violations
         )
+
+
+@pytest.mark.parametrize(
+    ("residual", "expected_violations"),
+    [
+        (0.0, 1),
+        (10.5, 1),
+        (11.0, 1),
+        (11.5, 1),
+        (12.0, 1),  # exact-pin: over >= 1 => under <= 11
+        (12.5, 0),
+        (13.0, 0),
+    ],
+)
+def test_mart8_contract_overvotes_k11_rejects_exact_pin_12(
+    residual: float, expected_violations: int
+) -> None:
+    contract = json.loads(
+        (ROOT / "answers/contracts/mart_8_cd_rollups_cvr_forensics.json").read_text()
+    )
+    query = next(
+        rule["query"] for rule in contract["schema"][0]["quality"] if rule["id"] == "overvotes_k11"
+    )
+    row = f"""
+        SELECT true AS is_suppressed,
+               NULL::DOUBLE AS cvr_overvotes,
+               NULL::DOUBLE AS cvr_undervotes,
+               CAST({residual} AS DOUBLE) AS cvr_residual_votes,
+               CAST({residual / 100.0} AS DOUBLE) AS cvr_residual_vote_rate
+    """
+    with duckdb.connect() as con:
+        assert (
+            con.execute(query.replace("${object}", f"({row})")).fetchone()[0] == expected_violations
+        )
+
+
+@pytest.mark.parametrize(
+    ("residual", "expected_masked"),
+    [
+        (0.0, True),
+        (10.5, True),
+        (11.0, True),
+        (11.5, True),
+        (12.0, True),
+        (12.5, False),
+        (13.0, False),
+    ],
+)
+def test_mart8_sql_masks_cvr_residual_le_12_and_keeps_gt_12(
+    residual: float, expected_masked: bool
+) -> None:
+    sql = (ROOT / "answers/tables/mart_8_cd_rollups_cvr_forensics.sql").read_text(encoding="utf-8")
+    rate = residual / 100.0
+    with duckdb.connect() as con:
+        add_functions(con, "share")
+        con.execute('CREATE TABLE dim_state (state_fips VARCHAR, "State_Abbr" VARCHAR)')
+        con.execute("INSERT INTO dim_state VALUES ('24', 'MD')")
+        con.execute(
+            """
+            CREATE TABLE district_rates (
+                "Year" BIGINT, congress BIGINT, cd_geoid VARCHAR, metric_name VARCHAR,
+                aggregation_mode VARCHAR, weight_basis VARCHAR, n_counties_total BIGINT,
+                n_unsplit_counties BIGINT, n_split_counties BIGINT, exact_share DOUBLE,
+                has_split_counties BOOLEAN, requires_manski_bounds BOOLEAN,
+                answered_people_share DOUBLE, cd_metric_lower DOUBLE,
+                cd_metric_weighted_est DOUBLE, cd_metric_upper DOUBLE,
+                manski_bound_width DOUBLE, cd_denom_weighted_est DOUBLE,
+                cd_metric_point_safe DOUBLE, cd_aggregation_grain VARCHAR,
+                vcu_unit_count BIGINT, das_small_area_risk_flag BOOLEAN
+            )
+            """
+        )
+        con.execute(
+            """
+            CREATE TABLE district_precincts (
+                "Year" BIGINT, congress BIGINT, cd_geoid VARCHAR, weight_basis VARCHAR,
+                join_level VARCHAR, is_covered BOOLEAN, precincts BIGINT, votes DOUBLE,
+                other_votes DOUBLE, county_allocated DOUBLE, other_min DOUBLE, geo_max DOUBLE,
+                other_max DOUBLE, geo_min DOUBLE, adults DOUBLE, small_precincts BIGINT,
+                race_vintage VARCHAR
+            )
+            """
+        )
+        con.execute('CREATE TABLE precinct_quality ("State_Abbr" VARCHAR, status VARCHAR)')
+        con.execute(
+            """
+            CREATE TABLE district_ballot_records AS
+            SELECT 2024 AS "Year", 119 AS congress, '2406' AS cd_geoid,
+                   'cvr_forensics_only' AS metric_name, 'cvr_only' AS aggregation_mode,
+                   'block_vap_2020' AS weight_basis, 1 AS n_counties_total,
+                   1 AS n_unsplit_counties, 0 AS n_split_counties,
+                   1.0 AS exact_share, false AS has_split_counties,
+                   false AS requires_manski_bounds, 'county' AS cd_aggregation_grain,
+                   100.0 AS cvr_ballot_contest_evaluations,
+                   CAST(NULL AS DOUBLE) AS cvr_undervotes,
+                   CAST(NULL AS DOUBLE) AS cvr_overvotes,
+                   CAST(? AS DOUBLE) AS cvr_residual_votes,
+                   CAST(? AS DOUBLE) AS cvr_residual_vote_rate,
+                   1.0 AS cvr_observed_vap_share,
+                   CAST(NULL AS DOUBLE) AS cvr_rcv_ballots_cast,
+                   CAST(NULL AS DOUBLE) AS cvr_rcv_exhausted_ballots,
+                   CAST(NULL AS DOUBLE) AS cvr_rcv_exhaustion_rate,
+                   'silver_official_md' AS cvr_sources,
+                   'all_contests' AS cvr_contest_scope,
+                   true AS has_hidden_overvotes
+            """,
+            [residual, rate],
+        )
+        got = con.execute(
+            f"""
+            SELECT is_suppressed, cvr_residual_votes, cvr_residual_vote_rate
+            FROM ({sql})
+            """
+        ).fetchone()
+    expected = (True, None, None) if expected_masked else (True, residual, rate)
+    assert got == expected

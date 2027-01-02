@@ -352,7 +352,7 @@ def _check_stratum_residual(
                 "reconstructed_value": round(rem, 6),
             },
         )
-    if sup_cnt >= 2 and rem > 0.0 and (rem - (sup_cnt - 1)) < float(threshold):
+    if sup_cnt >= 2 and rem > 0.0 and (rem - (sup_cnt - 1)) <= float(threshold):
         return (
             False,
             "k11_residual_slack_below_k11",

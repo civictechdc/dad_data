@@ -55,8 +55,8 @@ protected AS (
 SELECT * REPLACE (
          CASE WHEN NOT is_suppressed THEN cvr_overvotes END AS cvr_overvotes,
          CASE WHEN NOT is_suppressed THEN cvr_undervotes END AS cvr_undervotes,
-         CASE WHEN NOT is_suppressed OR cvr_residual_votes >= 11 THEN cvr_residual_votes END AS cvr_residual_votes,
-         CASE WHEN NOT is_suppressed OR cvr_residual_votes >= 11 THEN cvr_residual_vote_rate END AS cvr_residual_vote_rate
+         CASE WHEN NOT is_suppressed OR cvr_residual_votes > 12 THEN cvr_residual_votes END AS cvr_residual_votes,
+         CASE WHEN NOT is_suppressed OR cvr_residual_votes > 12 THEN cvr_residual_vote_rate END AS cvr_residual_vote_rate
        ), cvr_sources IS NOT NULL AS has_cvr_forensics, congress >= 118 AND "Year" < 2 * congress + 1786 AS is_retrojected_boundary,
        congress >= 118 AND "Year" BETWEEN 2 * congress + 1786 AND 2 * congress + 1787 AS is_active_congress_boundary
 FROM protected

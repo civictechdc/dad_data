@@ -5,7 +5,7 @@ Pure functional disclosure-control core (Pandas + PyArrow + NumPy, zero I/O). En
 2. Zero PII or direct-identifier columns on the published schema.
 3. Primary suppression whenever any additive count or parent-child remainder is in [1, k - 1].
 4. Iterative multi-axis 2D complementary suppression guaranteeing |S| >= 2 and zero-free
-   residual slack R - (|S| - 1) >= k (and R - (|S_pos| - 1) >= k) on every protected axis.
+   residual slack R - (|S| - 1) > k (and R - (|S_pos| - 1) > k) on every protected axis.
 5. Opaque rollover collapse (`ALL_SUPPRESSED`, single token `k11_suppressed`) for unresolvable
    small marginal slices or strata so primary, complementary, and collapsed cells stay
    indistinguishable on disk.
@@ -97,7 +97,7 @@ def _hidden_group_is_leaky(
     threshold: int,
     all_rows_min_one: bool,
 ) -> bool:
-    """Return True when hidden cells leak a [1, threshold - 1] value via exact or slack bounds."""
+    """Return True when hidden cells leak a [1, threshold] value via exact or slack bounds."""
     n_hidden = len(vals)
     if n_hidden == 0:
         return False
@@ -108,9 +108,9 @@ def _hidden_group_is_leaky(
         return True
     if all_rows_min_one:
         # Zero-free residual slack: every hidden row is known >= 1, so max cell is R - (|S| - 1).
-        return (residual - (n_hidden - 1)) < threshold
+        return (residual - (n_hidden - 1)) <= threshold
     n_pos = sum(1 for v in vals if v > 0)
-    return residual < threshold or (residual - max(0, n_pos - 1)) < threshold
+    return residual <= threshold or (residual - max(0, n_pos - 1)) <= threshold
 
 
 def _collapse_rows_to_rollover(

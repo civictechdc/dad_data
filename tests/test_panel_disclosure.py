@@ -36,7 +36,10 @@ def test_county_month_hides_enough_positive_mass(engine: str, tmp_path: Path) ->
         ([None, 2, 11, 40], [40]),
         ([1, 10, 0, 11], []),
         ([5, 7, 11, 40], [40]),  # A visible 11 rules out a hidden companion of 11.
-        ([5, 7, 15, 40], [15, 40]),
+        ([5, 7, 15, 40], [40]),  # Exact-pin: 5 + 7 = 12 leaves slack 11 <= 11.
+        ([1, 11, 15, 40], [40]),  # Exact-pin: pass1 hides 11, pass2 hides 15 (slack 11 <= 11).
+        ([1, 1, 11, 15, 40], [40]),  # Exact-pin: pass1 hides 11, pass2 hides 15 (slack 11 <= 11).
+        ([2, 11, 15, 40], [15, 40]),  # Safe: 2 + 11 = 13 leaves slack 12 > 11.
         ([11, 40], [11, 40]),
     ]
     rows = [
@@ -80,7 +83,7 @@ def test_county_month_hides_enough_positive_mass(engine: str, tmp_path: Path) ->
             assert len(hidden) >= 2
             if None not in counts:
                 residual = sum(counts) - sum(visible)
-                assert residual - len(hidden) + 1 >= 11
+                assert residual - len(hidden) + 1 > 11
 
 
 def test_ut_export_and_answer_hide_both_tied_companions(tmp_path: Path) -> None:
@@ -97,7 +100,7 @@ def test_ut_export_and_answer_hide_both_tied_companions(tmp_path: Path) -> None:
         }
         for i, county in enumerate(("49001", "49003"))
         for j, snapshot in enumerate(("2026-01-01", "2026-02-01"))
-        for reason, n in {"a": 11, "b": 11, "c": 2 if i == j else 10, "d": 40}.items()
+        for reason, n in {"a": 11, "b": 11, "c": 3 if i == j else 10, "d": 40}.items()
         for _ in range(n)
     ]
     pq.write_table(pa.Table.from_pylist(rows), path)

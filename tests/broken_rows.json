@@ -536,7 +536,7 @@
   ],
   "mart_8_cd_rollups_cvr_forensics.overvotes_k11": [
     {"row": {"is_suppressed": false, "cvr_overvotes": 11, "cvr_undervotes": 22, "cvr_residual_votes": 33, "cvr_residual_vote_rate": 0.33}, "wrong": {"is_suppressed": true, "cvr_overvotes": 0.2}},
-    {"row": {"is_suppressed": true, "cvr_overvotes": null, "cvr_undervotes": null, "cvr_residual_votes": null, "cvr_residual_vote_rate": null}, "wrong": {"cvr_overvotes": 20, "cvr_undervotes": 20, "cvr_residual_votes": 1, "cvr_residual_vote_rate": 0.1}}
+    {"row": {"is_suppressed": true, "cvr_overvotes": null, "cvr_undervotes": null, "cvr_residual_votes": null, "cvr_residual_vote_rate": null}, "wrong": {"cvr_overvotes": 20, "cvr_undervotes": 20, "cvr_residual_votes": 12, "cvr_residual_vote_rate": 0.1}}
   ],
   "mart_8_cd_rollups_cvr_forensics.cvr_residual_vote_rate:fits_counts": [
     {"row": {"cvr_ballot_contest_evaluations": 8046.0, "cvr_residual_votes": 353.0, "cvr_residual_vote_rate": 0.04387273179219488}, "wrong": {"cvr_ballot_contest_evaluations": 1.0, "cvr_residual_votes": 0.0, "cvr_residual_vote_rate": 0.0}}
