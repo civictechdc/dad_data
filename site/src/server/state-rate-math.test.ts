@@ -686,3 +686,17 @@ test('"Show the numbers" opens the formulas, the codes and the technical terms, 
   assert.doesNotMatch(page, /EAC|CLC|A1b|IQR|OMB|−99|−88/);
   assert.match(page, /Covers ~82% of voters/);
 });
+
+test('the share of military and overseas ballots that came too late is of all rejected ballots, not of the typical state’s', () => {
+  const states = ['CA', 'FL', 'GA', 'IL', 'KS', 'MN', 'NC', 'NY', 'OH', 'PA', 'DC'];
+  const rows = states.map((State_Abbr) => ({
+    Year: 2024, State_Abbr, eavs_uocava_rej_tot: State_Abbr === 'NY' ? 1000 : 100, eavs_uocava_late_rejection_share: State_Abbr === 'NY' ? 0.1 : 0.8,
+  }));
+  const noReasons = { Year: 2024, State_Abbr: 'AL', eavs_uocava_rej_tot: 500, eavs_uocava_late_rejection_share: null };
+  const dimStates = ['AL', ...states].map((abbr) => ({ State_Abbr: abbr, state_full: abbr, is_territory: false }));
+  const read = (mart1: Array<Record<string, unknown>>) => nationalTotals(alabama(2024, [], { dimStates, mart1 })).abroadLate;
+  const late = read([...rows, noReasons]);
+  assert.ok(Math.abs(late!.rate - 900 / 2000) < 1e-9, 'a state without reasons is in neither number');
+  assert.deepEqual([late!.typicalState, late!.states.length], [0.8, 11]);
+  assert.equal(read(rows.slice(0, 9)), null);
+});
