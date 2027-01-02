@@ -52,6 +52,7 @@ import { darkGoldLawsPanels } from './bench-context.js';
 import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
 import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
 import { auditabilityPanels } from './panels/auditability-panel.js';
+import { residualCvrScannersPanels } from './panels/residual-cvr-scanners-panel.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
@@ -784,11 +785,12 @@ async function panelsFor(
     }
 
     case 'machines': {
-      const [officePanels, auditPanels] = await Promise.all([
+      const [officePanels, auditPanels, residualPanels] = await Promise.all([
         darkGoldDreOfficePanel(store),
         auditabilityPanels(store),
+        residualCvrScannersPanels(store),
       ]);
-      return [...officePanels, ...auditPanels];
+      return [...officePanels, ...auditPanels, ...residualPanels];
     }
 
     case 'records': {
