@@ -105,7 +105,7 @@ import { buildFindings } from './findings.js';
 import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, stateSummary, summaryOf, townSummarySentence } from './place-words.js';
 import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, fractionWords, joinWithLimit, joinWords, yearSpan } from './narrative.js';
-import { buildQuestionDetail, buildQuestionOverviews, questionTileMeasure } from './question-pages.js';
+import { attachQuestionHistory, buildQuestionDetail, buildQuestionOverviews, questionTileMeasure } from './question-pages.js';
 import { buildDataLibrary, buildTableDetail, companionTablesFor, loadCompanionCoverage } from './data-library.js';
 import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState, newestCongress } from './districts.js';
 import { buildZipArea } from './zip-codes.js';
@@ -1550,7 +1550,7 @@ export async function getQuestionDetail(slug: string): Promise<QuestionDetailRes
   const store = await getCoreStore();
   const tileMeasure = questionTileMeasure(slug);
   const unusualStates = tileMeasure ? await exploreUnusualSet(store, 'state', tileMeasure, store.latestYear) : undefined;
-  return buildQuestionDetail(store, slug, unusualStates);
+  return attachQuestionHistory(store, slug, buildQuestionDetail(store, slug, unusualStates));
 }
 
 export async function getTopicDetail(slug: string): Promise<TopicDetailResponse | null> {

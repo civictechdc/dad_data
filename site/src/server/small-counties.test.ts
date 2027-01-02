@@ -354,7 +354,7 @@ test('polling and removals findings keep unusual sub-claims and checks off the p
 
   // A 40-minute wait by 60 survey answers is background, and one earlier year says nothing about what is usual.
   assert.deepEqual(pollClean.checks.map((c) => [c.id, c.verdict]), [['same-state', 'agrees'], ['own-past', 'no_data'], ['poll-workers', 'agrees']]);
-  assert.match(pollClean.context.find((c) => c.id === 'waits')!.plainSummary, /^60 voters who answered here said they waited about 40 minutes on average\./);
+  assert.match(pollClean.context.find((c) => c.id === 'waits')!.plainSummary, /^60 in-person voters who answered here said they waited about 40 minutes on average\./);
 
   // Without its poll workers (and with only one earlier year), this county stands out in one comparison of three, so it isn't on the list.
   assert.equal(runPolling([mkUnusual('pworker_tot', 80)]), undefined);

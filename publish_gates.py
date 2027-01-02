@@ -17,9 +17,13 @@ import pyarrow.parquet as pq
 
 from answers_io import file_sha256
 from tools.r2_silver_intake.r2_silver_intake.k11_strata import (
+    DEFAULT_K11_THRESHOLD,
+    audit_2d_table_maxflow_disclosure,
+    audit_cross_table_geo_slivers,
     check_birdie_sibling_nc_race,
     check_flagged_suppression_margins,
     check_grouped_disclosure,
+    format_sliver_witness,
 )
 from tools.r2_silver_intake.r2_silver_intake.k11_wide_gate import (
     check_wide_k11_disclosure,
@@ -160,6 +164,15 @@ def _load_single_member(
     return data
 
 
+def _has_suppression_flag(file: Path | bytes) -> bool:
+    """Whether a Parquet file has a column that says which counts are hidden."""
+    with pa.BufferReader(file) if isinstance(file, bytes) else pa.OSFile(str(file)) as source:
+        if source.read(4) != b"PAR1":
+            return False
+        names = pq.read_schema(source).names
+    return any(name.casefold() in _SUPPRESSION_FLAG_COLS for name in names)
+
+
 def _find_table_bytes(
     tables: list[dict],
     names: frozenset[str],
@@ -289,20 +302,15 @@ def check_mail_disparities(
         if wide_name is None and not contract_is_wide and not suffix_is_k11 and not contract_flags:
             if len(table.get("members") or ()) != 1:
                 continue
-            cand = _load_single_member(
+            # Most tables hide nothing. Of a file on this machine, read only the column names.
+            local = replacements.get(table["members"][0]["remote_key"])
+            if local is not None and not _has_suppression_flag(local):
+                continue
+            data = _load_single_member(
                 table, str(obj or tname).replace("-", "_"), replacements, read
             )
-            if not cand.startswith(b"PAR1"):
+            if local is None and not _has_suppression_flag(data):
                 continue
-            with pq.ParquetFile(pa.BufferReader(cand)) as pf_probe:
-                probe_flags = {
-                    c.casefold()
-                    for c in pf_probe.schema_arrow.names
-                    if c.casefold() in _SUPPRESSION_FLAG_COLS
-                }
-            if not probe_flags:
-                continue
-            data = cand
         name = wide_name or str(obj or tname).replace("-", "_")
         if data is None:
             data = _load_single_member(table, name, replacements, read)
@@ -334,6 +342,7 @@ def check_mail_disparities(
                         f"{name} failed {reason} {detail}. Rebuild {name} with "
                         "all k>=11 privacy gates satisfied before publishing."
                     )
+                loaded_bytes[name] = data
             else:
                 present_flags = {
                     c.casefold()
@@ -358,6 +367,7 @@ def check_mail_disparities(
                         f"{name} failed {reason} {detail}. Rebuild {name} with "
                         "all k>=11 privacy gates satisfied before publishing."
                     )
+                loaded_bytes[name] = data
 
     if wide_bytes:
         _check_wide_k11_tables(
@@ -370,6 +380,9 @@ def check_mail_disparities(
         )
 
     funnel_names = frozenset({"mail_lifecycle_funnel_7state", "mail-lifecycle-funnel-7state"})
+    for name, raw_2d in loaded_bytes.items():
+        with pq.ParquetFile(pa.BufferReader(raw_2d)) as pf_2d:
+            _maybe_check_2d_contingency_maxflow(pf_2d, name=name)
     birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
     nc_race_raw = loaded_bytes.get("nc_mail_arrival_county_race_k11")
     if birdie_raw is not None:
@@ -543,3 +556,217 @@ def check_survey_freshness(
         elif table.stat().st_mtime_ns < record_mtime_ns:
             issues.append(f"{name} is older than {record.name} (stale parquet from an earlier run)")
     return issues
+
+
+_MARGINAL_LABELS = frozenset({"all", "total", "overall", "grand total"})
+_2D_VALUE_CANDIDATES = (
+    "voter_count",
+    "voters",
+    "ballots_sent",
+    "ballots_returned",
+    "denominator_n",
+    "total_checkins",
+    "ballot_records",
+    "count",
+    "n",
+)
+
+
+_ROW_FLAG_COLS: frozenset[str] = frozenset(
+    {"k_suppressed", "is_suppressed", "is_k11_suppressed", "suppression_flag"}
+)
+_NON_SLICE_COL_RE = re.compile(
+    r"(?:^|_)(?:rate|share|pct|percent|ratio|prop|proportion|frac|fraction|"
+    r"ci\d*|se|stderr|moe|mae|rmse|disparity|pp|reason|kind|note|notes|"
+    r"comment|comments|provenance|url|hash|sha256|flag|suppressed|"
+    r"numerator|denom|denominator|margin|total|tot|count|voters|ballots|"
+    r"checkins|records|removals|registrations)(?:$|_)",
+    re.IGNORECASE,
+)
+
+
+def _is_slice_dtype(dtype: pa.DataType) -> bool:
+    return (
+        pa.types.is_string(dtype)
+        or pa.types.is_large_string(dtype)
+        or pa.types.is_integer(dtype)
+        or pa.types.is_date(dtype)
+        or pa.types.is_timestamp(dtype)
+        or pa.types.is_dictionary(dtype)
+    )
+
+
+def _flags_for_value_col(flag_cols: tuple[str, ...], value_col: str) -> tuple[str, ...]:
+    vc_cf = value_col.casefold()
+    out: list[str] = []
+    for fc in flag_cols:
+        fc_cf = fc.casefold()
+        if (
+            fc_cf in _ROW_FLAG_COLS
+            or (
+                fc_cf.endswith("_suppressed")
+                and vc_cf.startswith(f"{fc_cf.removesuffix('_suppressed')}_")
+            )
+            or (
+                fc_cf.endswith("_suppressed_flag")
+                and vc_cf.startswith(f"{fc_cf.removesuffix('_suppressed_flag')}_")
+            )
+        ):
+            out.append(fc)
+    return tuple(out)
+
+
+def _maybe_check_2d_contingency_maxflow(pf: pq.ParquetFile, *, name: str) -> None:
+    """Invoke 2D max-flow gate per slice and count col on tables with row & col marginals."""
+    schema = pf.schema_arrow
+    by_cf = {f.name.casefold(): f.name for f in schema}
+    value_cols = [by_cf[c] for c in _2D_VALUE_CANDIDATES if c in by_cf]
+    if not value_cols:
+        return
+    flag_cols = tuple(sorted(f.name for f in schema if f.name.casefold() in _SUPPRESSION_FLAG_COLS))
+    excluded = {*value_cols, *flag_cols}
+    str_cols = [
+        f.name
+        for f in schema
+        if (pa.types.is_string(f.type) or pa.types.is_large_string(f.type))
+        and f.name not in excluded
+    ]
+    if len(str_cols) < 2:
+        return
+    probe = pf.read(columns=str_cols)
+    marg_cols = [
+        col
+        for col in str_cols
+        if col.casefold() != "stratification_dim"
+        and any(
+            isinstance(v, str) and v.strip().casefold() in _MARGINAL_LABELS
+            for v in probe[col].to_pylist()
+        )
+    ]
+    if len(marg_cols) != 2:
+        return
+    r_vals = probe[marg_cols[0]].to_pylist()
+    c_vals = probe[marg_cols[1]].to_pylist()
+
+    def _is_m(v: Any) -> bool:
+        return isinstance(v, str) and v.strip().casefold() in _MARGINAL_LABELS
+
+    row_mask = [not _is_m(r) and _is_m(c) for r, c in zip(r_vals, c_vals, strict=True)]
+    col_mask = [_is_m(r) and not _is_m(c) for r, c in zip(r_vals, c_vals, strict=True)]
+    if not (any(row_mask) and any(col_mask)):
+        return
+    int_mask = [not _is_m(r) and not _is_m(c) for r, c in zip(r_vals, c_vals, strict=True)]
+    cand_slice_cols = [
+        f.name
+        for f in schema
+        if f.name not in excluded
+        and f.name not in marg_cols
+        and f.name.casefold() != "stratification_dim"
+        and _is_slice_dtype(f.type)
+        and not _NON_SLICE_COL_RE.search(f.name)
+    ]
+    full_cols = list(dict.fromkeys([*marg_cols, *cand_slice_cols, *value_cols, *flag_cols]))
+    full_tbl = pf.read(columns=full_cols)
+    slice_cols: list[str] = []
+    for col in cand_slice_cols:
+        vals = full_tbl[col].to_pylist()
+        g_row = {v for v, m in zip(vals, row_mask, strict=True) if m}
+        g_col = {v for v, m in zip(vals, col_mask, strict=True) if m}
+        g_int = {v for v, m in zip(vals, int_mask, strict=True) if m}
+        shared = g_row & g_col
+        if shared and (not g_int or bool(shared & g_int)):
+            slice_cols.append(col)
+    if slice_cols:
+        slice_data = [full_tbl[col].to_pylist() for col in slice_cols]
+        slices: dict[tuple[Any, ...], list[int]] = {}
+        for idx, skey in enumerate(zip(*slice_data, strict=True)):
+            slices.setdefault(skey, []).append(idx)
+    else:
+        slices = {(): list(range(full_tbl.num_rows))}
+
+    for value_col in value_cols:
+        vc_flags = _flags_for_value_col(flag_cols, value_col)
+        for skey, idxs in slices.items():
+            sub_tbl = full_tbl.take(pa.array(idxs, type=pa.int64()))
+            label = f"{name}[{value_col}]" if not skey else f"{name}[{value_col}@{skey!r}]"
+            check_2d_maxflow_disclosure(
+                sub_tbl,
+                name=label,
+                row_col=marg_cols[0],
+                col_col=marg_cols[1],
+                value_col=value_col,
+                flag_cols=vc_flags,
+                require_marginals=True,
+            )
+
+
+def check_2d_maxflow_disclosure(
+    table_or_pf: Any,
+    *,
+    name: str,
+    row_col: str,
+    col_col: str,
+    value_col: str,
+    flag_cols: tuple[str, ...] = (),
+    row_totals: Mapping[Any, int] | None = None,
+    col_totals: Mapping[Any, int] | None = None,
+    k_min: int = DEFAULT_K11_THRESHOLD,
+    positive_hidden: bool = True,
+    require_marginals: bool = True,
+) -> None:
+    """Fail closed if 2D Dinic max-flow bounds expose any cell in ``[1, k_min]``."""
+    try:
+        res = audit_2d_table_maxflow_disclosure(
+            table_or_pf,
+            row_col=row_col,
+            col_col=col_col,
+            value_col=value_col,
+            flag_cols=flag_cols,
+            row_totals=row_totals,
+            col_totals=col_totals,
+            k_min=k_min,
+            positive_hidden=positive_hidden,
+            require_marginals=require_marginals,
+        )
+    except (ValueError, TypeError) as exc:
+        raise SystemExit(
+            f"{name} failed k11_2d_invalid_input {exc}. "
+            "Fix input counts, flags, or marginal parameters before publishing."
+        ) from None
+    if res.ok:
+        return
+    cert = ""
+    if res.violations:
+        v = res.violations[0]
+        cert = (
+            f" cell=({v.row_key!r},{v.col_key!r}) bounds=[{v.lower_bound},{v.upper_bound}]"
+            f" cut_rows={v.min_cut_rows!r} cut_cols={v.min_cut_cols!r}"
+        )
+    raise SystemExit(
+        f"{name} failed {res.reason}{cert} {res.detail}. "
+        "Add 2D complementary suppression or collapse the stratum before publishing."
+    )
+
+
+def check_cross_table_geo_slivers(
+    published_totals: Mapping[str, Any],
+    incidence: Mapping[str, Mapping[str, Any]],
+    *,
+    name: str = "cross_table_pack",
+    k_min: int = DEFAULT_K11_THRESHOLD,
+) -> None:
+    """Fail closed when cross-table geography totals expose an atomic sliver ``0 < c < k_min``."""
+    try:
+        res = audit_cross_table_geo_slivers(published_totals, incidence, k_min=k_min)
+    except (ValueError, TypeError) as exc:
+        raise SystemExit(
+            f"{name} failed geo_sliver_invalid_input {exc}. "
+            "Fix geography totals or incidence weights before publishing."
+        ) from None
+    if res.ok:
+        return
+    witness = f" {format_sliver_witness(res.witnesses[0])}" if res.witnesses else ""
+    raise SystemExit(
+        f"{name} failed {res.reason}{witness} {res.detail}. "
+        "Suppress or coarsen overlapping geographies before publishing."
+    )

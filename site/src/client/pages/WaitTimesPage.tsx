@@ -72,9 +72,9 @@ export function WaitTimesPage({
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[72ch]">
             {past.typicalMinutes !== null &&
-              `In the typical state, voters waited about ${Math.round(past.typicalMinutes)} minutes on average. `}
+              `In the typical state, people who voted in person waited about ${Math.round(past.typicalMinutes)} minutes on average. `}
             These counties had the longest averages among the {n(past.countiesWithOwn)} where at least{' '}
-            {past.minAnswers} voters answered a national survey. An average from so few can be off by several minutes.
+            {past.minAnswers} in-person voters answered a national survey. An average from so few can be off by several minutes.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -294,8 +294,8 @@ export function WaitTimesPage({
             "This page links to each county's own wait-time map or election portal—it does not mirror each polling place's live times directly yet.",
             "Posted times are the county's own estimate, often from poll workers. Some feeds report exact minutes while others report broad time ranges (such as >60 min).",
             "Most counties don't post times. If yours isn't listed, it doesn't mean there were no lines.",
-            `The ${past.year} figures are direct weighted averages of survey answers from about 200 voters per state. We count each time range as 0, 5, 20, 45 or 75 minutes. The averages can be off by several minutes.`,
-            `Where fewer than ${past.minAnswers} voters in a county answered, we show the average for the whole state. If fewer answered in the state too, we show none.`,
+            `The ${past.year} figures count only people who voted in person, as direct weighted averages from a national survey of about 200 voters per state. We count each time range as 0, 5, 20, 45 or 75 minutes. The averages can be off by several minutes.`,
+            `Where fewer than ${past.minAnswers} in-person voters in a county answered, we show the average for the whole state. If fewer answered in the state too, we show none.`,
           ]}
         />
       </div>

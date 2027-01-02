@@ -38,7 +38,11 @@ from r2_silver_intake.cli._h1_sources import (
     _scan_sample_for_ssn_columns,
     _write_sanitized_ring0_receipt,
 )
-from r2_silver_intake.cli._ring0_clearance import promotion_block, referenced_keys
+from r2_silver_intake.cli._ring0_clearance import (
+    promotion_block,
+    referenced_keys,
+    resolve_source_catalog_entry,
+)
 from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     audit_silver_directory,
@@ -418,7 +422,7 @@ def _evaluate_one_enclave_artifact(
                     rk_id = source_id(rk)
                 except InvalidSourceKey:
                     return {**excluded, "excluded_reason": "quarantine_unreviewed"}
-                record = schema_lookup.get(rk_id)
+                record = resolve_source_catalog_entry(schema_lookup, rk_id)
                 reason = promotion_block(rk, record, artifact, enclave_receipt)
                 if reason:
                     return {**excluded, "excluded_reason": reason}

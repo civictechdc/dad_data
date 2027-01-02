@@ -582,7 +582,7 @@ function waitNote(store: CoreStore, c: CountyYearRecord): ContextNote[] {
     {
       id: 'waits',
       source: 'National voter survey, wait times',
-      plainSummary: `${wait.answers} voters who answered here said they waited about ${Math.round(wait.minutes)} minutes on average. In the typical state: ${Math.round(typical)}. An average of so few can be off by several minutes.`,
+      plainSummary: `${wait.answers} in-person voters who answered here said they waited about ${Math.round(wait.minutes)} minutes on average. In the typical state: ${Math.round(typical)}. An average of so few can be off by several minutes.`,
       technicalDetail: `SPAE county mean ${wait.minutes.toFixed(1)} min (n=${wait.answers}); median of state means ${typical.toFixed(1)} min.`,
     },
   ];

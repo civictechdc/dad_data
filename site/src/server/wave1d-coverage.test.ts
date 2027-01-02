@@ -260,10 +260,13 @@ test('Latest check_tests.csv recall caveat, honest direct-SPAE wait copy, and Cl
 
   assert.match(MEASURE_SPECS.wait_minutes!.description, /direct weighted average/i);
   assert.match(MEASURE_SPECS.wait_minutes!.description, /not a modeled estimate/i);
+  assert.match(MEASURE_SPECS.wait_minutes!.description, /dropped off a mail ballot.*exact written-in times over an hour/i);
+  assert.doesNotMatch(MEASURE_SPECS.wait_minutes!.description, /In five states/i);
   assert.match(MEASURE_SPECS.wait_minutes!.formula, /no MRP model/i);
+  assert.match(whyMissing('few_answers', 'wait_minutes', 2024, 'Sample County').sentence, /people who voted in person/i);
 
   const pollingTopic = (await buildTopicDetail(store, 'polling-places'))!;
-  assert.ok(pollingTopic.about.limitations.some((l) => /direct weighted averages/i.test(l) && /not modeled estimates/i.test(l)));
+  assert.ok(pollingTopic.about.limitations.some((l) => /direct weighted averages for people who voted in person/i.test(l) && /not modeled estimates/i.test(l)));
 
   const fakeCatalog: DdkCatalogState = {
     fetchedAt: Date.now(),

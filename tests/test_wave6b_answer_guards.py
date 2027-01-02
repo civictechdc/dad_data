@@ -122,7 +122,6 @@ def _budgets() -> dict[str, pa.Table]:
                 "Year": y,
                 "State_Abbr": st,
                 "county_fips_2022": f,
-                "regist_tot_jump_flag": False,
                 "voters": 1100.0,
                 "regist_actv": 1000.0,
                 "turnout_tot": 800.0,
@@ -196,6 +195,51 @@ def test_spending_windows_and_survey_denominators(engine: str, tmp_path: Path) -
         assert row["cycle4_operating_spend_per_fed_general_ballot"] == 25
     assert rows["37005", 2018]["is_headline_comparable"] is True
     assert rows["06081", 2018]["eavs_fed_general_ballots_4yr"] == 1600
+
+
+def test_budgets_doubt_only_active_voters_out_of_line(engine: str, tmp_path: Path) -> None:
+    """Los Angeles County took 1.3 million inactive voters off its list before 2024. Its active
+    voters, by which we divide, hardly changed, so its spending can be compared."""
+    inputs = _budgets()
+    active = {
+        "06081": {2014: 1000, 2016: 1000, 2018: 1000, 2020: 1200},  # the newest jumps
+        "37001": {2014: 1000, 2016: 1170, 2018: 1000, 2020: 1000},  # one survey stands out
+        "36001": {2014: 1000, 2016: 1000, 2018: 1200, 2020: 1250},  # growth that stays
+    }
+    rows = inputs["county_rows"].to_pylist()
+    for row in rows:
+        by_year = active.get(row["county_fips_2022"], {})
+        row["regist_actv"] = float(by_year.get(row["Year"], 1000))
+    inputs["county_rows"] = pa.Table.from_pylist(rows, schema=inputs["county_rows"].schema)
+    odd = {
+        (r["county_fips_2022"], r["Year"])
+        for r in _published(engine, tmp_path, inputs, BUDGETS)
+        if r["eavs_denominator_anomaly_flag"] and r["county_fips_2022"] in active
+    }
+    # The survey of 2016 also serves the budget of 2017.
+    assert odd == {("06081", 2020), ("37001", 2016), ("37001", 2017)}
+
+
+def test_los_angeles_election_costs_filed_under_recorder(engine: str, tmp_path: Path) -> None:
+    inputs = _budgets()
+    for name in ("county_rows", "mohr_mit_opcap", "dim_county_2022"):
+        rows = [
+            {k: "06037" if v == "06081" else v for k, v in row.items()}
+            for row in inputs[name].to_pylist()
+        ]
+        inputs[name] = pa.Table.from_pylist(rows, schema=inputs[name].schema)
+    rows = {
+        r["Year"]: r
+        for r in _published(engine, tmp_path, inputs, BUDGETS)
+        if r["county_fips_2022"] == "06037"
+    }
+    flagged = {y for y, r in rows.items() if r["data_quality_flag"]}
+    assert flagged == {2017, 2018}
+    assert rows[2018]["election_spend_total_usd"] == 11000
+    # Every four years that include 2017 or 2018 have no total.
+    totals = {y: r["cycle4_total_spend_usd"] for y, r in rows.items()}
+    assert totals[2016] is not None
+    assert all(totals[y] is None for y in range(2017, 2021))
 
 
 def _polling() -> dict[str, pa.Table]:

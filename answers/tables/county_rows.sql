@@ -3,7 +3,7 @@ SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.county_fips_2022, nullif(trim(
        code(j.geo_resolution) AS geo_resolution,
        length(j."FIPSCode") = 10 AND right(j."FIPSCode", 5) <> '00000' AS has_town_code,
        t.any_error IS TRUE AS any_error,
-       t.registration_error IS TRUE AS registration_error, j.regist_tot_jump_flag, j.regist_tot_filed,
+       t.registration_error IS TRUE AS registration_error, j.regist_tot_filed,
        j.voters, j.workers_are_minimum, j.wrong_answer, j.local_swap_id,
        {each number in timeseries: unless(j.$c < 0 OR regexp_like('$c', j.wrong_county), j.$c) AS $c}
 FROM (

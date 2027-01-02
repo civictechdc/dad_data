@@ -19,7 +19,7 @@ const ORIGIN_LABELS: Record<string, string> = {
 const TABLE_EXTRA_WARNINGS: Record<string, { match: RegExp; text: string }> = {
   'polling-wait-times-mrp-county': {
     match: /not (?:statistical-)?model(?:ed)? estimates?|keeps [“"]mrp[”"]/i,
-    text: 'These are direct weighted survey averages from about 200 voters per state (using 0, 5, 20, 45, or 75 minutes for the survey’s five time brackets), not statistical-model estimates. The table keeps “mrp” in its code name only so existing links keep working.',
+    text: 'These are direct weighted survey averages for people who voted in person, from about 200 voters per state (using 0, 5, 20, 45, or 75 minutes for the survey’s five time brackets), not statistical-model estimates. The table keeps “mrp” in its code name only so existing links keep working.',
   },
   'nv-ballots-by-county': {
     match: /Confidential/,

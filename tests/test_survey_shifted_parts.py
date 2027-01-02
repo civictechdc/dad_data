@@ -1,5 +1,6 @@
 """Small numbers on another office's row: found by what the total leaves for them."""
 
+import csv
 from pathlib import Path
 
 import duckdb
@@ -7,7 +8,26 @@ import pytest
 from test_survey_rules import wrong_rows
 
 HERE = Path(__file__).parent.parent / "sources"
+ASSETS = Path(__file__).parent.parent / "answers" / "assets"
 OFFICES = 20
+
+# Raw NC 2022 rows from EAVS_Time_Series_2004_2024.xlsx (survey_offices lines 28816-28937;
+# Excel Sheet1 rows 28817-28938 with header row 1):
+# (survey_offices line, FIPSCode, Jurisdiction_Name, pollplace_tot, pollplace_ed_tot, pollplace_ev_tot).
+NC_2022_SHIFTED_POLLPLACES = [
+    (28816, "3717700000", "TYRRELL COUNTY", 14, 7, 7),
+    (28827, "3717900000", "UNION COUNTY", 56, 54, 2),
+    (28838, "3718100000", "VANCE COUNTY", 29, 14, 15),
+    (28849, "3718300000", "WAKE COUNTY", 211, 210, 1),
+    (28860, "3718500000", "WARREN COUNTY", 17, 16, 1),
+    (28871, "3718700000", "WASHINGTON COUNTY", 13, 7, 6),
+    (28882, "3718900000", "WATAUGA COUNTY", 25, 22, 3),
+    (28893, "3719100000", "WAYNE COUNTY", 33, 30, 3),
+    (28904, "3719300000", "WILKES COUNTY", 31, 28, 3),
+    (28915, "3719500000", "WILSON COUNTY", 27, 26, 1),
+    (28926, "3719700000", "YADKIN COUNTY", 15, 14, 1),
+    (28937, "3719900000", "YANCEY COUNTY", 14, 13, 1),
+]
 
 
 def built(
@@ -88,3 +108,141 @@ def test_a_total_marked_as_wrong_says_nothing_about_its_parts():
     exchanged = {1: 2, 10: 3, 19: 1}
     assert found(exchanged) == ["01", "10", "19"]
     assert found(exchanged, mark="question = 'reg_dup'") == []
+
+
+def _nc_2022_moved_ev_map() -> dict[str, str | None]:
+    with (HERE / "survey_moved_rows.csv").open(newline="", encoding="utf-8") as handle:
+        return {
+            row["eavs_row_id"]: row["numbers_are_on"] or None
+            for row in csv.DictReader(handle)
+            if (row["eavs_row_id"] or "").startswith("2022|NC|")
+            and "pollplace_ev_tot" in row["columns"].split(";")
+        }
+
+
+def test_nc_2022_pollplace_tot_row_shift_corrections_reconcile_shifted_rows():
+    moved_ev = _nc_2022_moved_ev_map()
+    by_eid = {
+        f"2022|NC|{fips}|{name}|1": (line, fips, name, tot, ed, ev)
+        for line, fips, name, tot, ed, ev in NC_2022_SHIFTED_POLLPLACES
+    }
+    assert set(moved_ev) == set(by_eid)
+    mismatched: dict[str, tuple[str, int, int, int, int | None]] = {}
+    unchanged: set[str] = set()
+    for eid, (line, fips, name, tot, ed, raw_ev) in by_eid.items():
+        assert tot == ed + raw_ev, (name, tot, ed, raw_ev)
+        src_eid = moved_ev[eid]
+        own_ev = None if src_eid is None else by_eid[src_eid][5]
+        if own_ev is None or ed + own_ev != tot:
+            mismatched[fips] = (name, tot, ed, raw_ev, None if own_ev is None else ed + own_ev)
+        else:
+            unchanged.add(fips)
+
+    assert sorted(mismatched) == [
+        "3717700000",
+        "3717900000",
+        "3718100000",
+        "3718300000",
+        "3718700000",
+        "3718900000",
+        "3719500000",
+    ]
+    assert sorted(unchanged) == [
+        "3718500000",
+        "3719100000",
+        "3719300000",
+        "3719700000",
+        "3719900000",
+    ]
+    # Verify exact recomputed sums on the six recoverable counties and lost Tyrrell.
+    assert mismatched["3717700000"][4] is None
+    assert mismatched["3717900000"][4] == 61
+    assert mismatched["3718100000"][4] == 16
+    assert mismatched["3718300000"][4] == 225
+    assert mismatched["3718700000"][4] == 8
+    assert mismatched["3718900000"][4] == 28
+    assert mismatched["3719500000"][4] == 29
+
+    erratum_id = "NC_2022_POLLPLACE_TOT_ROW_SHIFT"
+    with (ASSETS / "upstream_errata.csv").open(newline="", encoding="utf-8") as handle:
+        errata = {r["erratum_id"]: r for r in csv.DictReader(handle)}
+    entry = errata[erratum_id]
+    assert entry["state_abbr"] == "NC"
+    assert entry["years"] == "2022"
+    assert entry["affected_columns"] == "pollplace_tot"
+    assert entry["marks"] == "error"
+    assert entry["basis"] == "contradiction"
+    assert entry["places"].split(";") == sorted(mismatched)
+    for fips, (_name, tot, ed, raw_ev, recomputed) in mismatched.items():
+        token = f"2022|NC|{fips}: pollplace_tot={tot}, pollplace_ed_tot={ed}, filed pollplace_ev_tot={raw_ev}"
+        assert token in entry["evidence_summary"], (fips, token)
+        if recomputed is not None:
+            assert f"recomputed {recomputed}" in entry["evidence_summary"], (fips, recomputed)
+
+    with (ASSETS / "corrections.csv").open(newline="", encoding="utf-8") as handle:
+        corr = [r for r in csv.DictReader(handle) if r["erratum_id"] == erratum_id]
+    row_corr = {
+        (r["FIPSCode"], r["canonical_geo_id"], r["cause"], r["action"], r["columns"])
+        for r in corr
+        if r["level"] == "row"
+    }
+    ct_corr = {
+        (r["canonical_geo_id"], r["cause"], r["action"], r["columns"])
+        for r in corr
+        if r["level"] == "county_total"
+    }
+    assert not [r for r in corr if r["level"] == "state_total"]
+    assert row_corr == {(f, f[:5], "rows", "blank", "pollplace_tot") for f in mismatched}
+    assert ct_corr == {(f[:5], "rows", "blank", "pollplace_tot") for f in mismatched}
+
+
+def test_nc_2022_pollplace_tot_added_up_again_blocks_on_lost_tyrrell_part():
+    moved_ev = _nc_2022_moved_ev_map()
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat)")
+    con.execute(
+        """
+        CREATE TABLE survey_offices (line BIGINT, "Year" BIGINT, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR);
+        CREATE TABLE survey_filed (line BIGINT, question VARCHAR, number DOUBLE);
+        CREATE TABLE survey_moved_answers (line BIGINT, question VARCHAR, source_line BIGINT);
+        CREATE TABLE survey_added_up_again ("Year" BIGINT, "State_Abbr" VARCHAR, total VARCHAR, parts VARCHAR);
+        CREATE TABLE survey_zeros_2006 (question VARCHAR, "State_Abbr" VARCHAR, counties VARCHAR);
+        """
+    )
+    line_by_eid = {}
+    for line, fips, name, tot, ed, ev in NC_2022_SHIFTED_POLLPLACES:
+        line_by_eid[f"2022|NC|{fips}|{name}|1"] = line
+        con.execute("INSERT INTO survey_offices VALUES (?, 2022, 'NC', ?)", [line, fips])
+        con.executemany(
+            "INSERT INTO survey_filed VALUES (?, ?, ?)",
+            [
+                (line, "pollplace_tot", tot),
+                (line, "pollplace_ed_tot", ed),
+                (line, "pollplace_ev_tot", ev),
+            ],
+        )
+    for eid, src_eid in moved_ev.items():
+        con.execute(
+            "INSERT INTO survey_moved_answers VALUES (?, 'pollplace_ev_tot', ?)",
+            [line_by_eid[eid], None if src_eid is None else line_by_eid[src_eid]],
+        )
+    con.execute(
+        "INSERT INTO survey_added_up_again VALUES (2022, 'NC', 'pollplace_tot', 'pollplace_ed_tot;pollplace_ev_tot')"
+    )
+    rows = con.execute((HERE / "survey_put_right.sql").read_text(encoding="utf-8")).fetchall()
+    added = {r[1]: (r[2], r[3]) for r in rows if r[4] == "added_up_again"}
+    assert added == {
+        28816: (
+            14.0,
+            None,
+        ),  # Tyrrell: lost pollplace_ev_tot -> NULL breaks sums_were_mixed (6 < 7).
+        28827: (56.0, 61.0),  # Union
+        28838: (29.0, 16.0),  # Vance
+        28849: (211.0, 225.0),  # Wake
+        28871: (13.0, 8.0),  # Washington
+        28882: (25.0, 28.0),  # Watauga
+        28915: (27.0, 29.0),  # Wilson
+    }
+    numbers = sum(1 for _filed, new in added.values() if new is not None)
+    totals = len(added)
+    assert (numbers, totals) == (6, 7)

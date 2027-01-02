@@ -97,7 +97,10 @@ WITH general AS (
            coalesce(s.tier, budget_tier(s.coa_scope_grade, s.source_system, s."State_Abbr")) AS tier,
            -- Both studies put New York City's five counties under Manhattan.
            -- Retain signed net credits and any more specific source warning.
+           -- Two California counties filed most of their election costs under "Recorder" for a time.
            coalesce(s.flag, CASE WHEN s.total < 0 THEN 'negative_net_spend'
+                                 WHEN s.county_fips_2022 = '06037' AND s."Year" IN (2017, 2018) OR s.county_fips_2022 = '06007' AND s."Year" = 2022
+                                 THEN 'ca_elections_under_recorder'
                                  WHEN s.source_system LIKE 'mohr%' AND s.county_fips_2022 = '36061' THEN 'nyc_five_borough_consolidated' END) AS flag)
   FROM sources s
   JOIN dim_county_2022 d ON d.county_fips_2022 = s.county_fips_2022
@@ -129,7 +132,7 @@ WITH general AS (
   FROM named n
   LEFT JOIN outliers x ON x."Year" = n."Year" AND x.county_fips_2022 = n.county_fips_2022 AND x.source_system = n.source_system
 ), voter_totals AS (
-  SELECT "Year", "State_Abbr", county_fips_2022, bool_or(regist_tot_jump_flag) IS TRUE AS has_jump,
+  SELECT "Year", "State_Abbr", county_fips_2022,
          unless(
            few_answered(sum(voters) FILTER (WHERE regexp_like('regist_actv', wrong_answer) IS NOT TRUE AND regist_actv >= 0), sum(voters))
            OR material_blank(
@@ -152,23 +155,32 @@ WITH general AS (
   GROUP BY "Year", "State_Abbr", county_fips_2022
 ), voters AS (
   -- Check each election before pairing it with the previous one or attaching it to a budget.
-  SELECT v."Year", v.county_fips_2022, v.has_jump OR e.registration_error IS TRUE AS registration_anomaly,
+  SELECT v."Year", v.county_fips_2022, e.registration_error IS TRUE AS registration_error,
          unless(e.registration_error, v.active) AS active,
          unless(s.turnout_error IS TRUE OR e.turnout_error IS TRUE, v.turnout) AS turnout
   FROM voter_totals v
   LEFT JOIN state_errors s ON s."Year" = v."Year" AND s."State_Abbr" = v."State_Abbr"
   LEFT JOIN county_errors e ON e."Year" = v."Year" AND e."State_Abbr" = v."State_Abbr" AND e.county_fips_2022 = v.county_fips_2022
+), neighbors AS (
+  SELECT *, max(active) OVER (PARTITION BY county_fips_2022 ORDER BY "Year" RANGE BETWEEN 2 PRECEDING AND 2 PRECEDING) AS active_before,
+         max(active) OVER (PARTITION BY county_fips_2022 ORDER BY "Year" RANGE BETWEEN 2 FOLLOWING AND 2 FOLLOWING) AS active_after
+  FROM voters
 ), surveyed AS (
   -- A budget goes with the election of its year or the year before. The newest survey also serves
   -- the two years after it.
-  SELECT r.*, v.active, v.registration_anomaly IS TRUE OR (v.active < v.turnout) IS TRUE AS is_odd, b.ballots,
+  -- We divide by active voters, so only they are checked: removing inactive voters doesn't change them.
+  -- They are odd when over 15% above both the survey before and the one after, or below both. Where
+  -- we have only one of the two, that one decides.
+  SELECT r.*, v.active,
+         (v.registration_error OR v.active < v.turnout OR v.active > 1.15 * greatest(v.active_before, v.active_after)
+           OR v.active < 0.85 * least(v.active_before, v.active_after)) IS TRUE AS is_odd, b.ballots,
          can_lead AND row_number() OVER (PARTITION BY r."Year", r.county_fips_2022, r.can_lead ORDER BY
            budget_rank(r.source_system, r.cost_class), r.spend_basis <> 'actual_expenditure', r.source_system) = 1 AS is_preferred,
          (r.total < 0) IS TRUE OR code(r.flag) IN ('cross_source_gt10x_outlier', 'mi_partial_unit_panel', 'non_filer_audit_missing',
-           'boe_unreported_or_bundled', 'mohr_opcap_duplicate_conflict', 'wa_election_fund_left_out') IS TRUE AS is_excluded
+           'boe_unreported_or_bundled', 'mohr_opcap_duplicate_conflict', 'wa_election_fund_left_out', 'ca_elections_under_recorder') IS TRUE AS is_excluded
   FROM ranked r
   LEFT JOIN (SELECT max("Year") AS last_survey FROM voters) l ON true
-  LEFT JOIN voters v
+  LEFT JOIN neighbors v
     ON v.county_fips_2022 = r.county_fips_2022
    AND v."Year" = CASE WHEN r."Year" - r."Year" % 2 = l.last_survey + 2 THEN l.last_survey ELSE r."Year" - r."Year" % 2 END
   LEFT JOIN (

@@ -307,7 +307,6 @@ def _survey_unusual_numbers_fixture() -> dict[str, pa.Table]:
                     "eavs_row_id": rid,
                     "canonical_geo_id": geo,
                     "geo_resolution": "county",
-                    "regist_tot_jump_flag": False,
                     "county_fips_2020": geo,
                     "county_fips_2022": geo,
                 }
@@ -643,7 +642,6 @@ def test_docspec_datafusion_unusual_states_detail_and_nd_4g_parity(tmp_path: Pat
                 "eavs_row_id": rid_nd,
                 "canonical_geo_id": "38001",
                 "geo_resolution": "county",
-                "regist_tot_jump_flag": False,
                 "county_fips_2020": "38001",
                 "county_fips_2022": "38001",
             }
@@ -674,7 +672,6 @@ def test_docspec_datafusion_unusual_states_detail_and_nd_4g_parity(tmp_path: Pat
                 "eavs_row_id": rid_al,
                 "canonical_geo_id": "01001",
                 "geo_resolution": "county",
-                "regist_tot_jump_flag": False,
                 "county_fips_2020": "01001",
                 "county_fips_2022": "01001",
             }

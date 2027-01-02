@@ -11,12 +11,13 @@ from ddk.catalog_access import CatalogError, _norm_etag
 from ddk.catalog_query import compute_parquet_footer_sha256
 from ddk.platform import ObjectStoragePort
 from ddk.publication import _ObjectStorageRangeFile
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, ROOT, contract_columns, contract_path
 from answers_io import file_sha256
 from catalog_links import column_of, link, link_id, with_concepts
-from publish_gates import SURVEY_TABLES
+from publish_gates import _SUPPRESSION_FLAG_COLS, SURVEY_TABLES
 from publisher_discovery import (
     ASSEMBLY,
     DISCOVERY,
@@ -349,13 +350,60 @@ def backfill_carried_footers(descriptor: dict, storage: ObjectStoragePort) -> No
                 member["footer_sha256"] = compute_parquet_footer_sha256(reader, reader.size)
 
 
+def _extend_carried_suppression_flags(table: dict, file: Path) -> None:
+    """Allow trailing non-null boolean k>=11 flag columns on carried `--replace` files."""
+    contract = table.get("contract")
+    if not isinstance(contract, dict):
+        return
+    schemas = contract.get("schema")
+    if not isinstance(schemas, list) or not schemas or not isinstance(schemas[0], dict):
+        return
+    schema = schemas[0]
+    existing_props = list(schema.get("properties", ()))
+    existing_names = [prop["name"] for prop in existing_props]
+    fields = list(pq.read_schema(file))
+    if [field.name for field in fields[: len(existing_names)]] != existing_names:
+        raise ValueError(
+            f"{file.stem}: carried replacement columns differ from contract "
+            f"(expected prefix {existing_names}, got {[field.name for field in fields]})"
+        )
+    trailing = fields[len(existing_names) :]
+    if not trailing:
+        return
+    existing_folded = {name.casefold() for name in existing_names}
+    added = []
+    for field in trailing:
+        folded = field.name.casefold()
+        if (
+            folded in existing_folded
+            or folded not in _SUPPRESSION_FLAG_COLS
+            or not pa.types.is_boolean(field.type)
+            or field.nullable
+        ):
+            raise ValueError(
+                f"{file.stem}: disallowed carried column {field.name!r} "
+                f"({field.type}, nullable={field.nullable}); only trailing non-nullable "
+                "boolean k>=11 suppression flags are allowed"
+            )
+        existing_folded.add(folded)
+        added.append(
+            {
+                "name": field.name,
+                "logicalType": "boolean",
+                "physicalType": "Boolean",
+                "required": True,
+            }
+        )
+    schema["properties"] = [*existing_props, *added]
+
+
 def replace_carried(
     descriptor: dict, files: Iterable[Path], *, digests: dict[Path, str] | None = None
 ) -> dict[str, Path]:
     """Correct tables made elsewhere, and put in those that `ddk run` made.
 
-    Each file is named after its table. One made elsewhere keeps its columns, and one made here
-    brings its own contract.
+    Each file is named after its table. One made elsewhere keeps its columns (except trailing
+    non-nullable boolean k>=11 suppression flags), and one made here brings its own contract.
     """
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
     new = {}
@@ -365,6 +413,8 @@ def replace_carried(
             raise ValueError(f"{file.stem} can't be replaced by one file")
         if file.stem in REBUILT:
             describe(table, public_contract(file.stem))
+        else:
+            _extend_carried_suppression_flags(table, file)
         new |= replace_file(table, file, digests=digests)
     return new
 

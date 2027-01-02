@@ -177,9 +177,9 @@ test('a wait time needs 30 survey answers, and says whose they are', () => {
   };
   const county = surveyWait(row, 'county');
   assert.deepEqual(county, { minutes: 18.2, over30Share: 0.22, answers: 30, of: 'county' });
-  assert.equal(waitSource(county), 'Survey answers from 30 voters here');
+  assert.equal(waitSource(county), 'Survey answers from 30 in-person voters here');
   assert.equal(surveyWait(row, 'state'), null);
-  assert.equal(waitSource(surveyWait({ ...row, spae_state_wait_valid_n: 150 }, 'state')), 'Survey answers from 150 voters in the whole state');
+  assert.equal(waitSource(surveyWait({ ...row, spae_state_wait_valid_n: 150 }, 'state')), 'Survey answers from 150 in-person voters in the whole state');
 });
 
 test('erratumMatchesPlace scopes jurisdiction errata by county FIPS and measure domain', () => {

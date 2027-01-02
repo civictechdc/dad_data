@@ -1,0 +1,169 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:overseas_ballots_state",
+  "version": "1.0.0",
+  "name": "Military and overseas ballots since 2008",
+  "status": "active",
+  "description": {
+    "purpose": "How many ballots of voters in the military and abroad were sent, came back, were counted and were rejected, by state and federal election since 2008, from the federal survey. Federal write-in ballots, the backup these voters can send in, are included in every year.",
+    "limitations": "The survey's own file with all years has no total of counted and of rejected ballots before 2018, so those years come from the survey's yearly files. Until 2016 the numbers are as filed. From 2018 on, numbers that our checks found to be wrong are left out. Some rejected write-in ballots were not needed, because the voter's regular ballot came and was counted."
+  },
+  "schema": [
+    {
+      "id": "overseas_ballots_state",
+      "name": "overseas_ballots_state",
+      "physicalName": "overseas_ballots_state.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One state, D.C. or territory in one federal election.",
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Election offices of the state in that year's survey.",
+          "logicalTypeOptions": {
+            "minimum": 1
+          },
+          "required": true
+        },
+        {
+          "name": "offices_with_outcome",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Offices that gave both the ballots counted and the ballots rejected. In some states one office answers for all of them.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "overseas_ballots_sent",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Ballots sent to voters in the military and abroad, by all offices that gave a number. Federal write-in ballots are not sent out, so they are not in here.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "overseas_ballots_returned",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Ballots these voters sent back, federal write-in ballots included, in all offices that gave a number.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "overseas_ballots_counted",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Of those, the ballots counted, in the offices that gave both counted and rejected ballots.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "overseas_ballots_rejected",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Of those, the ballots rejected, in the offices that gave both counted and rejected ballots.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "rejected_not_needed",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Of the rejected ballots, the write-in ballots of voters whose regular ballot came and was counted. Only from 2018 on, and only where offices gave this reason.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "outcome_coverage",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Share of the ballots sent that went out from offices with both counted and rejected ballots, from 0 to 1.",
+          "logicalTypeOptions": {
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        {
+          "name": "rejection_rate",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Ballots rejected as a share of the ballots counted or rejected, from 0 to 1. Empty where outcome_coverage is below 0.8.",
+          "logicalTypeOptions": {
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        {
+          "name": "is_outcome_unclear",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "True where the ballots counted and rejected add up to more than a quarter above or below those that came back, so one of the numbers may be wrong. Empty where one of them is missing."
+        }
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 1,
+          "description": "At least one state and year."
+        },
+        {
+          "id": "rate_fits_counts",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE abs(rejection_rate - overseas_ballots_rejected / nullif(overseas_ballots_counted + overseas_ballots_rejected, 0)) > 0.0001 OR rejection_rate IS NOT NULL AND (outcome_coverage < 0.8 OR outcome_coverage IS NULL)",
+          "mustBe": 0,
+          "description": "The rate is the rejected ballots over the counted and rejected ones, and there is none where offices with less than 80% of the ballots sent gave both."
+        },
+        {
+          "id": "offices_fit",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE offices_with_outcome > offices OR (offices_with_outcome = 0) <> (overseas_ballots_rejected IS NULL) OR (overseas_ballots_counted IS NULL) <> (overseas_ballots_rejected IS NULL)",
+          "mustBe": 0,
+          "description": "Counted and rejected ballots are there together, and only where an office gave both."
+        },
+        {
+          "id": "not_needed_are_rejected",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE rejected_not_needed > overseas_ballots_rejected + 5 OR rejected_not_needed IS NOT NULL AND \"Year\" < 2018",
+          "mustBe": 0,
+          "description": "Write-in ballots that were not needed are part of the rejected ones, give or take five."
+        }
+      ]
+    }
+  ]
+}

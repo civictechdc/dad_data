@@ -102,7 +102,7 @@ test('mail question counts ballot-curing states accurately (33 states and D.C., 
 test('longest waits are averages of enough voters, and every row says whose answers it shows', async () => {
   const { pastWaits, feeds } = await getWaitTimesPayload();
   assert.equal(pastWaits.longestCounties.length, 12);
-  assert.ok(pastWaits.longestCounties.every((c) => c.answers >= pastWaits.minAnswers && /^Survey answers from \d+ voters here$/.test(c.source)));
+  assert.ok(pastWaits.longestCounties.every((c) => c.answers >= pastWaits.minAnswers && /^Survey answers from \d+ in-person voters here$/.test(c.source)));
   assert.ok(pastWaits.countiesWithOwn < 100, 'only the largest counties have enough answers of their own');
   assert.ok(pastWaits.typicalMinutes !== null && pastWaits.typicalMinutes > 5 && pastWaits.typicalMinutes < 30);
   assert.ok(feeds.every((f) => (f.waitMinutes === null) === (f.waitSource === 'Too few survey answers')));

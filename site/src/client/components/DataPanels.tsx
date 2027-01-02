@@ -139,6 +139,7 @@ export function PanelQuestions({ groups }: { groups: DataPanel[][] }) {
 
 /** A topic's extra looks at the data. Bars sit two to a row. Tables and charts over the years take the full width. */
 export function DataPanels({ panels, showNumbers = false }: { panels: DataPanel[]; showNumbers?: boolean }) {
+  if (panels.length === 0) return null;
   const pairs = panels.filter((p) => !isWide(p));
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">

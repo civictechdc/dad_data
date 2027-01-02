@@ -476,6 +476,8 @@ export interface QuestionDetailResponse {
     technical: string;
   }>;
   findings: FindingCardSummary[];
+  /** How the question's numbers changed over the years, where a table has them. */
+  history?: DataPanel[];
   /** Null where no single rate sums up the page. */
   tileMap: StateTileMapData | null;
   measures: Array<{

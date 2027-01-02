@@ -164,6 +164,12 @@
       "topics": ["voting-equipment-audits"],
       "links": {"State_Abbr": "dim_state"},
       "made_from": ["dim_state"]
+    },
+    "overseas_ballots_state": {
+      "like": "mart_1_turnout_residual_votes",
+      "topics": ["turnout-benchmarks", "mail-voting-usps"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["timeseries"]
     }
   },
   "concepts": {

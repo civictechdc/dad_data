@@ -123,6 +123,8 @@
       "A county can have several rows for one year, from different sources. Don't add them up. Connecticut uses planning regions. Only regions entirely within one former county have a 2020 county code.",
       "Spending jumps in years when a county buys equipment, so look at four years together. We treat four-year capital totals smaller than a billionth of a dollar in either direction as rounding noise.",
       "In Michigan, cities and townships pay for much of the work. One row covers the county alone and another covers everyone.",
+      "The real cost is often higher. The authors of the two studies can't be sure that shared costs, pensions and other benefits are always included.",
+      "Los Angeles County filed most election costs for 2017 and 2018 as costs of recording documents, and so did Butte County, California, for 2022. We don't compare four-year periods that include those years.",
       "Dollar amounts aren't adjusted for inflation."
     ],
     "publishers": [
@@ -1084,7 +1086,8 @@
       "The survey asked only 200 people in each state, so most counties have few answers or none. We leave out averages of fewer than 10.",
       "Even with 10 answers or more, an average can be far off by chance. Check how many people answered (spae_direct_wait_valid_n and spae_state_wait_valid_n).",
       "These are waits that voters remembered. Nobody measured them.",
-      "In states where most people vote by mail, few voters stood in line, so the state average rests on few answers too."
+      "In states where most people vote by mail, few voters stood in line, so the state average rests on few answers too.",
+      "Only people who voted in person count here. MIT's own Elections Performance Index also counts people who dropped off a mail ballot (including in Colorado, Hawaii, Oregon, Utah and Washington) and uses exact written-in times over an hour, so its averages are lower in states where many vote by mail."
     ],
     "publishers": [
       "spae",
@@ -1135,7 +1138,8 @@
       "Votes for president are filled in for 31 states only.",
       "Mail and early votes are sometimes reported for a whole county, so a precinct's votes can look too low.",
       "A precinct's code belongs to one election. The same code can mean another place in another year.",
-      "Population by race comes from the 2020 census and is an estimate for each precinct."
+      "Population by race comes from the 2020 census and is an estimate for each precinct.",
+      "In California, mail-ballot rows (marked 'A') repeat their main precinct's voting-age population. Count each precinct once before adding up population."
     ],
     "publishers": [
       "rdh",
@@ -1306,6 +1310,19 @@
     ],
     "publishers": [
       "street"
+    ]
+  },
+  "overseas_ballots_state": {
+    "limitations": [
+      "Before 2018 the survey's own file with all years has no total of counted and of rejected ballots. Those years come from the survey's yearly files, as filed. From 2018 on, numbers that our checks found to be wrong are left out.",
+      "Federal write-in ballots, the backup these voters can send in, are included in every year. From 2018 on the survey counts them apart, so we add them. That makes the numbers differ from those in our other tables.",
+      "Some rejected write-in ballots were not needed, because the voter's regular ballot came and was counted. The survey asks for these only from 2018 on, and not every office answers.",
+      "There is no rejection rate where offices with less than 80% of the ballots sent gave both the counted and the rejected ballots. In 2008 that was so in 14 states.",
+      "In some states the counted and rejected ballots don't add up to those that came back. Where they are off by more than a quarter, the row is marked as unclear.",
+      "A small state has only a few hundred of these ballots, so a small change there may not mean anything."
+    ],
+    "publishers": [
+      "eavs"
     ]
   },
   "state_turnout": {

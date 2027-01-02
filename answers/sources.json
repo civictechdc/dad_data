@@ -135,8 +135,7 @@
       "county_fips_2022": "county",
       "county_fips_2020": "county",
       "canonical_geo_id": "text",
-      "geo_resolution": "text",
-      "regist_tot_jump_flag": "flag"
+      "geo_resolution": "text"
     }
   },
   "state_rates": {
@@ -152,6 +151,10 @@
       "turnout_rate_cvap_coverage_share": "number",
       "active_registration_rate": "number"
     }
+  },
+  "survey_overseas_originals": {
+    "files": ["survey_overseas_originals.parquet"],
+    "columns": {"Year": "year", "State_Abbr": "state", "sent": "number", "returned": "number", "counted": "number", "rejected": "number"}
   },
   "uf_vep": {
     "files": [
