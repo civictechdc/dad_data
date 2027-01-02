@@ -294,36 +294,38 @@ test('Laws panels separate proposed vs enacted bills, frame FJC bench non-causal
   const emptyPanels = await darkGoldLawsPanels(store, async () => []);
   assert.deepEqual(emptyPanels, []);
 
+  const bills = (year: number, state: string | null, listed: [number, number] | null, found: [number, number] | null) => ({
+    Year: year, jurisdiction_code: state ?? 'US', State_Abbr: state, is_federal_congress: state === null,
+    ncsl_bill_count: listed?.[0] ?? null, ncsl_enacted_count: listed?.[1] ?? null,
+    legiscan_bill_count: found?.[0] ?? null, legiscan_enacted_count: found?.[1] ?? null,
+  });
   const legPanel = await buildStateLegislationPanel(store, async (alias) => {
     assert.equal(alias, 'state-election-legislation');
     return [
-      {
-        Year: 2024, jurisdiction_code: 'US', State_Abbr: null, is_federal_congress: true,
-        legiscan_bill_count: 400, legiscan_enacted_count: 3, ncsl_bill_count: null, ncsl_enacted_count: null, source_coverage: 'legiscan_only',
-      },
-      {
-        Year: 2024, jurisdiction_code: 'CA', State_Abbr: 'CA', is_federal_congress: false,
-        legiscan_bill_count: 140, legiscan_enacted_count: 22, ncsl_bill_count: 125, ncsl_enacted_count: 19, source_coverage: 'both',
-      },
-      {
-        Year: 2024, jurisdiction_code: 'OH', State_Abbr: 'OH', is_federal_congress: false,
-        legiscan_bill_count: 55, legiscan_enacted_count: 4, ncsl_bill_count: null, ncsl_enacted_count: null, source_coverage: 'legiscan_only',
-      },
+      bills(2024, null, null, [400, 3]),
+      bills(2022, 'CA', [900, 90], [900, 90]),
+      // California's bills of a two-year session all stand in its first year in LegiScan, not in NCSL's list.
+      bills(2023, 'CA', [60, 11], [140, 22]),
+      bills(2024, 'CA', [65, 8], null),
+      // Ohio passes more by the word search, which also finds bills that only mention an election.
+      bills(2023, 'OH', [30, 2], [355, 143]),
+      bills(2024, 'OH', [25, 3], null),
+      // A year without NCSL's list isn't ready to compare.
+      bills(2025, 'OH', null, [70, 1]),
     ];
   });
   assert.ok(legPanel);
-  assert.deepEqual(legPanel.table?.columns, ['State', 'Bills, LegiScan', 'Became law, LegiScan', 'Bills, NCSL', 'Became law, NCSL']);
-  assert.equal(legPanel.table?.rows.length, 2, 'Federal Congress US row excluded from state rows');
-  assert.equal(legPanel.table?.rows[0]![0]!.text, 'California');
-  assert.equal(legPanel.table?.rows[0]![1]!.text, '140');
-  assert.equal(legPanel.table?.rows[0]![2]!.text, '22');
-  assert.equal(legPanel.table?.rows[0]![3]!.text, '125');
-  assert.equal(legPanel.table?.rows[0]![4]!.text, '19');
-  // Null NCSL values stay "Not recorded", never coalesced to 0
-  assert.equal(legPanel.table?.rows[1]![3]!.text, 'Not recorded');
-  assert.equal(legPanel.table?.rows[1]![3]!.missing, true);
-  assert.match(legPanel.note ?? '', /not enacted law/i);
-  assert.match(legPanel.note ?? '', /two-year session in its first year/i);
+  assert.match(legPanel.eyebrow ?? '', /2023 and 2024$/);
+  assert.deepEqual(
+    legPanel.table?.rows.map((row) => row.map((cell) => cell.text)),
+    [
+      ['California', '125', '19', '140', '22'],
+      ['Ohio', '55', '5', '355', '143'],
+    ],
+    'two years together, in the order of NCSL’s list, without Congress',
+  );
+  assert.match(legPanel.text ?? '', /our own search for words/);
+  assert.match(legPanel.note ?? '', /only mention an election/);
 
   const benchPanel = await buildFederalBenchPanel(store, async (alias) => {
     assert.equal(alias, 'federal-voting-judges-summary');

@@ -217,6 +217,30 @@ def _build_synthetic_legiscan_inputs(root: Path) -> dict[str, Path]:
     }
 
 
+def test_a_bill_that_only_mentions_an_election_is_no_election_bill() -> None:
+    """Titles as printed in Georgia Laws 2025, volume 2 (acts 55, 161 and 204)."""
+    tax_break = (
+        "To provide for a new homestead exemption from City of Brunswick ad valorem taxes for municipal purposes "
+        "in a designated percentage off such assessed value based upon length of ownership of such homestead; "
+        "to provide for a referendum, effective dates, automatic repeal, mandatory execution of election, and "
+        "judicial remedies regarding failure to comply; to provide for related matters"
+    )
+    board = (
+        "To amend an Act creating a board of elections and registration for Dawson County, approved April 23, "
+        "1998 (Ga. L. 1998, p. 4680), as amended, to provide for staggered terms of the board"
+    )
+    judge = (
+        "To provide that future elections for the office of probate judge of Baker County shall be "
+        "nonpartisan elections"
+    )
+    assert classify_election_bill("Brunswick, City of; homestead exemption", tax_break, []) is None
+    assert classify_election_bill(
+        "Brunswick, City of; homestead exemption", tax_break + "; absentee ballots", []
+    )
+    assert classify_election_bill("", board, []) == "elections_voting_core"
+    assert classify_election_bill("", judge, []) == "elections_voting_core"
+
+
 def test_legiscan_federal_guard_pii_stripping_and_html_flag(tmp_path: Path) -> None:
     """Verify state_id=52/'US' federal guard, bio_json/PII stripping, and non-PDF HTML flag."""
     # False-positive tax election bill must be excluded by classifier.
