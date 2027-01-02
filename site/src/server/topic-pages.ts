@@ -53,7 +53,7 @@ import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
 import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
 import { auditabilityPanels } from './panels/auditability-panel.js';
 import { residualCvrScannersPanels } from './panels/residual-cvr-scanners-panel.js';
-import { buildGrantReceiptsPanel, buildPurcellCitationsPanel } from './panels/grants-purcell-panel.js';
+import { buildGrantReceiptsPanels, buildPurcellCitationsPanel } from './panels/grants-purcell-panel.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
@@ -727,11 +727,11 @@ async function panelsFor(
     }
 
     case 'money': {
-      const [{ payments, grants }, budgetPanels, outlierPanels, grantReceiptsPanel] = await Promise.all([
+      const [{ payments, grants }, budgetPanels, outlierPanels, grantReceiptsPanels] = await Promise.all([
         moneyPromise ?? loadMoney(),
         darkGoldMoneyPanel(store),
         moneyOutliersPanels(store),
-        buildGrantReceiptsPanel(store),
+        buildGrantReceiptsPanels(store),
       ]);
       const payers = groupSum(payments, (r) => `${str(r.jurisdiction_name)}, ${str(r.State_Abbr)}`, (r) => cleanNumeric(r.award_or_paid_usd)).slice(0, MAX_ROWS);
       const years = groupSum(grants, (r) => str(r.tax_year), (r) => cleanNumeric(r.total_grant_usd)).sort((a, b) => a.key.localeCompare(b.key));
@@ -783,7 +783,7 @@ async function panelsFor(
         },
         ...budgetPanels,
         ...outlierPanels,
-        ...(grantReceiptsPanel ? [grantReceiptsPanel] : []),
+        ...grantReceiptsPanels,
       ];
     }
 
