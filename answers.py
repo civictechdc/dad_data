@@ -96,6 +96,7 @@ REASONS = HERE / "checked_answers.csv"
 TABLE_CORRECTIONS = HERE / "assets" / "table_corrections.csv"
 REASON_LISTS = ["table", "years", "state_abbr", "item"]
 READ = re.compile(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z]\w*)")
+WIDE_UNNEST_COLS = 100
 _INTEGER_LITERAL = re.compile(r"-?(?:0|[1-9]\d*)")
 _NUMBER_LITERAL = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
 # Use the same single thread as DocSpec so sums and row order are reproducible.
@@ -406,6 +407,27 @@ def expand(sql: str) -> str:
     return re.sub(r"\{each (\w+) in (\w+): (.*?)\}", repeat, sql, flags=re.DOTALL)
 
 
+def _unnest_width(sql: str) -> int:
+    """Widest `make_array(...)` in a SQL step that calls `unnest(...)`."""
+    sql = re.sub(r"--[^\n]*", "", sql)
+    if not re.search(r"\bunnest\s*\(", sql, re.IGNORECASE):
+        return 0
+    widest = 0
+    for match in re.finditer(r"\bmake_array\s*\(", sql, re.IGNORECASE):
+        depth, commas, quoted, i = 1, 0, False, match.end()
+        while i < len(sql) and depth:
+            ch = sql[i]
+            if ch == "'":
+                quoted = not quoted
+            elif not quoted:
+                depth += (ch == "(") - (ch == ")")
+                commas += ch == "," and depth == 1
+            i += 1
+        if depth == 0 and sql[match.end() : i - 1].strip():
+            widest = max(widest, commas + 1)
+    return widest
+
+
 def table_step(name: str) -> tuple[dict, list[str]]:
     """A table's job step, and each name it reads, once per use."""
     path = TABLES[name]
@@ -540,10 +562,12 @@ def job(
         raise FileNotFoundError("no file for " + ", ".join(sorted(wanted)))
     if missing:
         print("empty, since the file is missing:", *sorted(missing), file=sys.stderr)
-    # A step is worked out again each time it is read, so keep the result of those read twice.
+    # Keep steps read more than once, and internal wide-unnest helpers (never leaf outputs).
     for step in steps:
-        reads = uses[step["name"]] + (step["name"] in names)
-        if step["name"] in TABLES and "sql" in step and reads > 1:
+        name = step["name"]
+        reads = uses[name] + (name in names)
+        wide = uses[name] > 0 and _unnest_width(step.get("sql", "")) >= WIDE_UNNEST_COLS
+        if name in TABLES and "sql" in step and (reads > 1 or wide):
             step["materialize"] = True
     outputs = [output(name, folder, contract_columns(name)) for name in names]
     if fixed := [name for name in done if corrections(name) and name not in missing]:
