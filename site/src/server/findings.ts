@@ -50,7 +50,8 @@ import {
 } from './finding-rules.js';
 import { compareWithSimilar } from './peers.js';
 import { erratumAppliesTo } from './held-back.js';
-import { ballotsFixedNote, lateTip, mailDeliveryNote, mailReasons, mailTip, topReasonSentence } from './findings-mail-notes.js';
+import { ballotsFixedNote, lateTip, mailDeliveryNote, mailReasons, mailTip, reasonsNote, topReasonSentence } from './findings-mail-notes.js';
+import { provisionalReasons } from './provisional-reasons.js';
 import { countiesWithUnusual, countiesWithUnusualCount, type UnusualByOffice } from './unusual-numbers.js';
 import { UNUSUAL } from '../inconsistent.js';
 import { mailGapContext } from './mail-gap.js';
@@ -128,7 +129,7 @@ interface PlaceRule {
   /** Cases in the number that don't mean what the headline says. Without them the place has to stand out too. */
   apart?: (c: CountyYearRecord) => number;
   context: (p: PlaceContext) => ContextNote[];
-  unknowns: string[];
+  unknowns: (p: PlaceContext) => string[];
   advice: (p: PlaceContext) => FindingAction;
   glossary: Array<{ term: string; plain: string; officialCode?: string }>;
 }
@@ -272,9 +273,6 @@ function stateRate(store: CoreStore, p: PlaceContext, key: Metric): { value: num
   return { value, covers: coverage < MIN_FULL_STATE_COVERAGE ? ` (covering about ${Math.round(coverage * 100)}% of its voters)` : '' };
 }
 
-/** How many reasons a finding lists in a sentence. The numbers below it list them all. */
-const REASONS_LISTED = 4;
-
 const num = (v: number | null) => (v ?? 0).toLocaleString('en-US');
 
 function typicalAndState(p: PlaceContext, state: ReturnType<typeof stateRate>): string {
@@ -303,7 +301,7 @@ function mailRule(store: CoreStore): PlaceRule {
     sentence: (p) =>
       `In ${p.c.year}, ${p.c.countyName} rejected ${num(p.numerator)} of ${num(p.denominator)} returned mail ballots, ${perHundred(p.value)}.` +
       typicalAndState(p, stateRate(store, p, 'mail_rejection_rate')),
-    detail: ({ c }) => topReasonSentence(c),
+    detail: ({ c }) => topReasonSentence(mailReasons(c)),
     extraChecks: (p) => {
       const { c } = p;
       const adminMatch =
@@ -344,23 +342,12 @@ function mailRule(store: CoreStore): PlaceRule {
           technicalDetail: `tpm_mail_cure=${String(law.tpm_mail_cure)}, tpm_mail_cure_days=${days ?? 'n/a'}.`,
         });
       }
-      const reasons = mailReasons(c);
       if (c.mailCureSuccess !== null) notes.push(ballotsFixedNote(c.mailCureSuccess, peersNow));
       if (c.uspsOnTimePct !== null) notes.push(mailDeliveryNote(c, c.uspsOnTimePct, postal));
-      if (reasons.length > 0) {
-        const listed = reasons.slice(0, REASONS_LISTED);
-        const doubted = listed.filter((r) => r.unusual !== undefined)
-          .map((r) => ` That ${num(r.count)} ${r.clause} is ${UNUSUAL.toLowerCase()}${r.unusual && `: the county had ${r.unusual}`}.`);
-        notes.push({
-          id: 'reasons',
-          source: 'Reasons the county reported',
-          plainSummary: `Of the rejected ballots, ${joinWords(listed.map((r) => `${perHundredShort(r.share)} ${r.clause}`))}.${doubted.join('')}`,
-          technicalDetail: `${reasons.map((r) => `${r.item ? `${r.item} ` : ''}${r.key.replace('own:', '')} ${r.count.toLocaleString('en-US')}`).join(', ')}, of ${c.mailRej?.toLocaleString('en-US')} rejected (C9a). EAVS ${SURVEY_ITEM_YEAR} question numbers.`,
-        });
-      }
+      notes.push(...reasonsNote(mailReasons(c), c.mailRej ?? 0, 'C9a'));
       return notes;
     },
-    unknowns: [
+    unknowns: () => [
       'Why each ballot was rejected, beyond the reasons the county reported.',
       "Every lost vote. Some voters who ask for a mail ballot never send it back, and they aren't counted here.",
       'Whether a voter whose ballot was rejected went on to vote another way.',
@@ -447,7 +434,7 @@ function removalsRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
       ];
     },
     context: () => [],
-    unknowns: [
+    unknowns: () => [
       'Whether anyone was taken off by mistake. The records count removals, not errors.',
       'Whether people who were removed signed up again later.',
       'Whether the office was catching up on work it had put off in an earlier year.',
@@ -497,7 +484,7 @@ function provisionalRule(store: CoreStore): PlaceRule {
         `That is about ${Math.max(1, Math.round(p.value))} for every 1,000 votes cast${against.length > 0 ? `, against ${joinWords(against)}` : ''}.`
       );
     },
-    detail: () => '',
+    detail: ({ c }) => topReasonSentence(provisionalReasons(store, c)),
     extraChecks: (p) => {
       const { c, priorYear } = p;
       const rule = 'provisional_rejection_per_1k';
@@ -542,9 +529,11 @@ function provisionalRule(store: CoreStore): PlaceRule {
       ];
     },
     context: ({ c, stateName }) => {
+      const reasons = reasonsNote(provisionalReasons(store, c), c.provRej ?? 0, 'E1d');
       const law = store.lawPanelByStateYear.get(`${c.year}:${c.stateAbbr}`)?.tpm_same_day_registration;
-      if (law === null || law === undefined || law === '' || law === 'no_registration') return [];
+      if (law === null || law === undefined || law === '' || law === 'no_registration') return reasons;
       return [
+        ...reasons,
         {
           id: 'same-day',
           source: 'State law',
@@ -555,8 +544,10 @@ function provisionalRule(store: CoreStore): PlaceRule {
         },
       ];
     },
-    unknowns: [
-      'Why each ballot was rejected. This page counts them but does not list reasons.',
+    unknowns: ({ c }) => [
+      provisionalReasons(store, c).length > 0
+        ? 'Why each ballot was rejected, beyond the reasons the county reported.'
+        : 'Why each ballot was rejected. We have no reasons from this county that add up to its number of rejected ballots.',
       'How poll workers decide to hand one out. States have different rules for that.',
     ],
     advice: (p) => ({
@@ -664,7 +655,7 @@ function pollingRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
           ]
         : []),
     ],
-    unknowns: [
+    unknowns: () => [
       'Polling places come in different sizes. A large one with many check-in tables can serve more voters without a line.',
       'We do not know how voters spread out over the day or between polling places.',
     ],
@@ -867,7 +858,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule, unusual: UnusualB
       checks,
       secondSource: rule.secondSource?.(p) ?? NO_SECOND_SOURCE,
       context: [...mailGapContext(rule.measure, m, () => (store.officesByStateYear.get(`${year}:${c.stateAbbr}`) ?? []).filter((o) => o.countyFips === c.fips)), ...rule.context(p), ...reportingNote(c)],
-      unknowns: [...notAskedYet(c.fips), ...rule.unknowns],
+      unknowns: [...notAskedYet(c.fips), ...rule.unknowns(p)],
       action: rule.advice(p),
       glossary: [
         ...rule.glossary,

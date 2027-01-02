@@ -366,7 +366,8 @@
       "is_binding": "yes_no",
       "all_ballots_audited": "yes_no",
       "audit_main_text": "text",
-      "audit_main_code": {"rule": "text", "missing": "NULL"}
+      "audit_main_code": {"rule": "text", "missing": "NULL"},
+      "audit_binding_text": {"rule": "text", "missing": "NULL"}
     }
   },
   "eac_voting_systems": {

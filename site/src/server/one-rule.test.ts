@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { formatAuditRule, MIN_PEERS } from './analytics.js';
-import { BEHIND_WORKER_RATE, computeStateMetric, getMetricFromCounty, getMetricFromVcu, MEASURE_SPECS, nationalRate, usableIn } from './core-store.js';
+import { auditabilityFor } from './auditability.js';
+import { BEHIND_WORKER_RATE, buildDreAuditSummary, computeStateMetric, getMetricFromCounty, getMetricFromVcu, MEASURE_SPECS, nationalRate, usableIn } from './core-store.js';
 import { exportExploreCsv, getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getFindingById, getFindingsList, getQuestionDetail, getStateDetail, getTopicDetail } from './data-service.js';
 import { loadParquetTable } from './ddk-client.js';
 import { isChecked, isRateKey, isStatewideForRate, partOf, RATES, whyUnusable, type Metric, type RateKey } from './offices.js';
+import { rejectedForReasons } from './provisional-reasons.js';
 import { coverageOf, MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_STATE_COVERAGE } from './state-rate-math.js';
 
 const RATE_KEYS = Object.keys(RATES) as RateKey[];
@@ -305,6 +307,22 @@ test('the provisional ballot counts say what they count, and agree with each oth
   assert.deepEqual([question.value, question.detail], [votes.value, votes.detail]);
 });
 
+test('the reasons for rejected provisional ballots are shown for the country and on a county\'s finding', async () => {
+  const panel = (await getTopicDetail('votes'))!.panels.find((p) => p.id === 'provisional-reasons')!;
+  // The survey's own report for 2024 says 52.2%, of the states that gave a number for this reason.
+  assert.deepEqual([panel.bars![0]!.label, Math.round(panel.bars![0]!.value * 20) / 20], ['Not registered in the state', 0.5]);
+  assert.ok(panel.bars!.reduce((sum, b) => sum + b.value, 0) > 0.97, 'the bars add up to all ballots but the rarest reasons');
+  assert.match(panel.note!, /^Covers 9\d% of the rejected ballots, .* It leaves out most or all of .*Mississippi/);
+  const { places, rejected } = rejectedForReasons(store, 2024);
+  assert.ok(places.every((p) => p.reasons.reduce((sum, r) => sum + r.count, 0) === p.rejected));
+  assert.ok(Math.abs(rejected / nationalRate(store, 2024, 'provisional_share_rejected').numerator! - 1) < 0.01);
+
+  const finding = (await getFindingById('provisional-04001-2024'))!;
+  assert.match(finding.subtitle, /The most common reason the county gave: about 34 in every 100 rejected ballots were cast in the wrong precinct\.$/);
+  assert.match(finding.context.find((n) => n.id === 'reasons')!.technicalDetail!, /^E3d wrong-precinct 443, .* of 1,287 rejected \(E1d\)/);
+  assert.ok(finding.unknowns.includes('Why each ballot was rejected, beyond the reasons the county reported.'));
+});
+
 test('Election Day registration counts D.C. by name and leaves out early voting only', async () => {
   const laws = (await getTopicDetail('laws'))!;
   const rule = laws.panels.find((p) => p.id === 'in-force')!;
@@ -380,4 +398,15 @@ test('"Higher than most" means the same on a district page', async () => {
   const wyoming = (await getDistrictDetail('WY', 'at-large', 2024))!;
   const mail = wyoming.measures.find((m) => m.key === 'mail_rejection_rate')!;
   assert.equal(mail.value, computeStateMetric(store, 'WY', 2024, 'mail_rejection_rate').value);
+});
+
+test('the answer on paper to check counts the same paperless offices as the finding about them', () => {
+  const { allRows, standaloneTotal, hybridTotal } = buildDreAuditSummary(store);
+  assert.ok(standaloneTotal > 0 && hybridTotal > 0);
+  for (const row of allRows) {
+    const { paper } = auditabilityFor(store, store.equipmentYear, row.stateAbbr);
+    const count = (answer: RegExp) => Number(paper.match(answer)?.slice(1).find(Boolean)?.replace(',', '') ?? 0);
+    assert.equal(count(/^Not for every vote\. In (?:all ([\d,]+)|([\d,]+) of)/), row.verifiedStandalone, row.stateAbbr);
+    if (!row.verifiedStandalone) assert.equal(count(/^For most votes\. In (?:all ([\d,]+)|([\d,]+) of)/), row.verifiedHybrid, row.stateAbbr);
+  }
 });

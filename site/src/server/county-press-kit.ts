@@ -9,6 +9,7 @@ import { STATE_NAME_BY_ABBR } from '../places.js';
 import { withArticle } from '../place-name.js';
 import { canCompare } from '../peer-words.js';
 import { INCONSISTENT, UNUSUAL } from '../inconsistent.js';
+import { DOES_NOT_ADD_UP } from '../missing-words.js';
 import { comparisonGroupFor, isWithinState } from '../within-state.js';
 import { plainErratum } from './errata-text.js';
 import { erratumMatchesPlace, isDataError, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
@@ -388,7 +389,7 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
     const den = finiteCount(m.denominator);
     const proportion = PROPORTION_UNITS.has(m.unit);
     const genuineSubset = isGenuineSubsetMeasure(m.key);
-    const inconsistent = m.statusLabel === INCONSISTENT || m.statusLabel === "Doesn't add up" ||
+    const inconsistent = m.statusLabel === INCONSISTENT || m.statusLabel === DOES_NOT_ADD_UP ||
       (proportion && den !== null && ((num !== null && num > den) || (den === 0 && m.value !== null)));
     const missing = sentinel !== null || finiteCount(m.value) === null || inconsistent;
     const ci = !missing && genuineSubset && num !== null && den !== null && den > 0

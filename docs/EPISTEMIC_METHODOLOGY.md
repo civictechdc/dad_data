@@ -106,11 +106,14 @@ records. [Site auditability](../site/src/server/auditability.ts) reads those inp
 and shows four separate facts. [Audit and certification SQL](../answers/tables/mart_5_tech_audits_certification.sql)
 
 1. **How ballots were marked.** Show hand-marked paper, machine-marked paper, and paperless equipment where
-   recorded. Offices can use several methods, even where all voters receive a ballot by mail. The method
+   recorded, and say first whether every vote leaves paper that people can check. Keep a paperless machine
+   that is there for voters with a disability (Oklahoma) apart from one that everyone uses. Offices can use
+   several methods, even where all voters receive a ballot by mail. The method
    counts can overlap and describe offices in the inventory. Say whether machines are used for all voters
    or available as an option when the records establish that distinction.
 2. **What the law calls for.** Describe the type and scope of check and whether the result is binding when
-   recorded. A risk-limiting audit (RLA) uses a hand check of ballots and can expand the sample to limit the
+   recorded. `vv_audit_is_binding` is no for three different answers, one of them “No Guidance”, so only
+   its yes says something; `vv_audit_binding_text` has the answer itself. A risk-limiting audit (RLA) uses a hand check of ballots and can expand the sample to limit the
    chance of leaving an incorrect outcome in place. Its evidence needs to be able to reveal a wrong outcome
    even if the voting software fails. A legal requirement describes what should happen.
 3. **What the published check found.** Match the reported contests, batches, and units. A ballot manifest
@@ -121,7 +124,8 @@ and shows four separate facts. [Audit and certification SQL](../answers/tables/m
 4. **Which official records are available.** A cast vote record is a ballot-by-ballot record of how votes
    were interpreted. Archive coverage tells readers where they can find records. Check those records
    against official totals before claiming they reconcile. Match county evidence on year, state, and county.
-   Say coverage is unconfirmed when the active release lacks the archive evidence.
+   Say “Not in our tables” when the active release lacks the evidence. Never show that none is in our
+   archive as a zero: it doesn't mean that nobody checked.
 
 The ballot-records table admits official rollups that meet its reconciliation thresholds. The county
 summary retains the benchmark and grade so readers can check the scope of agreement.
