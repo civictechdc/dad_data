@@ -19,7 +19,8 @@ import { plainErratum } from './errata-text.js';
 import { buildFindings } from './findings.js';
 import { MISSING_LABEL, whyMissing } from './missing.js';
 import { addUp, mainReason } from './offices.js';
-import { buildQuestionDetail } from './question-pages.js';
+import { buildQuestionDetail, formatCheckTestLimitation } from './question-pages.js';
+import { percent } from '../percent.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { loadCheckTests } from './sources.js';
 import { buildTopicDetail } from './topic-pages.js';
@@ -233,13 +234,31 @@ test('Latest check_tests.csv recall caveat, honest direct-SPAE wait copy, and Cl
   const latest = loadCheckTests().at(-1)!;
   const planted = Number(latest.planted);
   const caught = Number(latest.caught);
-  const pct = Math.round((caught / planted) * 100);
+  const unweightedText = percent(Number(latest.unweighted_recall) || caught / planted, 1);
   const missed = planted - caught;
   assert.ok(
     missingPage.about.limitations.some((l) =>
-      l.includes(`${caught} of ${planted} made-up mistakes (${pct}%), missing ${missed}`),
+      l.includes(`${caught} of ${planted} made-up mistakes (${unweightedText}`),
     ),
   );
+  assert.ok(
+    missingPage.about.limitations.some((l) => l.includes(`missing ${missed}.`)),
+  );
+  assert.ok(
+    missingPage.about.limitations.some((l) => l.includes('falsely flagged')),
+  );
+
+  // Empty-string shock_false_positives MUST NOT coerce to 0 (`Number('') === 0` guard).
+  const legacyBlank = formatCheckTestLimitation({
+    date: '2026-12-26',
+    planted: '50',
+    caught: '39',
+    voter_weighted_recall: '',
+    shock_cases: '6',
+    shock_false_positives: '',
+  });
+  assert.match(legacyBlank, /caught 39 of 50 made-up mistakes \(78\.0%\), missing 11\./);
+  assert.doesNotMatch(legacyBlank, /falsely flagged|weighted by registered voters/);
 
   assert.match(MEASURE_SPECS.wait_minutes!.description, /direct weighted average/i);
   assert.match(MEASURE_SPECS.wait_minutes!.description, /not a modeled estimate/i);

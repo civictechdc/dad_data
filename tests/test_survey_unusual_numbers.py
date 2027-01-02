@@ -133,6 +133,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         "lone_zeros",
         "rare_zeros",
         "far_numbers",
+        "all_usable_numbers",
         "numbers_above_total",
         "odd_numbers",
         "few_active_voters",
