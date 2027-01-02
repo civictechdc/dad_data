@@ -7,6 +7,7 @@ import { percent } from '../../percent.js';
 import { countyPath } from '../../places.js';
 import { cleanNumeric } from '../analytics.js';
 import { boolVal, is50StateOrDc, normalizeFips, str, type CoreStore } from '../core-store.js';
+import { wrongCounts } from '../held-back.js';
 import { countOf, joinWords } from '../narrative.js';
 import { isEligibleMailReasonRow } from '../site-integrity.js';
 import { loadOptionalParquetTable } from '../sources.js';
@@ -77,12 +78,7 @@ export function hasUsableFunnelCounts(r: Row): boolean {
   const returned = cleanNumeric(r.stage_4_returned, { allowNegative: true });
   const counted = cleanNumeric(r.stage_7_counted, { allowNegative: true });
   const rejected = cleanNumeric(r.stage_8_rejected_total, { allowNegative: true });
-  return (
-    returned !== null && returned > 0 &&
-    counted !== null && counted >= 0 &&
-    rejected !== null && rejected >= 0 &&
-    counted + rejected <= returned
-  );
+  return returned !== null && returned > 0 && counted !== null && counted >= 0 && rejected !== null && rejected >= 0 && counted + rejected <= returned;
 }
 
 /**
@@ -191,21 +187,13 @@ export async function mailSqueezePanel(
   store: CoreStore,
   loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
 ): Promise<DataPanel[]> {
+  const loadTable = (alias: string, columns: string[]): Promise<Row[]> =>
+    loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias) ? Promise.resolve([]) : loadOptional(alias, columns);
   const [rtoRows, spmRows, lawRows, funnelRows] = await Promise.all([
-    loadOptional('usps-rto-county-exposure-2026', [
-      'county_fips_2022', 'State_Abbr', 'county_name', 'res_weighted_dist_to_hub_miles',
-      'rto_gt50mi_res_share', 'is_rto_gt50mi_majority_county', 'cross_state_processing_res_share',
-      'primary_processing_facility_state', 'rto_postmark_lag_risk_tier',
-    ]),
-    loadOptional('usps-spm-county-rollup', [
-      'Year', 'county_fips_2022', 'mail_class', 'weighted_on_time_pct',
-      'weighted_avg_days_to_deliver', 'native_zcta3_weight_share',
-    ]),
-    loadOptional('law-in-force-master-panel', ['State_Abbr', 'Year', 'tpm_mail_receipt_deadline', 'tpm_mail_cure']),
-    loadOptional('mail-lifecycle-funnel-7state', [
-      'Year', 'election_id', 'State_Abbr', 'county_fips_2022', 'mail_channel',
-      'stage_4_returned', 'stage_7_counted', 'stage_8_rejected_total', 'rej_postal_late', 'funnel_identity_ok',
-    ]),
+    loadTable('usps-rto-county-exposure-2026', ['county_fips_2022', 'State_Abbr', 'county_name', 'res_weighted_dist_to_hub_miles', 'rto_gt50mi_res_share', 'is_rto_gt50mi_majority_county', 'cross_state_processing_res_share', 'primary_processing_facility_state', 'rto_postmark_lag_risk_tier']),
+    loadTable('usps-spm-county-rollup', ['Year', 'county_fips_2022', 'mail_class', 'weighted_on_time_pct', 'weighted_avg_days_to_deliver', 'native_zcta3_weight_share']),
+    loadTable('law-in-force-master-panel', ['State_Abbr', 'Year', 'tpm_mail_receipt_deadline', 'tpm_mail_cure']),
+    loadTable('mail-lifecycle-funnel-7state', ['Year', 'election_id', 'State_Abbr', 'county_fips_2022', 'mail_channel', 'stage_4_returned', 'stage_7_counted', 'stage_8_rejected_total', 'rej_postal_late', 'funnel_identity_ok']),
   ]);
 
   if (rtoRows.length === 0 || lawRows.length === 0) return [];
@@ -248,8 +236,10 @@ export async function mailSqueezePanel(
     if (!isMajority || rules.deadlineKind !== 'strict_receipt' || rules.cureKind !== 'no_cure') continue;
 
     const rec = store.countyYearMap.get(`${histYear}:${fips}`);
+    const held = wrongCounts(rec?.heldBack);
+    const mailHeld = held.has('mail') || held.has('mail_returned') || held.has('mail_rejected');
     const eligibleHist =
-      !contradicted.has(fips) && rec != null && isEligibleMailReasonRow(rec) &&
+      !contradicted.has(fips) && !mailHeld && rec != null && isEligibleMailReasonRow(rec) &&
       rec.mailRet !== null && rec.mailRet > 0 &&
       rec.mailRejLate !== null && rec.mailRejLate >= 0 && rec.mailRejLate <= rec.mailRet &&
       (rec.mailRej === null || rec.mailRejLate <= rec.mailRej);
