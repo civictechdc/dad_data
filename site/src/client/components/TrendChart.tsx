@@ -12,7 +12,10 @@ import { percent } from '../../percent';
 
 const PAD = { left: 48, right: 26, top: 28, bottom: 34 };
 const DOT = 4.5;
-const LABEL_WIDTH = 34;
+/** The width of one character of a number next to its dot, and the gap to the next number. */
+const [CHARACTER, GAP] = [7.5, 11.5];
+/** The decimals that tell small shares apart. Without them, each dot of a line below 0.5% would say "under 1%". */
+const digitsFor = (highest: number) => (highest < 0.02 ? 2 : highest < 0.1 ? 1 : 0);
 /** Charts narrower than this are on a phone. */
 const PHONE = 480;
 const MONO = 'IBM Plex Mono, monospace';
@@ -63,8 +66,10 @@ export function TrendChart({
   const [picked, setPicked] = useState(lastYear);
   const arrowKeys = useArrowKeys(years.length, (i) => setPicked(years[i]!));
   const H = chartHeight(W);
-  const highest = Math.max(reference?.value ?? 0, ...lines.flatMap((l) => l.points.map((p) => p.value ?? 0)), 0.01);
+  const highest = Math.max(reference?.value ?? 0, ...lines.flatMap((l) => l.points.map((p) => p.value ?? 0)), 0.001);
   const { max, ticks } = zeroAxis(highest, 'percent');
+  const digits = digitsFor(highest);
+  const labelWidth = percent(highest, digits).length * CHARACTER + GAP;
   const plotWidth = W - PAD.left - PAD.right;
   // An axis has four years at most on a phone. The buttons name them all.
   const yearWidth = W < PHONE ? plotWidth / 4 : undefined;
@@ -161,15 +166,18 @@ export function TrendChart({
             return points.map((p) => {
               // The lower of two numbers goes under its dot, clear of the other line.
               const under = lines.some((other) => other !== line && (pointIn(other, p.year)?.value ?? 0) > p.value);
+              const number = percent(p.value, digits);
+              // "under 1%" at the right edge ends at its dot, or the edge would cut it off.
+              const wide = (number.length * CHARACTER) / 2 > PAD.right;
               return (
                 <g key={`${line.label} ${p.year}`}>
                   <Dot line={line} color={colorOf(i)} x={x(p.year)} y={y(p.value)} />
-                  {labelFits(years.indexOf(p.year), years.length, plotWidth, LABEL_WIDTH) && (
+                  {labelFits(years.indexOf(p.year), years.length, plotWidth, labelWidth) && (
                     <text
                       // At the left edge the number starts at its dot, clear of the axis.
                       x={x(p.year) - (p.year === firstYear ? DOT : 0)}
                       y={y(p.value) + (under ? 21 : -11)}
-                      textAnchor={p.year === firstYear ? 'start' : 'middle'}
+                      textAnchor={p.year === firstYear ? 'start' : p.year === lastYear && wide ? 'end' : 'middle'}
                       fontSize="12.5"
                       fontWeight="600"
                       fontFamily={MONO}
@@ -178,7 +186,7 @@ export function TrendChart({
                       strokeWidth={4}
                       paintOrder="stroke"
                     >
-                      {percent(p.value)}
+                      {number}
                     </text>
                   )}
                 </g>
