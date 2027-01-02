@@ -8,9 +8,10 @@ import type { MeasureOption, StateDetailResponse, StateMeasureCompare } from '..
 import { formatCounts, formatWilsonCI, RANGE_NOTE } from '../../server/analytics';
 import { formatPartialCoverageLabel, MeasureRangeBar } from './Charts';
 import { ShowData } from './ShowData';
-import { StatusChip } from './UiPrimitives';
+import { NewTabLink, StatusChip } from './UiPrimitives';
 import { MeasureLink, type MeasureView } from './PlaceText';
 import { percent } from '../../percent';
+import { safeHttpUrl } from '../../safe-url';
 
 const FIRST_CHANGES = 6;
 const FIRST_ERRORS = 5;
@@ -298,7 +299,22 @@ export function ChangesCard({
                 </Link>
               </div>
               <div className="font-medium text-[15px] text-[var(--ink)]">{ev.title}</div>
-              <div className="text-[13px] text-[var(--ink-soft)] break-words">{ev.detail}</div>
+              {ev.detail && <div className="text-[13px] text-[var(--ink-soft)] break-words">{ev.detail}</div>}
+              {ev.source && (() => {
+                const sourceUrl = safeHttpUrl(ev.source.url);
+                if (sourceUrl) {
+                  return (
+                    <div className="text-[13px] break-words">
+                      <NewTabLink href={sourceUrl} className="text-[var(--blue)] underline underline-offset-2">
+                        {ev.source.name || sourceUrl}
+                      </NewTabLink>
+                    </div>
+                  );
+                }
+                return ev.source.name ? (
+                  <div className="text-[13px] text-[var(--ink-soft)] break-words">{ev.source.name}</div>
+                ) : null;
+              })()}
               {ev.ended && <div className="text-[13px] font-medium text-[var(--orange-deep)] mt-0.5">{ev.ended}.</div>}
             </li>
           ))}

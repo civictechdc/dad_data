@@ -2,6 +2,7 @@
 // soon after it starts, so a list of rules has to say when each one stopped.
 
 import { boolVal, str } from './core-store.js';
+export { lawEventSource } from '../safe-url.js';
 
 export type LawEvent = Record<string, unknown>;
 

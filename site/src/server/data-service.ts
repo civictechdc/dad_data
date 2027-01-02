@@ -25,7 +25,7 @@ import { mailReasonsContradict } from './site-integrity.js';
 import { officialCountExample } from './official-count-example.js';
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
-import { rulesNoLongerInForce } from './law-status.js';
+import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { loadMailReasonRows, partitionMailReasonsByCounty } from './mail-reasons.js';
@@ -387,11 +387,10 @@ export const PARQUET_TABLE_COLUMNS = {
     'ends_kind',
     'is_temporary',
     'is_judicial_override',
-    'citation_normalized',
-    'citation_raw',
     'direction',
     'notes',
     'source_name',
+    'source_url',
   ],
   'law-in-force-master-panel': [...RULE_COLUMNS, 'covi_no_all_mail_voting', 'tpm_ctx_eric_member'],
   'purcell-litigation-cases': [
@@ -1943,14 +1942,15 @@ export async function getStateDetail(
   // Chronological change log (store.lawEvents & store.purcellCases are pre-sorted newest-first)
   const changeLog: StateDetailResponse['changeLog'] = [];
   for (const e of store.lawEvents.filter((x) => str(x.State_Abbr).toUpperCase() === abbr)) {
-    const pKey = str(e.policy);
+    const pKey = str(e.policy), source = lawEventSource(str(e.source_name), str(e.source_url));
     changeLog.push({
       date: str(e.effective_date) || 'Recorded',
       category: 'law',
       title: `${formatPolicyName(pKey)}: ${formatPolicyRuleValue(e.value, undefined, pKey)}`,
       byCourt: Boolean(e.is_judicial_override),
       ended: store.endedRules.get(str(e.event_id)),
-      detail: str(e.notes) || str(e.citation_normalized) || 'A change to state voting rules.',
+      detail: str(e.notes),
+      ...(source ? { source } : {}),
     });
   }
   for (const er of store.ericTimeline.filter((x) => (x.state_abbr ?? '').trim().toUpperCase() === abbr)) {

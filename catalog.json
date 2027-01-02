@@ -473,6 +473,18 @@
       "links": []
     }
   },
+  "rebuilt": ["law_in_force_context", "law_in_force_elections", "law_in_force_events"],
+  "carried": {
+    "county_cvap_5yr": "The numbers are the same. The published file also has the rounding that the Census Bureau used.",
+    "covi_raw_statutory_1996_2024": "The answers read 16 of its 82 columns, and the contract has only those.",
+    "openfema_disasters": "The published file is for the 2024 election. The answers need every election since 2004.",
+    "purcell_litigation_cases": "A rebuild would drop the names of 6,931 federal cases (issue 302).",
+    "tenex_hourly_checkins_2024_2026": "The published file also has early voting. The answers read only Election Day.",
+    "usps_fast_facility_routing_2026": "Built from saved copies, because the Postal Service asks programs to stay out. Nobody has compared it with the published file yet.",
+    "usps_spm_zcta3": "Read from a saved copy, because the Postal Service asks programs to stay out. Nobody has compared it with the published file yet.",
+    "verified_voting_2024": "The published file also has the makers and models of the machines, which the answers don't read.",
+    "verified_voting_audit_recount_laws": "The website shows texts and links from this table that its contract lacks (issue 331)."
+  },
   "retired": {
     "mail_lifecycle_late_risk": "Its model failed the accuracy test, so its predictions were always empty. The rest repeats an older copy of mail_lifecycle_funnel_7state, usps_spm_county_rollup and mart_2_mail_rejection_lost_votes."
   }

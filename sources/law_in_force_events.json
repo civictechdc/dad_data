@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "When each state's rules on voting by mail, early voting, registration and ID took effect and ended.",
-    "limitations": "From Times, Places and Manner, which is free to reuse with credit (CC BY 4.0). The site keeps adding and correcting records."
+    "limitations": "From Times, Places and Manner, which is free to reuse with credit (CC BY 4.0). Its authors keep adding and correcting records."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://timesplacesandmanner.org/"}],
   "servers": [
@@ -19,31 +19,31 @@
       "name": "law_in_force_events",
       "logicalType": "object",
       "physicalType": "table",
+      "dataGranularityDescription": "One change to one state's rules.",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
       "quality": [{"id": "every_state", "description": "All 50 states and DC have each policy.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT policy, count(DISTINCT \"State_Abbr\") AS states FROM ${object} GROUP BY policy HAVING count(DISTINCT \"State_Abbr\") <> 51) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "every_policy", "description": "All 16 of them are there.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT count(DISTINCT policy) AS kinds FROM ${object} HAVING count(DISTINCT policy) <> 16) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "ends_after_it_starts", "description": "Nothing ends before it starts.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE end_date < effective_date) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
       "properties": [
-        {"name": "event_id", "logicalType": "string", "physicalType": "Utf8", "description": "The record's name on the site.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.id"},
+        {"name": "event_id", "logicalType": "string", "physicalType": "Utf8", "description": "The record's name at Times, Places and Manner.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.id"},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state"},
         {"name": "policy", "logicalType": "string", "physicalType": "Utf8", "description": "What the rule is about, such as drop_boxes.", "required": true, "transformLogic": "code(raw.policy)"},
-        {"name": "value", "logicalType": "string", "physicalType": "Utf8", "description": "The rule's setting, such as yes, no, or strict_photo.", "transformLogic": "raw.value"},
-        {"name": "days", "logicalType": "integer", "physicalType": "Int64", "description": "Number of days associated with the rule when applicable, such as a cure or early-voting window.", "transformLogic": "whole(raw.days)"},
+        {"name": "value", "logicalType": "string", "physicalType": "Utf8", "description": "The rule that took effect, in the words of Times, Places and Manner.", "transformLogic": "raw.value"},
+        {"name": "days", "logicalType": "integer", "physicalType": "Int64", "description": "The number of days, for a rule that has one, such as days of early voting.", "transformLogic": "whole(raw.days)"},
         {"name": "effective_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day it took effect, or 2016-01-01 for one that was already in force.", "required": true, "transformLogic": "raw.effective"},
-        {"name": "effective_precision", "logicalType": "string", "physicalType": "Utf8", "description": "Whether effective_date is exact or on_or_before (for pre-2016 baselines).", "transformLogic": "code(raw.effective_precision)"},
+        {"name": "effective_precision", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the day it took effect is exact, or the rule was in force by that day at the latest.", "transformLogic": "code(raw.effective_precision)"},
         {"name": "end_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day it ended. Empty if it is still in force.", "transformLogic": "raw.ends"},
-        {"name": "ends_kind", "logicalType": "string", "physicalType": "Utf8", "description": "How the rule ended, such as expired, superseded, stayed, or vacated.", "transformLogic": "code(raw.ends_kind)"},
+        {"name": "ends_kind", "logicalType": "string", "physicalType": "Utf8", "description": "How it ended, such as expired, replaced or blocked by a court. Empty if it is still in force.", "transformLogic": "code(raw.ends_kind)"},
         {"name": "is_temporary", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether it was for a limited time, such as the pandemic.", "required": true, "transformLogic": "yes(raw.temporary)"},
         {"name": "is_judicial_override", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a court made the change.", "required": true, "transformLogic": "code(raw.source_type) IN ('court_order', 'court_stay', 'consent_decree')"},
         {"name": "source_type", "logicalType": "string", "physicalType": "Utf8", "description": "What made the change, such as a statute or a court order.", "required": true, "transformLogic": "code(raw.source_type)"},
-        {"name": "citation_raw", "logicalType": "string", "physicalType": "Utf8", "description": "The legal citation as published in the source file.", "transformLogic": "raw.citation"},
-        {"name": "citation_normalized", "logicalType": "string", "physicalType": "Utf8", "description": "Currently a copy of citation_raw. The import preserves the publisher's spelling and formatting.", "transformLogic": "raw.citation"},
-        {"name": "source_url", "logicalType": "string", "physicalType": "Utf8", "description": "Primary document or statutory URL from the publisher.", "transformLogic": "raw.url"},
-        {"name": "enacted_date", "logicalType": "string", "physicalType": "Utf8", "description": "The date the law or order was enacted, when recorded.", "transformLogic": "raw.enacted"},
-        {"name": "first_election", "logicalType": "string", "physicalType": "Utf8", "description": "First general election cycle affected by the rule change, when recorded.", "transformLogic": "raw.first_election"},
+        {"name": "citation_raw", "logicalType": "string", "physicalType": "Utf8", "description": "The law or court case, as the publisher cites it.", "transformLogic": "raw.citation"},
+        {"name": "source_url", "logicalType": "string", "logicalTypeOptions": {"pattern": "^https?://"}, "physicalType": "Utf8", "description": "The page the publisher used as its source.", "required": true, "transformLogic": "raw.url"},
+        {"name": "enacted_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day the change was passed. Empty when not given.", "transformLogic": "raw.enacted"},
+        {"name": "first_election", "logicalType": "string", "physicalType": "Utf8", "description": "The first general election it applied to. Empty when not given.", "transformLogic": "raw.first_election"},
         {"name": "supersedes_event_id", "logicalType": "string", "physicalType": "Utf8", "description": "The records it replaces, with semicolons between them.", "transformLogic": "raw.supersedes"},
-        {"name": "direction", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the change expands, restricts, is neutral, or has mixed access effects.", "transformLogic": "code(raw.direction)"},
-        {"name": "locations", "logicalType": "string", "physicalType": "Utf8", "description": "Sub-state scope or localities when a rule applies to specific jurisdictions.", "transformLogic": "raw.locations"},
-        {"name": "notes", "logicalType": "string", "physicalType": "Utf8", "description": "Plain-language context or caveats recorded by the publisher.", "transformLogic": "raw.notes"},
-        {"name": "source_name", "logicalType": "string", "physicalType": "Utf8", "description": "Short name of the bill, ballot measure, order, or baseline provision.", "transformLogic": "raw.source_name"}
+        {"name": "direction", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the publisher says that the change makes voting easier (expands), harder (restricts), both (mixed) or neither (neutral).", "transformLogic": "code(raw.direction)"},
+        {"name": "locations", "logicalType": "string", "physicalType": "Utf8", "description": "Details about places, such as how many drop boxes each county needs, written as JSON.", "transformLogic": "raw.locations"},
+        {"name": "notes", "logicalType": "string", "physicalType": "Utf8", "description": "The publisher's notes.", "transformLogic": "raw.notes"},
+        {"name": "source_name", "logicalType": "string", "physicalType": "Utf8", "description": "The publisher's short name for that source.", "required": true, "transformLogic": "raw.source_name"}
       ]
     }
   ]

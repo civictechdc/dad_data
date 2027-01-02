@@ -50,6 +50,7 @@ import { buildStateTileMap, toCardSummary } from './views.js';
 import { isWithinState } from '../within-state.js';
 import { checkTestWords, type CheckTest } from '../check-test.js';
 import { percent } from '../percent.js';
+import { lawEventSource } from '../safe-url.js';
 
 export type Kpis = QuestionDetailResponse['kpis'];
 
@@ -620,6 +621,7 @@ export function buildPage(
     .map((e) => {
       const abbr = str(e.State_Abbr).toUpperCase();
       const policyKey = str(e.policy);
+      const source = lawEventSource(str(e.source_name), str(e.source_url));
       return {
         id: str(e.event_id) || `${abbr}-${policyKey}-${str(e.effective_date)}`,
         stateAbbr: abbr,
@@ -630,7 +632,7 @@ export function buildPage(
         effectiveDate: str(e.effective_date),
         isJudicialOverride: Boolean(e.is_judicial_override),
         ended: store.endedRules.get(str(e.event_id)) ?? '',
-        citation: str(e.citation_normalized) || str(e.citation_raw),
+        ...(source ? { source } : {}),
         notes: str(e.notes),
       };
     });
