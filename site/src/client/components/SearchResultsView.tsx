@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { publicText, tableLabel } from '../../server/catalog';
-import { LAYER_LABELS, safeQuestionPath, type LayerKey } from '../../server/topics';
+import { LAYER_LABELS, safeQuestionPath, TOPICS, type LayerKey } from '../../server/topics';
 import type { SearchResponse } from '../../server/types';
 import {
   EAVS_EXACT_KEY_TABLES, EAVS_ROW_SEARCH_TABLES, MAX_PAGE,
@@ -54,6 +54,7 @@ export function SearchResultsView({
     });
   };
   const bestItemId = data.bestMatch ? extractVoteTargetId(data.bestMatch.to) : '';
+  const ownVoteHref = safeHttpUrl(data.ownVote?.href);
 
   return (
     <>
@@ -63,15 +64,31 @@ export function SearchResultsView({
         </div>
       )}
 
+      {data.ownVote && (
+        <div className="dd-card px-4 py-2 text-[15px] text-[var(--ink-soft)]">
+          This site has records of past elections. To register, find your polling place or check on your ballot, ask your election office.
+          {ownVoteHref && (
+            <>
+              {' '}
+              <a href={ownVoteHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline">
+                {data.ownVote.label} ↗
+              </a>
+            </>
+          )}
+        </div>
+      )}
+
       {data.bestMatch && (
         <section aria-label="Best match" className="night-band rounded-[8px] p-6">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <span className="eyebrow text-[var(--orange-on-night)]">
               Best match · {data.bestMatch.kind}
             </span>
-            <span className="font-mono-data text-[12px] text-[var(--on-night-muted)]">
-              {data.bestMatch.badge}
-            </span>
+            {data.bestMatch.badge && (
+              <span className="font-mono-data text-[12px] text-[var(--on-night-muted)]">
+                {data.bestMatch.badge}
+              </span>
+            )}
           </div>
           <h2 className="font-serif text-[28px] font-semibold m-0 mb-2">
             <Link
@@ -98,9 +115,17 @@ export function SearchResultsView({
       {data.query && data.totalCount === 0 && !(data.liveRows?.rows.length) && (
         <div className="dd-card p-6">
           <p className="m-0 text-[16px] text-[var(--ink-soft)]">
-            Nothing matched “{data.query}”. Try a county or state name, a city's ZIP code, or one word such as{' '}
-            <em>mail</em> or <em>removed</em>.
+            Nothing matched “{data.query}”. Try a county or state name, a city's ZIP code, or one of the topics on this site:
           </p>
+          <ul className="list-none m-0 mt-2 p-0 flex flex-wrap gap-x-5">
+            {TOPICS.map((t) => (
+              <li key={t.slug}>
+                <Link to={`/topics/${t.slug}`} className="inline-flex items-center min-h-[44px] text-[15px] text-[var(--blue)] underline">
+                  {t.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -125,6 +150,34 @@ export function SearchResultsView({
                 <div className="eyebrow mb-1">{p.badge}</div>
                 <div className="font-serif text-[19px] font-semibold text-[var(--ink)]">{p.title}</div>
                 <div className="text-[13px] text-[var(--ink-muted)] mt-1">{p.subtitle}</div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {data.wordsNote && (
+        <div className="dd-card p-4">
+          <p className="m-0 text-[15px] text-[var(--ink-soft)]">{data.wordsNote}</p>
+        </div>
+      )}
+
+      {(data.groups.answers ?? []).length > 0 && (
+        <section aria-labelledby="res-answers">
+          <h2 id="res-answers" className="font-serif text-[24px] font-semibold m-0 mb-3">
+            On the site's pages ({(data.groups.answers ?? []).length})
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {(data.groups.answers ?? []).map((a, idx) => (
+              <Link
+                key={`${a.to} ${a.title}`}
+                to={a.to}
+                onClick={() => emitClick('answer', idx + 1, extractVoteTargetId(a.to))}
+                className="dd-card p-4 no-underline hover:border-[var(--ink)] transition-colors"
+              >
+                <div className="eyebrow mb-1">{a.from}</div>
+                <div className="font-serif text-[20px] font-semibold text-[var(--ink)] mb-1">{a.title}</div>
+                {a.text && <p className="text-[14px] text-[var(--ink-soft)] m-0 line-clamp-2">{a.text}</p>}
               </Link>
             ))}
           </div>
