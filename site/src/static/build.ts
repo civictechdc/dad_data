@@ -7,76 +7,28 @@
  *
  * Run with `npm run build:static`. The result is in dist/site.
  */
+import { fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
-import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
 import { handleApi } from '../server/api-routes.js';
 import { SHOW_LIVE_WAIT_TIMES, TOPICS } from '../server/topics.js';
 import { SITE_PAGES } from '../site-pages.js';
-import type { HomeSummaryResponse, StateDetailResponse, DataLibraryResponse, DistrictSummary, TopicDetailResponse } from '../server/types.js';
-import { townPath } from '../places.js';
+import type { HomeSummaryResponse, DataLibraryResponse, DistrictSummary, TopicDetailResponse } from '../server/types.js';
 import { loadChanges } from '../server/changed-numbers.js';
 import { loadMoreAnswers } from '../server/compared.js';
 import { loadComments } from '../server/office-comments.js';
 import { loadUnusual } from '../server/unusual-numbers.js';
-import { getDdkCatalog, loadedTables } from '../server/ddk-client.js';
+import { getDdkCatalog } from '../server/ddk-client.js';
 import type { SearchIndex } from '../server/search.js';
-import { catalogFile, fits, savedAnswer, tableFile, type SavedTable } from './files.js';
-import { placeNotes, type PlaceNotes } from './place-notes.js';
-import { packYears, pastYearsFile } from './past-years.js';
+import { catalogFile, savedAnswer } from './files.js';
+import { OUT, save, savePastYears, saveTables, write, type Page } from './save.js';
+import type { Finish, StateJob } from './state-worker.js';
 
-const OUT = path.resolve('dist/site');
 const SITE_NAME = 'Data and Democracy';
 const SITE_URL = (process.env.SITE_URL ?? '').replace(/\/+$/, '');
-
-async function write(file: string, body: string | Buffer): Promise<void> {
-  const target = path.join(OUT, file);
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  await fs.writeFile(target, body);
-}
-
-/** Asks the site's own code for an answer and saves it under the name the browser will look for. */
-async function save<T>(address: string): Promise<T> {
-  const url = new URL(address, 'http://localhost');
-  const [result, saved] = [await handleApi(url.pathname, url.searchParams), savedAnswer(url.pathname, url.searchParams)];
-  if (!result || !('json' in result)) throw new Error(`No answer for ${address}`);
-  if (!saved || Object.keys(saved.mustMatch).length > 0) throw new Error(`The browser would not look for ${address}`);
-  await write(saved.file, JSON.stringify(result.json));
-  return result.json as T;
-}
-
-/**
- * Saves the answers for a place's other elections, one file for each place. The year its page opens with has its own
- * file already: the latest for most, an earlier one for a few towns. Years without an answer are left out.
- * It goes year by year, because places of one state and year share most of the work.
- */
-async function savePastYears(places: ReadonlyMap<string, number>, years: readonly number[]): Promise<void> {
-  const files = new Map<string, Map<number, Record<string, unknown>>>();
-  for (const year of years) {
-    for (const [address, openingYear] of places) {
-      if (year === openingYear) continue;
-      const url = new URL(`${address}?year=${year}`, 'http://localhost');
-      const saved = savedAnswer(url.pathname, url.searchParams);
-      const file = saved && pastYearsFile(saved);
-      if (!file) throw new Error(`The browser would not look for past years of ${address}`);
-      const result = await handleApi(url.pathname, url.searchParams);
-      if (!result || !('json' in result) || !fits(result.json, saved.mustMatch)) continue;
-      files.set(file, (files.get(file) ?? new Map()).set(year, result.json));
-    }
-  }
-  for (const [file, answers] of files) await write(file, gzipSync(JSON.stringify(packYears(answers))));
-}
-
-interface Page {
-  path: string;
-  title: string;
-  description?: string;
-  notes?: string;
-  /** The address of the answer that the page opens with. */
-  opensWith?: string;
-}
 
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -135,8 +87,49 @@ async function fetchEarly(html: string, { opensWith }: Page): Promise<string> {
   );
 }
 
-async function saveAnswers(): Promise<Page[]> {
+/** Saves the pages of every state in several processes at once. Each needs about 2 GB of memory, so there are at most four. */
+async function saveStates(jobs: StateJob[], last: Finish): Promise<Page[]> {
+  const saved = new Map<string, Page[]>();
+  // The largest first, so that no process is left alone with one at the end.
+  const waiting = [...jobs].sort((a, b) => a.counties + a.towns.length - (b.counties + b.towns.length));
+  const run = () =>
+    new Promise<void>((resolve, reject) => {
+      const worker = fork(path.resolve('src/static/state-worker.ts'));
+      let job: StateJob | undefined;
+      const handOut = () => {
+        job = waiting.pop();
+        worker.send(job ?? last);
+      };
+      worker.on('message', (pages) => {
+        saved.set(job!.stateAbbr, pages as Page[]);
+        handOut();
+      });
+      worker.on('error', reject);
+      worker.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`The pages of ${job?.stateAbbr ?? 'the last states'} were not saved`))));
+      handOut();
+    });
+  await Promise.all(Array.from({ length: Math.min(4, availableParallelism()) }, run));
+  return jobs.flatMap((j) => saved.get(j.stateAbbr)!);
+}
+
+async function saveAnswers(last: Finish): Promise<Page[]> {
   const pages: Page[] = [];
+  // The map shows the 50 states and D.C. Search also finds places in the territories, so they need pages too.
+  const map = await save<{ availableYears: number[]; measureOptions: Array<{ key: string }>; states: Array<{ stateAbbr: string }> }>(
+    '/api/places/states',
+  );
+  const index = await save<SearchIndex>('/api/search-index');
+  const allStates = [...new Set([...map.states, ...index.counties, ...(index.vcus ?? [])].map((place) => place.stateAbbr))];
+  const statePages = saveStates(
+    allStates.map((stateAbbr) => ({
+      stateAbbr,
+      counties: index.counties.filter((c) => c.stateAbbr === stateAbbr).length,
+      towns: (index.vcus ?? []).filter((v) => v.stateAbbr === stateAbbr),
+      years: map.availableYears,
+    })),
+    last,
+  );
+
   const home = await save<HomeSummaryResponse>('/api/ddk/summary');
   await save('/api/findings');
   await save('/api/method');
@@ -186,9 +179,6 @@ async function saveAnswers(): Promise<Page[]> {
   }
 
   // Every year and measure of the national map, and the first view of each measure in Explore.
-  const map = await save<{ availableYears: number[]; measureOptions: Array<{ key: string }>; states: Array<{ stateAbbr: string }> }>(
-    '/api/places/states',
-  );
   for (const year of map.availableYears) {
     // Lists and charts for older elections are put together in the browser, from the tables read here.
     await loadChanges(year);
@@ -230,41 +220,13 @@ async function saveAnswers(): Promise<Page[]> {
   // One small file for each first three digits, so looking up a ZIP code downloads only its neighbors.
   for (let n = 0; n < 1000; n++) await save(`/api/places/zips/${String(n).padStart(3, '0')}`);
 
-  // The map shows the 50 states and D.C. Search also finds places in the territories, so they need pages too.
-  const index = await save<SearchIndex>('/api/search-index');
-  const allStates = [...new Set([...map.states.map((s) => s.stateAbbr), ...index.counties.map((c) => c.stateAbbr), ...(index.vcus ?? []).map((v) => v.stateAbbr)])];
-  for (const stateAbbr of allStates) {
-    const abbr = stateAbbr.toLowerCase();
-    const opensWith = new Map<string, number>();
-    const savePlace = async <T extends { year: number }>(address: string): Promise<T> => {
-      const answer = await save<T>(address);
-      opensWith.set(address, answer.year);
-      return answer;
-    };
-    const state = await savePlace<StateDetailResponse>(`/api/places/state/${abbr}`);
-    await save(`/api/places/state/${abbr}/vcus`);
-    pages.push({ path: `/places/${abbr}`, title: state.stateName, description: state.summarySentence, notes: placeNotes(state), opensWith: `/api/places/state/${abbr}` });
-    for (const c of state.countyGrid) {
-      const county = await savePlace<PlaceNotes & { summarySentence: string }>(`/api/places/county/${c.fips}`);
-      pages.push({ path: `/places/${abbr}/${c.fips}`, title: `${c.countyName}, ${stateAbbr}`, description: county.summarySentence, notes: placeNotes(county), opensWith: `/api/places/county/${c.fips}` });
-    }
-    for (const t of (index.vcus ?? []).filter((v) => v.stateAbbr === stateAbbr)) {
-      const address = `/api/places/town/${encodeURIComponent(t.geoId)}`;
-      const town = await savePlace<PlaceNotes & { summarySentence: string }>(address);
-      pages.push({ path: townPath(t.stateAbbr, t.geoId), title: `${t.name}, ${t.stateAbbr}`, description: town.summarySentence, notes: placeNotes(town), opensWith: address });
-    }
-    await savePastYears(opensWith, map.availableYears);
-  }
+  await saveTables(last.buildId);
+  pages.push(...(await statePages));
   return pages;
 }
 
-async function saveTables(buildId: string): Promise<void> {
-  for (const { key, rows, columns } of loadedTables()) {
-    const names = rows.length > 0 ? Object.keys(rows[0] ?? {}) : columns;
-    const table: SavedTable = { rowCount: rows.length, columns: Object.fromEntries(names.map((c) => [c, rows.map((r) => r[c] ?? null)])) };
-    await write(tableFile(buildId, key), JSON.stringify(table));
-  }
-  // Pages about single tables are already saved, so the browser needs no column descriptions or download links.
+/** Pages about single tables are already saved, so the browser needs no column descriptions or download links. */
+async function saveCatalog(buildId: string): Promise<void> {
   const { tableMap: _, ...catalog } = await getDdkCatalog();
   await write(
     catalogFile(buildId),
@@ -332,8 +294,8 @@ await build({
 });
 const assets = await fs.readdir(path.join(OUT, 'assets'));
 await keepLastScripts(assets);
-const pages = await saveAnswers();
-await saveTables(buildId);
+const pages = await saveAnswers({ buildId, releaseId: activeReleaseId });
+await saveCatalog(buildId);
 await savePages(pages);
 await write(
   '/version.json',
