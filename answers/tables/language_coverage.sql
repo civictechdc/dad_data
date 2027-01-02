@@ -1,5 +1,8 @@
 -- Which election offices must help voters in another language under Section 203 of the Voting
 -- Rights Act, one row per office and language. Each year uses the latest list made by then.
+-- The list also names California, Florida and Texas as states. That duty stops at the state: "In the
+-- cases where a state is covered, those counties or county equivalents not displayed in the
+-- attachment are exempt from the obligation" (86 FR 69611).
 WITH areas AS (
   SELECT v.determination_year, upper(v.level) AS level, s.state_fips, v.place_name AS name, v.language,
          v.county_fips_2020 AS county, v.town_code AS town,
@@ -35,10 +38,7 @@ WITH areas AS (
   LEFT JOIN (SELECT DISTINCT determination_year, county FROM areas WHERE level = 'COUNTY') a
     ON a.determination_year = o.determination_year AND a.county = o.county_fips_2020
 ), matched AS (
-  SELECT k.eavs_row_id, 'statewide' AS level, a.language, a.name
-  FROM keyed k JOIN areas a ON a.determination_year = k.determination_year AND a.level = 'STATE' AND a.state_fips = k.state_fips
-  UNION ALL
-  SELECT k.eavs_row_id, 'county', a.language, a.name
+  SELECT k.eavs_row_id, 'county' AS level, a.language, a.name
   FROM keyed k JOIN areas a ON a.determination_year = k.determination_year AND a.level = 'COUNTY' AND a.county = k.county
   WHERE k.state_fips <> '02' AND right(a.county, 3) <> '000'
   UNION ALL

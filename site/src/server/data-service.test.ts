@@ -365,7 +365,8 @@ test('Places summary returns a 51-state national tileMap for any valid measure',
   const mailMap = await getAllStatesSummary(2024, 'mail_rejection_rate');
   assert.equal(mailMap.measureKey, 'mail_rejection_rate');
   assert.equal(mailMap.tileMap.states.length, 51);
-  assert.ok(mailMap.tileMap.states.filter((s) => s.value !== null).length >= 40);
+  // Wave 1B cure_rej_bad withholds 151 counties across 17 states, leaving 36 states above the 80% coverage floor (46 pre-Wave-3B).
+  assert.ok(mailMap.tileMap.states.filter((s) => s.value !== null).length >= 35);
 });
 
 test('County historical cycles include pre-2008 rows when present in Parquet', async () => {
@@ -465,9 +466,9 @@ test('getExploreData keeps the asked level and names the levels that have number
   assert.equal(turnout.reportedCount, 0);
   assert.deepEqual(turnout.otherLevels.map((l) => l.level), ['state']);
 
-  const texasTowns = await getExploreData({ measure: 'mail_rejection_rate', level: 'town', state: 'TX', year: 2024 });
-  assert.equal(texasTowns.totalMatched, 0);
-  assert.deepEqual(texasTowns.otherLevels.map((l) => l.level), ['county', 'state']);
+  const georgiaTowns = await getExploreData({ measure: 'mail_rejection_rate', level: 'town', state: 'GA', year: 2024 });
+  assert.equal(georgiaTowns.totalMatched, 0);
+  assert.deepEqual(georgiaTowns.otherLevels.map((l) => l.level), ['county', 'state']);
 
   const counties = await getExploreData({ measure: 'mail_rejection_rate', level: 'county', year: 2024 });
   assert.deepEqual(counties.otherLevels, []);
@@ -527,4 +528,48 @@ test('Explore marks a number that rests on an unusual one, in the table and in t
   assert.ok(marked.size > 0, 'the check must look at something');
   assert.ok(marked.size < 300, `${marked.size}: a mark on most places says nothing`);
   for (const id of [...marked].slice(0, 5)) assert.ok((await county(id, 2024))!.unusual, `${id} says so on its own page too`);
+});
+
+test('Explore hideErrata=true keeps Maine 2024 visible across state, county, and town levels despite filled_in pre-fills', async () => {
+  for (const measure of ['reporting_score', 'mail_rejection_rate', 'uocava_rejection_rate'] as const) {
+    const states = await getExploreData({
+      measure,
+      level: 'state',
+      year: 2024,
+      state: 'ME',
+      hideErrata: true,
+    });
+    assert.ok(
+      states.rows.some((r) => r.id === 'ME' && !r.hasErrata),
+      `ME 2024 must remain visible under hideErrata=true for state ${measure}`,
+    );
+  }
+
+  const meCounties = await getExploreData({
+    measure: 'reporting_score',
+    level: 'county',
+    year: 2024,
+    state: 'ME',
+    hideErrata: true,
+    pageSize: 50,
+  });
+  assert.equal(meCounties.totalMatched, 16, 'all 16 Maine counties must remain visible under hideErrata=true');
+  assert.ok(meCounties.rows.every((r) => !r.hasErrata));
+
+  const meTowns = await getExploreData({
+    measure: 'reporting_score',
+    level: 'town',
+    year: 2024,
+    state: 'ME',
+    hideErrata: true,
+    pageSize: 50,
+  });
+  assert.ok(meTowns.totalMatched >= 400, `expected >= 400 Maine towns visible under hideErrata=true, got ${meTowns.totalMatched}`);
+
+  const meDetail = (await getStateDetail('ME', 2024, 'reporting_score'))!;
+  assert.ok(meDetail.errata.some((e) => e.marks === 'filled_in'), 'filled_in notes remain visible in KnownErrors');
+  assert.ok(
+    meDetail.countyGrid.some((tile) => !tile.hasErrata),
+    'Maine county grid tiles must not all be flagged hasErrata by filled_in pre-fills',
+  );
 });

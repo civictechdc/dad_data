@@ -1,7 +1,7 @@
 // How completely the states answer the federal survey: each state's score, and the finding about the ones that left
 // the most out. Pure functions over the loaded store.
 
-import { cleanNumeric, computeQuantiles, erratumMatchesPlace, formatMeasureValue } from './analytics.js';
+import { cleanNumeric, computeQuantiles, erratumMatchesPlace, formatMeasureValue, isDataError } from './analytics.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, MEASURE_SPECS, str, type CoreStore } from './core-store.js';
 import { CHECKS_GLOSSARY, countChecks, ELECTION_OFFICE_LINK, FINDING_RULES, isPresent, KIND_LABEL, median, pageOf } from './finding-parts.js';
 import { countOf, fractionWords, makeCheck, yearSpan } from './narrative.js';
@@ -103,7 +103,11 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
   const lowAbbrs = new Set(low.map((s) => s.stateAbbr));
   const others = rep.states.filter((s) => !lowAbbrs.has(s.stateAbbr));
   const withErrata = (group: Array<{ stateAbbr: string }>) =>
-    group.filter((s) => (store.errataByState.get(s.stateAbbr) ?? []).some((e) => erratumMatchesPlace(e, { stateAbbr: s.stateAbbr, year }))).length;
+    group.filter((s) =>
+      (store.errataByState.get(s.stateAbbr) ?? []).some(
+        (e) => isDataError(e) && erratumMatchesPlace(e, { stateAbbr: s.stateAbbr, year }),
+      ),
+    ).length;
 
   // The headline is this count of states, so neither it nor its counties can check it.
   const basis: ContextNote[] = [

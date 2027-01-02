@@ -484,9 +484,14 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         "CASE WHEN flags = '' THEN list_value(regexp_extract(text, pattern, 1)) "
         "ELSE list_value(regexp_extract(text, pattern, 1, flags)) END"
     )
-    add_functions(con, "code", "place_name", "reported", "unless", "vcu_admin_grain", "office_fips")
+    add_functions(con, "code", "place_key", "place_name", "reported", "unless")
+    add_functions(con, "vcu_admin_grain", "office_fips")
     con.execute(
         """
+        CREATE TABLE census_places AS SELECT * FROM (VALUES
+          ('33011', 'Hillsborough County', 'HILLSBOROUGH'), ('3301145140', 'Manchester city', 'MANCHESTER'),
+          ('2303165725', 'Sanford city', 'SANFORD'), ('5002303175', 'Barre city', 'BARRE'), ('5002303250', 'Barre town', 'BARRE'))
+          c(place_id, place_name, place_key);
         CREATE TABLE jurisdictions AS SELECT * FROM (VALUES
           (2004, 'ME', '2004|ME|2302913610|CODYVILLE PLT|1', '2302913610', NULL::VARCHAR, 'CODYVILLE PLT', '23029', '23029', 'municipality_single_county', NULL::VARCHAR, 100.0),
           (2004, 'NH', '2004|NH|3301145140|MANCHESTER 00|1', '3301145140', NULL::VARCHAR, 'MANCHESTER 00', '33011', '33011', 'municipality_single_county', NULL::VARCHAR, 5000.0),
@@ -500,7 +505,12 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         """
     )
     con.execute("""
-        INSERT INTO dim_state VALUES ('WI', '55'), ('MI', '26'), ('CT', '09');
+        INSERT INTO dim_state VALUES ('WI', '55'), ('MI', '26'), ('CT', '09'), ('VT', '50');
+        INSERT INTO jurisdictions ("Year","State_Abbr",eavs_row_id,canonical_geo_id,"FIPSCode","Jurisdiction_Name",
+                                  county_fips_2020,geo_resolution) VALUES
+          (2024,'ME','d','2303165760','2303165760','SANFORD','23031','municipality_single_county'),
+          (2024,'VT','e','5002399999','5002399999','BARRE','50023','municipality_single_county'),
+          (2024,'VT','f','5000724400','5000724400','ESSEX JUNCTION','50007','municipality_single_county');
         INSERT INTO mi_spending VALUES ('1', 'Town', '26001', 'town');
         INSERT INTO jurisdictions ("Year","State_Abbr",eavs_row_id,canonical_geo_id,
                                   "FIPSCode","Jurisdiction_Name",geo_resolution) VALUES
@@ -530,6 +540,78 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         ("MI_COA_MI-1", None, None),
         ("WI_09175", None, "2004"),
     ]
+    # Sanford is found by its name, since the survey has an old code. Two places are called Barre, so the name doesn't say.
+    assert con.execute("""
+        SELECT "Jurisdiction_Name", vcu_admin_grain FROM dim_vcu_jurisdiction
+        WHERE "State_Abbr" IN ('ME', 'NH', 'VT') AND geo_resolution <> 'statewide' ORDER BY 1
+    """).fetchall() == [
+        ("BARRE", "town"),
+        ("BERLIN 01", "ward"),
+        ("CODYVILLE PLT", "plantation"),
+        ("ESSEX JUNCTION", "city"),
+        ("MANCHESTER 00", "city"),
+        ("SANFORD", "city"),
+    ]
+
+
+def test_dim_vcu_jurisdiction_census_grain_edge_cases_and_wi_strip() -> None:
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat)")
+    con.execute(
+        "CREATE MACRO regexp_match(text, pattern, flags := '') AS "
+        "CASE WHEN flags = '' THEN list_value(regexp_extract(text, pattern, 1)) "
+        "ELSE list_value(regexp_extract(text, pattern, 1, flags)) END"
+    )
+    add_functions(con, "code", "place_key", "place_name", "reported", "unless")
+    add_functions(con, "vcu_admin_grain", "office_fips")
+    con.execute(
+        """
+        CREATE TABLE census_places AS SELECT * FROM (VALUES
+          ('2501501360', 'Amherst Town city', 'AMHERST'),
+          ('3301726020', 'Farmington town', 'FARMINGTON'),
+          ('3300704000', 'Beans purchase', 'BEANS'),
+          ('2300911930', 'Central Hancock UT', 'CENTRALHANCOCKUT'),
+          ('2302956700', 'Passamaquoddy Indian Township Reservation', 'PASSAMAQUODDYINDIANRESERVATION'),
+          ('2302959650', 'Passamaquoddy Pleasant Point Reservation', 'PASSAMAQUODDYPLEASANTPOINTRESERVATION'),
+          ('5511572925', 'Shawano city', 'SHAWANO')
+        ) c(place_id, place_name, place_key);
+        CREATE TABLE jurisdictions AS SELECT * FROM (VALUES
+          (2024, 'MA', '2024|MA|2501501325|AMHERST TOWN|1', '2501501325', '2501501325', 'AMHERST TOWN', '25015', '25015', 'municipality_single_county'),
+          (2012, 'NH', '2012|NH|3301726020|FARMINGTON 00|1', '3301726020', '3301726020', 'FARMINGTON 00', '33017', '33017', 'municipality_single_county'),
+          (2024, 'NH', '2024|NH|3301726020|FARMINGTON 01|1', '3301726020', '3301726020', 'FARMINGTON 01', '33017', '33017', 'municipality_single_county'),
+          (2024, 'NH', '2024|NH|3301145141|MANCHESTER 01|1', '3301145141', '3301145141', 'MANCHESTER 01', '33011', '33011', 'municipality_single_county'),
+          (2024, 'NH', '2024|NH|3300704000|BEAN''S PURCHASE 00|1', '3300704000', '3300704000', 'BEAN''S PURCHASE 00', '33007', '33007', 'municipality_single_county'),
+          (2024, 'ME', '2024|ME|2300911930|CENTRAL HANCOCK UT|1', '2300911930', '2300911930', 'CENTRAL HANCOCK UT', '23009', '23009', 'municipality_single_county'),
+          (2024, 'ME', '2024|ME|2302956700|PASSAMAQUODDY INDIANSHIP RESERVATI|1', '2302956700', '2302956700', 'PASSAMAQUODDY INDIANSHIP RESERVATI', '23029', '23029', 'municipality_single_county'),
+          (2024, 'ME', '2024|ME|2302959650|PLEASANT POINT VOTING D|1', '2302959650', '2302959650', 'PLEASANT POINT VOTING D', '23029', '23029', 'municipality_single_county'),
+          (2024, 'WI', '2024|WI|WI_55115_GRANT|TOWN OF GRANT - SHAWANO COUNTY|1', 'WI_55115_GRANT', NULL::VARCHAR, 'TOWN OF GRANT - SHAWANO COUNTY', '55115', '55115', 'municipality_single_county'),
+          (2024, 'WI', '2024|WI|WI_55115_GRANT_BARE|GRANT - SHAWANO COUNTY|1', 'WI_55115_GRANT_BARE', NULL::VARCHAR, 'GRANT - SHAWANO COUNTY', '55115', '55115', 'municipality_single_county')
+        ) t("Year", "State_Abbr", eavs_row_id, canonical_geo_id, "FIPSCode", "Jurisdiction_Name",
+            county_fips_2022, county_fips_2020, geo_resolution);
+        CREATE TABLE ct_towns (legacy_cousub_fips VARCHAR, town_name VARCHAR, planning_region_fips VARCHAR);
+        CREATE TABLE mi_spending (place_id VARCHAR, place_name VARCHAR, county_fips_2022 VARCHAR, place_type VARCHAR);
+        CREATE TABLE dim_state AS SELECT * FROM (VALUES ('MA', '25'), ('ME', '23'), ('NH', '33'), ('WI', '55')) t("State_Abbr", state_fips);
+        CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES ('25015'), ('33017'), ('33011'), ('33007'), ('23009'), ('23029'), ('55115')) t(county_fips_2022);
+        """
+    )
+    con.execute(
+        f"CREATE TABLE dim_vcu_jurisdiction AS {_duck_sql('dim_vcu_jurisdiction').replace('first_value(', 'first(')}"
+    )
+    got = dict(
+        con.execute("SELECT canonical_geo_id, vcu_admin_grain FROM dim_vcu_jurisdiction").fetchall()
+    )
+    assert got == {
+        "2501501325": "city",
+        "3301726020": "town",
+        "3301145141": "ward",
+        "3300704000": "unincorporated_place",
+        "2300911930": "unincorporated_place",
+        "2302956700": "reservation",
+        "2302959650": "voting_district",
+        "WI_55115_GRANT": "town",
+        # Negative control: stripping " - SHAWANO COUNTY" prevents mis-join to Shawano city.
+        "WI_55115_GRANT_BARE": "town",
+    }
 
 
 def test_county_totals_normalizes_sd_46113_to_46102() -> None:

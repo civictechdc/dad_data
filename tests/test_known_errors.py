@@ -550,7 +550,6 @@ def test_live_assets_no_bogus_counties_or_false_statewide_escalations() -> None:
 def test_office_errors_joins_mart_9_on_canonical_geo_id() -> None:
     con = _new_duckdb_conn()
     for stmt in (
-        "CREATE MACRO vcu_admin_grain(st, nm, res) AS res",
         "CREATE MACRO impossible_mail(a, b, c, d, e) AS false",
         "CREATE MACRO counted_as_sent(y, s, a, b, c, d) AS false",
         "CREATE MACRO mail_rejections_unsure(y, s, a, b, c, d, e) AS false",
@@ -589,6 +588,7 @@ def test_office_errors_joins_mart_9_on_canonical_geo_id() -> None:
         CREATE TABLE towns ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
             code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, canonical_geo_id VARCHAR);
         CREATE TABLE language_coverage (eavs_row_id VARCHAR, level VARCHAR, language VARCHAR);
+        CREATE TABLE dim_vcu_jurisdiction (canonical_geo_id VARCHAR, vcu_admin_grain VARCHAR);
         CREATE TABLE timeseries_codes (eavs_row_id VARCHAR, turnout_ed DOUBLE, turnout_ev DOUBLE);
         CREATE TABLE verified_voting_dre_audit_2024_jurisdiction (
             eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
@@ -948,3 +948,28 @@ def test_docspec_known_errors_end_to_end(tmp_path: Path) -> None:
         (2020, "MO", "2938000000"): ("2938000000", True, False),
         (2024, "CT", "0900174190"): ("0900174190", True, True),
     }
+
+
+def test_filled_in_marks_excluded_from_error_views() -> None:
+    """Non-error form pre-fills (marks='filled_in') must never enter state_errors, county_errors, or office_errors."""
+    con = _new_duckdb_conn()
+    con.executemany(
+        "INSERT INTO upstream_errata VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            ("HI_2024_KALAWAO_FILLED_IN", "HI", "2024", "jurisdiction", "1500500000", "filled_in"),
+            ("ME_2024_OVERSEAS_FILLED_IN", "ME", "2024", "statewide", None, "filled_in"),
+            ("ME_2024_OVERSEAS_OFFICE_FILLED_IN", "ME", "2024", "jurisdiction", "23", "filled_in"),
+            ("TX_2024_REAL_ERROR", "TX", "2024", "statewide", None, "error;turnout"),
+        ],
+    )
+    _build_error_views(con)
+
+    assert con.execute('SELECT "Year", "State_Abbr" FROM state_errors').fetchall() == [(2024, "TX")]
+    assert con.execute("SELECT count(*) FROM county_errors").fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM office_errors").fetchone()[0] == 0
+    assert (
+        con.execute(
+            "SELECT count(*) FROM known_errors WHERE \"State_Abbr\" IN ('ME', 'HI')"
+        ).fetchone()[0]
+        == 0
+    )

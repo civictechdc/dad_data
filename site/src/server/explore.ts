@@ -7,6 +7,7 @@ import {
   cleanNumeric,
   computeQuantiles,
   erratumMatchesPlace,
+  isDataError,
   formatMeasureValue,
   formatWilsonCI,
   isMaterialPartialCounty,
@@ -216,8 +217,8 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
       const cv = comparedInStates?.get(st.abbr) ?? null;
       const sc = store.scoreStateByStateYear.get(`${year}:${st.abbr}`);
       const repPct = cleanNumeric(sc?.reported_of_applicable_share, { maxRate: 1 });
-      const hasErrata = (store.errataByState.get(st.abbr) ?? []).some((e) =>
-        erratumMatchesPlace(e, { stateAbbr: st.abbr, year, measureKey }),
+      const hasErrata = (store.errataByState.get(st.abbr) ?? []).some(
+        (e) => isDataError(e) && erratumMatchesPlace(e, { stateAbbr: st.abbr, year, measureKey }),
       );
       if (hideErrata && hasErrata) continue;
       if (
@@ -277,7 +278,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
         measureSmallNSuppressed ||
         removalErrataSuppressed ||
         (measureKey === 'voters_per_pollworker' && v.pworkerStatutoryFloorFlag) ||
-        (store.errataByState.get(v.stateAbbr) ?? []).some((e) => erratumAppliesTo(e, place, measureKey));
+        (store.errataByState.get(v.stateAbbr) ?? []).some((e) => isDataError(e) && erratumAppliesTo(e, place, measureKey));
       if (hideErrata && hasErrata) continue;
 
       if (
@@ -319,7 +320,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
       const hasErrata =
         isMaterialPartialCounty(c) ||
         (c.heldBack !== null && getMetricFromCounty(c, measureKey).value === null) ||
-        (store.errataByState.get(c.stateAbbr) ?? []).some((e) => erratumAppliesTo(e, c, measureKey));
+        (store.errataByState.get(c.stateAbbr) ?? []).some((e) => isDataError(e) && erratumAppliesTo(e, c, measureKey));
       if (hideErrata && hasErrata) continue;
       const mv = getMetricFromCounty(c, measureKey);
       if (

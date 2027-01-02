@@ -486,7 +486,7 @@ export function classifyStateTrajectory(
   return { tag: opts.steadyLabel ?? 'HELD STEADY', tone: 'neutral' };
 }
 
-export { erratumMatchesPlace, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
+export { erratumMatchesPlace, isDataError, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
 
 export function formatMeasureValue(
   value: number | null,

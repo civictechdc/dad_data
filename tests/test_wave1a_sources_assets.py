@@ -434,6 +434,7 @@ def test_transparency_scorecard_jurisdiction_conserves_n_asked_with_negative_ano
     )
     con.execute(f"CREATE TABLE timeseries_codes (eavs_row_id VARCHAR, {col_defs})")
     con.execute("CREATE TABLE lost_answer_errors (eavs_row_id VARCHAR, variable VARCHAR)")
+    con.execute("CREATE TABLE filled_in_answers (eavs_row_id VARCHAR, variable VARCHAR)")
     con.execute("CREATE TABLE scorecard_questions (variable VARCHAR)")
 
     # 1 negative anomaly (turnout_tot=-408), 1 blank (regist_tot=NULL), 1 -66, 1 -77, 1 -88, 1 -99, 36 reported.

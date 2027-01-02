@@ -72,6 +72,9 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
         CREATE TABLE dim_state AS SELECT 'ME' AS "State_Abbr", '23' AS state_fips;
         CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES ('23019'), ('23031')) d(county_fips_2022);
         CREATE TABLE historical_places (canonical_geo_id VARCHAR, geo_resolution VARCHAR);
+        CREATE TABLE census_places AS SELECT * FROM (VALUES
+          ('2301955225', 'Old Town city', 'OLD'), ('2303155085', 'Old Orchard Beach town', 'OLDORCHARDBEACH'))
+          c(place_id, place_name, place_key);
         CREATE TABLE vra_sec203 AS SELECT 2021 AS determination_year, 'MCD' AS level,
           'ME' AS "State_Abbr", 'OLD TOWN' AS place_name, 'test' AS language,
           '23019' AS county_fips_2020, '55225' AS town_code;
@@ -90,6 +93,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
     add_functions(
         con,
         "code",
+        "place_key",
         "place_name",
         "reported",
         "unless",
@@ -109,7 +113,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
     assert con.sql("""
         SELECT a."Jurisdiction_Name", a."FIPSCode", d.canonical_geo_id, d.fips_10_digit, d.cousub_geoid_10,
                t.fips_10_digit, d.county_fips_2022, t.county_fips_2020, a.fips_10_digit,
-               a.verifier_jurisdiction, l.level
+               a.verifier_jurisdiction, d.vcu_admin_grain, l.level
         FROM town_offices t JOIN dim_vcu_jurisdiction d USING (canonical_geo_id)
         JOIN verified_voting_dre_audit_2024_jurisdiction a USING (eavs_row_id)
         JOIN language_coverage l USING (eavs_row_id)
@@ -123,6 +127,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
             "23031",
             "2303155085",
             "OLD ORCHARD BEACH",
+            "town",
             None,
         ),
         (
@@ -133,6 +138,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
             "23019",
             "2301955225",
             "OLD TOWN",
+            "city",
             "mcd",
         ),
     ]
@@ -277,3 +283,43 @@ def test_excluded_county_share_uses_registration_as_filed_before_masking() -> No
         assert con.sql(f"""
             SELECT excluded_share, eavs_regist_tot FROM ({_duck_answer_sql("county_totals")})
         """).fetchall() == [(pytest.approx(0.15), 85000)]
+
+
+def test_covered_state_leaves_out_counties_that_the_list_does_not_name() -> None:
+    con = duckdb.connect()
+    con.execute("""
+        CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat);
+        CREATE TABLE dim_state AS SELECT * FROM (VALUES ('CA', '06'), ('MI', '26'), ('WI', '55')) s("State_Abbr", state_fips);
+        CREATE TABLE historical_places (canonical_geo_id VARCHAR, geo_resolution VARCHAR);
+        CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, share_of_people DOUBLE);
+        CREATE TABLE vra_sec203 AS SELECT 2021 AS determination_year, * FROM (VALUES
+            ('State', 'CA', NULL, NULL, 'California', 'Hispanic'),
+            ('County', 'CA', '06073', NULL, 'San Diego County', 'Hispanic'),
+            ('County', 'CA', '06073', NULL, 'San Diego County', 'Filipino'),
+            ('MCD', 'MI', NULL, '16720', 'Clyde township', 'Hispanic'),
+            ('MCD', 'MI', NULL, '27740', 'Fennville city', 'Hispanic'),
+            ('MCD', 'WI', NULL, '53000', 'Milwaukee city', 'Hispanic')
+        ) v(level, "State_Abbr", county_fips_2020, town_code, place_name, language);
+        CREATE TABLE jurisdictions AS SELECT row_number() OVER () AS eavs_row_id, 'county' AS geo_resolution,
+               county_fips_2022 AS county_fips_2020, "FIPSCode" AS canonical_geo_id, * FROM (VALUES
+            (2024, 'CA', '0607300000', 'SAN DIEGO COUNTY', '06073', 100.0),
+            (2024, 'CA', '0600300000', 'ALPINE COUNTY', '06003', 100.0),
+            (2024, 'MI', '2600500000', 'ALLEGAN COUNTY', '26005', 100.0),
+            (2024, 'WI', '5507953000', 'CITY OF MILWAUKEE', '55079', 75.0),
+            (2024, 'WI', '5507984675', 'CITY OF WAUWATOSA', '55079', 25.0),
+            (2020, 'CA', '0607300000', 'SAN DIEGO COUNTY', '06073', 100.0)
+        ) j("Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", county_fips_2022, regist_tot);
+    """)
+    add_functions(con, "code", "office_fips", "town_code", "share")
+    for name in ("language_coverage", "county_language_help"):
+        con.execute(f"CREATE TABLE {name} AS {_duck_answer_sql(name)}")
+    assert con.sql("""
+        SELECT county_fips_2022, vra_sec203_covered, vra_sec203_scope, vra_sec203_languages,
+               vra_sec203_covered_places, vra_sec203_covered_mcd_count, vra_sec203_covered_vap_share
+        FROM county_language_help ORDER BY county_fips_2022
+    """).fetchall() == [
+        ("06003", False, "none", None, None, 0, 0.0),
+        ("06073", True, "county", "Filipino; Hispanic", None, 0, 1.0),
+        ("26005", True, "mcd_subset", "Hispanic", "Clyde township; Fennville city", 2, None),
+        ("55079", True, "mcd_subset", "Hispanic", "Milwaukee city", 1, 0.75),
+    ]

@@ -854,7 +854,9 @@
       "Turnout from the Census Bureau's survey runs high, because people tend to say they voted when they didn't.",
       "Some background figures come from one recent year and are repeated for every election.",
       "The shares of adults with a disability, of adults who speak limited English and of homes without internet come from a Census survey. Each has its margin of error in a column that ends in _moe. In a small county the margin can be larger than the share.",
-      "Louisiana's voters by race come from a copy that we saved on December 23, 2026, because the state's site asks programs to stay out."
+      "Louisiana's voters by race come from a copy that we saved on December 23, 2026, because the state's site asks programs to stay out.",
+      "The list of places that must offer help in another language is from 2021, so those columns start with the 2022 election.",
+      "California, Florida and Texas have that duty as states. Their counties have it only where the list names them. Earlier releases counted 253 others."
     ],
     "publishers": [
       "eavs",
@@ -914,6 +916,7 @@
     ],
     "publishers": [
       "eavs",
+      "census_places",
       "census_languages",
       "mit_precincts",
       "nyt",
@@ -1408,6 +1411,7 @@
       "Later surveys ask more of these questions, so a lower share isn't always a step back.",
       "A missing answer can be a state's doing. In some states the state fills in the survey, not the local office.",
       "The survey has a row for \"other\" provisional ballots that most offices leave empty. It doesn't count as a missing answer. Earlier releases counted it, which put most states 2 to 3 points too low in 2022 and 2024.",
+      "In 2024 the survey's form filled in \"not available\" for Kalawao County, whose elections Maui County runs, and for military and overseas ballots in Maine's towns, which the state counts. Those don't count as missing. Earlier releases counted them.",
       "An answer counts even if it is wrong."
     ],
     "publishers": [
@@ -1428,6 +1432,7 @@
   },
   "transparency_trend_state": {
     "limitations": [
+      "In 2024 the survey's form filled in \"not available\" for Kalawao County, whose elections Maui County runs, and for military and overseas ballots in Maine's towns, which the state counts. Those don't count as missing. Earlier releases counted them.",
       "An answer counts even if it is wrong.",
       "The survey has rows for \"other\" kinds that most offices leave empty. Those don't count as missing here, because the federal file marked them in another way in 2020 than it does now.",
       "An office that says a number isn't available after it gave zero may only have changed how it says that it has none, so those are counted apart."
@@ -1441,6 +1446,7 @@
       "Later surveys ask more of these questions, so a lower share isn't always a step back. To compare years, use the table that keeps newer questions apart (transparency_trend_state).",
       "Some questions don't apply in every state, so a perfect score isn't always possible.",
       "The survey has a row for \"other\" provisional ballots that most offices leave empty. It doesn't count as a missing answer. Earlier releases counted it, which put most states 2 to 3 points too low in 2022 and 2024.",
+      "In 2024 the survey's form filled in \"not available\" for Kalawao County, whose elections Maui County runs, and for military and overseas ballots in Maine's towns, which the state counts. Those don't count as missing. Earlier releases counted them.",
       "An answer counts even if it is wrong."
     ],
     "publishers": [
@@ -1673,6 +1679,7 @@
     "row_meaning": "One place and one language.",
     "limitations": [
       "Rows mix whole states, counties and towns. Choose one level before you count.",
+      "A state on the list has the duty itself. Its counties have it only where the list names them too.",
       "The decisions are from 2021 and apply until the Census Bureau makes new ones.",
       "The share of people with limited English runs from 0 to 100, not 0 to 1."
     ],

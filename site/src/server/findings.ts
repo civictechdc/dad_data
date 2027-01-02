@@ -15,6 +15,7 @@ import {
   formatWilsonCI,
   hasBallotCuring,
   hasSameDayRegistration,
+  isDataError,
   isMaterialPartialCounty,
   wilsonInterval,
 } from './analytics.js';
@@ -775,7 +776,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule, unusual: UnusualB
     ) {
       return false;
     }
-    return !(store.errataByState.get(c.stateAbbr) ?? []).some((e) => erratumAppliesTo(e, c, rule.measure));
+    return !(store.errataByState.get(c.stateAbbr) ?? []).some((e) => isDataError(e) && erratumAppliesTo(e, c, rule.measure));
   };
 
   const cleanPeerFips = new Set<string>();
@@ -803,7 +804,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule, unusual: UnusualB
         return [];
       }
       // Places with a known reporting error in this measure and year are left out.
-      const flagged = (store.errataByState.get(c.stateAbbr) ?? []).some((e) => erratumAppliesTo(e, c, rule.measure));
+      const flagged = (store.errataByState.get(c.stateAbbr) ?? []).some((e) => isDataError(e) && erratumAppliesTo(e, c, rule.measure));
       if (flagged) return [];
 
       const bucket = peerGroupOf(c);

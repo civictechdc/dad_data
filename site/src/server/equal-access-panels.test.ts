@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { CoreStore, CountyYearRecord } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import {
+  countyLanguageHelp,
   equalAccessOverview,
   equalAccessPanels,
   formatTribalLandValue,
+  languageTowns,
   OTHER_TRIBES,
   plainLanguage,
 } from './equal-access-panels.js';
@@ -111,4 +114,48 @@ test('equalAccessOverview and equalAccessPanels reconcile language counts and so
   store.statesByAbbr.delete('DE');
   const singularNote = equalAccessPanels(store, 2024, counties).find((p) => p.id === 'tribal-land')!.note!;
   assert.match(singularNote, /Alaska isn't listed, because it reports as one office for the whole state\./);
+});
+
+test('a county page tells help in the whole county from help in some of its cities and towns', () => {
+  const store = {
+    languageHelp: [
+      { LEVEL: 'County', ST: '06', CNTY: '073', LANGUAGE: 'Hispanic' },
+      { LEVEL: 'County', ST: '06', CNTY: '073', LANGUAGE: 'Vietnamese alone or in combination' },
+      { LEVEL: 'State', ST: '06', CNTY: '000', LANGUAGE: 'Hispanic' },
+      { LEVEL: 'MCD', ST: '55', CNTY: '000', LANGUAGE: 'Hispanic' },
+    ],
+  } as unknown as CoreStore;
+  const help = (fips: string, row: Record<string, any>) => countyLanguageHelp(store, { fips, languageTowns: languageTowns(row) } as CountyYearRecord);
+  const some = (vra_sec203_covered_mcd_count: number, vra_sec203_covered_places?: string, vra_sec203_languages?: string) =>
+    ({ vra_sec203_scope: 'mcd_subset', vra_sec203_covered_mcd_count, vra_sec203_covered_places, vra_sec203_languages });
+
+  assert.deepEqual(help('06073', { vra_sec203_scope: 'county' }), { value: 'Spanish and Vietnamese', detail: 'Federal law, for the whole county' });
+  // Prefer mart_7 vra_sec203_languages for whole-county coverage when present (including counties absent from store.languageHelp).
+  assert.deepEqual(
+    help('06073', { vra_sec203_scope: 'county', vra_sec203_languages: 'Filipino; Hispanic' }),
+    { value: 'Filipino and Spanish', detail: 'Federal law, for the whole county' },
+  );
+  assert.deepEqual(
+    help('09110', { vra_sec203_scope: 'county', vra_sec203_languages: 'Hispanic' }),
+    { value: 'Spanish', detail: 'Federal law, for the whole county' },
+  );
+  // Partial synthetic row without mcd_count falls back to 0 rather than NaN.
+  assert.equal(languageTowns({ vra_sec203_scope: 'mcd_subset' })?.count, 0);
+  // California is on the list as a state, which doesn't reach a county that the list leaves out.
+  assert.deepEqual(help('06003', { vra_sec203_scope: 'none' }), { value: 'Not required', detail: 'Federal law' });
+  assert.deepEqual(help('55079', some(2, 'Milwaukee city; West Milwaukee village', 'Hispanic')), {
+    value: 'Only in the city of Milwaukee and the village of West Milwaukee',
+    detail: 'Federal law requires help in Spanish there, not in the whole county',
+  });
+  assert.equal(help('25021', some(2, 'Quincy city; Randolph Town city')).value, 'Only in the city of Quincy and the city of Randolph');
+  assert.equal(help('26159', some(1, 'Covert township')).value, 'Only in Covert Township');
+  assert.deepEqual(help('55053', some(7, Array(7).fill('Adams town').join('; '), 'All other American Indian tribes alone or in combination')), {
+    value: 'Only in 7 of its cities and towns',
+    detail: 'Federal law requires help in American Indian languages there, not in the whole county',
+  });
+  // A release without the names still says that it isn't the whole county.
+  assert.deepEqual(help('55079', some(2)), { value: 'Only in 2 of its cities and towns', detail: 'Federal law, for part of the county' });
+  assert.equal(help('26163', some(1)).value, 'Only in one of its cities and towns');
+  // The list is from 2021, so an earlier year says nothing.
+  assert.equal(help('06073', { vra_sec203_scope: null }).value, null);
 });
