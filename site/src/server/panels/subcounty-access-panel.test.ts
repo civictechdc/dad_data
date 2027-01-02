@@ -145,6 +145,7 @@ test('neighborhood panel compares mostly Black with mostly white neighborhoods, 
   assert.match(panel.text, /took longer in mostly Black neighborhoods in 1 of the 1 state and D\.C\./);
   // The study gives each polling place the people who live around it. It doesn't know where its voters live.
   assert.match(panel.note!, /block group that a polling place is in.*doesn't say who the voters were or where they lived/);
+  assert.match(panel.note!, /majority-Asian, Native or other neighborhoods appear under "Other or no single majority" \(1 polling place\)/);
   assert.doesNotMatch(panel.text + panel.note, /people from/i);
   assert.match(panel.note!, /People without a smartphone that shares its location aren't in the data/);
   assert.match(panel.note!, /left out fewer than 11 visits in neighborhoods without these numbers/);
@@ -159,8 +160,8 @@ test('neighborhood panel compares mostly Black with mostly white neighborhoods, 
   assert.equal(byLabel['Mostly Hispanic']![3]!.text, '0');
   assert.equal(byLabel['Mostly Hispanic']![1]!.missing, true);
   // Other/no single majority has 5 visits (1 to 10)
-  assert.equal(byLabel['Other neighborhoods']![3]!.text, 'Fewer than 11');
-  assert.equal(byLabel['Other neighborhoods']![3]!.missing, true);
+  assert.equal(byLabel['Other or no single majority']![3]!.text, 'Fewer than 11');
+  assert.equal(byLabel['Other or no single majority']![3]!.missing, true);
   assert.equal(panel.link?.to, '/data/chen-2016-site-bg-wait-summary');
 });
 
@@ -190,7 +191,9 @@ test('NC panel enforces November general election dates, excludes primaries, and
   assert.doesNotMatch(panel.text, /disaster/);
   assert.match(panel.note!, /Of all 2 counties, 1 had fewer addresses in 2026 than in 2020, and 1 had more\. In 1 of the 1, the county also had fewer precincts/);
   assert.match(panel.note!, /at least 1 of the 2 addresses that left the list, a place with the same name is new/);
+  assert.match(panel.note!, /The state makes each list before the election, so later changes are missing\./);
   assert.match(panel.note!, /left out 3 rows without an address or for another kind of election/);
+  assert.ok(panel.table!.rows.length <= 10);
   assert.doesNotMatch(JSON.stringify([panel]), /NaN|undefined|null|No years/);
   const rows = panel.table!.rows;
   assert.equal(rows[0]![0]!.to, '/places/nc/37047');
@@ -221,7 +224,9 @@ test('NC panel tells a fall for one election in a disaster area from places that
   const panel = await show(['37001', '37002', '37003', '37004'].map((f) => storm(f)));
   assert.match(panel.text, /In 2024, 3 counties had fewer addresses for that election only, and were in the federal disaster area of a tropical storm that began on September 25, 2024: County 1, County 2 and County 3\./);
   assert.match(panel.text, /Their 6 precincts voted at 3 addresses, after 6 in 2022 and before 6 in 2026\./);
+  assert.equal(panel.source?.label, "The disaster on FEMA's website");
   assert.equal(panel.source?.href, 'https://www.fema.gov/disaster/4827');
+  assert.ok(panel.table!.rows.length <= 10);
   assert.doesNotMatch(panel.note!, /federal survey/);
 
   // The survey is only quoted where it has a number for each of these counties.
@@ -229,8 +234,48 @@ test('NC panel tells a fall for one election in a disaster area from places that
   const withSurvey = await show(['37001', '37002', '37003'].map((f) => storm(f)), { ...makeStore(), countyYearMap: filed } as unknown as CoreStore);
   assert.match(withSurvey.note!, /federal survey doesn't show the change of 2024: these 3 counties reported 9 polling places for 2020 and 9 for 2024/);
 
-  // A disaster declared after the election, or in only two of the counties, says nothing about it.
+  // Negative controls: declared ON or after Election Day, empty incident_type, non-numeric disaster_number, malformed dates, or < 3 counties.
+  assert.doesNotMatch((await show(['37001', '37002', '37003'].map((f) => storm(f, '2024-11-05')))).text, /disaster/);
   assert.doesNotMatch((await show(['37001', '37002', '37003'].map((f) => storm(f, '2024-11-20')))).text, /disaster/);
+  assert.doesNotMatch((await show(['37001', '37002', '37003'].map((f) => ({ ...storm(f), incident_type: '   ' })))).text, /disaster/);
+  assert.doesNotMatch((await show(['37001', '37002', '37003'].map((f) => ({ ...storm(f), disaster_number: '../evil' })))).text, /disaster/);
+  assert.doesNotMatch((await show(['37001', '37002', '37003'].map((f) => ({ ...storm(f), incident_begin_date: '2024-09-31' })))).text, /disaster/);
   assert.doesNotMatch((await show(['37001', '37002'].map((f) => storm(f)))).text, /disaster/);
   assert.deepEqual([...DISASTER_COLUMNS].sort(), ['county_fips_2020', 'declaration_date', 'disaster_number', 'election_year', 'incident_begin_date', 'incident_type']);
+});
+
+test('NC panel enforces hard 10-row cap on ties, prioritizes storm counties on ties, and ignores blank/short polling_place_name', async () => {
+  const day: Record<number, string> = { 2022: '2022-11-08', 2024: '2024-11-05', 2026: '2026-11-03' };
+  // 12 counties all tied at swing = 1; counties 10..12 are storm-dip counties (would be omitted alphabetically without dip priority).
+  const ncRows: Record<string, unknown>[] = [];
+  for (let i = 1; i <= 12; i += 1) {
+    const fips = `37${String(i).padStart(3, '0')}`;
+    const name = `COUNTY ${String(i).padStart(2, '0')}`;
+    const isDip = i >= 10;
+    // Every county has 2 sites in 2022 and 1 in 2024; dip counties recover to 2 in 2026, others stay at 1 (delta = -1).
+    ncRows.push(
+      { election_year: 2022, election_dt: day[2022], state_abbr: 'NC', county_fips_2022: fips, county_name: name, polling_place_id: 'P1', polling_place_name: '', site_key_norm: `${fips}|1 OLD ST|28000` },
+      { election_year: 2022, election_dt: day[2022], state_abbr: 'NC', county_fips_2022: fips, county_name: name, polling_place_id: 'P2', polling_place_name: '---', site_key_norm: `${fips}|2 OLD ST|28000` },
+      { election_year: 2024, election_dt: day[2024], state_abbr: 'NC', county_fips_2022: fips, county_name: name, polling_place_id: 'P1', polling_place_name: 'ABC', site_key_norm: `${fips}|1 OLD ST|28000` },
+      { election_year: 2026, election_dt: day[2026], state_abbr: 'NC', county_fips_2022: fips, county_name: name, polling_place_id: 'P1', polling_place_name: '', site_key_norm: `${fips}|3 NEW ST|28000` },
+    );
+    if (isDip) {
+      ncRows.push({ election_year: 2026, election_dt: day[2026], state_abbr: 'NC', county_fips_2022: fips, county_name: name, polling_place_id: 'P2', polling_place_name: 'REAL BUILDING', site_key_norm: `${fips}|4 NEW ST|28000` });
+    }
+  }
+  const disasters = ['37010', '37011', '37012'].map((fips) => ({
+    disaster_number: 4827, election_year: 2024, county_fips_2020: fips, incident_type: 'Tropical Storm', incident_begin_date: '2024-09-25', declaration_date: '2024-09-28',
+  }));
+  const [panel] = await subcountyAccessPanels(makeStore(), makeLoader({ 'nc-2020-2026-polling-places': ncRows, 'openfema-disasters': disasters }));
+  assert.ok(panel);
+  assert.equal(panel.table!.rows.length, 10);
+  assert.ok(panel.table!.rows.length <= 10);
+  const shown = panel.table!.rows.map((r) => r[0]!.text);
+  // All 3 storm-dip counties must stay inside the 10-row cap even though their delta is 0 and names sort last.
+  assert.ok(shown.includes('County 10'));
+  assert.ok(shown.includes('County 11'));
+  assert.ok(shown.includes('County 12'));
+  assert.match(panel.note!, /2 other counties also changed by 1 address/);
+  // Blank / punctuation / <4-char names must NEVER trigger a bogus "same name" prefix match.
+  assert.doesNotMatch(panel.note!, /place with the same name is new/);
 });

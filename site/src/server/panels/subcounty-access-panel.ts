@@ -4,7 +4,7 @@
 import { countyPath, STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR } from '../../places.js';
 import { cleanNumeric, computeQuantiles, formatMeasureValue } from '../analytics.js';
 import { is50StateOrDc, str, type CoreStore } from '../core-store.js';
-import { formatDay } from '../law-status.js';
+import { formatDay, isIsoDay } from '../law-status.js';
 import { capitalize, countOf, countStates, joinWords, perHundred, perHundredShort } from '../narrative.js';
 import { POLLING_PLACE_YEARS } from '../offices.js';
 import { loadOptionalParquetTable } from '../sources.js';
@@ -44,7 +44,7 @@ const BUILDING_LABELS: Readonly<Record<string, string>> = {
 const BG_GROUPS = [
   ['black', 'Mostly Black'],
   ['hispanic', 'Mostly Hispanic'],
-  ['mixed', 'Other neighborhoods'],
+  ['mixed', 'Other or no single majority'],
   ['white', 'Mostly white'],
 ] as const;
 type BgGroupKey = (typeof BG_GROUPS)[number][0];
@@ -82,14 +82,15 @@ function addWaitObs(agg: WaitAgg, obs: number, meanMin: number, over30: number |
 /** One polling place. The shares are those of the Census block group it is in, as the study has them, not of its voters. */
 interface CleanWaitRow {
   stateAbbr: string; obs: number; meanMin: number; over30: number | null;
-  category: string; bgGroup: BgGroupKey | null; poverty: number | null;
+  category: string; bgGroup: BgGroupKey | null; otherMajority: boolean; poverty: number | null;
 }
 
-function classifyBgGroup(black: number | null, hisp: number | null, white: number | null): BgGroupKey | null {
-  if (black === null || hisp === null || white === null) return null;
-  if (black >= 0.5 && black > hisp && black > white) return 'black';
-  if (hisp >= 0.5 && hisp > black && hisp > white) return 'hispanic';
-  return white >= 0.5 && white > black && white > hisp ? 'white' : 'mixed';
+function classifyBgGroup(black: number | null, hisp: number | null, white: number | null): { bgGroup: BgGroupKey | null; otherMajority: boolean } {
+  if (black === null || hisp === null || white === null) return { bgGroup: null, otherMajority: false };
+  if (black >= 0.5 && black > hisp && black > white) return { bgGroup: 'black', otherMajority: false };
+  if (hisp >= 0.5 && hisp > black && hisp > white) return { bgGroup: 'hispanic', otherMajority: false };
+  if (white >= 0.5 && white > black && white > hisp) return { bgGroup: 'white', otherMajority: false };
+  return { bgGroup: 'mixed', otherMajority: 1 - black - hisp - white >= 0.5 };
 }
 
 function parseWaitRows(store: CoreStore, rows: Row[]): { clean: CleanWaitRow[]; droppedInvalid: number } {
@@ -101,7 +102,7 @@ function parseWaitRows(store: CoreStore, rows: Row[]): { clean: CleanWaitRow[]; 
     const obs = cleanNumeric(r.voter_obs_n), meanMin = cleanNumeric(r.wait_mean_minutes);
     if (!obs || obs <= 0 || meanMin === null) { droppedInvalid += 1; continue; }
     const rawOver30 = cleanNumeric(r.wait_over_30min_count);
-    const bgGroup = classifyBgGroup(
+    const { bgGroup, otherMajority } = classifyBgGroup(
       cleanNumeric(r.bg_race_black_share, { maxRate: 1 }),
       cleanNumeric(r.bg_race_hispanic_share, { maxRate: 1 }),
       cleanNumeric(r.bg_race_white_share, { maxRate: 1 }),
@@ -109,7 +110,7 @@ function parseWaitRows(store: CoreStore, rows: Row[]): { clean: CleanWaitRow[]; 
     clean.push({
       stateAbbr: abbr, obs, meanMin,
       over30: rawOver30 !== null && rawOver30 <= obs ? rawOver30 : null,
-      category: str(r.facility_category), bgGroup,
+      category: str(r.facility_category), bgGroup, otherMajority,
       poverty: cleanNumeric(r.bg_poverty_share, { maxRate: 1 }),
     });
   }
@@ -221,10 +222,11 @@ function buildNeighborhoodWaitPanel(store: CoreStore, waitRows: readonly CleanWa
   const byGroup = new Map<BgGroupKey, WaitAgg>(BG_GROUPS.map(([k]) => [k, newWaitAgg()]));
   const ge11ByGroup = new Map<BgGroupKey, WaitAgg>(BG_GROUPS.map(([k]) => [k, newWaitAgg()]));
   const pov = { low: newWaitAgg(), mid: newWaitAgg(), high: newWaitAgg() };
-  let missingRaceRows = 0, missingRaceObs = 0;
+  let missingRaceRows = 0, missingRaceObs = 0, otherMajRows = 0;
 
   for (const r of waitRows) {
     states.add(r.stateAbbr);
+    if (r.otherMajority) otherMajRows += 1;
     if (r.bgGroup === null) { missingRaceRows += 1; missingRaceObs += r.obs; }
     else {
       addWaitObs(byGroup.get(r.bgGroup)!, r.obs, r.meanMin, r.over30);
@@ -253,6 +255,7 @@ function buildNeighborhoodWaitPanel(store: CoreStore, waitRows: readonly CleanWa
   const missVisitLabel = missingRaceObs >= MIN_GROUP_OBS ? countOf(missingRaceObs, 'visit') : `fewer than ${MIN_GROUP_OBS} visits`;
   const notes = [
     `A neighborhood is the Census block group that a polling place is in, and "mostly" means at least half of the people who live there. The study doesn't say who the voters were or where they lived.`,
+    `The source table lists Black, Hispanic and white shares separately, so majority-Asian, Native or other neighborhoods appear under "Other or no single majority"${otherMajRows > 0 ? ` (${countOf(otherMajRows, 'polling place')})` : ''}.`,
     `The times come from smartphone locations. ${WHAT_TIME_MEANS}`,
     cmp.loo && fullGap !== null ? `${stateName(store, cmp.loo.stateAbbr)} changes the difference between the two most: it is ${mins(fullGap)} with it and ${mins(cmp.loo.looGap)} without it.` : '',
     ge11Ok ? `At the polling places with at least ${MIN_GROUP_OBS} measured visits, the averages are ${mins(ge11Bm)} in mostly Black and ${mins(ge11Wm)} in mostly white neighborhoods.` : '',
@@ -299,15 +302,17 @@ function disasterDips(counties: readonly NcCounty[], years: readonly number[], d
     if (before === undefined || after === undefined) continue;
     const dipped = new Map(counties.filter((c) => count(c, year) > 0 && count(c, year) < Math.min(count(c, before), count(c, after))).map((c) => [c.fips, c]));
     for (const d of disasters) {
-      const c = dipped.get(str(d.county_fips_2020)), [declared, began] = [str(d.declaration_date), str(d.incident_begin_date)];
-      if (!c || cleanNumeric(d.election_year) !== year || !declared || !began || declared > dates.get(year)!) continue;
-      const key = `${year}|${str(d.disaster_number)}`;
-      const found = byDisaster.get(key) ?? { id: str(d.disaster_number), before, year, after, kind: str(d.incident_type).toLowerCase(), began, counties: [] };
+      const c = dipped.get(str(d.county_fips_2020));
+      const id = str(d.disaster_number), kind = str(d.incident_type).toLowerCase();
+      const declared = str(d.declaration_date), began = str(d.incident_begin_date);
+      if (!c || cleanNumeric(d.election_year) !== year || !/^\d+$/.test(id) || !kind || !isIsoDay(declared) || !isIsoDay(began) || declared >= dates.get(year)!) continue;
+      const key = `${year}|${id}`;
+      const found = byDisaster.get(key) ?? { id, before, year, after, kind, began, counties: [] };
       if (!found.counties.includes(c)) found.counties.push(c);
       byDisaster.set(key, found);
     }
   }
-  const most = [...byDisaster.values()].sort((a, b) => b.counties.length - a.counties.length)[0];
+  const most = [...byDisaster.values()].sort((a, b) => b.counties.length - a.counties.length || b.year - a.year || a.id.localeCompare(b.id))[0];
   if (!most || most.counties.length < MIN_STORM_COUNTIES) return null;
   const sum = (f: (c: NcCounty) => number) => most.counties.reduce((total, c) => total + f(c), 0);
   return {
@@ -326,13 +331,16 @@ function buildNcPlacesPanel(store: CoreStore, ncRows: Row[], disasters: readonly
 
   for (const r of ncRows) {
     const yr = cleanNumeric(r.election_year), dt = str(r.election_dt), fips = str(r.county_fips_2022), siteKey = str(r.site_key_norm);
-    const validNov = yr !== null && /^\d{4}-11-\d{2}$/.test(dt) && dt.startsWith(`${yr}-11-`);
+    const validNov = yr !== null && isIsoDay(dt) && dt.startsWith(`${yr}-11-`);
     if (str(r.state_abbr).toUpperCase() !== 'NC' || !validNov || !/^\d{5}$/.test(fips) || !siteKey) {
       droppedRows += 1; continue;
     }
     dates.set(yr, dt);
     // The name says whether an address that left the list may be the same building under another address.
-    (byYear.get(yr) ?? byYear.set(yr, new Map()).get(yr)!).set(siteKey, `${fips}|${str(r.polling_place_name).toUpperCase().replace(/[^A-Z0-9]/g, '')}`);
+    const cleanName = str(r.polling_place_name).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const yearMap = byYear.get(yr) ?? byYear.set(yr, new Map()).get(yr)!;
+    const tag = cleanName.length >= 4 ? `${fips}|${cleanName}` : '';
+    if (tag || !yearMap.has(siteKey)) yearMap.set(siteKey, tag);
     const c = byCounty.get(fips) ?? byCounty.set(fips, {
       fips, name: store.countiesByFips.get(fips)?.name ?? titleCase(str(r.county_name)), byYear: new Map(),
     }).get(fips)!;
@@ -345,23 +353,32 @@ function buildNcPlacesPanel(store: CoreStore, ncRows: Row[], disasters: readonly
   const firstY = years[0]!, lastY = years.at(-1)!;
   const first = byYear.get(firstY)!, last = byYear.get(lastY)!;
   const gone = [...first].filter(([k]) => !last.has(k)), added = [...last.keys()].filter((k) => !first.has(k));
-  // The older files cut long names off, so the start of a name has to do.
-  const names = added.map((k) => last.get(k)!);
-  const sameName = gone.filter(([, old]) => names.some((name) => name.startsWith(old) || old.startsWith(name))).length;
+  // The older files cut long names off, so the start of a name has to do; blank or very short names never match.
+  const names = added.map((k) => last.get(k)!).filter(Boolean);
+  const sameName = gone.filter(([, old]) => Boolean(old) && names.some((name) => name.startsWith(old) || old.startsWith(name))).length;
 
+  const dip = disasterDips([...byCounty.values()], years, dates, disasters);
+  const dipFips = new Set(dip?.counties.map((c) => c.fips) ?? []);
   const counties = [...byCounty.values()].map((c) => {
     const counts = years.map((y) => c.byYear.get(y)?.places.size ?? null);
     const known = counts.filter((v): v is number => v !== null);
     const precincts = (y: number) => c.byYear.get(y)?.precincts ?? 0;
     return { c, counts, delta: (counts.at(-1) ?? 0) - (counts[0] ?? 0), swing: Math.max(...known) - Math.min(...known), fewerPrecincts: precincts(lastY) < precincts(firstY) };
   });
-  const ranked = counties.filter((x) => x.swing > 0).sort((a, b) => b.swing - a.swing || Math.abs(b.delta) - Math.abs(a.delta) || a.c.name.localeCompare(b.c.name));
-  // Counties with the same difference as the last one on the list are on it too.
-  const table = ranked.filter((x) => x.swing >= (ranked[MAX_NC_ROWS - 1]?.swing ?? 0));
+  const ranked = counties
+    .filter((x) => x.swing > 0)
+    .sort((a, b) =>
+      b.swing - a.swing
+      || Number(dipFips.has(b.c.fips)) - Number(dipFips.has(a.c.fips))
+      || Math.abs(b.delta) - Math.abs(a.delta)
+      || a.c.name.localeCompare(b.c.name),
+    );
+  const table = ranked.slice(0, MAX_NC_ROWS);
+  const cutoffSwing = table.length === MAX_NC_ROWS ? table.at(-1)!.swing : null;
+  const tiedOmitted = cutoffSwing !== null ? ranked.slice(MAX_NC_ROWS).filter((x) => x.swing === cutoffSwing).length : 0;
   const fewer = counties.filter((x) => x.delta < 0), more = counties.filter((x) => x.delta > 0).length;
   const merged = fewer.filter((x) => x.fewerPrecincts).length;
 
-  const dip = disasterDips([...byCounty.values()], years, dates, disasters);
   const [surveyFirst, surveyLast] = [POLLING_PLACE_YEARS[0]!, POLLING_PLACE_YEARS.at(-1)!];
   const filed = (y: number) => (dip?.counties ?? []).reduce<number | null>((sum, c) => {
     const places = store.countyYearMap.get(`${y}:${c.fips}`)?.pollingPlaces;
@@ -385,19 +402,21 @@ function buildNcPlacesPanel(store: CoreStore, ncRows: Row[], disasters: readonly
       rows: table.map(({ c, counts, delta }) => [{ text: c.name, to: countyPath('NC', c.fips) }, ...counts.map((v) => numCell(v)), deltaCell(delta)]),
     },
     note: [
-      'These are the counties with the biggest difference between any two of the elections. An address counts once, also where several precincts vote there.',
+      tiedOmitted > 0
+        ? `These are the ${MAX_NC_ROWS} counties with the biggest difference between any two of the elections (${countOf(tiedOmitted, 'other county', 'other counties')} also changed by ${countOf(cutoffSwing!, 'address', 'addresses')}). An address counts once, also where several precincts vote there.`
+        : 'These are the counties with the biggest difference between any two of the elections. An address counts once, also where several precincts vote there.',
       `Of all ${countOf(counties.length, 'county', 'counties')}, ${n(fewer.length)} had fewer addresses in ${lastY} than in ${firstY}, and ${n(more)} had more.` +
         (merged ? ` In ${n(merged)} of the ${n(fewer.length)}, the county also had fewer precincts, the areas that voters are assigned to.` : ''),
       sameName ? `For at least ${n(sameName)} of the ${n(gone.length)} addresses that left the list, a place with the same name is new on the list for ${lastY} in the same county. These may be the same building with its address written in another way.` : '',
-      'The state makes each list a few days before the election, so later changes are missing.',
-dip?.year === surveyLast && filedFirst && filedLast && filedLast >= filedFirst
+      'The state makes each list before the election, so later changes are missing.',
+      dip?.year === surveyLast && filedFirst && filedLast && filedLast >= filedFirst
         ? `The federal survey doesn't show the change of ${surveyLast}: these ${n(dip.counties.length)} counties reported ${countOf(filedFirst, 'polling place')} for ${surveyFirst} and ${n(filedLast)} for ${surveyLast}.`
         : '',
       'Other states may differ.',
       droppedRows > 0 ? `We left out ${countOf(droppedRows, 'row')} without an address or for another kind of election.` : '',
     ].filter(Boolean).join(' '),
     link: { label: "Open North Carolina's list of polling places", to: '/data/nc-2020-2026-polling-places' },
-    ...(dip ? { source: { label: 'The disaster on FEMA’s website', href: `https://www.fema.gov/disaster/${dip.id}` } } : {}),
+    ...(dip ? { source: { label: "The disaster on FEMA's website", href: `https://www.fema.gov/disaster/${dip.id}` } } : {}),
   };
 }
 
