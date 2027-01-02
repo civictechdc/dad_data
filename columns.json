@@ -79,7 +79,7 @@
   },
   "chen_2016_site_bg_wait_summary": {
     "polling_place_id": "The study's number for the voting place.",
-    "block_group_fips": "The Census block group that the voters live in.",
+    "block_group_fips": "The Census block group that the polling place is in. The study doesn't say where its voters live.",
     "voter_obs_n": "Voters whose wait was measured.",
     "wait_over_30min_count": "Those who waited more than 30 minutes.",
     "wait_over_30min_share": "Share of them who waited more than 30 minutes, from 0 to 1.",
@@ -582,7 +582,7 @@
     "registration_rate": "Share who registered, from 0 to 1.",
     "turnout_n": "Those who voted.",
     "turnout_rate_all": "Share of the whole group who voted, from 0 to 1.",
-    "turnout_among_registered_denom_n": "Those who registered, which the next two columns are about.",
+    "turnout_among_registered_denom_n": "Those who registered, which the next two columns are about. In Nevada, this is a larger count than registered_n.",
     "turnout_among_registered_n": "Those who registered and voted.",
     "turnout_among_registered_rate": "Share of those who registered who voted, from 0 to 1.",
     "dem_registered_n": "Those who registered as Democrats.",

@@ -16,6 +16,7 @@ import type { CensusShare } from './census-shares.js';
 import type { LanguageTowns } from './equal-access-panels.js';
 import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
+import type { RejectedFor } from './provisional-reasons.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { published, ratioOf, weightedRatio, type Place, type Unit } from './state-rate-math.js';
 import { extractRegistryMetrics } from './registry-context.js';
@@ -405,6 +406,8 @@ export interface CoreStore {
   vcuRows: VcuJurisdictionRow[];
   vcuByStateYear: Map<string, VcuJurisdictionRow[]>;
   vcuByCountyYear: Map<string, VcuJurisdictionRow[]>;
+  /** Why provisional ballots were rejected in the newest year, by county code, or by state where that reports as one office. */
+  provisionalReasons: Map<string, RejectedFor>;
   /** Every survey row, by year and state. State and national rates add these up. */
   officesByStateYear: Map<string, Office[]>;
   /** The survey's own row for each city or town. */

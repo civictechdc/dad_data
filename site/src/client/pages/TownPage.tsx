@@ -5,6 +5,7 @@ import type { TownDetailResponse } from '../../server/types';
 import { countyPath, statePath } from '../../places';
 import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
 import { ActiveOnly, ActiveOnlyYears } from '../components/ActiveOnly';
+import { WordsInTable } from '../components/WordsInTable';
 import { ApiLink } from '../components/ApiLink';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
@@ -176,6 +177,7 @@ export function TownPage({ initialData = null }: { initialData?: TownDetailRespo
               )}
             </SortableTable>
           </div>
+          <WordsInTable rows={data.history} columns={['registered', 'ballots', 'mail_rejection_rate', 'purge_rate']} open="Open a year for the details." />
           <ActiveOnlyYears history={data.history} />
         </section>
 

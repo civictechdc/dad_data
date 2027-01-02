@@ -310,7 +310,7 @@ export function FindingDetailPage({
           items={finding.unknowns}
           except={finding.stateAbbr}
           explanations={[
-            ...(finding.value === null ? [] : possibleExplanations(finding.measureKey)),
+            ...(finding.value === null ? [] : possibleExplanations(finding.measureKey, undefined, finding.value)),
             ...voteCountExplanation(finding.auditability),
           ]}
         />

@@ -11,6 +11,7 @@ import { CountyBroadsheet } from '../components/CountyBroadsheet';
 import { CompanionDatasets } from '../components/DataPanels';
 import { ErrorState, LoadingState, ShowNumbersToggle, StatusChip, UnknownsBox } from '../components/UiPrimitives';
 import { YearOptions } from '../components/YearOptions';
+import { WordsInTable } from '../components/WordsInTable';
 import { formatMeasureValue } from '../../server/analytics';
 import { TOPIC_BY_SLUG } from '../../server/topics';
 import { usePageTitle } from '../site';
@@ -261,6 +262,7 @@ export function DistrictPage({
                 )}
               </SortableTable>
             </div>
+            {hasRates && <WordsInTable rows={data.counties} columns={['mail_rejection_rate', 'purge_rate']} open="Open a county for the details." />}
           </section>
         )}
 

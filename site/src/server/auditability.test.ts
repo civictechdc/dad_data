@@ -64,22 +64,23 @@ test('both mart schemas render actual results and preserve required-column check
     render(auditabilityFor(buildCoreStoreFromTables({ mart5 }), 2024, 'CO'));
   const legacy = site(await martRows(LEGACY, ['silver_official_audit_pdf_count', 'silver_official_canvass_pdf_count',
     'silver_official_cvr_jurisdiction_count', 'has_silver_official_cvr']));
-  assert.match(legacy, /Combined differences reported: 12/);
-  assert.match(legacy, /Official ballot-by-ballot records are unconfirmed/);
-  assert.doesNotMatch(legacy, /Ballot-count check|Vote-count check|Margin check|reports archived: 0/);
+  assert.match(legacy, /All differences added up: 12/);
+  assert.match(legacy, /Are there records of each ballot\? Not in our tables\./);
+  assert.doesNotMatch(legacy, /ballots listed|counted differently|winning margin|in our archive/);
   assertPlain(legacy);
 
   const splitDetails = auditabilityFor(buildCoreStoreFromTables({ mart5: await martRows(SPLIT) }), 2024, 'CO');
   const split = render(splitDetails);
-  assert.match(split, /Risk-limiting hand check \(not binding\)/);
-  assert.match(split, /Offices with hand-marked paper ballots: 200/);
-  assert.equal(split.match(/Ballot-count check, total ballot difference: 0/g)?.length, 1);
-  assert.match(split, /Vote-count check, total vote difference: 3/);
-  assert.match(split, /Margin check, total margin difference: 9/);
-  assert.match(split, /Official check reports archived: 1/);
-  assert.match(split, /reports archived: 0/);
-  assert.match(split, /records are in the archive for 3 places in this state/);
-  assert.doesNotMatch(split, /Combined differences/);
+  assert.match(split, /Is there paper to check\? Our tables list marking methods below, not whether every machine keeps a paper record\. Offices where voters fill in paper ballots by hand: 200/);
+  assert.match(split, /Yes, a risk-limiting audit\. [^.]+\. What did/, 'a no can mean that the rules do not say, so it is not repeated');
+  assert.match(split, /Offices where voters fill in paper ballots by hand: 200/);
+  assert.equal(split.match(/Difference between the ballots listed and the ballots recorded: 0/g)?.length, 1);
+  assert.match(split, /Votes that people and machines counted differently: 3/);
+  assert.match(split, /Votes by which the winning margin changed: 9/);
+  assert.match(split, /Official reports of checks in our archive: 1/);
+  assert.doesNotMatch(split, /in our archive: 0/, 'none in our archive does not mean that nobody checked');
+  assert.match(split, /without names, for 3 places in this state/);
+  assert.doesNotMatch(split, /All differences added up/);
   assertPlain(split);
   for (const word of ['BMD', 'RLA', 'CVR', 'E3']) {
     const planted = render({ ...splitDetails, marking: ['First method', word, 'Last method'] });
@@ -112,32 +113,25 @@ test('county equipment preserves flags, marking methods and mail delivery on mat
   });
 
   const first = render(auditabilityFor(store, 2024, 'CO', '08001'));
-  assert.match(first, /Hand-marked paper ballots: 1 of 1/);
-  assert.match(first, /Ballot-marking machines: 1 of 1/);
-  assert.match(first, /Paperless touch-screen machines: 1 of 1/);
-  assert.match(first, /Statewide evidence/);
-  assert.match(first, /Post-election check. The type of hand check is unspecified/);
-  assert.match(first, /records are unconfirmed/);
-  assert.doesNotMatch(first, /Fixed-share/);
+  assert.match(first, /Is there paper to check\? Not for every vote\. Some voting machines here keep no paper record\. Paper ballots that voters fill in by hand Machines that mark a paper ballot for the voter Touch-screen machines that keep no paper record Do/);
+  assert.match(first, /In the whole state Yes, a check of some of the ballots\. What/);
+  assert.match(first, /Not in our tables\. That doesn’t mean that nobody checked\. Are there records of each ballot\? Not in our tables\./);
   assertPlain(first);
 
   const second = render(auditabilityFor(store, 2024, 'CO', '08003'));
-  assert.match(second, /Hand-marked paper ballots: 1 of 1/);
-  assert.match(second, /Ballot-marking machines: 1 of 1/);
-  assert.match(second, /Every voter is mailed a ballot: 1 of 1/);
-  assert.match(render(auditabilityFor(store, 2024, 'CO')), /Paperless touch-screen machines: 2 of 3/);
-  assert.match(render(auditabilityFor(store, 2022, 'CO', '08003')), /Equipment information is unavailable/);
+  assert.match(second, /Yes\. Verified Voting, a nonprofit, lists no voting machines without a paper record here\. .* A mail ballot for every voter Do/);
+  assert.match(render(auditabilityFor(store, 2024, 'CO')), /In 2 of 3 election offices, some or all voting machines keep no paper record\. .* keep no paper record: 2 of 3 offices/);
+  assert.match(render(auditabilityFor(store, 2022, 'CO', '08003')), /Is there paper to check\? Not in our tables\./);
 
   const finding = { year: 2024, stateAbbr: 'CO', statesNamed: ['CO', 'UT'], countyFips: null } as FindingCardSummary;
   assert.equal(auditabilityForFinding(store, finding), undefined);
   const multi = render(undefined, 2);
   assert.match(multi, /This finding covers 2 states/);
-  assert.match(multi, /See how ballots were marked on each state’s page/);
-  assert.match(multi, /See the published check counts for each state/);
-  assert.doesNotMatch(multi, /unavailable/);
+  assert.equal(multi.match(/See each state’s page\./g)?.length, 4);
+  assert.doesNotMatch(multi, /Not in our tables/);
 });
 
-test('each ineligible archive row leaves county ballot records unconfirmed', () => {
+test('each ineligible archive row says nothing about county ballot records', () => {
   const county = { Year: 2024, State_Abbr: 'CO', election_type: 'general', geo_grain: 'county', county_fips_2022: '08001', has_official_cvr: true };
   const store = buildCoreStoreFromTables({ mart5: [{ ...county, has_silver_official_cvr: true }] });
   const onPage = (row: Record<string, unknown>) => {
@@ -152,9 +146,9 @@ test('each ineligible archive row leaves county ballot records unconfirmed', () 
     'mirror only': { has_official_cvr: false, has_mirror_cvr: true },
   };
   for (const [name, change] of Object.entries(ineligible)) {
-    assert.match(onPage({ ...county, ...change }), /records are unconfirmed/, name);
+    assert.match(onPage({ ...county, ...change }), /^Not in our tables\.$/, name);
   }
-  assert.match(onPage(county), /records are in the archive for this county/);
+  assert.match(onPage(county), /^Yes\. .* for this county\./);
 });
 
 test('universal ballot-marking machine jurisdictions stay distinct from accessible-option BMDs', () => {
@@ -167,8 +161,64 @@ test('universal ballot-marking machine jurisdictions stay distinct from accessib
     mart5: [{ ...place }],
   });
   const text = render(auditabilityFor(store, 2024, 'TX'));
-  assert.match(text, /Hand-marked paper ballots: 1 of 2/);
-  assert.match(text, /Ballot-marking machines: 2 of 2/);
-  assert.match(text, /Ballot-marking machines for all voters: 1 of 2/);
+  assert.match(text, /Paper ballots that voters fill in by hand: 1 of 2 offices/);
+  assert.match(text, /Machines that mark a paper ballot for the voter: 2 of 2 offices/);
+  assert.match(text, /Machines that mark a paper ballot, for all voters: 1 of 2 offices/);
   assertPlain(text);
+});
+
+test('a machine without paper that is there for voters with a disability is told apart from those that everyone uses', () => {
+  const paper = (...methods: string[]) =>
+    auditabilityFor(buildCoreStoreFromTables({
+      vvInventory: methods.map((m, i) => ({ State_Abbr: 'OK', fips_10_digit: `40${i}`, verifier_ed_marking_method: m, verifier_has_paperless_dre: /without VVPAT/.test(m) })),
+    }), 2024, 'OK').paper;
+  const scanner = 'Hand marked paper ballots; Direct recording assistive interface without VVPAT for accessibility';
+  const everyone = 'DREs without VVPAT for all voters';
+  const both = 'Hand marked paper ballots; DREs without VVPAT; Direct recording assistive interface without VVPAT for accessibility';
+  assert.equal(paper(scanner), 'For most votes. Voters with a disability can use a machine that keeps no paper record.');
+  assert.equal(paper(scanner, scanner), 'For most votes. In all 2 election offices, voters with a disability can use a machine that keeps no paper record.');
+  assert.equal(paper(everyone), 'Not for every vote. The voting machines here keep no paper record.');
+  assert.equal(paper(both), 'Not for every vote. Some voting machines here keep no paper record.');
+  assert.equal(paper(scanner, everyone), 'Not for every vote. In 1 of 2 election offices, some or all voting machines keep no paper record.');
+  assert.equal(paper(''), 'Not recorded for this office.');
+});
+
+test('mart-5 fallback keeps a non-empty paper lead when office-by-office inventory is absent', () => {
+  const paperFor = (mart5Row: Record<string, unknown>) =>
+    auditabilityFor(buildCoreStoreFromTables({ mart5: [{ Year: 2024, State_Abbr: 'OK', ...mart5Row }] }), 2024, 'OK').paper;
+  assert.equal(
+    paperFor({ vv_jurisdiction_count: 77, vv_standalone_paperless_dre_count: 0, vv_hybrid_paperless_dre_count: 77, vv_paperless_dre_count: 77 }),
+    'For most votes. In all 77 election offices, voters with a disability can use a machine that keeps no paper record.',
+  );
+  assert.equal(
+    paperFor({ vv_jurisdiction_count: 254, vv_standalone_paperless_dre_count: 17, vv_hybrid_paperless_dre_count: 0, vv_paperless_dre_count: 17 }),
+    'Not for every vote. In 17 of 254 election offices, some or all voting machines keep no paper record.',
+  );
+  assert.equal(
+    paperFor({ vv_jurisdiction_count: 64, vv_standalone_paperless_dre_count: 0, vv_hybrid_paperless_dre_count: 0, vv_paperless_dre_count: 0 }),
+    'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.',
+  );
+  const emptyLead = render({ paper: '', marking: ['Offices where voters fill in paper ballots by hand: 20'], law: 'Not in our tables.', results: [], countyResults: [], records: 'Not in our tables.', county: false, voteCountDifference: null });
+  assert.match(emptyLead, /Is there paper to check\? Not in our tables\. Offices where voters fill in paper ballots by hand: 20/);
+});
+
+test('what the law says follows the kind of check, whether it is required, and whether it can change the result', () => {
+  const law = (mart5: Record<string, unknown>, required?: boolean) => {
+    const place = { Year: 2024, State_Abbr: 'TX' };
+    return auditabilityFor(buildCoreStoreFromTables({ mart5: [{ ...place, ...mart5 }], lawPanel: [{ ...place, vv_audit_statute_required_flag: required }] }), 2024, 'TX').law;
+  };
+  assert.match(law({ vv_audit_main_code: 'AODP' }, true), /^Yes, but the check covers only some places, or officials choose how it is done\.$/);
+  assert.match(law({ vv_audit_main_code: 'AODP' }, false), /^Not after every election\. /);
+  assert.match(law({ vv_audit_main_code: 'AODP' }), /^Optional or partial: the check may happen only if asked, cover only some places, or leave how it is done to officials\.$/);
+  const aodp2022 = auditabilityFor(buildCoreStoreFromTables({
+    mart5: [{ Year: 2022, State_Abbr: 'IN', vv_audit_main_code: 'AODP' }],
+  }), 2022, 'IN').law;
+  assert.match(aodp2022, /^Optional or partial: /);
+  assert.doesNotMatch(aodp2022, /Only in part:/);
+  assert.match(law({ vv_audit_main_code: 'ANON', vv_audit_binding_text: 'No Post-Election Audit Law' }), /^No\. [^.]+\.$/);
+  const check = { vv_audit_main_code: 'APEA', vv_audit_is_binding: false };
+  assert.equal(law(check), 'Yes, a check of some of the ballots.');
+  assert.match(law({ ...check, vv_audit_binding_text: 'No Guidance' }), /The rules don't say whether it can change the result\.$/);
+  assert.match(law({ ...check, vv_audit_binding_text: 'Binding on Totals, Not Outcomes' }), /can correct the vote counts, but not change who won\.$/);
+  assert.match(law({ ...check, vv_audit_is_binding: true }), /It can change the official result\.$/);
 });

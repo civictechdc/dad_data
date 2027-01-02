@@ -3,10 +3,10 @@
  * Kept beside findings.ts so the mail-note seam stays small and independently testable.
  */
 import { computeQuantiles, formatMeasureValue, MIN_PEERS } from './analytics.js';
-import type { CountyYearRecord } from './core-store.js';
+import { SURVEY_ITEM_YEAR, type CountyYearRecord } from './core-store.js';
 import { UNUSUAL } from '../inconsistent.js';
 import type { MailReason } from './mail-reasons.js';
-import { capitalize, perHundred, perHundredShort } from './narrative.js';
+import { capitalize, joinWords, perHundred, perHundredShort } from './narrative.js';
 import { isEligibleMailReasonCounty } from './site-integrity.js';
 import type { ContextNote } from './types.js';
 
@@ -19,8 +19,7 @@ export function mailReasons(c: CountyYearRecord): Array<MailReason & { share: nu
 }
 
 /** Names the largest reason. When that is a catch-all, says so and gives the largest one that explains something. */
-export function topReasonSentence(c: CountyYearRecord): string {
-  const reasons = mailReasons(c);
+export function topReasonSentence(reasons: Array<MailReason & { share: number }>): string {
   const top = reasons[0];
   if (!top) return '';
   if (top.unusual !== undefined) return `We leave out the most common reason here, because a number behind it is ${UNUSUAL.toLowerCase()}.`;
@@ -33,6 +32,23 @@ export function topReasonSentence(c: CountyYearRecord): string {
       ? ` We leave out the most common single reason here, because a number behind it is ${UNUSUAL.toLowerCase()}.`
       : ` The most common single reason: ${perHundred(named.share)} ${named.clause}.`)
   );
+}
+
+/** How many reasons a finding lists in a sentence, without those below 1 in 100. The numbers below it list them all. */
+const REASONS_LISTED = 4;
+
+/** Background on a finding: the reasons the county itself gave, largest first. `of` is the question with all rejected ballots. */
+export function reasonsNote(reasons: Array<MailReason & { share: number }>, rejected: number, of: string): ContextNote[] {
+  if (reasons.length === 0) return [];
+  const listed = reasons.slice(0, REASONS_LISTED).filter((r, i) => i === 0 || r.share >= 0.01);
+  const doubted = listed.filter((r) => r.unusual !== undefined)
+    .map((r) => ` That ${num(r.count)} ${r.clause} is ${UNUSUAL.toLowerCase()}${r.unusual && `: the county had ${r.unusual}`}.`);
+  return [{
+    id: 'reasons',
+    source: 'Reasons the county reported',
+    plainSummary: `Of the rejected ballots, ${joinWords(listed.map((r) => `${perHundredShort(r.share)} ${r.clause}`))}.${doubted.join('')}`,
+    technicalDetail: `${reasons.map((r) => `${r.item ? `${r.item} ` : ''}${r.key.replace('own:', '')} ${num(r.count)}`).join(', ')}, of ${num(rejected)} rejected (${of}). EAVS ${SURVEY_ITEM_YEAR} question numbers.`,
+  }];
 }
 
 /** The largest specific reason, left out when it is marked as unusual. */

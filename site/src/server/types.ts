@@ -154,6 +154,8 @@ export interface StateMultiplesSection {
 }
 
 export interface AuditabilityDetails {
+  /** Whether each vote leaves paper that people can check, and the ways to vote that this is about. */
+  paper: string;
   marking: string[];
   law: string;
   results: string[];

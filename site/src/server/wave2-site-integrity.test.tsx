@@ -25,7 +25,7 @@ import { erratumMatchesPlace } from './errata-match.js';
 import { exploreData } from './explore.js';
 import { buildFindings } from './findings.js';
 import { activeErrata } from './known-errors.js';
-import { nationalMailComparison } from './mail-essay-act1.js';
+import { nationalMailComparison } from './national-mail-comparison.js';
 import { mailReasonsByCounty } from './mail-reasons.js';
 import { whyMissing } from './missing.js';
 import { readCounts, whyUnusable, type Office } from './offices.js';
@@ -430,8 +430,8 @@ test('M6, M9, M10, M12, T4, N3, N4: active-only propagation, mail_count share, v
     ericTimeline: [],
   });
   const mailSpec = questionPageSpec(akStore, 'mail')!;
-  assert.match(mailSpec.intro, /1 county that reported, plus Alaska's statewide report/);
-  assert.match(mailSpec.kpis[0]!.detail, /1 county that reported, plus Alaska's statewide report/);
+  assert.match(mailSpec.intro, /1 county with usable numbers, plus Alaska's statewide report/);
+  assert.match(mailSpec.kpis[0]!.detail, /1 county with usable numbers, plus Alaska's statewide report/);
 });
 
 test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, AboutPage, MethodPage, SD summary, mail table key', async () => {

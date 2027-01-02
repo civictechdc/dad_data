@@ -3,14 +3,16 @@
  * and who gets a flagged ballot fixed in North Carolina) pure functional builder (dd-nw0l).
  */
 import { cleanNumeric, computeQuantiles, sumPairedRatio, wilsonInterval } from './analytics.js';
-import { isEligibleMailReasonRow } from './site-integrity.js';
-import type { CountyYearRecord } from './core-store.js';
+import { countStates } from './narrative.js';
+import type { NationalNoCureSummary, RepeatsOf } from './national-mail-comparison.js';
 import {
   applyK11CureSuppression,
   K_SUPPRESSION_THRESHOLD,
   type NcMailRaceInputRow,
   type NcMailRaceSuppressedRow,
 } from './k11-suppression.js';
+
+export type { NationalNoCureSummary, RepeatsOf };
 
 /** Banned alarmist or technical jargon that must never leak into public essay UI copy. */
 export const BANNED_ESSAY_JARGON_RE =
@@ -83,74 +85,6 @@ export interface CureGroup extends CureComparison {
   readonly counties: ReadonlyArray<CureComparison & { readonly countyName: string }>;
 }
 
-export interface NationalNoCureSummary {
-  readonly year: number;
-  readonly noCureStateCount: number;
-  readonly cureStateCount: number;
-  readonly noCureRejectionRate: number;
-  readonly cureStateRejectionRate: number;
-  readonly noCureRatio: number | null;
-  readonly missingSignatureRatio: number | null;
-  readonly cureReportingCounties: number;
-  readonly offeredCures: number | null;
-  readonly uncuredShare: number | null;
-  readonly witnessNotaryCaveat: string;
-  readonly withFix: ReturnType<typeof rejectionTotals>;
-  readonly withoutFix: ReturnType<typeof rejectionTotals>;
-}
-
-function rejectionTotals(rows: CountyYearRecord[], contradicted: ReadonlySet<string>) {
-  // Match county pages: drop any county with a contradicted office or no usable rejection rate,
-  // and sum paired office numerator/denominator counts for multi-town counties.
-  const usable = rows.filter((r) => !contradicted.has(r.fips) && r.rates.mail_rejection_rate?.value != null);
-  const paired = sumPairedRatio(
-    usable,
-    (r) => r.rates.mail_rejection_rate?.numerator ?? null,
-    (r) => r.rates.mail_rejection_rate?.denominator ?? null,
-  );
-  return {
-    ...paired,
-    stateCount: new Set(
-      usable
-        .filter((r) => validPair(r.rates.mail_rejection_rate?.numerator ?? null, r.rates.mail_rejection_rate?.denominator ?? null))
-        .map((r) => r.stateAbbr),
-    ).size,
-    totalCount: rows.length,
-    unsignedRate: sumPairedRatio(
-      usable.filter((r) => isEligibleMailReasonRow(r)),
-      (r) => cleanNumeric(r.mailRejNoSig),
-      (r) => cleanNumeric(r.mailRet),
-    ).rate,
-  };
-}
-
-/** Use every county with a known election rule, excluding contradicted or incomplete rejection rates. */
-export function nationalMailComparison(
-  year: number,
-  rows: CountyYearRecord[],
-  rules: ReadonlyMap<string, boolean>,
-  contradicted: ReadonlySet<string> = new Set(),
-): NationalNoCureSummary | null {
-  const withoutFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === false), contradicted);
-  const withFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === true), contradicted);
-  if (withoutFix.rate === null || withFix.rate === null) return null;
-  const fixed = sumPairedRatio(rows, (r) => cleanNumeric(r.mailCureCount), (r) => cleanNumeric(r.mailCureTot));
-  return {
-    year, withoutFix, withFix,
-    noCureStateCount: withoutFix.stateCount,
-    cureStateCount: withFix.stateCount,
-    noCureRejectionRate: withoutFix.rate,
-    cureStateRejectionRate: withFix.rate,
-    noCureRatio: withFix.rate > 0 ? withoutFix.rate / withFix.rate : null,
-    missingSignatureRatio: withoutFix.unsignedRate !== null && withFix.unsignedRate !== null && withFix.unsignedRate > 0
-      ? withoutFix.unsignedRate / withFix.unsignedRate : null,
-    cureReportingCounties: fixed.matchedCount,
-    offeredCures: fixed.denominator,
-    uncuredShare: fixed.rate === null ? null : 1 - fixed.rate,
-    witnessNotaryCaveat: WITNESS_NOTARY_CAVEAT,
-  };
-}
-
 export interface Act1MailEssayInput {
   readonly counties: readonly CountyMailExposureRow[];
   readonly ncRaceRows: readonly NcMailRaceInputRow[];
@@ -166,6 +100,7 @@ export interface Act1MailEssayModel {
   readonly privacyHeading: string;
   readonly ncElectionYear: number | null;
   readonly leadInsight: string;
+  readonly showsAdjustedRejectionRates: boolean;
   readonly cells: readonly DeadlineDistanceCell[];
   readonly countiesByName: readonly CountyMailTrip[];
   readonly cureRows: readonly CureGroup[];
@@ -196,7 +131,7 @@ function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-function validPair(n: number | null, d: number | null): boolean {
+export function validPair(n: number | null, d: number | null): boolean {
   return n !== null && Number.isSafeInteger(n) && n >= 0 && d !== null && Number.isSafeInteger(d) && d > 0 && n <= d;
 }
 
@@ -420,11 +355,28 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
   const suppression = applyK11CureSuppression(input.ncRaceRows, K_SUPPRESSION_THRESHOLD);
   const cureRows = compareCures(suppression.rows);
 
+  const woNoFix = national?.withoutFix.rateWithoutRepeats ?? null;
+  const woFix = national?.withFix.rateWithoutRepeats ?? null;
+  const asFiled = national && [per100(national.noCureRejectionRate), per100(national.cureStateRejectionRate)];
+  const fairer = woNoFix !== null && woFix !== null ? [per100(woNoFix), per100(woFix)] : null;
+  const sayFairer = national !== null && fairer !== null && String(asFiled) !== String(fairer);
+  // The last sentence sums up the rates without the second ballots, where they are shown.
+  const ratio = sayFairer
+    ? (woFix! > 0 ? woNoFix! / woFix! : woNoFix === 0 ? 1 : null)
+    : (national?.noCureRatio ?? null);
+  const noCurePlaces = national
+    ? national.withoutFix.stateAbbrs.length === 1 && national.withoutFix.stateAbbrs[0] === 'DC'
+      ? 'D.C.'
+      : `the ${countStates(national.withoutFix.stateAbbrs)}`
+    : '';
   const leadInsight = national
-    ? `In ${national.year}, offices rejected ${per100(national.noCureRejectionRate)} of every 100 returned mail ballots in the ` +
-      `${national.noCureStateCount} states without a rule letting voters fix a ballot problem. ` +
+    ? `In ${national.year}, offices rejected ${per100(national.noCureRejectionRate)} of every 100 returned mail ballots in ` +
+      `${noCurePlaces} without a rule letting voters fix a ballot problem. ` +
       `In the states that let voters fix one, they rejected ${per100(national.cureStateRejectionRate)}.` +
-      (national.noCureRatio !== null && Math.abs(national.noCureRatio - 1) < SMALL_GAP ? ' That is a small difference.' : '')
+      (sayFairer
+        ? ` Some of these ballots came from voters who already had another ballot accepted. Without the ones that offices reported, it was ${fairer[0]} and ${fairer[1]}.`
+        : '') +
+      (ratio !== null && Math.abs(ratio - 1) < SMALL_GAP ? ' That is a small difference.' : '')
     : 'We lack comparable reports for states with and without a rule letting voters fix a ballot problem.';
 
   const ncElectionYear =
@@ -437,6 +389,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     privacyHeading: ACT1_COPY.privacyHeading,
     ncElectionYear,
     leadInsight,
+    showsAdjustedRejectionRates: sayFairer,
     cells,
     countiesByName: counties,
     cureRows,

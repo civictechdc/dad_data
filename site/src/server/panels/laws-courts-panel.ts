@@ -1,14 +1,14 @@
 /**
- * Cross-cycle synthesis panel for `/topics/laws`: Election Day voting-rule shifts
- * (`law-in-force-master-panel`, delegated to `rulesChangedBetween`), enacted vs. introduced state
- * election bills (`state-election-legislation`), 60-day pre-election Federal Judicial Center (FJC)
- * voting-rights filings (`federal-voting-judges-summary`), and separate litigation-tracker urgent
- * court filings (`purcell-litigation-cases`, excluding FJC dockets).
- * Pure functional transforms with DI-injectable optional Parquet loader; zero global side effects.
+ * `/topics/laws`: did states that had changed a voting rule get more lawsuits in the last 60 days before the election?
+ * Rules come from `law-in-force-master-panel` (compared by `rulesChangedBetween`), lawsuits from Democracy Docket's
+ * list in `purcell-litigation-cases`, and bills from `state-election-legislation`. The lawsuits are counted by the day
+ * they were filed. That table's flags for urgent cases and for Purcell only search its short texts for words, so they
+ * say nothing about when a case was filed or what it is about.
  */
 import { cleanNumeric } from '../analytics.js';
 import type { OptionalTableLoader } from '../bench-context.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from '../core-store.js';
+import { isIsoDay } from '../law-status.js';
 import { countOf, countStates, joinWords } from '../narrative.js';
 import { RULE_COLUMNS, rulesChangedBetween } from '../rule-changes.js';
 import { loadOptionalParquetTable } from '../sources.js';
@@ -18,173 +18,86 @@ type Row = Record<string, unknown>;
 type PanelCell = NonNullable<DataPanel['table']>['rows'][number][number];
 
 const MAX_ROWS = 10;
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const FJC_SOURCE_FEED = 'fjc_idb_nos_441';
+const LAST_DAYS = 60;
+const DAY = 86_400_000;
+/** The only list in the table that goes on after 2020 and has both state and federal courts. */
+const LAWSUIT_LIST = 'democracy_docket';
 const AUDIT_RULE_LABEL = 'Checking results after the election';
 const AUDIT_COLUMNS = new Set(['vv_audit_statute_required_flag', 'vv_rla_authorized_or_required_flag']);
 const TRACKED_RULE_COLUMNS = RULE_COLUMNS.filter((c) => c !== 'State_Abbr' && c !== 'Year' && !AUDIT_COLUMNS.has(c));
 
 export const LAW_PANEL_COLUMNS = [...RULE_COLUMNS.filter((c) => !AUDIT_COLUMNS.has(c)), 'election_date', 'has_tpm_election_row'] as const;
-export const LEGISLATION_COLUMNS = [
-  'Year', 'jurisdiction_code', 'State_Abbr', 'is_federal_congress',
-  'legiscan_bill_count', 'legiscan_enacted_count', 'ncsl_bill_count', 'ncsl_enacted_count',
-] as const;
-export const FJC_LATE_FILING_COLUMNS = ['Year', 'State_Abbr', 'purcell_fjc_case_count'] as const;
-export const PURCELL_LITIGATION_COLUMNS = [
-  'case_uid', 'source_feed', 'State_Abbr', 'Year', 'date_filed', 'emergency_relief_flag',
-] as const;
+export const LEGISLATION_COLUMNS = ['Year', 'State_Abbr', 'ncsl_enacted_count'] as const;
+export const FEDERAL_COURT_COLUMNS = ['Year', 'State_Abbr', 'purcell_fjc_case_count'] as const;
+export const LAWSUIT_COLUMNS = ['case_uid', 'source_feed', 'State_Abbr', 'date_filed', 'topics'] as const;
 
-interface CycleChoice {
-  prevYear: number;
-  currYear: number;
-  prevElectionDate: string | null;
-  currElectionDate: string | null;
-}
-
-const n = (v: number) => Math.round(v).toLocaleString('en-US');
-const statePath = (abbr: string) => `/places/${abbr.toLowerCase()}`;
-const nameOf = (store: CoreStore, abbr: string) => store.statesByAbbr.get(abbr)?.name ?? abbr;
-const countCell = (v: number | null): PanelCell => (v !== null ? { text: n(v), sort: v } : { text: 'Not recorded', missing: true });
+const n = (v: number) => v.toLocaleString('en-US');
+const abbrOf = (v: unknown): string => str(v).trim().toUpperCase();
+const isoDate = (v: unknown): string => {
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 10);
+  const raw = str(v).trim();
+  const day = raw.length === 10 || raw[10] === 'T' || raw[10] === ' ' ? raw.slice(0, 10) : raw;
+  return isIsoDay(day) ? day : '';
+};
+const countCell = (v: number | null): PanelCell => (v === null ? { text: 'Not recorded', missing: true } : { text: n(v), sort: v });
 const normalizeRuleValue = (v: unknown): string | number | null => {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   const s = str(v).trim();
   return !s || s.toLowerCase() === 'unknown' ? null : s;
 };
-const isoDate = (v: unknown): string | null => {
-  const s = str(v).trim().slice(0, 10);
-  return ISO_DATE_RE.test(s) ? s : null;
-};
-const isFederalCongressRow = (r: Row): boolean =>
-  boolVal(r.is_federal_congress) === true || str(r.jurisdiction_code).trim().toUpperCase() === 'US';
-const sumOptional = (rows: Row[], col: string): number | null => {
-  const nums = rows.map((r) => cleanNumeric(r[col])).filter((v): v is number => v !== null);
-  return nums.length > 0 ? nums.reduce((sum, v) => sum + v, 0) : null;
-};
 
-function pickCycle(store: CoreStore, lawRows: Row[], legRows: Row[], fjcRows: Row[]): CycleChoice | null {
-  const tpmDates = new Map<number, string | null>();
-  for (const r of lawRows) {
-    const yr = cleanNumeric(r.Year);
-    if (!yr || yr % 2 !== 0 || boolVal(r.has_tpm_election_row) !== true || !is50StateOrDc(store, str(r.State_Abbr))) continue;
-    if (!tpmDates.get(yr)) tpmDates.set(yr, isoDate(r.election_date));
+/** How many rules each state changed between two elections, for the states with rules on both days. */
+function ruleChanges(store: CoreStore, rows: readonly Row[], before: number, year: number): Map<string, number> {
+  const inYear = (y: number) => new Set(rows.filter((r) => cleanNumeric(r.Year) === y).map((r) => abbrOf(r.State_Abbr)));
+  const then = inYear(before);
+  const changes = new Map([...inYear(year)].filter((abbr) => then.has(abbr)).map((abbr) => [abbr, 0]));
+  const cleaned = rows.map((r) => ({
+    State_Abbr: abbrOf(r.State_Abbr), Year: cleanNumeric(r.Year), ...Object.fromEntries(TRACKED_RULE_COLUMNS.map((c) => [c, normalizeRuleValue(r[c])])),
+  }));
+  for (const c of rulesChangedBetween(cleaned, store.lawEvents ?? [], before, year)) {
+    if (c.rule !== AUDIT_RULE_LABEL && changes.has(c.abbr)) changes.set(c.abbr, changes.get(c.abbr)! + 1);
   }
-  const tpmYears = [...tpmDates.keys()].sort((a, b) => a - b);
-  if (tpmYears.length >= 2) {
-    const currYear = tpmYears.includes(store.latestYear) && tpmYears[0]! < store.latestYear ? store.latestYear : tpmYears.at(-1)!;
-    const prevYear = [...tpmYears].reverse().find((y) => y < currYear)!;
-    return { prevYear, currYear, prevElectionDate: tpmDates.get(prevYear) ?? null, currElectionDate: tpmDates.get(currYear) ?? null };
-  }
-  const evenYears = new Set<number>();
-  for (const r of [...fjcRows, ...legRows]) {
-    const yr = cleanNumeric(r.Year);
-    if (yr && yr % 2 === 0 && !isFederalCongressRow(r) && is50StateOrDc(store, str(r.State_Abbr))) evenYears.add(yr);
-  }
-  const sorted = [...evenYears].sort((a, b) => a - b);
-  if (sorted.length === 0) return null;
-  const currYear = sorted.includes(store.latestYear) ? store.latestYear : sorted.at(-1)!;
-  return { prevYear: currYear - 2, currYear, prevElectionDate: null, currElectionDate: null };
+  return changes;
 }
 
-function computeRuleShifts(store: CoreStore, lawRows: Row[], prevYear: number, currYear: number) {
-  const prevStates = new Set<string>();
-  const currStates = new Set<string>();
-  const tpmRows: Row[] = [];
-  for (const r of lawRows) {
-    const abbr = str(r.State_Abbr).toUpperCase();
-    const yr = cleanNumeric(r.Year);
-    if (boolVal(r.has_tpm_election_row) !== true || !is50StateOrDc(store, abbr) || (yr !== prevYear && yr !== currYear)) continue;
-    if (yr === prevYear) prevStates.add(abbr);
-    else currStates.add(abbr);
-    const cleaned: Row = { State_Abbr: abbr, Year: yr };
-    for (const col of TRACKED_RULE_COLUMNS) cleaned[col] = normalizeRuleValue(r[col]);
-    tpmRows.push(cleaned);
-  }
-  const comparedStates = new Set([...currStates].filter((abbr) => prevStates.has(abbr)));
-  const changesByState = new Map<string, number>();
-  for (const c of rulesChangedBetween(tpmRows, store.lawEvents ?? [], prevYear, currYear)) {
-    if (c.rule === AUDIT_RULE_LABEL || !comparedStates.has(c.abbr)) continue;
-    changesByState.set(c.abbr, (changesByState.get(c.abbr) ?? 0) + 1);
-  }
-  return { comparedStates, changesByState };
-}
-
-function computeBillTotals(store: CoreStore, legRows: Row[], years: [number, number]) {
-  const byStateRows = new Map<string, Row[]>();
-  const congressRows: Row[] = [];
-  for (const r of legRows) {
-    const yr = cleanNumeric(r.Year);
-    if (yr !== years[0] && yr !== years[1]) continue;
-    if (isFederalCongressRow(r)) {
-      congressRows.push(r);
-      continue;
-    }
-    const abbr = str(r.State_Abbr).toUpperCase();
-    if (!is50StateOrDc(store, abbr)) continue;
-    byStateRows.set(abbr, [...(byStateRows.get(abbr) ?? []), r]);
-  }
-  const byState = new Map(
-    [...byStateRows].map(([abbr, rows]) => [
-      abbr,
-      { ncslIntroduced: sumOptional(rows, 'ncsl_bill_count'), ncslEnacted: sumOptional(rows, 'ncsl_enacted_count') },
-    ]),
-  );
-  const congress = congressRows.length > 0
-    ? { legiscanIntroduced: sumOptional(congressRows, 'legiscan_bill_count'), legiscanEnacted: sumOptional(congressRows, 'legiscan_enacted_count') }
-    : null;
-  return { byState, congress };
-}
-
-function computeFjcLateFilings(store: CoreStore, fjcRows: Row[], currYear: number) {
-  const byState = new Map<string, number>();
-  let hasCycleRows = false;
-  let totalLate = 0;
-  for (const r of fjcRows) {
-    const abbr = str(r.State_Abbr).toUpperCase();
-    if (cleanNumeric(r.Year) !== currYear || !is50StateOrDc(store, abbr)) continue;
-    hasCycleRows = true;
-    const late = cleanNumeric(r.purcell_fjc_case_count) ?? 0;
-    byState.set(abbr, (byState.get(abbr) ?? 0) + late);
-    totalLate += late;
-  }
-  return { byState, hasCycleRows, totalLate };
-}
-
-function computeLitigationCounts(store: CoreStore, purcellRows: Row[], cycle: CycleChoice, legYears: [number, number]) {
-  const seen = new Set<string>();
-  const emergencyByState = new Map<string, number>();
-  const useExactDates = Boolean(cycle.prevElectionDate && cycle.currElectionDate);
-  let hasData = false;
-  let totalEmergency = 0;
-
-  for (const r of purcellRows) {
-    // Strictly exclude FJC filing-only dockets so they never blend with tracker urgent-filing records.
-    if (str(r.source_feed).trim().toLowerCase() === FJC_SOURCE_FEED) continue;
-    hasData = true;
-    const uid = str(r.case_uid).trim();
-    if (uid) {
-      if (seen.has(uid)) continue;
-      seen.add(uid);
-    }
+/** The lawsuits on the list that were filed in the last days before an election, Election Day included. */
+function lateLawsuits(store: CoreStore, rows: readonly Row[], electionDate: string) {
+  if (!isIsoDay(electionDate)) return { total: 0, byState: new Map<string, number>(), subject: undefined };
+  const first = new Date(Date.parse(`${electionDate}T00:00:00Z`) - LAST_DAYS * DAY).toISOString().slice(0, 10);
+  const seen = new Map<string, { abbr: string; topics: string }>();
+  let blankUidSeq = 0;
+  for (const r of rows) {
     const filed = isoDate(r.date_filed);
-    const yr = cleanNumeric(r.Year);
-    const inWindow = useExactDates
-      ? filed !== null && filed > cycle.prevElectionDate! && filed <= cycle.currElectionDate!
-      : yr === legYears[0] || yr === legYears[1];
-    const abbr = str(r.State_Abbr).toUpperCase();
-    if (!inWindow || !is50StateOrDc(store, abbr)) continue;
-    if (boolVal(r.emergency_relief_flag) === true) {
-      emergencyByState.set(abbr, (emergencyByState.get(abbr) ?? 0) + 1);
-      totalEmergency += 1;
-    }
+    const abbr = abbrOf(r.State_Abbr);
+    const feed = str(r.source_feed).trim().toLowerCase();
+    if (feed !== LAWSUIT_LIST || !isIsoDay(filed) || filed < first || filed > electionDate || !is50StateOrDc(store, abbr)) continue;
+    const uid = str(r.case_uid).trim();
+    const key = uid ? `uid:${uid}` : `blank:${(blankUidSeq += 1)}`;
+    seen.set(key, { abbr, topics: str(r.topics) });
   }
-  return { emergencyByState, hasData, totalEmergency, useExactDates };
+  const count = (keys: readonly string[]) => keys.reduce((m, k) => m.set(k, (m.get(k) ?? 0) + 1), new Map<string, number>());
+  const cases = [...seen.values()];
+  const subjects = count(cases.flatMap((c) => c.topics.split(';').map((t) => t.trim()).filter(Boolean)));
+  return {
+    total: cases.length,
+    byState: count(cases.map((c) => c.abbr)),
+    subject: [...subjects].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0],
+  };
 }
 
-/**
- * Builds the `/topics/laws` cross-cycle synthesis panel pairing Election Day voting-rule shifts
- * (via `rulesChangedBetween`), enacted vs. introduced state bills, 60-day pre-election federal
- * trial-court filings, and separate litigation-tracker urgent filings.
- */
+/** The fewest states that together have at least half of the lawsuits. */
+function halfIn(byState: ReadonlyMap<string, number>, total: number): Array<[string, number]> {
+  const out: Array<[string, number]> = [];
+  let sum = 0;
+  for (const entry of [...byState].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
+    if (sum * 2 >= total) break;
+    out.push(entry);
+    sum += entry[1];
+  }
+  return out;
+}
+
+/** Lawsuits filed shortly before the election, next to the rules each state had changed. */
 export async function buildLawsCourtsPanel(
   store: CoreStore,
   loadOptional: OptionalTableLoader = loadOptionalParquetTable,
@@ -193,102 +106,69 @@ export async function buildLawsCourtsPanel(
     loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias)
       ? Promise.resolve<Row[]>([])
       : loadOptional(alias, [...columns]);
-  const [lawRows, legRows, fjcRows, purcellRows] = await Promise.all([
+  const [lawRows, billRows, courtRows, caseRows] = await Promise.all([
     readTable('law-in-force-master-panel', LAW_PANEL_COLUMNS),
     readTable('state-election-legislation', LEGISLATION_COLUMNS),
-    readTable('federal-voting-judges-summary', FJC_LATE_FILING_COLUMNS),
-    readTable('purcell-litigation-cases', PURCELL_LITIGATION_COLUMNS),
+    readTable('federal-voting-judges-summary', FEDERAL_COURT_COLUMNS),
+    readTable('purcell-litigation-cases', LAWSUIT_COLUMNS),
   ]);
-  const cycle = pickCycle(store, lawRows, legRows, fjcRows);
-  if (!cycle) return null;
 
-  const legYears: [number, number] = [cycle.currYear - 1, cycle.currYear];
-  const { comparedStates, changesByState } = computeRuleShifts(store, lawRows, cycle.prevYear, cycle.currYear);
-  const bills = computeBillTotals(store, legRows, legYears);
-  const fjc = computeFjcLateFilings(store, fjcRows, cycle.currYear);
-  const lit = computeLitigationCounts(store, purcellRows, cycle, legYears);
-  const states = new Set([...comparedStates, ...bills.byState.keys(), ...fjc.byState.keys(), ...lit.emergencyByState.keys()]);
-  if (states.size === 0) return null;
+  const year = store.latestYear;
+  const before = year - 2;
+  const laws = lawRows.filter((r) => boolVal(r.has_tpm_election_row) === true && is50StateOrDc(store, abbrOf(r.State_Abbr)) && [before, year].includes(cleanNumeric(r.Year) ?? 0));
+  const electionDate = laws.filter((r) => cleanNumeric(r.Year) === year).map((r) => isoDate(r.election_date)).find(isIsoDay);
+  if (!electionDate) return null;
+  const changes = ruleChanges(store, laws, before, year);
+  const late = lateLawsuits(store, caseRows, electionDate);
+  if (!changes.size || !late.total) return null;
 
-  const entries = [...states]
-    .map((abbr) => ({
-      abbr,
-      rulesChanged: comparedStates.has(abbr) ? (changesByState.get(abbr) ?? 0) : null,
-      ncslEnacted: bills.byState.get(abbr)?.ncslEnacted ?? null,
-      ncslIntroduced: bills.byState.get(abbr)?.ncslIntroduced ?? null,
-      fjcLate: fjc.hasCycleRows ? (fjc.byState.get(abbr) ?? 0) : null,
-      emergencyFilings: lit.hasData ? (lit.emergencyByState.get(abbr) ?? 0) : null,
-    }))
-    .filter((e) => (e.rulesChanged ?? 0) > 0 || (e.fjcLate ?? 0) > 0 || (e.ncslEnacted ?? 0) > 0 || (e.emergencyFilings ?? 0) > 0)
-    .sort((a, b) =>
-      (b.rulesChanged ?? -1) - (a.rulesChanged ?? -1) ||
-      (b.fjcLate ?? -1) - (a.fjcLate ?? -1) ||
-      (b.emergencyFilings ?? -1) - (a.emergencyFilings ?? -1) ||
-      (b.ncslEnacted ?? -1) - (a.ncslEnacted ?? -1) ||
-      a.abbr.localeCompare(b.abbr),
-    );
-  if (entries.length === 0) return null;
+  const states = [...changes.keys()];
+  const lawsuits = (abbr: string) => late.byState.get(abbr) ?? 0;
+  const sum = (abbrs: readonly string[]) => abbrs.reduce((total, abbr) => total + lawsuits(abbr), 0);
+  const changed = states.filter((abbr) => changes.get(abbr)! > 0), same = states.filter((abbr) => !changes.get(abbr));
+  const each = (abbrs: readonly string[]) => (sum(abbrs) / abbrs.length).toFixed(1);
+  const name = (abbr: string) => store.statesByAbbr.get(abbr)?.name ?? abbr;
+  const rules = (abbr: string): string => {
+    const ruleCount = changes.get(abbr);
+    if (ruleCount === undefined) return 'rules not recorded';
+    return `after changing ${ruleCount ? countOf(ruleCount, 'rule') : 'no rule'}`;
+  };
+  const half = halfIn(late.byState, late.total);
+  const halfStates = countStates(half.map(([abbr]) => abbr));
+  const halfLabel = halfStates === '1 state' ? 'one state' : halfStates;
 
-  const shown = entries.slice(0, MAX_ROWS);
-  const shownAbbrs = new Set(shown.map((e) => e.abbr));
-  const shiftedAbbrs = [...changesByState.keys()];
-  const totalRuleChanges = [...changesByState.values()].reduce((sum, c) => sum + c, 0);
-  const fjcLeaders = [...fjc.byState.entries()].filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 2);
-  const cycleLabel = `${legYears[0]}–${legYears[1]}`;
-  const litWindow = lit.useExactDates ? `before ${cycle.currYear} vote` : cycleLabel;
-
-  const introParts = [
-    comparedStates.size > 0
-      ? `Across ${countStates([...comparedStates])} in the ${cycle.prevYear}–${cycle.currYear} cycle — the last cycle with full federal survey and court-docket records — ${countStates(shiftedAbbrs)} changed at least one voting rule (${countOf(totalRuleChanges, 'rule change')} total).`
-      : '',
-    fjc.hasCycleRows
-      ? `In the final 60 days before Election Day ${cycle.currYear}, ${countOf(fjc.totalLate, 'federal voting-rights case')} ${fjc.totalLate === 1 ? 'was' : 'were'} filed in trial courts per the Federal Judicial Center (FJC)${fjcLeaders.length > 0 ? ` — led by ${joinWords(fjcLeaders.map(([a, c]) => `${nameOf(store, a)} (${n(c)})`))}` : ''}.`
-      : '',
-    lit.hasData
-      ? `Separate litigation trackers ${lit.useExactDates ? `before Election Day ${cycle.currYear}` : `in ${cycleLabel}`} list ${countOf(lit.totalEmergency, 'urgent court filing')}; federal court decisions citing the Purcell rule (warning against late rule changes before a vote) are counted separately in the federal-opinions panel on this page.`
-      : '',
-  ].filter(Boolean);
-
-  const extraLeads = fjcLeaders.filter(([abbr]) => !shownAbbrs.has(abbr));
-  const notes = [
-    'Introduced bills are not enacted law. Bill counts come from the National Conference of State Legislatures (NCSL), which picks the bills it tracks; a few passed measures are resolutions that do not make law.',
-    `Federal 60-day filings count lawsuits in the Federal Judicial Center's civil voting-rights docket code filed in the 60 days before Election Day ${cycle.currYear} (excluding state courts and other federal civil codes). Cases are assigned to where the court sits, so D.C. filings often name federal agencies rather than local elections. They are a filing-timing count, not Purcell orders: FJC dockets do not record whether a judge cited the Purcell rule or granted urgent relief.`,
-    lit.useExactDates
-      ? `Urgent court filings come from curated litigation trackers (primarily Democracy Docket in ${cycle.prevYear}–${cycle.currYear}) scanned from publisher summaries, excluding FJC dockets, filed after ${cycle.prevElectionDate} through ${cycle.currElectionDate}. Federal court opinions citing Purcell v. Gonzalez are counted separately from CourtListener in the federal-opinions panel on this page.`
-      : `Urgent court filings come from curated litigation trackers (primarily Democracy Docket in ${cycle.prevYear}–${cycle.currYear}) scanned from publisher summaries, excluding FJC dockets. Federal court opinions citing Purcell v. Gonzalez are counted separately from CourtListener in the federal-opinions panel on this page.`,
-    `Rule changes use the same Times, Places and Manner rule check shown above for ${cycle.prevYear}–${cycle.currYear}, including day limits for fixing a mail ballot or receiving one mailed on time. They omit Verified Voting audit laws and newer election changes shown above, do not label laws as easier or harder, and omit rules that started and ended in between.`,
-    'Rule changes and lawsuits in the same cycle do not show that one caused the other.',
-    ...(bills.congress && (bills.congress.legiscanIntroduced !== null || bills.congress.legiscanEnacted !== null)
-      ? [`Congress is kept separate from the states: in ${cycleLabel}, LegiScan (CC BY 4.0) recorded ${bills.congress.legiscanIntroduced !== null ? n(bills.congress.legiscanIntroduced) : 'no count of'} federal election bills introduced and ${bills.congress.legiscanEnacted !== null ? n(bills.congress.legiscanEnacted) : 'no count of'} enacted (NCSL tracks states only).`]
-      : []),
-    ...(extraLeads.length > 0 ? [`Not shown in the top ${MAX_ROWS} by rule shifts: ${joinWords(extraLeads.map(([a, c]) => `${nameOf(store, a)} had ${countOf(c, 'federal 60-day filing')}`))}.`] : []),
-    'Territories are not included in this comparison.',
-  ];
+  const passed = (abbr: string): number | null => {
+    const counts = billRows
+      .filter((r) => abbrOf(r.State_Abbr) === abbr && [year - 1, year].includes(cleanNumeric(r.Year) ?? 0))
+      .map((r) => cleanNumeric(r.ncsl_enacted_count))
+      .filter((v): v is number => v !== null);
+    return counts.length ? counts.reduce((a, b) => a + b, 0) : null;
+  };
+  const federal = courtRows.filter((r) => cleanNumeric(r.Year) === year && is50StateOrDc(store, abbrOf(r.State_Abbr)));
+  const federalCases = federal.reduce((total, r) => total + (cleanNumeric(r.purcell_fjc_case_count) ?? 0), 0);
+  const shown = [...states].sort((a, b) => lawsuits(b) - lawsuits(a) || changes.get(b)! - changes.get(a)! || name(a).localeCompare(name(b))).slice(0, MAX_ROWS);
 
   return {
     id: 'laws-shifts-and-late-cases',
-    eyebrow: `Voting rules, state bills, federal trial-court dockets and litigation trackers, ${cycle.prevYear} to ${cycle.currYear}`,
-    heading: `In ${cycle.prevYear}–${cycle.currYear}, where did voting rules shift most alongside late federal lawsuits?`,
-    text: introParts.join(' '),
+    eyebrow: `Lawsuits on Democracy Docket's list and voting rules, ${before} to ${year}`,
+    heading: `Did states with new voting rules get more lawsuits just before the ${year} election?`,
+    text:
+      `Democracy Docket lists ${countOf(late.total, 'lawsuit')} about voting from the last ${LAST_DAYS} days before the ${year} election. ` +
+      (changed.length && same.length
+        ? `${countStates(changed)} had changed a voting rule since ${before}, and got ${n(sum(changed))} of them, about ${each(changed)} each. ${countStates(same)} had changed none, and got ${n(sum(same))}, about ${each(same)} each. `
+        : '') +
+      `At least half were in ${halfLabel}: ${joinWords(half.map(([abbr, count]) => `${name(abbr)} (${n(count)}, ${rules(abbr)})`))}.` +
+      (late.subject ? ` The most common subject was ${late.subject[0].toLowerCase()} (${n(late.subject[1])}).` : ''),
     table: {
-      columns: [
-        'State',
-        `Rules changed (${cycle.prevYear}–${cycle.currYear})`,
-        `Bills passed (${cycleLabel})`,
-        `Bills introduced (${cycleLabel})`,
-        `Federal 60-day filings (${cycle.currYear})`,
-        `Urgent court filings (${litWindow})`,
-      ],
-      rows: shown.map((e) => [
-        { text: nameOf(store, e.abbr), to: statePath(e.abbr) },
-        countCell(e.rulesChanged),
-        countCell(e.ncslEnacted),
-        countCell(e.ncslIntroduced),
-        countCell(e.fjcLate),
-        countCell(e.emergencyFilings),
-      ]),
+      columns: ['State', `Lawsuits in the last ${LAST_DAYS} days`, `Rules changed, ${before} to ${year}`, `Bills passed, ${year - 1} and ${year}`],
+      rows: shown.map((abbr) => [{ text: name(abbr), to: `/places/${abbr.toLowerCase()}` }, countCell(lawsuits(abbr)), countCell(changes.get(abbr)!), countCell(passed(abbr))]),
     },
-    note: notes.join(' '),
-    link: { label: 'Open voting rules by election year', to: '/data/law-in-force-master-panel' },
+    note: [
+      "Democracy Docket is a website that follows lawsuits about elections, in state and federal courts. It chooses which ones it lists, so some are missing. One dispute can lead to several lawsuits.",
+      federalCases ? `The records of the federal courts have ${countOf(federalCases, 'voting-rights lawsuit')} filed with federal trial courts in the same ${LAST_DAYS} days. The two lists overlap.` : '',
+      'A lawsuit can be about something else than a changed rule, such as a decision by an election office. The rules are the ones this page follows, without those on checking results.',
+      'The National Conference of State Legislatures counts the bills, and some bills change none of these rules.',
+    ].filter(Boolean).join(' '),
+    link: { label: 'Open the list of lawsuits', to: '/data/purcell-litigation-cases' },
   };
 }

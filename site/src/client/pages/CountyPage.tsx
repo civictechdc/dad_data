@@ -10,6 +10,7 @@ import { SHOW_LIVE_WAIT_TIMES } from '../../server/topics';
 import type { CountyDetailResponse } from '../../server/types';
 import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
 import { ActiveOnly, ActiveOnlyYears } from '../components/ActiveOnly';
+import { WordsInTable } from '../components/WordsInTable';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -27,6 +28,7 @@ import { MeasureLink, type MeasureView } from '../components/PlaceText';
 import { YearOptions } from '../components/YearOptions';
 import { countyPath, districtPath, formatVcuAdminGrain, townPath } from '../../places';
 import { usePageTitle } from '../site';
+import { UNUSUAL_NOTED } from '../../missing-words';
 import { useLatest } from '../use-latest';
 import { roughShare, zipIn } from '../zip';
 import { percent } from '../../percent';
@@ -70,7 +72,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
   const explanations = [...new Set([
     ...voteCountExplanation(data.auditability),
     ...(data.unusual?.explanations ?? []),
-    ...data.measures.flatMap((measure) => measure.value === null ? [] : possibleExplanations(measure.key)),
+    ...data.measures.flatMap((measure) => measure.value === null ? [] : possibleExplanations(measure.key, undefined, measure.value)),
   ])];
   const townView: MeasureView = { ...view, level: 'town' };
   const county = { fips: data.fips, name: data.countyName, stateAbbr: data.stateAbbr, stateName: data.stateName };
@@ -387,6 +389,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                 )}
               </SortableTable>
             </div>
+            <WordsInTable rows={data.constituentVcus} columns={['registered', 'ballots', 'mail_rejection_rate', 'purge_rate']} open="Open a place for the details." />
           </section>
         )}
 
@@ -473,7 +476,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                       )}
                       {h.unusualMeasures && h.unusualMeasures.length > 0 && (
                         <span className="block text-[12px] font-normal text-[var(--ink-soft)]">
-                          unusual count noted
+                          {UNUSUAL_NOTED.toLowerCase()}
                         </span>
                       )}
                     </td>
@@ -494,6 +497,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               </SortableTable>
             </div>
           )}
+          <WordsInTable rows={data.history} columns={['ballots', 'mail_rejection_rate', 'mail_return_rate', 'purge_rate']} open="Open a year for the details." />
           <ActiveOnlyYears history={data.history} />
         </section>
 

@@ -8,7 +8,7 @@ import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, re
 import { activeOnlyNote, countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
 import { commentsForInconsistent } from './office-comments.js';
-import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, officeRow, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
+import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isOfficeStatewide, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, officeRow, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
 import { loadReportingTrend, readReportingTrend } from './survey-series.js';
@@ -24,17 +24,17 @@ import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFur
 import { mailReasonsContradict } from './site-integrity.js';
 import { surveyToCome, yearToCome } from './survey-to-come.js';
 import { officialCountExample } from './official-count-example.js';
+import { loadAllReasonRows, provisionalReasonsByPlace } from './provisional-reasons.js';
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
 import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
 import { readLastDaysToFix, rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
-import { loadMailReasonRows, partitionMailReasonsByCounty } from './mail-reasons.js';
+import { applyMailReasonsToCounties } from './mail-reasons.js';
 import { amongStates, tellRepeats, withRepeatMapNote } from './repeat-ballots.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES, MUNICIPALITY_EAVS_STATES,
-  STATEWIDE_EAVS_STATES,
   cleanNumeric,
   formatMeasureValue,
   formatPolicyName,
@@ -475,6 +475,7 @@ export interface CoreStoreTableInputs {
   languageHelp?: Array<Record<string, any>>;
   /** Rows of the survey table with every rejection reason, for the newest year. */
   mailReasonRows?: Array<Record<string, any>>;
+  provisionalReasonRows?: Array<Record<string, any>>;
   unusual?: UnusualByOffice;
   /** Survey numbers that the answer tables read as no answer. */
   unanswered?: Array<Record<string, any>>;
@@ -487,18 +488,7 @@ export interface CoreStoreTableInputs {
   policySurvey?: Array<Record<string, any>>;
 }
 
-/** True when an EAVS row represents a whole state (never Wisconsin multi-county cities 53000/33000). */
-export function isOfficeStatewide(
-  stateAbbr: string,
-  code: string,
-  inCounty: string | null,
-  hasTownCounty: boolean,
-): boolean {
-  return (
-    STATEWIDE_EAVS_STATES.has(stateAbbr) ||
-    (!inCounty && !hasTownCounty && !MUNICIPALITY_EAVS_STATES.has(stateAbbr) && /^\d\d0*$/.test(code))
-  );
-}
+export { isOfficeStatewide } from './offices.js';
 
 /** Reads the survey's rows, and marks each office's numbers that are known to be wrong. */
 export function readOffices(
@@ -944,16 +934,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.lifAllMail = boolVal(r.lif_all_mail_voting_flag);
   }
 
-  const { valid: validMailReasons, rejected: rejectedMailReasons } = partitionMailReasonsByCounty(inputs.mailReasonRows ?? []);
-  for (const [fips, { year, total, reasons }] of validMailReasons) {
-    const rec = year === null ? undefined : countyYearMap.get(`${year}:${fips}`);
-    // Rows that add up to another total are from a county the answer table corrected or put together differently.
-    if (rec && rec.mailRej === total) rec.mailRejReasons = reasons;
-  }
-  for (const key of rejectedMailReasons) {
-    const rec = countyYearMap.get(key);
-    if (rec) rec.mailRejLate = rec.mailRejNoSig = rec.mailRejMismatch = rec.mailRejReasons = null;
-  }
+  applyMailReasonsToCounties(countyYearMap, inputs.mailReasonRows ?? []);
 
   for (const r of mart3) {
     const yr = cleanNumeric(r.Year);
@@ -1350,6 +1331,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     countyYearMap,
     countiesByYear,
     countyHistoryByFips,
+    provisionalReasons: provisionalReasonsByPlace(inputs.provisionalReasonRows ?? [], undefined, { offices, townCounties }),
     vcuRows,
     vcuByStateYear,
     vcuByCountyYear,
@@ -1465,7 +1447,7 @@ export async function getCoreStore(): Promise<CoreStore> {
     ]);
 
     const newest = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
-    const [mailReasonRows, unusual] = await Promise.all([loadMailReasonRows(newest), loadUnusual(newest)]);
+    const [reasonRows, unusual] = await Promise.all([loadAllReasonRows(newest), loadUnusual(newest)]);
 
     const store = buildCoreStoreFromTables({
       catalog,
@@ -1498,7 +1480,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       answerCodes,
       turnoutGapRows,
       reportingTrend,
-      mailReasonRows,
+      ...reasonRows,
       unusual,
       policySurvey,
     });

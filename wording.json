@@ -92,10 +92,11 @@
   },
   "chen_2016_site_bg_wait_summary": {
     "title": "Voting wait times by polling place, 2016",
-    "description": "Estimates of how long people from each neighborhood spent at each polling place on Election Day 2016, based on smartphone locations. From a study by Chen and others (2022). It holds no personal details.",
-    "row_meaning": "One polling place and one census neighborhood (block group).",
+    "description": "Estimates of how long people spent at each polling place on Election Day 2016, based on smartphone locations, and who lives in the neighborhood around it. From a study by Chen and others (2022). It holds no personal details.",
+    "row_meaning": "One polling place.",
     "limitations": [
       "These are estimates, not counts. They show how long smartphones stayed in or near a polling place, which isn't the same as time in line.",
+      "The neighborhood is the census block group that the polling place is in. The study doesn't say where its voters live.",
       "Some rows rest on only a few phones. Check the number of phones before you use a row.",
       "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
     ],
@@ -947,7 +948,7 @@
     "row_meaning": "One group of people in the study, either sent a mailing or not.",
     "limitations": [
       "The study covers only Pennsylvania and Nevada, so other states could see different results.",
-      "In Nevada, more people can be counted as voting than as registering, because some were registered already or signed up on the day.",
+      "In Nevada, more people are counted as voting than as registering. The voters belong to the study's larger count of registered people (turnout_among_registered_denom_n). We don't know how the two counts differ.",
       "Results are for groups. Groups under 11 people are hidden."
     ],
     "publishers": [

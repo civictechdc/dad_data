@@ -20,10 +20,10 @@ import {
   applyK11CureSuppression,
   K_SUPPRESSION_THRESHOLD,
   k11StratumKey,
-  nationalMailComparison,
   pairedBallotRate,
   statesToExplain,
 } from './mail-roll-essay.js';
+import { nationalMailComparison } from './national-mail-comparison.js';
 import type {
   Act1MailEssayInput,
   Act2VoterRollInput,
@@ -37,6 +37,7 @@ import type {
 } from './mail-roll-essay.js';
 import { commentsOfStates } from './office-comments.js';
 import { buildOfficeCountyMap, matchMovedCounties, officeCountyKey, movedOrNotVotedNotices, TRACKED_NOTICE_FIELDS, unansweredNotices } from './notice-pairs.js';
+import { loadRepeats, repeatsIn, type RepeatIndex } from './repeat-ballots.js';
 import { loadCorrections, loadOptionalParquetTable, loadZipPlaces } from './sources.js';
 import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE } from './state-rate-math.js';
 import type { MoneyTables, Row } from './topic-panels.js';
@@ -107,8 +108,10 @@ export async function buildTopicMailEssayInput(
   store: CoreStore,
   loadOptional: typeof loadOptionalParquetTable = loadOptionalParquetTable,
   loadZips: typeof loadZipPlaces = loadZipPlaces,
+  readRepeats: (year: number) => Promise<RepeatIndex | null> = async (year) =>
+    loadOptional === loadOptionalParquetTable && store.catalog?.tableMap?.has('timeseries') ? loadRepeats(year) : null,
 ): Promise<Act1MailEssayInput | null> {
-  const [rtoRows, ncRows, zipRows, { deadlines, fixes }] = await Promise.all([
+  const [rtoRows, ncRows, zipRows, { deadlines, fixes }, repeats] = await Promise.all([
     loadOptional<Row>('usps-rto-county-exposure-2026', [
       'county_fips_2022', 'State_Abbr', 'county_name',
       'res_weighted_dist_to_hub_miles', 'rto_gt50mi_res_share',
@@ -120,6 +123,7 @@ export async function buildTopicMailEssayInput(
     ]),
     loadZips().catch(() => [] as Array<Record<string, string>>),
     mailRulesByState(store, store.latestYear, loadOptional),
+    readRepeats(store.latestYear),
   ]);
 
   const zipsByFips = new Map<string, Set<string>>();
@@ -298,7 +302,17 @@ export async function buildTopicMailEssayInput(
   const safe = applyK11CureSuppression(ncRaceRows, K_SUPPRESSION_THRESHOLD, { upstreamSuppressedByStratum });
   const publicRows = safe.rows.filter((r): r is NcMailRaceSuppressedRow & NcMailRaceInputRow => !r.isSuppressed);
   const reports = (store.countiesByYear.get(store.latestYear) ?? []).filter((r) => is50StateOrDc(store, r.stateAbbr));
-  const nationalNoCureSummary = nationalMailComparison(store.latestYear, reports, fixes, contradicted);
+  const officesByCounty = new Map<string, typeof latestOffices>();
+  for (const o of latestOffices) {
+    if (!o.countyFips) continue;
+    const inCounty = officesByCounty.get(o.countyFips);
+    if (inCounty) inCounty.push(o);
+    else officesByCounty.set(o.countyFips, [o]);
+  }
+  const nationalNoCureSummary = nationalMailComparison(store.latestYear, reports, fixes, contradicted, (c) =>
+    !repeats || repeats.isBlankedInTotal(store.latestYear, c.stateAbbr)
+      ? null
+      : repeatsIn(officesByCounty.get(c.fips) ?? [], 'county', c.rates.mail_rejection_rate?.numerator ?? null, repeats, c.fips, store.latestYear));
   if (!counties.length && !ncRaceRows.length && !nationalNoCureSummary && !upstreamSuppressedGroupCount) return null;
   return {
     counties,

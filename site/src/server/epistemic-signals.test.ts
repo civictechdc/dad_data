@@ -8,9 +8,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { UnusualBox } from '../client/components/Inconsistent.js';
 import { UnknownsBox } from '../client/components/UiPrimitives.js';
 import { buildCoreStoreFromTables } from './data-service.js';
-import { evidenceSignal, plainEvidence } from './epistemic-signals.js';
+import { evidenceSignal, plainEvidence, possibleExplanations, voteCountExplanation } from './epistemic-signals.js';
 import { describe, indexUnusual, ofOffice, UNUSUAL_QUESTIONS, usesUnusualMeasure } from './unusual-numbers.js';
-import type { UnusualNumbers } from './types.js';
+import type { AuditabilityDetails, UnusualNumbers } from './types.js';
 
 const LEGACY = 'H4sIAAAAAAACE4WVMW/TQBTHz07qWm0KqOpZtchwQqpVJGq5paUdWKpmQapEBV2QKiwnvmBDYoc7x1VRhwp1ZqwEn4GZgZmhSB0Q' +
   'I2JCDJ36GXg+O6ldnCR6uTs/v997d/93Sva2n61iBTdw4wCrGIlvFaP5OkJIlS6nkfiMmoHcx/tlpAJj2G77LTp+NT5DK+wH0dH4' +
@@ -105,7 +105,13 @@ test('both unusual-number schemas render the same counts, comparisons and plain-
   assert.match(before, /305/);
   assert.match(before, /46/);
   assert.match(before, /12 deaths/);
-  assert.match(before, /Original explanation\..*First-time voters.*several years after they died/);
+  assert.match(before, /Original explanation\..*several years after they died.*never came back/);
+  assert.doesNotMatch(before, /first-time voters/);
+  const rejectedNotice = describe(
+    indexUnusual([{ ...place, question: 'mail_rej_tot', level: 'office', number: 12, reason: 'checked_one_by_one', evidence: 'Checked.' }]).get('county')!,
+    'Adams County',
+  )!;
+  assert.match(renderNotice(rejectedNotice), /first-time voters/);
   assertPlain(before);
   for (const word of ['BMD', 'RLA', 'CVR', 'E3']) {
     const planted = renderNotice(legacy, ['First explanation', word, 'Last explanation']);
@@ -151,4 +157,32 @@ test('death-removal anomalies do not flag total purge_rate in place tables and p
   ).get('county')!;
   assert.equal(usesUnusualMeasure(totalRemoved, 'purge_rate'), true);
   assert.equal(plainEvidence('HMPBs and BMDs'), 'hand-marked paper ballots and ballot-marking machines');
+});
+
+test('what stands under "What don\'t we know?" says what we don\'t know', () => {
+  const measures = ['mail_rejection_rate', 'mail_return_rate', 'mailRejected', 'mailSent', 'turnout_rate', 'ballots'];
+  const shown = [
+    ...measures.flatMap((m) => possibleExplanations(m)),
+    ...possibleExplanations('remov_death', 'census_deaths'),
+    ...voteCountExplanation({ voteCountDifference: 75, county: false } as AuditabilityDetails),
+  ];
+  assert.equal(new Set(shown).size, 5);
+  for (const text of shown) assert.match(text, /^(?:Why|How many) /, text);
+  assert.deepEqual(possibleExplanations('mailCounted'), []);
+  assert.deepEqual(possibleExplanations('mailCounted', 'state_admin_mail', 200), []);
+  assert.match(possibleExplanations('mailRejected')[0]!, /first-time voters/);
+  assert.match(possibleExplanations('mailRejected', undefined, 12)[0]!, /first-time voters/);
+  assert.deepEqual(possibleExplanations('mailRejected', undefined, 0), []);
+  assert.deepEqual(possibleExplanations('mail_rejection_rate', undefined, 0), []);
+  assert.match(possibleExplanations('mail_rejection_rate', undefined, 0.02)[0]!, /first-time voters/);
+  assert.deepEqual(possibleExplanations('mail_return_rate', undefined, 1), []);
+  assert.deepEqual(possibleExplanations('mail_return_rate', undefined, 1.05), []);
+  assert.match(possibleExplanations('mail_return_rate', undefined, 0.85)[0]!, /never came back/);
+  assert.match(possibleExplanations('mailSent', undefined, 80)[0]!, /never came back/);
+  const stateCount = voteCountExplanation({ voteCountDifference: 75, county: false } as AuditabilityDetails);
+  const countyCount = voteCountExplanation({ voteCountDifference: 75, county: true } as AuditabilityDetails);
+  assert.match(stateCount[0]!, /counted 75 votes differently in the state's check after the election\./);
+  assert.doesNotMatch(stateCount[0]!, /across the state/);
+  assert.match(countyCount[0]!, /counted 75 votes differently across the state in the check after the election\./);
+  assert.deepEqual(voteCountExplanation({ voteCountDifference: 0, county: true } as AuditabilityDetails), []);
 });
