@@ -574,6 +574,8 @@ test('Strict -88 (Does not apply) vs -99 (Not available) vs blank vs genuine 0.0
       const ctx = missingFinding.context.find((c) => c.id === 'blank-not-zero');
       assert.ok(ctx);
       assert.match(ctx.plainSummary, /questions that do not apply are left out/i);
+      // The scorecard keeps empty “other” rows out of the answers an office owes (`blank_other`).
+      assert.match(ctx.plainSummary, /An empty row for “other” kinds doesn’t/);
     }
 
     // ReportingBarsChart renders notApplicablePct column separately from notAvailablePct
