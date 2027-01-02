@@ -668,3 +668,113 @@ def test_stratum_residual_float64_epsilon_exact_pin_and_zero_residual(tmp_path: 
     )
     pf_z, sz_z = _write_pq(tmp_path, "float_zero_residual.parquet", tbl_zero)
     assert audit_k11_small_cell_disclosure(pf_z, parquet_bytes=sz_z)[:2] == (True, "")
+
+
+def test_mode2_excludes_suppression_meta_continues_past_null_total_and_catches_all_hidden(
+    tmp_path: Path,
+) -> None:
+    # (a) CVR exact-pin leak with is_suppressed/suppression_reason + 1 NULL parent-total row.
+    # Previously dim_cols kept is_suppressed/suppression_reason and 1 NULL total aborted Mode 2!
+    tbl_cvr = pa.table(
+        {
+            "Year": [2025, 2025, 2025, 2025, 2025, 2025],
+            "county_fips_2022": ["13287", "13287", "13287", "13287", "13999", "13999"],
+            "voting_method_group": ["early", "eday", "mail", "prov", "early", "eday"],
+            "county_total_ballots": [909, 909, 909, 909, None, None],
+            "ballots_cast": [401, 496, None, None, None, None],
+            "is_suppressed": [False, False, True, True, True, True],
+            "suppression_reason": ["none", "none", "k11", "k11", "k11", "k11"],
+        }
+    )
+    pf_cvr, sz_cvr = _write_pq(tmp_path, "cvr_mode2_leak.parquet", tbl_cvr)
+    ok_c, reason_c, detail_c = audit_k11_small_cell_disclosure(pf_cvr, parquet_bytes=sz_cvr)
+    assert not ok_c and reason_c == "k11_residual_slack_below_k11"
+    assert detail_c["residual_slack"] == 11.0
+
+    # (b) TX SB1 all-hidden group (n_vis == 0) under visible total=12 with boolean flag -> FAIL.
+    tbl_all_hid = pa.table(
+        {
+            "Year": [2022, 2022, 2022, 2022],
+            "county_fips_2022": ["48001", "48001", "48003", "48003"],
+            "reject_reason": ["A", "B", "A", "B"],
+            "county_stage_total": [12, 12, None, None],
+            "record_count": pa.array([None, None, None, None], type=pa.int64()),
+            "is_k11_suppressed": [True, True, True, True],
+            "suppression_reason": ["k11_suppressed"] * 4,
+        }
+    )
+    pf_ah, sz_ah = _write_pq(tmp_path, "tx_all_hidden_12.parquet", tbl_all_hid)
+    ok_ah, reason_ah, detail_ah = audit_k11_small_cell_disclosure(pf_ah, parquet_bytes=sz_ah)
+    assert not ok_ah and reason_ah == "k11_residual_slack_below_k11"
+    assert detail_ah["residual_slack"] == 11.0
+
+    # (c) Safe control: visible total=13 (2 sup -> slack=12 > 11) + NULL total group -> PASS.
+    tbl_safe = pa.table(
+        {
+            "Year": [2022, 2022, 2022, 2022],
+            "county_fips_2022": ["48001", "48001", "48003", "48003"],
+            "reject_reason": ["A", "B", "A", "B"],
+            "county_stage_total": [13, 13, None, None],
+            "record_count": pa.array([None, None, None, None], type=pa.int64()),
+            "is_k11_suppressed": [True, True, True, True],
+            "suppression_reason": ["k11_suppressed"] * 4,
+        }
+    )
+    pf_s, sz_s = _write_pq(tmp_path, "tx_all_hidden_13.parquet", tbl_safe)
+    assert audit_k11_small_cell_disclosure(pf_s, parquet_bytes=sz_s)[:2] == (True, "")
+
+
+def test_mode2_p1_1_mixed_null_total_all_suppressed_sibling_dim_and_sub_dim_total(
+    tmp_path: Path,
+) -> None:
+    # (a) Mixed NULL / non-NULL parent total in the same group still uses visible constant 50.
+    tbl_mixed = pa.table(
+        {
+            "Year": [2022, 2022, 2022],
+            "county_fips_2022": ["48001", "48001", "48001"],
+            "reject_reason": ["R1", "R2", "R3"],
+            "county_stage_total": pa.array([50, 50, None], type=pa.int64()),
+            "record_count": pa.array([25, 20, None], type=pa.int64()),
+            "is_k11_suppressed": [False, False, True],
+        }
+    )
+    pf_m, sz_m = _write_pq(tmp_path, "mode2_mixed_null_total.parquet", tbl_mixed)
+    ok_m, reason_m, detail_m = audit_k11_small_cell_disclosure(pf_m, parquet_bytes=sz_m)
+    assert not ok_m and reason_m == "k11_complementary_suppression_leak"
+    assert detail_m["reconstructed_value"] == 5.0
+
+    # (b) Sibling dim (reject_category) splitting rows when EVERY group has >=1 suppressed row
+    # (so short == 0 and no 100%-visible group exists) -> MUST still unite and catch R1 = 5!
+    tbl_sib = pa.table(
+        {
+            "Year": [2022, 2022, 2022],
+            "county_fips_2022": ["48001", "48001", "48001"],
+            "record_stage": ["ballot_rejected"] * 3,
+            "reject_category": ["CatA", "CatB", "CatC"],
+            "reject_reason": ["R1", "R2", "R3"],
+            "county_stage_total": [50, 50, 50],
+            "record_count": pa.array([None, 25, 20], type=pa.int64()),
+            "is_k11_suppressed": [True, False, False],
+        }
+    )
+    pf_sb, sz_sb = _write_pq(tmp_path, "mode2_sib_split.parquet", tbl_sib)
+    ok_sb, reason_sb, detail_sb = audit_k11_small_cell_disclosure(pf_sb, parquet_bytes=sz_sb)
+    assert not ok_sb and reason_sb == "k11_complementary_suppression_leak"
+    assert detail_sb["reconstructed_value"] == 5.0
+
+    # (c) Non-overall stratification_dim='party' with its own dim_total=50 and 2 suppressed rows
+    # (passes single_group_stratum_disclosure!) -> Mode 2 MUST catch rem=11, slack=10 <= 11!
+    tbl_subdim = pa.table(
+        {
+            "county_fips_2022": ["37001"] * 4,
+            "stratification_dim": ["overall", "party", "party", "party"],
+            "stratum_value": ["ALL", "DEM", "REP", "UNA"],
+            "dim_total": [100, 50, 50, 50],
+            "voter_count": pa.array([100, 39, None, None], type=pa.int64()),
+            "is_suppressed": [False, False, True, True],
+        }
+    )
+    pf_sd, sz_sd = _write_pq(tmp_path, "mode2_subdim_leak.parquet", tbl_subdim)
+    ok_sd, reason_sd, detail_sd = audit_k11_small_cell_disclosure(pf_sd, parquet_bytes=sz_sd)
+    assert not ok_sd and reason_sd == "k11_residual_slack_below_k11"
+    assert detail_sd["residual_slack"] == 10.0

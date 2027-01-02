@@ -564,3 +564,337 @@ def test_external_hourly_companion_di_and_env_fallback(
     monkeypatch.setenv("DAD_SILVER_FL_EVID_HOURLY_PATH", str(tmp_path / "missing.parquet"))
     with pytest.raises(SystemExit, match="missing or not a file"):
         publish_gates.check_mail_disparities([entry], {}, {"r": five_min}.__getitem__)
+
+
+def test_sentinel_anomaly_cross_table_blocks_single_and_tight_removal_leaks(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+
+    def _srow(tr: str, cnt: int | None, sup: bool, *, t0: int = 8798, t1: str = "2026-12-14"):
+        return {
+            "State_Abbr": "NC",
+            "county_fips_2022": "37029",
+            "snapshot_t0_date": "2024-11-05",
+            "snapshot_t1_date": t1,
+            "eric_status": "never_eric",
+            "cohort_group": "t0_panel",
+            "status_transition": tr,
+            "stratification_dim": "overall",
+            "stratum_value": "ALL",
+            "voter_count": cnt,
+            "county_t0_total": t0,
+            "is_suppressed": sup,
+        }
+
+    def _anom(rate: float, *, win: float = 769.0):
+        return {
+            "Year": 2026,
+            "county_fips_2022": "37029",
+            "data_source_tier": "sentinel_roll_panel",
+            "window_days": win,
+            "observed_removal_rate": rate,
+        }
+
+    def _entry(name: str, raw: bytes, key: str) -> dict:
+        return {
+            "contract_object": name,
+            "members": [{"remote_key": key, "sha256": hashlib.sha256(raw).hexdigest()}],
+        }
+
+    # NC 37029 pre-fix: active_to_dropped_from_file=None (single suppressed removal!) -> FAIL.
+    churn_bad = _pq_bytes(
+        [
+            _srow("active_to_active", 6647, False),
+            _srow("active_to_dropped_from_file", None, True),
+            _srow("active_to_inactive", 747, False),
+            _srow("active_to_removed", 200, False),
+            _srow("inactive_to_active", 188, False),
+            _srow("inactive_to_dropped_from_file", 631, False),
+            _srow("inactive_to_inactive", None, True),
+            _srow("inactive_to_removed", 316, False),
+        ]
+    )
+    anom = _pq_bytes([_anom(1197 / 8798)])
+    anom_path = tmp_path / "anomaly.parquet"
+    anom_path.write_bytes(anom)
+    with pytest.raises(SystemExit, match="sentinel_anomaly_removal_rate_leak"):
+        publish_gates.check_mail_disparities(
+            [
+                _entry("sentinel_voter_churn_k11", churn_bad, "c"),
+                _entry("sentinel_churn_anomaly_scores", anom, "a"),
+            ],
+            {},
+            {"c": churn_bad, "a": anom}.__getitem__,
+        )
+    with pytest.raises(SystemExit, match="sentinel_anomaly_removal_rate_leak"):
+        publish_gates.check_mail_disparities(
+            [_entry("sentinel_voter_churn_k11", churn_bad, "c")],
+            {},
+            {"c": churn_bad}.__getitem__,
+            external_companions={"sentinel_churn_anomaly_scores": anom_path},
+        )
+
+    # NC 37029 post-fix: inactive_to_active=None, all 4 removal transitions visible -> PASS.
+    churn_good = _pq_bytes(
+        [
+            _srow("active_to_active", 6647, False),
+            _srow("active_to_dropped_from_file", 50, False),
+            _srow("active_to_inactive", 747, False),
+            _srow("active_to_removed", 200, False),
+            _srow("inactive_to_active", None, True),
+            _srow("inactive_to_dropped_from_file", 631, False),
+            _srow("inactive_to_inactive", None, True),
+            _srow("inactive_to_removed", 316, False),
+        ]
+    )
+    publish_gates.check_mail_disparities(
+        [_entry("sentinel_voter_churn_k11", churn_good, "c")],
+        {},
+        {"c": churn_good}.__getitem__,
+        external_companions={"sentinel_churn_anomaly_scores": anom_path},
+    )
+
+    # Tight 2-suppressed removal slack (rem_diff=12 -> slack=11<=11) -> FAIL; rem_diff=20 -> PASS.
+    # Include 2 hidden non-removal transitions so county_t0_total AND the non-removal half stay safe.
+    churn_tight = _pq_bytes(
+        [
+            _srow("active_to_active", 6400, False, t0=7000),
+            _srow("active_to_inactive", None, True, t0=7000),
+            _srow("inactive_to_inactive", None, True, t0=7000),
+            _srow("active_to_dropped_from_file", None, True, t0=7000),
+            _srow("active_to_removed", None, True, t0=7000),
+            _srow("inactive_to_dropped_from_file", 200, False, t0=7000),
+            _srow("inactive_to_removed", 141, False, t0=7000),
+        ]
+    )
+    anom_tight = _pq_bytes([_anom(353 / 7000)])
+    with pytest.raises(SystemExit, match="sentinel_anomaly_removal_rate_leak"):
+        publish_gates.check_mail_disparities(
+            [
+                _entry("sentinel_voter_churn_k11", churn_tight, "c"),
+                _entry("sentinel_churn_anomaly_scores", anom_tight, "a"),
+            ],
+            {},
+            {"c": churn_tight, "a": anom_tight}.__getitem__,
+        )
+    anom_safe = _pq_bytes([_anom(361 / 7000)])
+    # Non-matching window_days is ignored; matching safe window passes.
+    anom_other_win = _pq_bytes([_anom(353 / 7000, win=100.0)])
+    for ok_anom in (anom_safe, anom_other_win):
+        publish_gates.check_mail_disparities(
+            [
+                _entry("sentinel_voter_churn_k11", churn_tight, "c"),
+                _entry("sentinel_churn_anomaly_scores", ok_anom, "a"),
+            ],
+            {},
+            {"c": churn_tight, "a": ok_anom}.__getitem__,
+        )
+
+    # P0-1: 2 safe suppressed removals + 1 suppressed non-removal leaks via (1 - rate) * t0!
+    churn_non_rem_leak = _pq_bytes(
+        [
+            _srow("active_to_active", 6400, False, t0=7000),
+            _srow("inactive_to_inactive", None, True, t0=7000),
+            _srow("active_to_dropped_from_file", None, True, t0=7000),
+            _srow("active_to_removed", None, True, t0=7000),
+            _srow("inactive_to_dropped_from_file", 200, False, t0=7000),
+            _srow("inactive_to_removed", 141, False, t0=7000),
+        ]
+    )
+    with pytest.raises(SystemExit, match="sentinel_anomaly_removal_rate_leak"):
+        publish_gates.check_mail_disparities(
+            [
+                _entry("sentinel_voter_churn_k11", churn_non_rem_leak, "c"),
+                _entry("sentinel_churn_anomaly_scores", anom_safe, "a"),
+            ],
+            {},
+            {"c": churn_non_rem_leak, "a": anom_safe}.__getitem__,
+        )
+
+    # P0-1 Attack-B: 2 suppressed removals with rem_diff=20, max_lb=10+1=11 -> slack=10<=11 -> FAIL.
+    churn_ab = _pq_bytes(
+        [
+            _srow("active_to_active", 6400, False, t0=7000),
+            _srow("active_to_inactive", None, True, t0=7000),
+            _srow("inactive_to_inactive", None, True, t0=7000),
+            _srow("active_to_dropped_from_file", None, True, t0=7000),
+            _srow("active_to_removed", None, True, t0=7000),
+            _srow("inactive_to_dropped_from_file", 200, False, t0=7000),
+            _srow("inactive_to_removed", 141, False, t0=7000),
+            *[
+                _srow("active_to_dropped_from_file", None, True, t0=7000)
+                | {"stratification_dim": "age_band_5yr", "stratum_value": f"B{j}"}
+                for j in range(10)
+            ],
+        ]
+    )
+    with pytest.raises(SystemExit, match="sentinel_anomaly_removal_rate_leak"):
+        publish_gates.check_mail_disparities(
+            [
+                _entry("sentinel_voter_churn_k11", churn_ab, "c"),
+                _entry("sentinel_churn_anomaly_scores", anom_safe, "a"),
+            ],
+            {},
+            {"c": churn_ab, "a": anom_safe}.__getitem__,
+        )
+
+    # P1-2: ambiguous missing window_days across 2 snapshot windows MUST fail closed.
+    churn_two_wins = _pq_bytes(
+        [
+            _srow("active_to_active", 100, False, t0=100, t1="2026-06-01"),
+            _srow("active_to_active", 100, False, t0=100, t1="2026-12-14"),
+        ]
+    )
+    anom_no_win = _pq_bytes(
+        [
+            {
+                "Year": 2026,
+                "county_fips_2022": "37029",
+                "data_source_tier": "sentinel_roll_panel",
+                "window_days": None,
+                "observed_removal_rate": 0.0,
+            }
+        ]
+    )
+    with pytest.raises(SystemExit, match="sentinel_anomaly_ambiguous_window"):
+        publish_gates.check_mail_disparities(
+            [
+                _entry("sentinel_voter_churn_k11", churn_two_wins, "c"),
+                _entry("sentinel_churn_anomaly_scores", anom_no_win, "a"),
+            ],
+            {},
+            {"c": churn_two_wins, "a": anom_no_win}.__getitem__,
+        )
+
+
+def test_nc_early_vote_explicit_gate_fails_closed_on_missing_flags_within_row_and_margins() -> None:
+    import hashlib
+
+    def _nc(site: str, day: str, tot: int | None, sdr: int | None, acc: int | None, **flags):
+        base = {
+            "county_fips_2022": "37001",
+            "election_dt": "2024-11-05",
+            "site_name": site,
+            "ballot_rtn_dt": day,
+            "total_checkins": tot,
+            "sdr_checkins": sdr,
+            "accepted_checkins": acc,
+        }
+        return base | flags
+
+    def _check(rows: list[dict[str, object]]) -> None:
+        raw = _pq_bytes(rows)
+        entry = {
+            "contract_object": "nc_2020_2026_early_vote_site_daily",
+            "members": [{"remote_key": "n", "sha256": hashlib.sha256(raw).hexdigest()}],
+        }
+        publish_gates.check_mail_disparities([entry], {}, {"n": raw}.__getitem__)
+
+    # Missing flag columns (live unsanitized NC) MUST fail closed.
+    with pytest.raises(SystemExit, match="nc_early_vote_missing_suppression_flags"):
+        _check([_nc("S1", "D1", 100, 20, 100)])
+
+    ok_flags = {"is_suppressed": False, "sdr_suppressed": False, "accepted_suppressed": False}
+    # Within-row complement leak (100 - 99 = 1).
+    with pytest.raises(SystemExit, match="nc_early_vote_within_row_complement_below_k11"):
+        _check([_nc("S1", "D1", 100, 99, 99, **ok_flags)])
+    # sub > total.
+    with pytest.raises(SystemExit, match="nc_early_vote_subcount_gt_total"):
+        _check([_nc("S1", "D1", 100, 105, 100, **ok_flags)])
+    # Direct small count.
+    with pytest.raises(SystemExit, match="nc_early_vote_small_count_below_k11"):
+        _check([_nc("S1", "D1", 5, 0, 5, **ok_flags)])
+    # P1-2: suppressed total with unsuppressed subcount MUST fail closed.
+    with pytest.raises(SystemExit, match="nc_early_vote_unsuppressed_subcount_on_suppressed_total"):
+        _check(
+            [
+                _nc(
+                    "S1",
+                    "D1",
+                    None,
+                    50,
+                    50,
+                    is_suppressed=True,
+                    sdr_suppressed=False,
+                    accepted_suppressed=False,
+                )
+            ]
+        )
+    # P1-2: k_min validation rejects < 11 and bool in both companion gates.
+    from tools.r2_silver_intake.r2_silver_intake.k11_companion_gates import (
+        check_nc_early_vote_disclosure,
+        check_sentinel_anomaly_cross_table,
+    )
+
+    dummy_raw = _pq_bytes([_nc("S1", "D1", 100, 20, 100, **ok_flags)])
+    with pq.ParquetFile(pa.BufferReader(dummy_raw)) as dpf:
+        for bad_k in (10, True):
+            with pytest.raises(ValueError, match="k_min must be an int >= 11"):
+                check_nc_early_vote_disclosure(dpf, k_min=bad_k)  # type: ignore[arg-type]
+            with pytest.raises(ValueError, match="k_min must be an int >= 11"):
+                check_sentinel_anomaly_cross_table(dpf, dpf, k_min=bad_k)  # type: ignore[arg-type]
+    # Single-suppressed site/day margin leak.
+    with pytest.raises(SystemExit, match="nc_early_vote_single_suppressed_margin"):
+        _check(
+            [
+                _nc("S1", "D1", 100, 20, 100, **ok_flags),
+                _nc(
+                    "S1",
+                    "D2",
+                    100,
+                    None,
+                    100,
+                    is_suppressed=False,
+                    sdr_suppressed=True,
+                    accepted_suppressed=False,
+                ),
+            ]
+        )
+    # Clean 2x2 grid with 2 suppressed cells per partial margin passes cleanly.
+    _check(
+        [
+            _nc(
+                "S1",
+                "D1",
+                100,
+                None,
+                100,
+                is_suppressed=False,
+                sdr_suppressed=True,
+                accepted_suppressed=False,
+            ),
+            _nc(
+                "S1",
+                "D2",
+                100,
+                None,
+                100,
+                is_suppressed=False,
+                sdr_suppressed=True,
+                accepted_suppressed=False,
+            ),
+            _nc(
+                "S2",
+                "D1",
+                100,
+                None,
+                100,
+                is_suppressed=False,
+                sdr_suppressed=True,
+                accepted_suppressed=False,
+            ),
+            _nc(
+                "S2",
+                "D2",
+                100,
+                None,
+                100,
+                is_suppressed=False,
+                sdr_suppressed=True,
+                accepted_suppressed=False,
+            ),
+            _nc("S1", "D3", 100, 20, 100, **ok_flags),
+            _nc("S2", "D3", 100, 20, 100, **ok_flags),
+        ]
+    )

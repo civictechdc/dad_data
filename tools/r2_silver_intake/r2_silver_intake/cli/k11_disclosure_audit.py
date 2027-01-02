@@ -22,6 +22,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from r2_silver_intake.cli._k11_mode2_groups import build_mode2_groups
 from r2_silver_intake.cli.audit_silver_outputs import (
     _is_derived_count_column,
     _is_string_like_arrow_type,
@@ -107,6 +108,25 @@ _GENERIC_STEM_TOKENS: frozenset[str] = frozenset(
         "accepted",
         "rejected",
     }
+)
+_SUPPRESSION_META_COLS: frozenset[str] = frozenset(
+    {
+        "is_suppressed",
+        "is_k11_suppressed",
+        "k_suppressed",
+        "sdr_suppressed",
+        "accepted_suppressed",
+        "is_all_suppressed",
+        "suppression_reason",
+        "suppression_kind",
+        "suppression_flag",
+        "suppression_role",
+        "demographic_suppressed",
+        "demographic_suppressed_flag",
+    }
+)
+_ROW_SUPPRESSION_FLAG_COLS: frozenset[str] = frozenset(
+    {"is_suppressed", "is_k11_suppressed", "k_suppressed"}
 )
 
 
@@ -378,6 +398,7 @@ def _check_complementary_strata(
     all_count_cols: Sequence[str],
     parsed_cols: dict[str, list[tuple[float | None, bool]]],
     threshold: int,
+    row_sup: Sequence[bool] | None = None,
 ) -> tuple[bool, str, dict[str, Any]]:
     if num_rows < 2 or not dim_cols or not all_count_cols:
         return True, "", {}
@@ -394,13 +415,8 @@ def _check_complementary_strata(
         for row_idx in range(num_rows):
             key = tuple(str(dim_values[d][row_idx]) for d in other_dims)
             groups[key].append(row_idx)
-        if len(groups) == num_rows:
-            continue
-
         s_vals = dim_values[stratum_col]
         multi_row_groups = [idxs for idxs in groups.values() if len(idxs) >= 2]
-        if not multi_row_groups:
-            continue
 
         # Mode 1: explicit "ALL" / "TOTAL" marginal row inside the stratum column.
         for idxs in multi_row_groups:
@@ -420,14 +436,20 @@ def _check_complementary_strata(
                         col=col,
                         stratum_col=stratum_col,
                         marginal_total=m_val,
-                        entries=[parsed_cols[col][i] for i in body_idxs],
+                        entries=[
+                            (
+                                parsed_cols[col][i][0],
+                                parsed_cols[col][i][1] or bool(row_sup and row_sup[i]),
+                            )
+                            for i in body_idxs
+                        ],
                         threshold=threshold,
                         marginal_source="marginal_row",
                     )
                     if not ok:
                         return False, reason, detail
 
-        # Mode 2: explicit marginal column constant across ALL multi-row groups in the stratum.
+        # Mode 2: explicit marginal column constant across visible multi-row groups in the stratum.
         for p_col in total_cands:
             p_low = p_col.lower()
             is_explicit_marginal = bool(_EXPLICIT_MARGINAL_COL_RE.search(p_col)) or p_low in {
@@ -435,41 +457,35 @@ def _check_complementary_strata(
                 "denom",
                 "denominator",
             }
-            group_totals: list[tuple[list[int], float]] = []
-            all_constant = True
-            for idxs in multi_row_groups:
-                vals = [parsed_cols[p_col][i] for i in idxs]
-                if any(v is None or is_sup for v, is_sup in vals):
-                    all_constant = False
-                    break
-                uniq = {float(v) for v, _ in vals if v is not None}
-                if len(uniq) != 1 or next(iter(uniq)) <= 0:
-                    all_constant = False
-                    break
-                group_totals.append((idxs, next(iter(uniq))))
-            if not all_constant:
-                continue
             for c_col in all_count_cols:
                 if c_col == p_col:
                     continue
                 if not (is_explicit_marginal or c_col.lower().startswith(f"{p_low}_")):
                     continue
-                if any(
-                    sum(
-                        v
-                        for v, is_sup in (parsed_cols[c_col][i] for i in idxs)
-                        if v is not None and not is_sup
-                    )
-                    > p_tot + 1e-6
-                    for idxs, p_tot in group_totals
-                ):
+                group_totals = build_mode2_groups(
+                    num_rows=num_rows,
+                    stratum_col=stratum_col,
+                    other_dims=other_dims,
+                    dim_values=dim_values,
+                    p_col=p_col,
+                    c_col=c_col,
+                    parsed_cols=parsed_cols,
+                    row_sup=row_sup,
+                )
+                if not group_totals:
                     continue
                 for idxs, p_tot in group_totals:
                     ok, reason, detail = _check_stratum_residual(
                         col=c_col,
                         stratum_col=stratum_col,
                         marginal_total=p_tot,
-                        entries=[parsed_cols[c_col][i] for i in idxs],
+                        entries=[
+                            (
+                                parsed_cols[c_col][i][0],
+                                parsed_cols[c_col][i][1] or bool(row_sup and row_sup[i]),
+                            )
+                            for i in idxs
+                        ],
                         threshold=threshold,
                         marginal_source=f"parent_col:{p_col}",
                     )
@@ -786,7 +802,18 @@ def audit_k11_small_cell_disclosure(
 
     # Keep string_count_cols that contained suppression tokens (even if all non-null were "*").
     audit_count_cols = list(dict.fromkeys([*count_cols, *string_count_cols]))
-    dim_cols = [c for c in data_cols if c not in set(audit_count_cols) and c not in rate_col_set]
+    excluded_dim_set = set(audit_count_cols) | rate_col_set
+    dim_cols = [
+        c
+        for c in data_cols
+        if c not in excluded_dim_set and c.casefold() not in _SUPPRESSION_META_COLS
+    ]
+    row_flag_cols = [
+        c
+        for c in data_cols
+        if c.casefold() in _ROW_SUPPRESSION_FLAG_COLS
+        and pa.types.is_boolean(pf.schema_arrow.field(c).type)
+    ]
     has_relational_surface = (
         bool(rate_cols) or len(audit_count_cols) >= 2 or (bool(audit_count_cols) and bool(dim_cols))
     )
@@ -797,7 +824,9 @@ def audit_k11_small_cell_disclosure(
                 "k11_relational_audit_row_limit_exceeded",
                 {"num_rows": num_rows, "max_rows": MAX_RELATIONAL_AUDIT_ROWS},
             )
-        cols_to_read = list(dict.fromkeys([*dim_cols, *audit_count_cols, *rate_cols]))
+        cols_to_read = list(
+            dict.fromkeys([*dim_cols, *row_flag_cols, *audit_count_cols, *rate_cols])
+        )
         tbl = pf.read(columns=cols_to_read)
         parsed_count_cols: dict[str, list[tuple[float | None, bool]]] = {
             c: [_parse_numeric_cell(v) for v in _decode_string_if_dict(tbl[c]).to_pylist()]
@@ -805,6 +834,12 @@ def audit_k11_small_cell_disclosure(
         }
         dim_values = {c: _decode_string_if_dict(tbl[c]).to_pylist() for c in dim_cols}
         raw_rate_cols = {c: _decode_string_if_dict(tbl[c]).to_pylist() for c in rate_cols}
+        row_flag_vals = [tbl[c].to_pylist() for c in row_flag_cols]
+        row_sup = (
+            [any(bool(col_vals[i]) for col_vals in row_flag_vals) for i in range(num_rows)]
+            if row_flag_cols
+            else None
+        )
 
         ok_strata, s_reason, s_detail = _check_complementary_strata(
             num_rows=num_rows,
@@ -813,6 +848,7 @@ def audit_k11_small_cell_disclosure(
             all_count_cols=audit_count_cols,
             parsed_cols=parsed_count_cols,
             threshold=threshold,
+            row_sup=row_sup,
         )
         if not ok_strata:
             return False, s_reason, s_detail

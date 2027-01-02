@@ -16,6 +16,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from answers_io import file_sha256
+from tools.r2_silver_intake.r2_silver_intake.k11_companion_gates import (
+    check_nc_early_vote_disclosure,
+    check_sentinel_anomaly_cross_table,
+)
 from tools.r2_silver_intake.r2_silver_intake.k11_strata import (
     DEFAULT_K11_THRESHOLD,
     audit_2d_table_maxflow_disclosure,
@@ -120,6 +124,10 @@ K11_GATED_TABLES: tuple[tuple[str, bool], ...] = (
 WIDE_K11_GATED_TABLES: tuple[str, ...] = (
     "fl_2012_2016_evid_5min_checkins",
     "silver_fl_evid_hourly_checkins",
+)
+NC_EARLY_VOTE_GATED_TABLES: tuple[str, ...] = ("nc_2020_2026_early_vote_site_daily",)
+_SENTINEL_ANOMALY_NAMES = frozenset(
+    {"sentinel_churn_anomaly_scores", "sentinel-churn-anomaly-scores"}
 )
 _FL_HOURLY_NAMES = frozenset({"silver_fl_evid_hourly_checkins", "silver-fl-evid-hourly-checkins"})
 _HOURLY_COMPANION_ENV = "DAD_SILVER_FL_EVID_HOURLY_PATH"
@@ -268,11 +276,29 @@ def check_mail_disparities(
     """Verify explicit, wide, and schema-discovered k>=11 tables pass privacy gates before upload."""
     gated = {k: (n, req) for n, req in K11_GATED_TABLES for k in (n, n.replace("_", "-"))}
     wide_gated = {k: n for n in WIDE_K11_GATED_TABLES for k in (n, n.replace("_", "-"))}
+    nc_ev_gated = {k: n for n in NC_EARLY_VOTE_GATED_TABLES for k in (n, n.replace("_", "-"))}
     loaded_bytes: dict[str, bytes] = {}
     wide_bytes: dict[str, bytes] = {}
     for table in tables:
         obj, tname = table.get("contract_object"), table.get("table_name")
         # Rollback reads the verified manifest, which identifies tables by catalog name.
+        nc_ev_name = nc_ev_gated.get(obj) or nc_ev_gated.get(tname)
+        if nc_ev_name is not None:
+            data = _load_single_member(table, nc_ev_name, replacements, read)
+            with pq.ParquetFile(pa.BufferReader(data)) as pf:
+                ok, reason, detail = check_nc_early_vote_disclosure(pf)
+                if ok:
+                    ok, reason, detail = check_flagged_suppression_margins(
+                        pf,
+                        flag_cols=("is_suppressed", "sdr_suppressed", "accepted_suppressed"),
+                    )
+            if not ok:
+                raise SystemExit(
+                    f"{nc_ev_name} failed {reason} {detail}. Rebuild {nc_ev_name} with "
+                    "all k>=11 privacy gates satisfied before publishing."
+                )
+            loaded_bytes[nc_ev_name] = data
+            continue
         match = gated.get(obj) or gated.get(tname)
         if match is not None:
             name, require_disparities = match
@@ -412,6 +438,28 @@ def check_mail_disparities(
                 raise SystemExit(
                     f"mail_lifecycle_birdie_disparities_k11 failed {reason} {detail} against "
                     "sibling NC mail tables. Rebuild with --sibling-nc-race before publishing."
+                )
+
+    sentinel_raw = loaded_bytes.get("sentinel_voter_churn_k11")
+    if sentinel_raw is not None:
+        anomaly_raw = _find_table_bytes(
+            tables, _SENTINEL_ANOMALY_NAMES, "sentinel_churn_anomaly_scores", replacements, read
+        )
+        if anomaly_raw is None:
+            anomaly_raw = _read_external_companion(
+                "sentinel_churn_anomaly_scores", external_companions
+            )
+        if anomaly_raw is not None:
+            with (
+                pq.ParquetFile(pa.BufferReader(sentinel_raw)) as churn_pf,
+                pq.ParquetFile(pa.BufferReader(anomaly_raw)) as anomaly_pf,
+            ):
+                ok, reason, detail = check_sentinel_anomaly_cross_table(churn_pf, anomaly_pf)
+            if not ok:
+                raise SystemExit(
+                    f"sentinel_voter_churn_k11 failed {reason} {detail} against "
+                    "sentinel_churn_anomaly_scores. Rebuild with non-removal companions "
+                    "before publishing."
                 )
 
 

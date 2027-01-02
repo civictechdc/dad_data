@@ -138,6 +138,28 @@ def _close_tx_cross_stage_funnels(
                         masked_stages += 1
                         changed = True
                         break
+            if changed:
+                continue
+            downstream = ("ballot_accepted", "ballot_rejected", "application_rejected")
+            n_sup_down = sum(sup[i] for s in downstream for i in stage_map.get(s, ()))
+            if n_sup_down > 0:
+                vis_down = sum(
+                    vt
+                    if (vt := _vis_tot(stage_map, s)) is not None
+                    else sum(counts[i] or 0 for i in stage_map[s] if not sup[i])
+                    for s in downstream
+                    if s in stage_map
+                )
+                upper_down = req - vis_down
+                if upper_down <= 0 or _needs_strict_slack(upper_down, n_sup_down, k_min):
+                    vis_stage = next(
+                        (s for s in downstream if _vis_tot(stage_map, s) is not None), None
+                    )
+                    target = vis_stage if vis_stage is not None else "application_requested"
+                    if _mask_stage(stage_map, target):
+                        masked_stages += 1
+                        changed = True
+                        continue
     return masked_stages
 
 

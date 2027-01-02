@@ -32,6 +32,7 @@ from r2_silver_intake.cli._sanitize_tx_sb1 import (
 )
 from r2_silver_intake.cli.k11_disclosure_audit import audit_k11_small_cell_disclosure
 from r2_silver_intake.io_utils import apply_default_file_mode
+from r2_silver_intake.k11_companion_gates import is_removal_transition
 from r2_silver_intake.k11_strata import (
     DEFAULT_K11_THRESHOLD,
     check_flagged_suppression_margins,
@@ -303,11 +304,54 @@ def sanitize_sentinel_voter_churn(
                     changed = True
                     break
                 pick = min(
-                    cands, key=lambda i: (counts[i] or 0, str(data["status_transition"][i]), i)
+                    cands,
+                    key=lambda i: (
+                        1 if is_removal_transition(str(data["status_transition"][i])) else 0,
+                        counts[i] or 0,
+                        str(data["status_transition"][i]),
+                        i,
+                    ),
                 )
                 sup[pick] = True
                 t0_comp_added += 1
                 changed = True
+            if ck in masked_total_counties:
+                continue
+            rem_idxs = [i for i in idxs if is_removal_transition(str(data["status_transition"][i]))]
+            non_rem_idxs = [
+                i for i in idxs if not is_removal_transition(str(data["status_transition"][i]))
+            ]
+            for half_idxs, other_idxs in ((rem_idxs, non_rem_idxs), (non_rem_idxs, rem_idxs)):
+                if ck in masked_total_counties:
+                    break
+                while sup_half := [i for i in half_idxs if sup[i]]:
+                    other_sup = any(sup[i] for i in other_idxs)
+                    pub_sum = sum(counts[i] or 0 for i in idxs if not sup[i])
+                    half_lb = (
+                        t0 - pub_sum
+                        if not other_sup
+                        else sum(counts[i] for i in sup_half if counts[i] is not None)
+                    )
+                    sum_lb = sum(_max_lb(slice_keys[i]) for i in sup_half)
+                    if (
+                        len(sup_half) >= 2
+                        and half_lb > 0
+                        and not _needs_strict_slack(half_lb, len(sup_half), k_min)
+                        and not _needs_strict_slack(half_lb, sum_lb, k_min)
+                    ):
+                        break
+                    half_cands = [i for i in half_idxs if not sup[i] and (counts[i] or 0) > 0]
+                    if not half_cands:
+                        masked_total_counties.add(ck)
+                        changed = True
+                        break
+                    pick_half = min(
+                        half_cands,
+                        key=lambda i: (counts[i] or 0, str(data["status_transition"][i]), i),
+                    )
+                    sup[pick_half] = True
+                    t0_comp_added += 1
+                    changed = True
 
     out_data = dict(
         data,

@@ -387,7 +387,8 @@ def test_tx_sb1_cross_stage_funnel_and_premasked_singleton(tmp_path: Path) -> No
     assert rec["flagged_gate_passed"] is True
     assert rec["audit_gate_passed"] is True
     out = pq.read_table(dst).to_pydict()
-    assert out["is_k11_suppressed"][0] is False
+    # 48001 leaves n_sup_downstream=1 (ballot_accepted only) under req=48 -> req also masked.
+    assert out["is_k11_suppressed"][0] is True
     assert out["is_k11_suppressed"][1] is True
     assert out["county_stage_total"][1] is None
     assert out["is_k11_suppressed"][3] is True
@@ -506,3 +507,146 @@ def test_flagged_margins_rejects_total_checkins_small_and_suppressed_nonnull(
             pf, flag_cols=("is_suppressed", "sdr_suppressed", "accepted_suppressed")
         )
     assert not ok and reason == "suppressed_non_null_base_count"
+
+
+def test_tx_sb1_masks_req_when_acc_already_masked_or_cascades(tmp_path: Path) -> None:
+    def _t(fips: str, stage: str, cat: str, cnt: int | None, tot: int | None, sup: bool) -> dict:
+        r = _txrow(fips, cat, cnt, tot, sup, "k11_suppressed" if sup else "none")
+        r["record_stage"] = stage
+        return r
+
+    rows = [
+        # 48153: req=11, acc(1)+brej(1) -> slack=10 -> must mask req.
+        _t("48153", "application_requested", "Requested", 11, 11, False),
+        _t("48153", "ballot_accepted", "Accepted", None, None, True),
+        _t("48153", "ballot_rejected", "B1", None, None, True),
+        # 48163: req=14, acc(1)+arej(2)+brej(2)=5 -> slack=10 -> must mask req.
+        _t("48163", "application_requested", "Requested", 14, 14, False),
+        _t("48163", "ballot_accepted", "Accepted", None, None, True),
+        _t("48163", "application_rejected", "A1", None, None, True),
+        _t("48163", "application_rejected", "A2", None, None, True),
+        _t("48163", "ballot_rejected", "B1", None, None, True),
+        _t("48163", "ballot_rejected", "B2", None, None, True),
+        # 48137: req=13, acc(1)+arej(1)+brej(1)=3 -> slack=11 exact-pin -> must mask req.
+        _t("48137", "application_requested", "Requested", 13, 13, False),
+        _t("48137", "ballot_accepted", "Accepted", None, None, True),
+        _t("48137", "application_rejected", "A1", None, None, True),
+        _t("48137", "ballot_rejected", "B1", None, None, True),
+        # Planted cascade: req=12, acc=11, brej=sup -> iter 1 masks acc, iter 2 masks req!
+        _t("48901", "application_requested", "Requested", 12, 12, False),
+        _t("48901", "ballot_accepted", "Accepted", 11, 11, False),
+        _t("48901", "ballot_rejected", "B1", None, None, True),
+        # Visible downstream stage (arej=15) leaves upper=5 -> masks arej, keeps req=20 visible.
+        _t("48903", "application_requested", "Requested", 20, 20, False),
+        _t("48903", "ballot_accepted", "Accepted", None, None, True),
+        _t("48903", "ballot_rejected", "B1", None, None, True),
+        _t("48903", "application_rejected", "A1", 15, 15, False),
+        # Safe control: req=100, acc(1)+brej(1) -> slack=99 -> req stays visible.
+        _t("48905", "application_requested", "Requested", 100, 100, False),
+        _t("48905", "ballot_accepted", "Accepted", None, None, True),
+        _t("48905", "ballot_rejected", "B1", None, None, True),
+        # upper <= 0 control: req=50, acc=50, brej=sup -> masks acc, keeps req=50 visible.
+        _t("48907", "application_requested", "Requested", 50, 50, False),
+        _t("48907", "ballot_accepted", "Accepted", 50, 50, False),
+        _t("48907", "ballot_rejected", "B1", None, None, True),
+    ]
+    src = _write_pq(tmp_path / "tx_b1.parquet", rows, _TX_SCHEMA)
+    dst = tmp_path / "tx_b1_clean.parquet"
+    rec = sanitize_tx_sb1_mail_rejections(src, dst)
+    assert rec["flagged_gate_passed"] is True
+    assert rec["audit_gate_passed"] is True
+    out = pq.read_table(dst).to_pydict()
+    req_tot = {
+        out["county_fips_2022"][i]: out["county_stage_total"][i]
+        for i in range(len(out["Year"]))
+        if out["record_stage"][i] == "application_requested"
+    }
+    assert req_tot["48153"] is None
+    assert req_tot["48163"] is None
+    assert req_tot["48137"] is None
+    assert req_tot["48901"] is None
+    assert req_tot["48903"] == 20
+    assert out["county_stage_total"][19] is None  # 48903 arej masked
+    assert req_tot["48905"] == 100
+    assert req_tot["48907"] == 50
+    assert out["county_stage_total"][24] is None  # 48907 acc masked
+
+
+def test_sentinel_prefers_non_removal_t0_companion_and_guards_suppressed_removals(
+    tmp_path: Path,
+) -> None:
+    # NC 37029 pattern: inactive_to_inactive=19 cascades -> MUST pick inactive_to_active=188
+    # instead of removal transition active_to_dropped_from_file=50!
+    rows_37029 = [
+        _srow("active_to_active", "overall", "ALL", 6647, 8798),
+        _srow("active_to_dropped_from_file", "overall", "ALL", 50, 8798),
+        _srow("active_to_inactive", "overall", "ALL", 747, 8798),
+        _srow("active_to_removed", "overall", "ALL", 200, 8798),
+        _srow("inactive_to_active", "overall", "ALL", 188, 8798),
+        _srow("inactive_to_dropped_from_file", "overall", "ALL", 631, 8798),
+        _srow("inactive_to_inactive", "overall", "ALL", 19, 8798),
+        _srow("inactive_to_removed", "overall", "ALL", 316, 8798),
+        *[
+            _srow("inactive_to_inactive", "age_band_5yr", f"B{j}", None, 8798, True)
+            for j in range(9)
+        ],
+    ]
+    src = _write_pq(tmp_path / "nc37029.parquet", rows_37029, _SENTINEL_SCHEMA)
+    dst = tmp_path / "nc37029_clean.parquet"
+    rec = sanitize_sentinel_voter_churn(src, dst)
+    assert rec["grouped_gate_passed"] is True
+    assert rec["masked_total_counties"] == 0
+    out = pq.read_table(dst).to_pydict()
+    by_tr = {
+        out["status_transition"][i]: out["is_suppressed"][i]
+        for i in range(len(out["status_transition"]))
+        if out["stratification_dim"][i] == "overall"
+    }
+    assert by_tr["inactive_to_inactive"] is True
+    assert by_tr["inactive_to_active"] is True
+    for rem_tr in (
+        "active_to_dropped_from_file",
+        "active_to_removed",
+        "inactive_to_dropped_from_file",
+        "inactive_to_removed",
+    ):
+        assert by_tr[rem_tr] is False
+
+    # NC 37041: already-suppressed single removal + single non-removal -> suppress 2nd removal
+    # (inactive_to_removed=227) AND 2nd non-removal (inactive_to_active=187) so BOTH halves clear!
+    rows_37041 = [
+        _srow("active_to_active", "overall", "ALL", 8120, 10666),
+        _srow("active_to_dropped_from_file", "overall", "ALL", None, 10666, True),
+        _srow("active_to_inactive", "overall", "ALL", 781, 10666),
+        _srow("active_to_removed", "overall", "ALL", 448, 10666),
+        _srow("inactive_to_active", "overall", "ALL", 187, 10666),
+        _srow("inactive_to_dropped_from_file", "overall", "ALL", 736, 10666),
+        _srow("inactive_to_inactive", "overall", "ALL", None, 10666, True),
+        _srow("inactive_to_removed", "overall", "ALL", 227, 10666),
+    ]
+    src41 = _write_pq(tmp_path / "nc37041.parquet", rows_37041, _SENTINEL_SCHEMA)
+    dst41 = tmp_path / "nc37041_clean.parquet"
+    rec41 = sanitize_sentinel_voter_churn(src41, dst41)
+    assert rec41["masked_total_counties"] == 0
+    out41 = pq.read_table(dst41).to_pydict()
+    by_tr41 = dict(zip(out41["status_transition"], out41["is_suppressed"], strict=True))
+    assert by_tr41["active_to_dropped_from_file"] is True
+    assert by_tr41["inactive_to_removed"] is True
+    assert by_tr41["inactive_to_inactive"] is True
+    assert by_tr41["inactive_to_active"] is True
+    assert by_tr41["active_to_removed"] is False
+    assert by_tr41["inactive_to_dropped_from_file"] is False
+    assert by_tr41["active_to_active"] is False
+    assert by_tr41["active_to_inactive"] is False
+
+    # Unclosable single removal transition (no sibling removal) -> MUST mask county_t0_total.
+    rows_solo = [
+        _srow("active_to_active", "overall", "ALL", 200, 250),
+        _srow("active_to_dropped_from_file", "overall", "ALL", None, 250, True),
+        _srow("inactive_to_inactive", "overall", "ALL", None, 250, True),
+    ]
+    src_s = _write_pq(tmp_path / "solo.parquet", rows_solo, _SENTINEL_SCHEMA)
+    dst_s = tmp_path / "solo_clean.parquet"
+    rec_s = sanitize_sentinel_voter_churn(src_s, dst_s)
+    assert rec_s["masked_total_counties"] == 1
+    assert all(v is None for v in pq.read_table(dst_s).to_pydict()["county_t0_total"])
