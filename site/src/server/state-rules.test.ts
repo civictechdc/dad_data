@@ -58,7 +58,7 @@ test('a rule names the law that was behind it on that Election Day, and none whe
     ['a law that came later', 'Law old', [old, from('new', 'strict_photo', '2024-11-06')]],
     ['an order that had ended', 'Law old', [old, from('new', 'strict_photo', '2020-07-01', { end_date: '2024-11-05' })]],
     ['an order that ended the day after', 'Law new', [old, from('new', 'non_strict_photo', '2020-07-01', { end_date: '2024-11-06' })]],
-    ['malformed end_date does not drop an active law', 'Law new', [old, from('new', 'non_strict_photo', '2020-07-01', { end_date: '2024' })]],
+    ['an order with a malformed end_date fails closed', 'Law old', [old, from('new', 'non_strict_photo', '2020-07-01', { end_date: '2024' })]],
     ['the newest law says something else', undefined, [old, from('new', 'strict_photo', '2022-07-01')]],
     ['two laws of one day', 'Law b', [old, from('a', 'strict_photo', '2022-07-01'), from('b', 'non_strict_photo', '2022-07-01')]],
     ['another state or rule', undefined, [{ ...old, State_Abbr: 'VT' }, { ...old, policy: 'drop_boxes' }]],
@@ -97,9 +97,9 @@ test('lawBehind prefers an active same-day temporary overlay (NJ 2020), guards m
     // After the temporary overlay ended on 2020-11-11, 2022 falls back to permanent P.L.2020, c.71.
     assert.equal(lawBehind(lawsByRule, 'nj', 2022, 'mail_receipt_deadline', 'postmark_grace')?.name, 'P.L.2020, c.71');
   }
-  // Malformed end_date '2024' does not drop an active law in 2024.
-  const malformedEnd = indexLaws([{ ...permanent, end_date: '2024' }]);
-  assert.equal(lawBehind(malformedEnd, 'nj', 2024, 'mail_receipt_deadline', 'postmark_grace')?.name, 'P.L.2020, c.71');
+  // Non-empty malformed end_date fails closed (matching rule-changes.ts & state-rules.ts).
+  const malformedEnd = indexLaws([{ ...permanent, end_date: '2024-Q4' }]);
+  assert.equal(lawBehind(malformedEnd, 'nj', 2024, 'mail_receipt_deadline', 'postmark_grace'), undefined);
 });
 
 test('source table links emit only when catalog.tableMap includes each alias, and fall back to plain text when omitted', () => {

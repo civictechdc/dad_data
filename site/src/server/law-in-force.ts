@@ -41,7 +41,7 @@ export function lawBehind(laws: LawsByRule, abbr: string, year: number, policy: 
   const target = abbr.toUpperCase();
   const ran = (laws.get(`${target}:${policy}`) ?? []).filter((e) => {
     const end = str(e.end_date);
-    return str(e.effective_date) <= day && (!isIsoDay(end) || end > day);
+    return str(e.effective_date) <= day && (!end || (isIsoDay(end) && end > day));
   });
   if (ran.length === 0) return undefined;
   const newestDay = str(ran[0]!.effective_date);
