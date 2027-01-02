@@ -5,24 +5,29 @@
  */
 import { boolVal, cleanNumeric, str } from '../analytics.js';
 import { buildDreAuditSummary, is50StateOrDc, type CoreStore } from '../core-store.js';
+import type { LoadParquetOptions } from '../ddk-client.js';
 import { countOf, countStates, joinWords } from '../narrative.js';
 import { loadOptionalParquetTable } from '../sources.js';
 import type { DataPanel } from '../types.js';
 
 type Row = Record<string, unknown>;
 type PanelCell = NonNullable<DataPanel['table']>['rows'][number][number];
-export type OptionalPanelLoader = (tableName: string, columns?: string[]) => Promise<Row[]>;
+export type OptionalPanelLoader = (tableName: string, columns?: string[], options?: LoadParquetOptions) => Promise<Row[]>;
 
-export const AUDIT_LAWS_COLUMNS = [
+export const AUDIT_LAWS_BASE_COLUMNS = [
   'State_Abbr', 'audit_statute_required_flag', 'rla_authorized_or_required_flag',
-  'traditional_audit_flag', 'audit_binding_flag', 'audit_law_modified_date',
 ] as const;
+export const AUDIT_LAWS_OPTIONAL_COLUMNS = [
+  'traditional_audit_flag', 'audit_law_modified_date',
+] as const;
+export const AUDIT_LAWS_COLUMNS = [...AUDIT_LAWS_BASE_COLUMNS, ...AUDIT_LAWS_OPTIONAL_COLUMNS] as const;
 export const GA_RLA_COLUMNS = [
   'Year', 'State_Abbr', 'geo_code', 'county_fips_2022', 'report_scope', 'contest_name',
   'n_batches', 'sum_original', 'sum_audit', 'abs_diff', 'net_diff',
   'ballots_cast_original', 'ballots_cast_audit',
 ] as const;
 
+const MAX_ROWS = 10;
 const EXACT_AUDIT_CODE_LABELS: Readonly<Record<string, string>> = {
   APEA: 'Post-Election Audit',
   ARLA: 'Risk-Limiting Audit',
@@ -32,6 +37,7 @@ const EXACT_AUDIT_CODE_LABELS: Readonly<Record<string, string>> = {
 const SCOPE_RANK: Readonly<Record<string, number>> = { county: 1, jurisdiction: 2, statewide: 3 };
 const endSentence = (s: string) => (s.endsWith('.') ? s : `${s}.`);
 const n = (v: number) => Math.round(v).toLocaleString('en-US');
+const formatSigned = (v: number) => (v > 0 ? `+${n(v)}` : v < 0 ? `\u2212${n(Math.abs(v))}` : '0');
 const statePath = (abbr: string) => `/places/${abbr.toLowerCase()}`;
 const nameOf = (store: CoreStore, abbr: string) => store.statesByAbbr.get(abbr)?.name ?? abbr;
 const byName = (store: CoreStore) => (a: string, b: string) => nameOf(store, a).localeCompare(nameOf(store, b));
@@ -46,6 +52,12 @@ function bindingSuffix(row?: Row, category?: string | null): string {
   return binding === null ? '' : binding ? ' (binding)' : ' (not binding)';
 }
 
+function auditLawsLink(store: CoreStore): NonNullable<DataPanel['link']> {
+  return store.catalog?.tableMap?.has('verified-voting-audit-recount-laws')
+    ? { label: 'Open state audit and recount laws', to: '/data/verified-voting-audit-recount-laws' }
+    : { label: 'Open state audits and equipment table', to: '/data/mart-5-tech-audits-certification' };
+}
+
 function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null {
   const yr = store.equipmentYear;
   const scopedLaws = lawRows.filter((r) => is50StateOrDc(store, str(r.State_Abbr).toUpperCase()));
@@ -55,6 +67,7 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
   const allStates: string[] = [];
   const rlaBinding: string[] = [];
   const rlaNotBinding: string[] = [];
+  const rlaUnknownBinding: string[] = [];
   let paInRla = false;
   let laInNone = false;
 
@@ -70,7 +83,9 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
     if (binding === true) bindingStates.push(abbr);
     const code = str(row.vv_audit_main_code).toUpperCase();
     if (code === 'ARLA' || category === 'Risk-Limiting Audit') {
-      (binding === true ? rlaBinding : rlaNotBinding).push(abbr);
+      if (binding === true) rlaBinding.push(abbr);
+      else if (binding === false) rlaNotBinding.push(abbr);
+      else rlaUnknownBinding.push(abbr);
       if (abbr === 'PA') paInRla = true;
     }
     if (abbr === 'LA' && (code === 'ANON' || category === 'No Post-Election Audit Law')) laInNone = true;
@@ -82,10 +97,15 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
       .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
     const listNames = (abbrs: string[]) => joinWords(abbrs.sort(byName(store)).map((a) => nameOf(store, a)));
     const noLawAbbrs = buckets.get('No Post-Election Audit Law') ?? [];
-    const updatedAfter = scopedLaws.filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(str(r.audit_law_modified_date)) && str(r.audit_law_modified_date) > `${yr}-12-31`).length;
+    const updatedAfterAbbrs = [...new Set(
+      scopedLaws
+        .filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(str(r.audit_law_modified_date)) && str(r.audit_law_modified_date) > `${yr}-12-31`)
+        .map((r) => str(r.State_Abbr).toUpperCase()),
+    )];
     const rlaParts = [
       rlaBinding.length ? `${listNames(rlaBinding)} (binding)` : '',
       rlaNotBinding.length ? `${listNames(rlaNotBinding)} (not binding)` : '',
+      rlaUnknownBinding.length ? `${listNames(rlaUnknownBinding)} (binding status not recorded)` : '',
     ].filter(Boolean);
     const notes = [
       rlaParts.length ? `Risk-limiting audit states in ${yr}: ${rlaParts.join('; ')}.` : '',
@@ -93,8 +113,9 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
       noLawAbbrs.length ? `No post-election audit law in ${yr}: ${listNames(noLawAbbrs)}.` : '',
       laInNone && boolVal(lawByState.get('LA')?.audit_statute_required_flag) === true
         ? 'Louisiana’s 2022 audit law starts only once the state buys a new voting system.' : '',
-      updatedAfter > 0
-        ? `Verified Voting updated ${countOf(updatedAfter, 'state page')} after ${yr}. Later summaries appear in the linked table.` : '',
+      updatedAfterAbbrs.length > 0
+        ? `${endSentence(`Verified Voting updated pages for ${countStates(updatedAfterAbbrs)} after ${yr}`)} Later summaries appear in the linked table.` : '',
+      'Top totals count statutory flags (including optional or partial rules); these bars show each state’s single primary category in Verified Voting’s map.',
       'This is not legal advice.',
     ].filter(Boolean);
     return {
@@ -104,7 +125,7 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
       text: `${endSentence(`Exact Verified Voting categories for each state’s main post-election check in ${yr}, across ${countStates(allStates)}`)} ${endSentence(`Results are binding in ${countStates(bindingStates)}`)}`,
       bars,
       note: notes.join(' '),
-      link: { label: 'Open state audit and recount laws', to: '/data/verified-voting-audit-recount-laws' },
+      link: auditLawsLink(store),
     };
   }
 
@@ -126,7 +147,7 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
     text: `Statutory audit flags across ${countStates(scopedLaws.map((r) => str(r.State_Abbr).toUpperCase()))}. Flags overlap where a state lists more than one audit type.`,
     bars,
     note: 'Because these flags overlap, bar counts do not add up to the total number of states. This is not legal advice.',
-    link: { label: 'Open state audit and recount laws', to: '/data/verified-voting-audit-recount-laws' },
+    link: auditLawsLink(store),
   };
 }
 
@@ -152,7 +173,7 @@ function formatVariance(row?: Row): { cell: PanelCell; kind: 'manifest' | 'tally
   return { cell: { text: 'Not published', missing: true as const }, kind: 'none' };
 }
 
-function formatChecksSummary(row?: Row): string {
+function formatChecksCell(row?: Row): PanelCell {
   const contests = cleanNumeric(row?.state_rla_contests_audited);
   const batches = cleanNumeric(row?.state_rla_batches_or_precincts_audited);
   const pdfs = cleanNumeric(row?.silver_official_audit_pdf_count);
@@ -161,7 +182,7 @@ function formatChecksSummary(row?: Row): string {
     batches !== null ? countOf(batches, 'batch or precinct', 'batches or precincts') : '',
     pdfs !== null && pdfs > 0 ? `${countOf(pdfs, 'official report')} archived` : '',
   ].filter(Boolean);
-  return parts.length > 0 ? parts.join(', ') : 'None in this release';
+  return parts.length > 0 ? { text: parts.join(', ') } : { text: 'None in this release', missing: true as const };
 }
 
 function buildExecutionAndPaperlessPanel(store: CoreStore, hasGaSummary: boolean): DataPanel | null {
@@ -221,14 +242,14 @@ function buildExecutionAndPaperlessPanel(store: CoreStore, hasGaSummary: boolean
       rows: entries.map((e) => {
         const paperlessCell: PanelCell = e.standalone > 0
           ? { text: `${n(e.standalone)}${e.eavsOnly > 0 ? ` (${n(e.eavsOnly)} more in federal survey only)` : ''}`, sort: e.standalone }
-          : e.eavsOnly > 0 ? { text: `0 in list (${n(e.eavsOnly)} in federal survey only)`, sort: 0 } : { text: '0', sort: 0 };
+          : e.eavsOnly > 0 ? { text: `0 in Verified Voting (${n(e.eavsOnly)} in federal survey only)`, sort: 0 } : { text: '0', sort: 0 };
         const diffCell: PanelCell = mixedUnits && !('missing' in e.variance.cell) && e.variance.cell.sort !== 0
           ? { text: e.variance.cell.text } : e.variance.cell;
         return [
           { text: nameOf(store, e.abbr), to: statePath(e.abbr) },
           e.category ? { text: `${e.category}${bindingSuffix(e.m, e.category)}` } : { text: 'Not recorded', missing: true as const },
           paperlessCell,
-          { text: formatChecksSummary(e.m) },
+          formatChecksCell(e.m),
           diffCell,
         ];
       }),
@@ -236,6 +257,12 @@ function buildExecutionAndPaperlessPanel(store: CoreStore, hasGaSummary: boolean
     note: notes.join(' '),
     link: { label: 'Open state audits and equipment table', to: '/data/mart-5-tech-audits-certification' },
   };
+}
+
+function reportsCheckedCell(scope: string, count: number): PanelCell {
+  if (scope === 'county') return { text: countOf(count, 'county', 'counties'), sort: count };
+  if (scope === 'jurisdiction') return { text: countOf(count, 'jurisdiction'), sort: count };
+  return { text: 'Statewide', sort: count };
 }
 
 function buildGaRlaPanel(gaRows: Row[]): DataPanel | null {
@@ -247,51 +274,56 @@ function buildGaRlaPanel(gaRows: Row[]): DataPanel | null {
   if (valid.length === 0) return null;
   const latestYear = Math.max(...valid.map((r) => cleanNumeric(r.Year)!));
   const yearRows = valid.filter((r) => cleanNumeric(r.Year) === latestYear);
-  // Pick one disjoint scope per contest (county > jurisdiction > statewide) so rows never double-count.
+  // Pick one disjoint scope per contest (county > jurisdiction > statewide) so votes never double-count.
   const bestScope = new Map<string, string>();
   for (const r of yearRows) {
     const [contest, scope] = [str(r.contest_name), str(r.report_scope).toLowerCase()];
     const cur = bestScope.get(contest);
     if (!cur || SCOPE_RANK[scope]! < SCOPE_RANK[cur]!) bestScope.set(contest, scope);
   }
-  const byContest = new Map<string, { contest: string; scope: string; places: Set<string>; batches: number; original: number; audit: number; absDiff: number; netDiff: number; hasNet: boolean }>();
+  const byContest = new Map<string, { contest: string; scope: string; places: Set<string>; original: number; audit: number; absDiff: number; netDiff: number; allNet: boolean }>();
   let hasBallotsCast = false;
   for (const r of yearRows) {
     const [contest, scope] = [str(r.contest_name), str(r.report_scope).toLowerCase()];
     if (scope !== bestScope.get(contest)) continue;
-    const agg = byContest.get(contest) ?? { contest, scope, places: new Set<string>(), batches: 0, original: 0, audit: 0, absDiff: 0, netDiff: 0, hasNet: false };
+    const agg = byContest.get(contest) ?? { contest, scope, places: new Set<string>(), original: 0, audit: 0, absDiff: 0, netDiff: 0, allNet: true };
     const placeKey = str(r.county_fips_2022) || str(r.geo_code);
     if (placeKey) agg.places.add(placeKey);
-    agg.batches += cleanNumeric(r.n_batches) ?? 0;
     agg.original += cleanNumeric(r.sum_original) ?? 0;
     agg.audit += cleanNumeric(r.sum_audit) ?? 0;
     agg.absDiff += cleanNumeric(r.abs_diff) ?? 0;
     const net = cleanNumeric(r.net_diff, { allowNegative: true });
-    if (net !== null) { agg.netDiff += net; agg.hasNet = true; }
+    if (net === null) agg.allNet = false;
+    else agg.netDiff += net;
     if (cleanNumeric(r.ballots_cast_original) !== null || cleanNumeric(r.ballots_cast_audit) !== null) hasBallotsCast = true;
     byContest.set(contest, agg);
   }
   const contests = [...byContest.values()].sort((a, b) => b.original - a.original || a.contest.localeCompare(b.contest));
   if (contests.length === 0) return null;
+  const shown = contests.slice(0, MAX_ROWS);
   const agreed = contests.filter((c) => c.absDiff === 0).length;
+  const notes = [
+    'Each contest is counted at one reporting level (county reports first, then jurisdiction or statewide) so no votes are counted twice.',
+    hasBallotsCast ? 'Ballots-cast counts are kept separate from candidate vote totals.' : '',
+    contests.length > MAX_ROWS ? `Showing the ${MAX_ROWS} largest contests by original votes. Open the full table for all ${n(contests.length)}.` : '',
+  ].filter(Boolean);
   return {
     id: 'ga-rla-audit-summary',
     eyebrow: `Georgia Secretary of State, ${latestYear}`,
-    heading: 'What did Georgia’s risk-limiting audit find?',
+    heading: 'What did Georgia’s post-election audit comparisons find?',
     text: `${countOf(contests.length, 'contest')} audited in ${latestYear}: ${agreed === contests.length ? 'checks agree on every contest' : `checks agree on ${agreed} of ${contests.length}`}.`,
     table: {
-      columns: ['Contest', 'Grain', 'Counties / reports', 'Original votes', 'Audit votes', 'Total diff', 'Net diff', 'Result'],
-      rows: contests.map((c) => [
-        { text: c.contest }, { text: c.scope },
-        { text: n(c.places.size), sort: c.places.size },
+      columns: ['Contest', 'Reports checked', 'Original votes', 'Audit votes', 'Total difference', 'Net change'],
+      rows: shown.map((c) => [
+        { text: c.contest },
+        reportsCheckedCell(c.scope, c.places.size),
         { text: n(c.original), sort: c.original },
         { text: n(c.audit), sort: c.audit },
-        { text: n(c.absDiff), sort: c.absDiff },
-        c.hasNet ? { text: n(c.netDiff), sort: c.netDiff } : { text: 'Not recorded', missing: true as const },
-        { text: c.absDiff === 0 ? 'Checks agree' : `${n(c.absDiff)} vote difference` },
+        { text: c.absDiff === 0 ? '0 — Checks agree' : n(c.absDiff), sort: c.absDiff },
+        c.allNet ? { text: formatSigned(c.netDiff), sort: c.netDiff } : { text: 'Not recorded', missing: true as const },
       ]),
     },
-    note: `Each contest uses one grain (county preferred over jurisdiction or statewide) so rows are never added twice.${hasBallotsCast ? ' Ballots-cast counts are kept separate from candidate vote totals.' : ''}`,
+    note: notes.join(' '),
     link: { label: 'Open Georgia audit comparison table', to: '/data/silver-ga-rla-audit-summary' },
   };
 }
@@ -301,11 +333,12 @@ function loadIfPresent(
   loadOptional: OptionalPanelLoader,
   alias: string,
   columns: readonly string[],
+  options?: LoadParquetOptions,
 ): Promise<Row[]> {
   if (loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias)) {
     return Promise.resolve([]);
   }
-  return loadOptional(alias, [...columns]);
+  return loadOptional(alias, [...columns], options);
 }
 
 /** Builds `/topics/machines` audit-law, paperless-intersection, and optional Georgia RLA panels. */
@@ -314,7 +347,9 @@ export async function auditabilityPanels(
   loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
 ): Promise<DataPanel[]> {
   const [lawRows, gaRows] = await Promise.all([
-    loadIfPresent(store, loadOptional, 'verified-voting-audit-recount-laws', AUDIT_LAWS_COLUMNS),
+    loadIfPresent(store, loadOptional, 'verified-voting-audit-recount-laws', AUDIT_LAWS_COLUMNS, {
+      optionalColumns: [...AUDIT_LAWS_OPTIONAL_COLUMNS],
+    }),
     loadIfPresent(store, loadOptional, 'silver-ga-rla-audit-summary', GA_RLA_COLUMNS),
   ]);
   const gaPanel = buildGaRlaPanel(gaRows);
