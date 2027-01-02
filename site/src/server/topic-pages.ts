@@ -43,6 +43,7 @@ import { registryAdaLimitation, registrySources } from './registry-context.js';
 import { equipmentGapPanels, missingForStatesPanels } from './records-panels.js';
 import { reconciliationPanels } from './panels/reconciliation-panel.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
+import { ericRctOutreachPanels } from './panels/eric-rct-outreach-panel.js';
 import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
 import { churnEricPanels } from './panels/churn-eric-panel.js';
 import { buildAccessGapsPanels } from './panels/access-gaps-panel.js';
@@ -692,6 +693,7 @@ async function panelsFor(
         },
         ...(await motorVehiclePanels(store)),
         ...(await churnEricPanels(store)),
+        ...(await ericRctOutreachPanels(store)),
       ];
 
     case 'polling-places': {
