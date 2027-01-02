@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CoreStore } from '../core-store.js';
+import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
 import type { OptionalPanelLoader, Row } from '../topic-panels.js';
 import { residualCvrScannersPanels, RI_DS200_COLUMNS } from './residual-cvr-scanners-panel.js';
 
@@ -137,6 +138,7 @@ test('isolates official trust lane and excludes candidate-only, partial, quarant
   assert.match(p.note ?? '', /2 conflicting records were excluded/);
   assert.match(p.text, /On the 1 record led by president/);
   assert.doesNotMatch(p.note ?? '', /Presidential Electors/);
+  assert.doesNotMatch(JSON.stringify(panels), /NaN|undefined|null|No years/);
   assert.doesNotMatch(`${p.heading} ${p.text} ${p.note}`, /\b(fraud|rigged|thrown out|tossed|caused)\b/i);
 });
 
@@ -177,6 +179,7 @@ test('enforces k >= 11 suppression on suppressed flags and raw 1..10 cells', asy
   assert.equal(akRow[5]!.text, 'Not given');
   assert.equal(akRow[6]!.text, 'Not split by method');
   assert.match(p.note ?? '', /3 privacy-hidden official records/);
+  assert.doesNotMatch(JSON.stringify(panels), /NaN|undefined|null|No years/);
 });
 
 test('RI 2018 DS200 panel avoids successful_scans, enforces identity, and stratifies sheet x language', async () => {
@@ -184,7 +187,7 @@ test('RI 2018 DS200 panel avoids successful_scans, enforces identity, and strati
   const riRows: Row[] = [
     riRow(),
     riRow({ municipality_name: 'Central Falls', ballot_sheets: 2, bilingual_ballot_flag: true, total_scans: 500, jam_scans: 0, non_jam_error_scans: 55, no_error_scan_type_count: 445 }),
-    riRow({ municipality_name: 'Warwick', county_fips_2022: '44003', ballot_sheets: 1, bilingual_ballot_flag: false, total_scans: 1000, jam_scans: 1, non_jam_error_scans: 60, no_error_scan_type_count: 939, top_error_scan_type: 'Voter Accepted Blank Ballot' }),
+    riRow({ municipality_name: 'Warwick', county_fips_2022: '44003', ballot_sheets: 1, bilingual_ballot_flag: false, total_scans: 1000, jam_scans: 1, non_jam_error_scans: 60, no_error_scan_type_count: 939, duration_mean_sec: null, top_error_scan_type: 'Voter Accepted Blank Ballot' }),
     // Bad identity row must be excluded:
     riRow({ total_scans: 100, jam_scans: 5, non_jam_error_scans: 10, no_error_scan_type_count: 90 }),
     // NULL / sentinel row must be excluded:
@@ -208,4 +211,27 @@ test('RI 2018 DS200 panel avoids successful_scans, enforces identity, and strati
   // Minor alert types (<10 scanners) roll cleanly into "Other alert".
   assert.equal(barPanel!.bars?.length, 1);
   assert.match(barPanel!.bars![0]!.label, /^Other alert/);
+  assert.doesNotMatch(JSON.stringify(panels), /NaN|undefined|null|No years/);
+});
+
+test('offline guard makes zero network fetches when store.catalog.tableMap omits panel aliases', async () => {
+  let fetchCalls = 0;
+  clearDdkCacheForTest();
+  configureDdkClientForTest({
+    fetchFn: async () => {
+      fetchCalls += 1;
+      throw new Error('Unexpected network fetch during offline panel test');
+    },
+  });
+  try {
+    const storeWithEmptyCatalog = {
+      ...makeStore(),
+      catalog: { tableMap: new Map() },
+    } as unknown as CoreStore;
+    assert.deepEqual(await residualCvrScannersPanels(storeWithEmptyCatalog), []);
+    assert.deepEqual(await residualCvrScannersPanels(makeStore()), []);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    clearDdkCacheForTest();
+  }
 });

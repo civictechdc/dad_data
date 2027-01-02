@@ -306,10 +306,14 @@ export async function residualCvrScannersPanels(
   store: CoreStore,
   loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
 ): Promise<DataPanel[]> {
+  const load = (alias: string, cols: readonly string[]): Promise<Row[]> =>
+    loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias)
+      ? Promise.resolve([])
+      : loadOptional(alias, [...cols]);
   const [forensics, methodRows, riRows] = await Promise.all([
-    loadOptional('cvr-county-forensics-summary', [...CVR_FORENSICS_COLUMNS]),
-    loadOptional('cvr-county-ballot-method-summary', [...CVR_METHODS_COLUMNS]),
-    loadOptional('ri-2018-ds200-scanner-calibration', [...RI_DS200_COLUMNS]),
+    load('cvr-county-forensics-summary', CVR_FORENSICS_COLUMNS),
+    load('cvr-county-ballot-method-summary', CVR_METHODS_COLUMNS),
+    load('ri-2018-ds200-scanner-calibration', RI_DS200_COLUMNS),
   ]);
   const cvrPanel = buildCvrForensicsPanel(store, forensics, methodRows);
   const riPanels = buildRiScannerPanels(store, riRows);
