@@ -6,15 +6,15 @@ import type { TableDetailResponse } from '../../server/types';
 import { formatFileSize } from '../components/DataPanels';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
-import { cellText, readRows, toCsv, type Row } from '../parquet';
+import { cellText, readRows, readSample, toCsv, type Row, type SampleRows } from '../parquet';
 import { usePageTitle } from '../site';
 import { trackAction, trackOutboundClick } from '../telemetry';
 import { useLatest } from '../use-latest';
 
 const FIRST_FILES = 6;
-const FIRST_ROWS = 5;
+const SAMPLE_ROWS = 5;
 const FIRST_SOURCES = 5;
-/** Files up to this size show their first rows right away. Bigger ones wait for a click. */
+/** Files up to this size show some rows right away. Bigger ones wait for a click. */
 const SMALL_FILE = 2_000_000;
 /** The most that a browser turns into a CSV file without trouble, and that Excel opens. */
 const CSV_LIMIT = { sizeBytes: 10_000_000, rows: 1_000_000 };
@@ -412,17 +412,18 @@ function TableCorrectionsSection({ info }: { info: TableDetailResponse['tableCor
 
 type TableFile = TableDetailResponse['files'][number];
 
-function FirstRows({ data, file, initialRows = null }: { data: TableDetailResponse; file: TableFile; initialRows?: Row[] | null }) {
-  const [rows, setRows] = useState<Row[] | null>(initialRows);
+function SomeRows({ data, file, initialRows = null }: { data: TableDetailResponse; file: TableFile; initialRows?: SampleRows | null }) {
+  const [sample, setSample] = useState<SampleRows | null>(initialRows);
   const [state, setState] = useState<'waiting' | 'loading' | 'failed'>('waiting');
   const latest = useLatest();
+  const multiFile = data.files.length > 1;
 
   const load = () => {
     setState('loading');
-    latest(readRows(file, FIRST_ROWS), setRows, () => setState('failed'));
+    latest(readSample(file, SAMPLE_ROWS, { onlyFirst: multiFile }), setSample, () => setState('failed'));
   };
   useEffect(() => {
-    setRows(null);
+    setSample(null);
     setState('waiting');
     if (file.sizeBytes <= SMALL_FILE) load();
   }, [data.alias]);
@@ -432,12 +433,15 @@ function FirstRows({ data, file, initialRows = null }: { data: TableDetailRespon
       <h2 id="rows-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">
         What does it look like?
       </h2>
-      {rows ? (
+      {sample ? (
         <>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-3">
-            The first {rows.length} of {data.rows.toLocaleString('en-US')} rows. A dash means there is no value.
+            {multiFile
+              ? `The ${sample.end} ${sample.rows.length} of ${file.rows.toLocaleString('en-US')} rows in the first file (${data.rows.toLocaleString('en-US')} in the whole table).`
+              : `The ${sample.end} ${sample.rows.length} of ${data.rows.toLocaleString('en-US')} rows.`}{' '}
+            A dash means there is no value.
           </p>
-          <div className="table-scroll" tabIndex={0} role="region" aria-label={`First rows of ${data.name}`}>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label={`Some rows of ${data.name}`}>
             <SortableTable
               columns={data.columns.map((c) => ({
                 label: c.name,
@@ -452,7 +456,7 @@ function FirstRows({ data, file, initialRows = null }: { data: TableDetailRespon
                   return cellText(v) || null;
                 },
               }))}
-              rows={rows}
+              rows={sample.rows}
             >
               {(row, i) => (
                 <tr key={i}>
@@ -471,7 +475,7 @@ function FirstRows({ data, file, initialRows = null }: { data: TableDetailRespon
         </>
       ) : state === 'loading' ? (
         <p role="status" className="text-[15px] text-[var(--ink-soft)] m-0">
-          Loading the first rows...
+          Loading some rows...
         </p>
       ) : (
         <>
@@ -481,7 +485,7 @@ function FirstRows({ data, file, initialRows = null }: { data: TableDetailRespon
             </p>
           )}
           <button type="button" onClick={load} className="dd-btn dd-btn-secondary">
-            {state === 'failed' ? 'Try again' : `Show the first ${FIRST_ROWS} rows`}
+            {state === 'failed' ? 'Try again' : `Show ${SAMPLE_ROWS} rows`}
           </button>
         </>
       )}
@@ -541,7 +545,7 @@ export function DataTablePage({
   initialRows = null,
 }: {
   initialData?: TableDetailResponse | null;
-  initialRows?: Row[] | null;
+  initialRows?: SampleRows | null;
 } = {}) {
   const { alias = '' } = useParams();
   const [data, setData] = useState<TableDetailResponse | null>(initialData);
@@ -622,7 +626,7 @@ export function DataTablePage({
         <Warnings data={data} />
         <TableCorrectionsSection info={data.tableCorrections} />
         <JoinedTables joins={data.joins} />
-        {firstFile && <FirstRows data={data} file={firstFile} initialRows={initialRows} />}
+        {firstFile && <SomeRows data={data} file={firstFile} initialRows={initialRows} />}
 
         <section aria-labelledby="download-heading" className="dd-card p-5 sm:p-6">
           <h2 id="download-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">

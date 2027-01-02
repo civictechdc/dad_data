@@ -228,8 +228,7 @@ def test_the_main_questions_add_up_to_the_reporting_score(built) -> None:
     for row in built[TREND]:
         place = (row["Year"], row["State_Abbr"])
         parts[place, "reported"] += row["main_reported"]
-        # The score counts an empty row for "other" kinds as a missing answer. The trend doesn't.
-        parts[place, "applicable_cells"] += row["main_applicable_cells"] + row["blank_other"]
+        parts[place, "applicable_cells"] += row["main_applicable_cells"]
         assert (row["main_reported_of_applicable_share"] is None) == (row["main_questions"] == 0)
     score = {
         ((row["Year"], row["State_Abbr"]), name): row[name]
@@ -237,9 +236,7 @@ def test_the_main_questions_add_up_to_the_reporting_score(built) -> None:
         for name in ("reported", "applicable_cells")
         if row["State_Abbr"] in ("KS", "NE")
     }
-    # The file lost Kansas's answers of 2020 to more questions than this small survey asks.
-    del score[(2020, "KS"), "applicable_cells"]
-    assert len(score) == 11
+    assert len(score) == 12
     assert {key: parts[key] for key in score} == score
 
 
