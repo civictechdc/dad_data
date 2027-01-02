@@ -1,6 +1,6 @@
 /**
  * Unit tests for Story 12 panels on `/topics/voter-rolls`:
- * column pruning, plain-English copy, D.C. counting, county links, cohort-shift disclosure,
+ * column pruning, plain-English copy, D.C. counting, county links,
  * RCT math + 95% ranges, k>=11 suppression, sentinel exclusion, and 0-fetch offline guard.
  */
 import assert from 'node:assert/strict';
@@ -95,7 +95,7 @@ test('computeProportionDiff returns exact difference and Wald 95% range, rejecti
   assert.equal(computeProportionDiff(null, 100, 10, 100), null);
 });
 
-test('RCT panel uses 5 plain-English columns, county links, expanded ERIC name, and omits restofstate link', async () => {
+test('the postcard experiment says what the cards did, with the results of both groups and links to the counties', async () => {
   const panels = await ericRctOutreachPanels(
     makeStore(),
     makeLoader({ [RCT_TABLE]: SAMPLE_RCT_ROWS, [CEA_TABLE]: SAMPLE_CEA_ROWS }),
@@ -104,13 +104,17 @@ test('RCT panel uses 5 plain-English columns, county links, expanded ERIC name, 
 
   const rct = panels[0]!;
   assert.equal(rct.id, 'eric-ebu-rct');
-  assert.match(rct.text, /^The other half of the Electronic Registration Information Center \(ERIC\)/);
-  assert.match(rct.text, /2,592,777 eligible people/);
-  assert.match(rct.text, /\+0\.9 percentage points in Nevada and \+1\.0 points in Pennsylvania/);
-  assert.match(rct.text, /95% ranges for the party split cross zero in every studied state/);
-  assert.match(rct.note ?? '', /other states or later elections could differ/i);
-  assert.match(rct.note ?? '', /chance alone from these group sizes/i);
-  assert.match(rct.note ?? '', /Nevada, more people in the study group are counted as voting than as newly registering/i);
+  assert.match(rct.heading, /\?$/);
+  assert.match(rct.text, /Nevada and Pennsylvania sent postcards to 2,463,102 of them\. 129,675 others, picked at random, got none\./);
+  assert.match(rct.text, /In Nevada, 5\.2% of the people who got a card registered, and 4\.4% of the others\. In Pennsylvania, it was 8\.3% and 7\.3%\./);
+  assert.match(rct.text, /More of them voted, too: 6\.8% instead of 6\.0% in Nevada and 6\.2% instead of 5\.4% in Pennsylvania\./);
+  assert.match(rct.text, /Neither big party clearly gained/);
+  assert.match(rct.note ?? '', /Others could see different results/);
+  assert.match(rct.note ?? '', /Where the range includes zero, chance alone/);
+  assert.match(rct.note ?? '', /Whole households got a card or none/);
+  // Nevada let people register on Election Day only from 2020 on, so that can't be why more people voted than registered.
+  assert.match(rct.note ?? '', /two counts of registered people in Nevada\..*smaller one \(9,728 .*larger one \(16,609\).*doesn't say how the two counts differ/);
+  assert.doesNotMatch(rct.note ?? '', /on Election Day/);
   assert.equal(rct.link?.to, `/data/${RCT_TABLE}`);
   assert.equal(rct.source?.href, RCT_DOI_URL);
   assert.equal(rct.table!.columns.length, 5);
@@ -122,13 +126,13 @@ test('RCT panel uses 5 plain-English columns, county links, expanded ERIC name, 
   const rows = rct.table!.rows;
   assert.equal(rows.length, 6);
   assert.deepEqual([rows[0]![0]!.text, rows[0]![0]!.to], ['Nevada (statewide)', '/places/nv']);
-  assert.equal(rows[0]![1]!.text, '185,609 / 9,784');
-  assert.equal(rows[0]![2]!.text, '5.2% vs. 4.4% (+0.9 points, +0.4 to +1.3)');
-  assert.equal(rows[0]![4]!.text, '38.1% vs. 41.0% (\u22123.0 points, \u22129.0 to +3.0)');
+  assert.equal(rows[0]![4]!.text, '185,609 and 9,784');
+  assert.equal(rows[0]![1]!.text, '5.2% and 4.4% (+0.9 points, +0.4 to +1.3)');
+  assert.equal(rows[0]![3]!.text, '38.1% and 41.0% (\u22123.0 points, \u22129.0 to +3.0)');
   assert.deepEqual([rows[1]![0]!.text, rows[1]![0]!.to], ['Pennsylvania (whole state)', '/places/pa']);
-  assert.equal(rows[1]![2]!.text, '8.3% vs. 7.3% (+1.0 points, +0.9 to +1.2)');
-  assert.equal(rows[1]![3]!.text, '6.2% vs. 5.4% (+0.9 points, +0.8 to +1.0)');
-  assert.equal(rows[1]![4]!.text, '55.4% vs. 54.9% (+0.5 points, \u22120.7 to +1.7)');
+  assert.equal(rows[1]![1]!.text, '8.3% and 7.3% (+1.0 points, +0.9 to +1.2)');
+  assert.equal(rows[1]![2]!.text, '6.2% and 5.4% (+0.9 points, +0.8 to +1.0)');
+  assert.equal(rows[1]![3]!.text, '55.4% and 54.9% (+0.5 points, \u22120.7 to +1.7)');
   assert.deepEqual([rows[2]![0]!.text, rows[2]![0]!.to], ['Philadelphia', '/places/pa/42101']);
   assert.deepEqual([rows[3]![0]!.text, rows[3]![0]!.to], ['Lehigh County', '/places/pa/42077']);
   assert.deepEqual([rows[4]![0]!.text, rows[4]![0]!.to], ['Berks County', '/places/pa/42011']);
@@ -148,39 +152,36 @@ test('RCT panel excludes suppressed and sentinel rows and handles unpaired strat
   assert.equal(rct.table!.rows.length, 1);
   const row = rct.table!.rows[0]!;
   assert.equal(row[0]!.text, 'Lehigh County');
+  assert.equal(row[1]!.missing, true);
   assert.equal(row[2]!.missing, true);
   assert.equal(row[3]!.missing, true);
-  assert.equal(row[4]!.missing, true);
-  assert.match(rct.note ?? '', /1 group row was hidden because fewer than 11 people/i);
+  assert.doesNotMatch(rct.text, /registered, and|voted, too/);
+  assert.match(rct.note ?? '', /1 group is hidden because fewer than 11 people/);
   assert.doesNotMatch(JSON.stringify([rct]), /NaN|undefined|null|No years/);
 });
 
-test('Ritter-Tolbert panel counts D.C. separately, caps at 4 years, discloses cohort shift and mixed grain', async () => {
+test('the researchers\' scores are shown as theirs, for at most 4 years, and ERIC isn\'t given credit for them', async () => {
   const [cea] = await ericRctOutreachPanels(makeStore(), makeLoader({ [CEA_TABLE]: SAMPLE_CEA_ROWS }));
   assert.ok(cea);
   assert.equal(cea.id, 'ritter-tolbert-cea');
-  assert.equal(cea.eyebrow, 'Ritter and Tolbert (2024), 2014 to 2020 · Outside research index');
+  assert.equal(cea.eyebrow, 'Ritter and Tolbert (2024), 2014 to 2020');
   assert.deepEqual(cea.table!.columns, [
-    'Group', 'Places scored in 2020', '2014 median (0–100)', '2016 median (0–100)',
-    '2018 median (0–100)', '2020 median (0–100)',
+    'Group', 'Places scored in 2020', 'Middle score, 2014', 'Middle score, 2016', 'Middle score, 2018', 'Middle score, 2020',
   ]);
-  assert.match(cea.text, /not a Civic Tech DC grade/i);
-  assert.match(cea.note ?? '', /include ERIC membership as one of the 19 measures/i);
-  assert.match(cea.note ?? '', /D\.C\. in 2014 and 2 states and D\.C\. in 2020\)/);
-  assert.match(cea.note ?? '', /not a fixed group of states/i);
-  assert.match(cea.note ?? '', /weight each county or office row equally, not by voters/i);
-  assert.match(cea.note ?? '', /Illinois and Missouri plus Maine/i);
-  assert.match(cea.note ?? '', /blank \(not 0\)/i);
+  assert.match(cea.text, /gave 4 counties and cities a score from 0 to 100 for 2020.*It isn't our grade\. The middle score of all places was 63\.0 in 2020, and 57\.0 in 2014\./);
+  assert.match(cea.note ?? '', /one of the 19 measures\. So states in ERIC score higher for that alone/);
+  assert.match(cea.note ?? '', /in ERIC each year: D\.C\. in 2014 and 2 states and D\.C\. in 2020\./);
+  assert.match(cea.note ?? '', /Each place counts the same, whatever its number of voters/);
   assert.equal(cea.link?.to, `/data/${CEA_TABLE}`);
   assert.equal(cea.source?.href, CEA_DOI_URL);
 
   const byLabel = new Map(cea.table!.rows.map((r) => [r[0]!.text, r]));
   assert.equal(byLabel.get('In ERIC (2 states and D.C. in 2020)')?.[1]?.text, '3');
   assert.equal(byLabel.get('In ERIC (2 states and D.C. in 2020)')?.[5]?.text, '68.0');
-  assert.equal(byLabel.get('Not flagged in ERIC (1 state in 2020)')?.[1]?.text, '1');
-  assert.equal(byLabel.get('Not flagged in ERIC (1 state in 2020)')?.[5]?.text, '52.0');
-  assert.equal(byLabel.get('Not flagged in ERIC (1 state in 2020)')?.[3]?.missing, true);
-  assert.equal(byLabel.get('All scored places (3 states and D.C. in 2020)')?.[1]?.text, '4');
+  assert.equal(byLabel.get('Not in ERIC (1 state in 2020)')?.[1]?.text, '1');
+  assert.equal(byLabel.get('Not in ERIC (1 state in 2020)')?.[5]?.text, '52.0');
+  assert.equal(byLabel.get('Not in ERIC (1 state in 2020)')?.[3]?.missing, true);
+  assert.equal(byLabel.get('All places (3 states and D.C. in 2020)')?.[1]?.text, '4');
   assert.doesNotMatch(JSON.stringify([cea]), /dataset|Rows in |NaN|undefined|null|No years/i);
 });
 

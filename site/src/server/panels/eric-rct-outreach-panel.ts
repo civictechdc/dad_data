@@ -125,7 +125,7 @@ function fmtSignedPoints(ratioDiff: number): string {
 function fmtDiffCell(d: ProportionDiff | null): TableCell {
   if (!d) return missingCell;
   const range = `${fmtSignedPoints(d.ciLow)} to ${fmtSignedPoints(d.ciHigh)}`;
-  return { text: `${percent(d.p1, 1)} vs. ${percent(d.p0, 1)} (${fmtSignedPoints(d.diff)} points, ${range})`, sort: d.diff };
+  return { text: `${percent(d.p1, 1)} and ${percent(d.p0, 1)} (${fmtSignedPoints(d.diff)} points, ${range})`, sort: d.diff };
 }
 
 function stratumLink(store: CoreStore, stateAbbr: string, stratum: string): string | undefined {
@@ -198,71 +198,62 @@ function buildRctPanel(store: CoreStore, rows: Row[]): DataPanel | null {
   const topLevel = summarizeTopLevel(paired);
   const totalStudied = topLevel.reduce((sum, p) => sum + p.totalEligible, 0);
   const totalTreated = topLevel.reduce((sum, p) => sum + p.treatment.eligible, 0);
-  const mailedSharePct = totalStudied > 0 ? Math.round((totalTreated / totalStudied) * 100) : 0;
   const stateNames = [...new Set(topLevel.map((p) => stateName(store, p.stateAbbr)))];
-  const regParts = topLevel
-    .flatMap((p) => (p.regDiff ? [{ diff: p.regDiff.diff, name: stateName(store, p.stateAbbr) }] : []))
-    .map((e, i) => `${fmtSignedPoints(e.diff)} ${i === 0 ? 'percentage points' : 'points'} in ${e.name}`);
-  const toParts = topLevel.flatMap((p) =>
-    p.turnoutDiff ? [`${fmtSignedPoints(p.turnoutDiff.diff)} points in ${stateName(store, p.stateAbbr)}`] : [],
+  const results = topLevel.flatMap((p) => (p.regDiff ? [{ name: stateName(store, p.stateAbbr), reg: p.regDiff, vote: p.turnoutDiff }] : []));
+  const registered = results.map(({ name, reg }, i) =>
+    i === 0 ? `In ${name}, ${percent(reg.p1, 1)} of the people who got a card registered, and ${percent(reg.p0, 1)} of the others.` : `In ${name}, it was ${percent(reg.p1, 1)} and ${percent(reg.p0, 1)}.`,
   );
-  const allPartyIntervalsCrossZero =
-    topLevel.length > 0 &&
-    topLevel.every((p) => p.repShareDiff !== null && p.repShareDiff.ciLow <= 0 && p.repShareDiff.ciHigh >= 0);
+  const votes = results.flatMap(({ name, vote }) => (vote ? [{ name, vote }] : []));
+  const moreVoted = votes.length > 0 && votes.every(({ vote }) => vote.ciLow > 0)
+    ? `More of them voted, too: ${joinWords(votes.map(({ name, vote }) => `${percent(vote.p1, 1)} instead of ${percent(vote.p0, 1)} in ${name}`))}.`
+    : '';
+  // A range that includes zero means that chance alone could have made the difference.
+  const noPartyGained = topLevel.every((p) => p.repShareDiff !== null && p.repShareDiff.ciLow <= 0 && p.repShareDiff.ciHigh >= 0);
 
-  const turnoutExceedsRegStates = [...new Set(
-    paired
-      .filter((p) => [p.treatment, p.control].some((a) =>
-        a.registered !== null &&
-        ((a.turnout !== null && a.turnout > a.registered) ||
-          (a.turnoutRegDenom !== null && a.turnoutRegDenom > a.registered))))
-      .map((p) => stateName(store, p.stateAbbr)),
-  )];
+  const twoCounts = topLevel.flatMap(({ stateAbbr, treatment: t }) =>
+    t.registered !== null && t.turnoutRegDenom !== null && t.turnoutRegDenom > t.registered
+      ? [`The study has two counts of registered people in ${stateName(store, stateAbbr)}. This table shows the smaller one (${fmtInt(t.registered)} of the people who got a card). The voters belong to the larger one (${fmtInt(t.turnoutRegDenom)}), so more people voted than registered here. Our data doesn't say how the two counts differ.`]
+      : [],
+  );
   const hasPaSubstrata = paired.some((p) => p.key === 'PA:all_pa') && paired.some((p) => p.stateAbbr === 'PA' && !p.isTopLevel);
 
   const notes = [
-    'This randomized controlled trial measures the mailing effect only in the studied states and 2016 election cycle; other states or later elections could differ.',
-    hasPaSubstrata ? 'Philadelphia, Lehigh County, Berks County, and the rest of Pennsylvania are parts of Pennsylvania (whole state), not additional people.' : '',
-    'The 95% ranges show the difference that could happen by chance alone from these group sizes.',
-    turnoutExceedsRegStates.length > 0
-      ? `In ${joinWords(turnoutExceedsRegStates)}, more people in the study group are counted as voting than as newly registering, because some were already registered or signed up on Election Day.`
-      : '',
-    suppressedRows > 0
-      ? `${fmtInt(suppressedRows)} group ${suppressedRows === 1 ? 'row was' : 'rows were'} hidden because fewer than 11 people were in the group.`
-      : 'Groups under 11 people are hidden when present.',
+    'Who got a card was decided at random, so the card is what set the two groups apart. The brackets show the difference in percentage points, and the range that it most likely falls in (95%). Where the range includes zero, chance alone could have made the difference. Whole households got a card or none, so the real ranges can be a little wider.',
+    hasPaSubstrata ? 'The Philadelphia, Lehigh County, Berks County and rest-of-state rows are parts of Pennsylvania.' : '',
+    ...twoCounts,
+    'The study covers one election in these states. Others could see different results.',
+    suppressedRows > 0 ? `${fmtInt(suppressedRows)} ${suppressedRows === 1 ? 'group is' : 'groups are'} hidden because fewer than 11 people were in it.` : '',
   ].filter(Boolean);
 
   return {
     id: 'eric-ebu-rct',
-    eyebrow: 'Randomized controlled trial · 2016 field experiments',
-    heading: 'Did ERIC mailings to unregistered people work?',
+    eyebrow: 'Experiment by McDonald and others, 2016 election',
+    heading: 'Do postcards get unregistered people to register?',
     text: [
-      'The other half of the Electronic Registration Information Center (ERIC) sends mailings to people who can vote but are not registered.',
-      `In 2016, ${joinWords(stateNames)} randomly mailed about ${mailedSharePct}% of ${fmtInt(totalStudied)} eligible people and held out the rest as a control group.`,
-      regParts.length > 0 ? `People mailed registered more often: ${joinWords(regParts)}.` : '',
-      toParts.length > 0 ? `Turnout among all studied people moved by ${joinWords(toParts)}.` : '',
-      allPartyIntervalsCrossZero
-        ? 'Among newly registered Democrats and Republicans, the 95% ranges for the party split cross zero in every studied state.'
-        : 'See the table below for each group’s party-share difference and 95% range.',
+      'States in ERIC, a group that compares voter lists, also write to people who can vote but aren\'t registered.',
+      `Before the 2016 election, ${joinWords(stateNames)} sent postcards to ${fmtInt(totalTreated)} of them. ${fmtInt(totalStudied - totalTreated)} others, picked at random, got none.`,
+      ...registered,
+      moreVoted,
+      noPartyGained ? 'Neither big party clearly gained: the share of Republicans among the new Republicans and Democrats was about the same with and without a card.' : '',
     ].filter(Boolean).join(' '),
     table: {
       columns: [
-        'Place', 'People studied (mailed / not)', 'Registered (mailed vs. not, 95% range)',
-        'Voted of all studied (95% range)', 'Republican share of new major-party registrations (95% range)',
+        'Place', 'Registered, with and without a card', 'Voted, with and without a card',
+        'Republicans among new Republicans and Democrats', 'People studied, with and without a card',
       ],
       rows: paired.map((p) => {
         const to = stratumLink(store, p.stateAbbr, p.stratum);
         return [
           { text: p.label, ...(to ? { to } : {}) },
-          { text: `${fmtInt(p.treatment.eligible)} / ${fmtInt(p.control.eligible)}`, sort: p.totalEligible },
           fmtDiffCell(p.regDiff),
           fmtDiffCell(p.turnoutDiff),
           fmtDiffCell(p.repShareDiff),
+          { text: `${fmtInt(p.treatment.eligible)} and ${fmtInt(p.control.eligible)}`, sort: p.totalEligible },
         ];
       }),
     },
     note: notes.join(' '),
-    link: { label: 'Open the trial summary table', to: `/data/${RCT_TABLE}` },
+    link: { label: 'Open the results of the experiment', to: `/data/${RCT_TABLE}` },
     source: { label: 'McDonald, Safarpour, Hanmer & Bryant (Harvard Dataverse)', href: RCT_DOI_URL },
   };
 }
@@ -304,37 +295,31 @@ function buildRitterTolbertPanel(store: CoreStore, rows: Row[]): DataPanel | nul
     ...(valid.some((r) => r.stateAbbr === 'PA') ? [{ label: 'Pennsylvania', to: statePath('PA'), match: (r: CeaRow) => r.stateAbbr === 'PA' }] : []),
     ...(valid.some((r) => r.stateAbbr === 'NV') ? [{ label: 'Nevada', to: statePath('NV'), match: (r: CeaRow) => r.stateAbbr === 'NV' }] : []),
     { label: `In ERIC (${countStates(ericLatest)} in ${latestYear})`, match: (r) => r.ericFlag === 'eric' },
-    { label: `Not flagged in ERIC (${countStates(blankLatest)} in ${latestYear})`, match: (r) => r.ericFlag === 'blank' },
-    { label: `All scored places (${countStates(allLatest)} in ${latestYear})`, match: () => true },
+    { label: `Not in ERIC (${countStates(blankLatest)} in ${latestYear})`, match: (r) => r.ericFlag === 'blank' },
+    { label: `All places (${countStates(allLatest)} in ${latestYear})`, match: () => true },
   ];
-  const flaggedStudyStates = ['PA', 'NV']
-    .filter((abbr) => ericLatest.includes(abbr))
-    .map((abbr) => stateName(store, abbr));
   const yearRange = displayYears.length === 1 ? `${firstYear}` : `${firstYear} to ${latestYear}`;
 
   return {
     id: 'ritter-tolbert-cea',
-    eyebrow: `Ritter and Tolbert (2024), ${yearRange} · Outside research index`,
-    heading: 'How did an outside research index score these years?',
+    eyebrow: `Ritter and Tolbert (2024), ${yearRange}`,
+    heading: 'How do two researchers score the way elections are run?',
     text:
-      `As background for ${yearRange}, researchers Michael Ritter and Caroline Tolbert built a 0-to-100 County Election Administration Index from 19 measures. ` +
-      'This is the researchers’ own index, not a Civic Tech DC grade. Higher numbers reflect what those researchers scored as stronger administration.',
+      `Michael Ritter and Caroline Tolbert gave ${fmtInt(latestRows.length)} counties and cities a score from 0 to 100 for ${latestYear}, made from 19 measures. ` +
+      `A higher score means that elections are run better, in their view. It isn't our grade. The middle score of all places was ${medianCell(latestYear, () => true).text} in ${latestYear}` +
+      (firstYear < latestYear ? `, and ${medianCell(firstYear, () => true).text} in ${firstYear}.` : '.'),
     table: {
-      columns: ['Group', `Places scored in ${latestYear}`, ...displayYears.map((yr) => `${yr} median (0–100)`)],
+      columns: ['Group', `Places scored in ${latestYear}`, ...displayYears.map((yr) => `Middle score, ${yr}`)],
       rows: groups.map((g) => [{ text: g.label, ...(g.to ? { to: g.to } : {}) }, countCell(g.match), ...displayYears.map((yr) => medianCell(yr, g.match))]),
     },
     note: [
-      'Ritter and Tolbert include ERIC membership as one of the 19 measures inside this index, so higher medians in ERIC-member states cannot be read as proof that ERIC improved administration.',
+      'Being in ERIC, the group of states that compares voter lists, is one of the 19 measures. So states in ERIC score higher for that alone, and the scores don\'t show that ERIC makes elections better.',
       displayYears.length > 1
-        ? `Each year’s ERIC median covers only the places flagged in ERIC that year (${countStates(ericFirst)} in ${firstYear} and ${countStates(ericLatest)} in ${latestYear}), not a fixed group of states.`
-        : `The ERIC median covers the places flagged in ERIC in ${latestYear} (${countStates(ericLatest)}).`,
-      flaggedStudyStates.length > 0
-        ? `${joinWords(flaggedStudyStates)} ${flaggedStudyStates.length === 1 ? 'is' : 'are'} included inside the ERIC row.`
+        ? `The ERIC row has the states that were in ERIC each year: ${countStates(ericFirst)} in ${firstYear} and ${countStates(ericLatest)} in ${latestYear}.`
         : '',
-      'Medians weight each county or office row equally, not by voters, and include city election boards in Illinois and Missouri plus Maine’s two overseas and military rows.',
-      'Scores depend on what offices reported, treat Alaska as one statewide row, and use Connecticut’s eight older counties (replaced by planning regions in 2022). In this file, the researchers’ ERIC flag is blank (not 0) for states outside ERIC.',
+      'Half of the places score above the middle score. Each place counts the same, whatever its number of voters. Scores depend on what election offices reported. Alaska is one row, and Connecticut has its eight old counties.',
     ].filter(Boolean).join(' '),
-    link: { label: 'Open the Ritter and Tolbert index table', to: `/data/${CEA_TABLE}` },
+    link: { label: 'Open the table of scores', to: `/data/${CEA_TABLE}` },
     source: { label: 'Ritter and Tolbert (Harvard Dataverse)', href: CEA_DOI_URL },
   };
 }

@@ -947,7 +947,7 @@
     "row_meaning": "One group of people in the study, either sent a mailing or not.",
     "limitations": [
       "The study covers only Pennsylvania and Nevada, so other states could see different results.",
-      "In Nevada, more people can be counted as voting than as registering, because some were registered already or signed up on the day.",
+      "In Nevada, more people are counted as voting than as registering. The voters belong to the study's larger count of registered people (turnout_among_registered_denom_n). We don't know how the two counts differ.",
       "Results are for groups. Groups under 11 people are hidden."
     ],
     "publishers": [
