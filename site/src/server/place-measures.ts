@@ -223,12 +223,14 @@ export function stateUnusualSensitivity(
   const flaggedNames = [...new Set(flagged.map((o) => o.name))].sort((a, b) => a.localeCompare(b));
   const spec = MEASURE_SPECS[key]!;
   const withoutFormatted = cleanMetric.value !== null ? formatMeasureValue(cleanMetric.value, spec.unit) : null;
-  const namesText = joinWithLimit(flaggedNames, 3);
+  // "5 offices" comes first, because a list of names alone can mislead: Georgia is a town in Vermont too.
+  const named = joinWithLimit(flaggedNames, 3);
+  const [from, without] = flaggedNames.length === 1 ? [named, named] : [`${flaggedNames.length} offices: ${named}`, 'them'];
   const detail =
     withoutFormatted !== null
-      ? `Without ${namesText}, the rest of the state is ${withoutFormatted} (${cleanCmp.label.toLowerCase()}).`
-      : `Without ${namesText}, too few voters remain to keep a statewide comparison.`;
-  const note = `This statewide rate depends on an unusual reported count from ${namesText}. ${detail} So we show the state's rate as filed, but don't call it ${line.statusLabel.toLowerCase()}. See why.`;
+      ? `Without ${without}, the rest of the state is ${withoutFormatted} (${cleanCmp.label.toLowerCase()}).`
+      : `Without ${without}, too few voters remain to keep a statewide comparison.`;
+  const note = `This statewide rate depends on ${flaggedNames.length === 1 ? 'an unusual number' : 'unusual numbers'} from ${from}. ${detail} So we show the state's rate as filed, but don't call it ${line.statusLabel.toLowerCase()}. See why.`;
   return {
     flips: true,
     flaggedNames,

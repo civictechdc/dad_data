@@ -110,6 +110,7 @@ function placeFindings(
   ballots: number,
   unusual: Array<Record<string, unknown>> = [],
   standoutReasons?: (rejected: number) => Record<string, unknown>,
+  tableExtra?: (index: number, year: number) => Record<string, unknown>,
 ) {
   const counties = [...Array.from({ length: 40 }, (_, i) => [10_000, Math.round(10_000 * (0.01 + 0.0007 * i))] as const), [ballots, 0.038 * ballots] as const];
   const rows = [2022, 2024].flatMap((year) =>
@@ -122,7 +123,7 @@ function placeFindings(
       return {
         survey: { Year: year, State_Abbr: 'IL', eavs_row_id: `${year}|IL|${i}`, FIPSCode: `${fipsOf(i)}00000`, county_fips: fipsOf(i), regist_tot: stands ? 74_000 : 30_000, turnout_tot: stands ? 72_000 : 20_000, mail_ret: returned, mail_rej_tot: rejected, ...reasonCols },
         // Slow mail and the state's own file agree that the county stands out.
-        table: { Year: year, State_Abbr: 'IL', county_fips_2022: fipsOf(i), eavs_mail_ret: returned, eavs_mail_rej_tot: rejected, eavs_mail_rejection_rate: rejected / returned, usps_spm_on_time_pct: stands ? 80 : 95, state_admin_mail_rejection_rate: stands ? 0.05 : null },
+        table: { Year: year, State_Abbr: 'IL', county_fips_2022: fipsOf(i), eavs_mail_ret: returned, eavs_mail_rej_tot: rejected, eavs_mail_rejection_rate: rejected / returned, usps_spm_on_time_pct: stands ? 80 : 95, state_admin_mail_rejection_rate: stands ? 0.05 : null, ...tableExtra?.(i, year) },
       };
     }),
   );
@@ -217,6 +218,28 @@ test('rejected ballots of voters whose other ballot was accepted make no finding
   );
 });
 
+test('ballots-fixed check distinguishes a reported county cure rate with too few peers from a missing county figure', () => {
+  const [noCountyRate] = placeFindings(70_000);
+  const missingCheck = noCountyRate!.checks.find((c) => c.id === 'ballots-fixed')!;
+  assert.equal(missingCheck.verdict, 'no_data');
+  assert.equal(
+    missingCheck.plainSummary,
+    'The federal survey has no number from the county of voters who fixed a problem with their ballot.',
+  );
+
+  // County reports 40% cure success, while only 4 similar counties (< 5 peer minimum) report a cure rate.
+  const [fewPeers] = placeFindings(70_000, [], undefined, (i, year) =>
+    year !== 2024 ? {} : i === 40 ? { eavs_mail_cure_success_rate: 0.4 } : i < 4 ? { eavs_mail_cure_success_rate: 0.8 } : {},
+  );
+  const fewPeersCheck = fewPeers!.checks.find((c) => c.id === 'ballots-fixed')!;
+  assert.equal(fewPeersCheck.verdict, 'no_data');
+  assert.equal(
+    fewPeersCheck.plainSummary,
+    'In the federal survey, 40 in 100 of voters with a ballot problem got it fixed, but too few similar counties reported that to compare.',
+  );
+  assert.match(fewPeersCheck.technicalDetail, /eavs_mail_cure_success_rate=40\.0%.*\(n=4\)/);
+});
+
 test('polling and removals findings keep unusual sub-claims and checks off the page', () => {
   // Synthetic IL county FIPS (17501..17581) avoid colliding with real counties in answers/assets/corrections.csv.
   const synthFips = (i: number) => `17${String(501 + 2 * i)}`;
@@ -224,8 +247,8 @@ test('polling and removals findings keep unusual sub-claims and checks off the p
     Year: 2024, level: 'office', eavs_row_id: '2024|IL|40', State_Abbr: 'IL', question, number, lowest_other: 0, highest_other: 2, other_surveys: 6, reason: 'far_from_other_surveys', evidence: '',
   });
   const ids = Array.from({ length: 41 }, (_, i) => i);
-  const runPolling = (unusual: Array<Record<string, unknown>> = []) => {
-    const survey = [2020, 2024].flatMap((year) =>
+  const runPolling = (unusual: Array<Record<string, unknown>> = [], years: number[] = [2020, 2024]) => {
+    const survey = years.flatMap((year) =>
       ids.map((i) => {
         const stands = i === 40;
         const places = stands ? (year === 2024 ? 20 : 50) : 20;
@@ -259,20 +282,41 @@ test('polling and removals findings keep unusual sub-claims and checks off the p
       errataRows: [],
       ericTimeline: [],
     });
-    return buildFindings(store, indexUnusual(unusual)).find((f) => f.id === `polling-${synthFips(40)}-2024`)!;
+    // Today POLLING_PLACE_YEARS only covers [2020, 2024]; when testing a 3-year history, seed the synthetic 2016 rate
+    // so own-past has 2 earlier presidential years and same-state + own-past keeps the county listed without poll-workers.
+    if (years.includes(2016)) {
+      const c2016 = store.countyYearMap.get(`2016:${synthFips(40)}`);
+      if (c2016) {
+        c2016.pollingPlaces = 50;
+        c2016.rates.voters_per_polling_place = { value: 600, numerator: 30_000, denominator: 50, coverage: 1, missing: null };
+      }
+    }
+    return buildFindings(store, indexUnusual(unusual)).find((f) => f.id === `polling-${synthFips(40)}-2024`);
   };
 
-  const pollClean = runPolling();
+  const pollClean = runPolling()!;
   assert.equal(pollClean.checks.find((c) => c.id === 'poll-workers')!.verdict, 'agrees');
   assert.match(pollClean.plainSentence, /cast in person on Election Day/);
 
-  const pollUnusualWorkers = runPolling([mkUnusual('pworker_tot', 80)]);
-  assert.equal(pollUnusualWorkers.checks.find((c) => c.id === 'poll-workers')!.verdict, 'no_data');
-  assert.match(pollUnusualWorkers.checks.find((c) => c.id === 'poll-workers')!.plainSummary, /unusual, not proven wrong/);
-  assert.match(pollUnusualWorkers.plainSentence, /cast in person on Election Day/);
+  // A 40-minute wait by 60 survey answers is background, and one earlier year says nothing about what is usual.
+  assert.deepEqual(pollClean.checks.map((c) => [c.id, c.verdict]), [['same-state', 'agrees'], ['own-past', 'no_data'], ['poll-workers', 'agrees']]);
+  assert.match(pollClean.context.find((c) => c.id === 'waits')!.plainSummary, /^60 voters who answered here said they waited about 40 minutes on average\./);
 
-  const pollUnusualTurnout = runPolling([mkUnusual('turnout_tot', 72_000)]);
-  assert.equal(pollUnusualTurnout.checks.find((c) => c.id === 'poll-workers')!.verdict, 'no_data');
+  // Without its poll workers (and with only one earlier year), this county stands out in one comparison of three, so it isn't on the list.
+  assert.equal(runPolling([mkUnusual('pworker_tot', 80)]), undefined);
+  assert.equal(runPolling([mkUnusual('turnout_tot', 72_000)]), undefined);
+
+  // With two earlier presidential years (2016 and 2020), same-state + own-past = 2 of 3 keeps the county listed,
+  // directly verifying unusual poll-worker omission and unusual turnout stripping of Election Day share prose.
+  const pollUnusualWorkers = runPolling([mkUnusual('pworker_tot', 80)], [2016, 2020, 2024])!;
+  assert.ok(pollUnusualWorkers, '3-year history should keep county listed via same-state + own-past');
+  const workersCheck = pollUnusualWorkers.checks.find((c) => c.id === 'poll-workers')!;
+  assert.equal(workersCheck.verdict, 'no_data');
+  assert.match(workersCheck.plainSummary, /unusual, not proven wrong/);
+  assert.doesNotMatch(workersCheck.plainSummary, /fewer poll workers/);
+
+  const pollUnusualTurnout = runPolling([mkUnusual('turnout_tot', 72_000)], [2016, 2020, 2024])!;
+  assert.ok(pollUnusualTurnout, '3-year history should keep county listed via same-state + own-past');
   assert.doesNotMatch(pollUnusualTurnout.plainSentence, /cast in person on Election Day/);
   assert.doesNotMatch(pollUnusualTurnout.subtitle, /cast in person on Election Day/);
 

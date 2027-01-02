@@ -11,6 +11,8 @@ import type { CheckItem, FindingDetail } from './types.js';
 export const FINDING_RULES = {
   /** Earlier elections of the same kind (presidential or midterm) used as a place's own past. */
   historyElections: 4,
+  /** With fewer earlier elections than this, we can't say what is usual for a place. */
+  minPastElections: 2,
   /** Elections drawn on a pattern chart. */
   patternElections: 5,
   /** How far above similar counties a place must be, in robust standard deviations. */

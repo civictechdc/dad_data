@@ -106,7 +106,7 @@ test('county openings give the counts, the similar county and the state, and mat
   assert.match(removals.subtitle, /took [\d,]+ voters off its list, about \d+ for every 100 on its 2024 list\./);
   const provisional = (await getFindingById('provisional-04001-2024'))!;
   assert.match(provisional.plainSentence, /rejected [\d,]+ of the [\d,]+ provisional ballots it decided on\./);
-  assert.match(provisional.checks.find((c) => c.id === 'own-past')!.plainSummary, /^Earlier presidential years ranged from [\d.]+ to [\d.]+ in every 1,000 votes, and [\d.]+ was typical\. In 2024 it was [\d.]+\.$/);
+  assert.match(provisional.checks.find((c) => c.id === 'own-past')!.plainSummary, /^Higher than in any of those earlier presidential years\. They ranged from [\d.]+ to [\d.]+ in every 1,000 votes, and [\d.]+ was typical\. In 2024 it was [\d.]+\.$/);
   for (const f of [mail, removals, provisional]) assert.match(f.unknowns[0]!, /We haven't asked its election office/);
 });
 
@@ -160,7 +160,7 @@ test("a county that shows its state's wait says so next to the number", async ()
 
 test("a county's finding and its own page never disagree about whether a number is unusual", async () => {
   const store = await getCoreStore();
-  const measureOf: Record<string, string> = { 'poll-workers': 'voters_per_pollworker' };
+  const measureOf: Record<string, string> = { 'poll-workers': 'voters_per_pollworker', waits: 'wait_minutes' };
   let checked = 0;
   for (const f of store.findingsById.values()) {
     if (f.kind !== 'place') continue;
@@ -169,6 +169,7 @@ test("a county's finding and its own page never disagree about whether a number 
     for (const c of f.checks) {
       const measure = measureOf[c.id] && page.measures.find((m) => m.key === measureOf[c.id]);
       if (!measure || c.verdict === 'no_data') continue;
+      assert.notEqual(measure.status, 'no_comparison', `${f.id}: counts ${c.id}, which the county's page calls "${measure.statusLabel}"`);
       assert.equal(c.verdict === 'agrees', measure.status === 'higher', `${f.id}: ${c.id}`);
       checked++;
     }
@@ -184,4 +185,38 @@ test("a county's own past has only elections of the same kind", async () => {
     assert.match(`${c.source} ${c.plainSummary}`, year % 4 === 0 ? /presidential/ : /midterm/, id);
     assert.doesNotMatch(c.plainSummary, year % 4 === 0 ? /midterm/ : /presidential/, id);
   }
+});
+
+test('a county stands out from its own past only above every earlier year, and only with two or more of them', async () => {
+  const store = await getCoreStore();
+  const counts = { agrees: 0, no_data: 0 };
+  for (const f of store.findingsById.values()) {
+    if (f.kind !== 'place') continue;
+    const check = f.checks.find((c) => c.id === 'own-past')!;
+    const before = f.series.filter((s) => s.year < f.year && s.year % 4 === f.year % 4 && s.value !== null).slice(-4).map((s) => s.value!);
+    if (check.verdict === 'agrees') {
+      assert.ok(before.length >= 2 && f.value! > Math.max(...before), `${f.id}: ${check.plainSummary}`);
+      assert.match(check.plainSummary, /^Higher than in any of those earlier/, f.id);
+      counts.agrees++;
+    } else if (check.verdict === 'no_data') {
+      assert.ok(before.length < 2, `${f.id}: ${check.plainSummary}`);
+      counts.no_data++;
+    }
+  }
+  assert.ok(counts.agrees > 0 && counts.no_data > 0, JSON.stringify(counts));
+});
+
+test('the two numbers of a finding give the "times" of its headline when divided', async () => {
+  const store = await getCoreStore();
+  let checked = 0;
+  for (const f of store.findingsById.values()) {
+    const times = Number(/about ([\d.]+) times/.exec(f.title)?.[1]);
+    if (f.kind !== 'place' || !times) continue;
+    const numbers = (pattern: RegExp) => Number(pattern.exec(f.plainSentence)?.[1]?.replace(',', ''));
+    const here = numbers(/(?:about|had) ([\d.,]+) (?:in every|for every|voters for each)/);
+    const typical = numbers(/(?:against|similar county rejected|similar county took off about|similar counties, it was about) ([\d.,]*\d)/);
+    assert.ok(Math.abs(here / typical / times - 1) < 0.03, `${f.title}: ${here} and ${typical}`);
+    checked++;
+  }
+  assert.ok(checked >= 4, `checked ${checked}`);
 });

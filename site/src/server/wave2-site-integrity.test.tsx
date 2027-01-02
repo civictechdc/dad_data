@@ -270,7 +270,7 @@ test('A2: Clark County qualification, TX Henderson exclusion from furthest/Explo
   const qualifiedCa = applyStateSensitivity(caLine, sensitivity);
   assert.equal(qualifiedCa.status, 'no_comparison');
   assert.equal(qualifiedCa.statusLabel, UNUSUAL);
-  assert.match(qualifiedCa.plainSentence, /Santa Clara County/i);
+  assert.match(qualifiedCa.plainSentence, /depends on an unusual number from Santa Clara County\. Without Santa Clara County, /);
   assert.match(qualifiedCa.plainSentence, /4\.40%/);
 
   // 4. Explore demotes usesUnusual rows below clean rows on default extreme sort
@@ -545,12 +545,14 @@ test('N3 & M6 findings: polling headline says "On average, polling places..." an
       })),
       // 2020: San Mateo reports total registered, 10% purge_rate (comparable!), and 1,500 voters/polling place
       { eavs_row_id: '2020|CA|0600100000|C0|1', Year: 2020, State_Abbr: 'CA', FIPSCode: '0600100000', county_fips: '06001', Jurisdiction_Name: 'SAN MATEO COUNTY', regist_tot: 100_000, regist_actv: 80_000, regist_inctv: 20_000, remov_tot: 10_000, turnout_tot: 70_000, turnout_ed: 15_000, pollplace_ed_tot: 10 },
+      { eavs_row_id: '2016|CA|0600100000|C0|1', Year: 2016, State_Abbr: 'CA', FIPSCode: '0600100000', county_fips: '06001', Jurisdiction_Name: 'SAN MATEO COUNTY', regist_tot: 100_000, regist_actv: 80_000, regist_inctv: 20_000, remov_tot: 9000, turnout_tot: 70_000 },
       // 2012: San Mateo reports ACTIVE ONLY (regist_tot === regist_actv with 20,000 inactive) -> 35% inflated purge_rate MUST be excluded from ownPast!
       { eavs_row_id: '2012|CA|0600100000|C0|1', Year: 2012, State_Abbr: 'CA', FIPSCode: '0600100000', county_fips: '06001', Jurisdiction_Name: 'SAN MATEO COUNTY', regist_tot: 80_000, regist_actv: 80_000, regist_inctv: 20_000, remov_tot: 28_000, turnout_tot: 60_000 },
     ],
     mart3: [
       ...fipsList.map((f, i) => ({ Year: 2024, State_Abbr: 'CA', county_fips_2022: f, eavs_regist_tot: 100_000, eavs_remov_tot: i === 0 ? 22_000 : 5000 + i * 100, eavs_purge_rate_tot: i === 0 ? 0.22 : (5000 + i * 100) / 100_000, purge_vs_expected_churn_ratio: i === 0 ? 3.5 : 1.0 })),
       { Year: 2020, State_Abbr: 'CA', county_fips_2022: '06001', eavs_regist_tot: 100_000, eavs_remov_tot: 10_000, eavs_purge_rate_tot: 0.1 },
+      { Year: 2016, State_Abbr: 'CA', county_fips_2022: '06001', eavs_regist_tot: 100_000, eavs_remov_tot: 9000, eavs_purge_rate_tot: 0.09 },
       { Year: 2012, State_Abbr: 'CA', county_fips_2022: '06001', eavs_regist_tot: 80_000, eavs_remov_tot: 28_000, eavs_purge_rate_tot: 0.35 },
     ],
     mart4: [
@@ -574,7 +576,7 @@ test('N3 & M6 findings: polling headline says "On average, polling places..." an
   const purgeFinding = findings.find((f) => f.measureKey === 'purge_rate');
   assert.ok(purgeFinding, 'San Mateo purge finding should build');
   const ownPastCheck = purgeFinding.checks.find((ch) => ch.id === 'own-past')!;
-  assert.equal(ownPastCheck.agrees, true, '2012 active-only 35% must be excluded so 22% > 2020 10% agrees');
+  assert.equal(ownPastCheck.agrees, true, '2012 active-only 35% must be excluded, so 22% is above 2016 and 2020');
   assert.doesNotMatch(ownPastCheck.source, /2012/);
   assert.equal(purgeFinding.wilsonCI, null, 'M10: purge_rate finding omits binomial Wilson CI');
 });
