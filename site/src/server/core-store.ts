@@ -161,7 +161,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Reporting score',
     unit: 'score',
     topicSlug: 'records',
-    description: "Of the federal survey's main questions that apply to an office, the share it answered with a number.",
+    description: "Of the federal survey's main questions that apply to an office, the share it answered with a number. For a state, every office counts the same, whether it has a hundred voters or a million.",
     formula: 'Reported applicable items ÷ Total applicable items',
     eavsItems: 'All applicable EAVS sections A–F',
     source: 'Our reporting scorecard, from EAVS',

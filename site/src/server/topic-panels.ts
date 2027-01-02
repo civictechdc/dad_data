@@ -930,36 +930,13 @@ export async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]>
   ];
 }
 
-export async function darkGoldDreOfficePanel(
-  store: CoreStore,
-  focus: 'machines' | 'records',
-): Promise<DataPanel[]> {
+export async function darkGoldDreOfficePanel(store: CoreStore): Promise<DataPanel[]> {
   const offices = await loadOptionalParquetTable<Row>('verified-voting-dre-audit-2024-jurisdiction', [
     'State_Abbr',
     'dre_agreement_status',
   ]);
   const scoped = offices.filter((r) => is50StateOrDc(store, str(r.State_Abbr)));
   if (scoped.length === 0) return [];
-  if (focus === 'records') {
-    const missing = scoped.filter((r) => str(r.dre_agreement_status) === 'eavs_missing').length;
-    const unmatched = scoped.filter((r) => str(r.dre_agreement_status) === 'verifier_unmatched').length;
-    const bars = [
-      { label: 'Left blank in federal survey', value: missing, formatted: countOf(missing, 'office') },
-      { label: 'No Verified Voting match', value: unmatched, formatted: countOf(unmatched, 'office') },
-    ].filter((b) => b.value > 0);
-    if (bars.length === 0) return [];
-    return [
-      {
-        id: 'dre-audit-missing',
-        eyebrow: 'Verified Voting cross-check, 2024',
-        heading: 'Where was the equipment question missing or unmatched?',
-        text: `Out of ${n(scoped.length)} local election offices checked across the federal survey and Verified Voting, some could not be compared.`,
-        bars,
-        note: 'A blank answer means the office did not fill in the federal survey item, not that it lacked paper records.',
-        link: { label: 'Open office-by-office equipment checks', to: '/data/verified-voting-dre-audit-2024-jurisdiction' },
-      },
-    ];
-  }
   const bars = DRE_STATUS_LABELS.map(([status, label]) => {
     const count = scoped.filter((r) => str(r.dre_agreement_status) === status).length;
     return { label, value: count, formatted: countOf(count, 'office') };

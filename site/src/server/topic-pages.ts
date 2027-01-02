@@ -37,6 +37,7 @@ import { loadCorrections, loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { registryAdaLimitation, registrySources } from './registry-context.js';
+import { equipmentGapPanels, missingForStatesPanels } from './records-panels.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
@@ -790,10 +791,10 @@ async function panelsFor(
     }
 
     case 'machines':
-      return darkGoldDreOfficePanel(store, 'machines');
+      return darkGoldDreOfficePanel(store);
 
     case 'records':
-      return [...reportingTrendPanels(store), ...(await darkGoldDreOfficePanel(store, 'records'))];
+      return [...missingForStatesPanels(store), ...reportingTrendPanels(store), ...(await equipmentGapPanels(store))];
 
     case 'equal-access':
       return equalAccessPanels(store, t.yr, t.counties);

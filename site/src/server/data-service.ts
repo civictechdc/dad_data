@@ -544,7 +544,8 @@ export function readOffices(
       notApplicable.add('dropBoxes').add('dropBoxesCompared');
     }
     // A number that is also listed as inconsistent keeps its own box, which shows it as filed.
-    for (const count of noAnswer.get(surveyRow) ?? []) if (!wrong.held.has(kindOf(count))) survey[count] = null;
+    const readAsNone = new Set((noAnswer.get(surveyRow) ?? []).filter((count) => !wrong.held.has(kindOf(count))));
+    for (const count of readAsNone) survey[count] = null;
     const counts = { ...survey, ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
     const sound = (count: Count) => (wrong.held.has(kindOf(count)) ? null : (counts[count] ?? null));
     const office: Office = {
@@ -567,6 +568,7 @@ export function readOffices(
       rejected: new Set(unsureMailRates(year, stateAbbr, { sent: sound('mailSent'), returned: sound('mailReturned'), counted: sound('mailCounted'), rejected: sound('mailRejected'), voters: sound('mailVoters') })),
       notApplicable,
       notAvailable,
+      readAsNone,
       size: officeCoverageSize({ registered: counts.registered, ballots: counts.ballots, held: wrong.held }),
     };
     // Offices without a code of their own have their county's in `code`, so those go by name.
