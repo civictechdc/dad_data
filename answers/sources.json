@@ -153,6 +153,10 @@
       "active_registration_rate": "number"
     }
   },
+  "survey_overseas_originals": {
+    "files": ["survey_overseas_originals.parquet"],
+    "columns": {"Year": "year", "State_Abbr": "state", "sent": "number", "returned": "number", "counted": "number", "rejected": "number"}
+  },
   "uf_vep": {
     "files": [
       "uf_vep_turnout*.parquet"

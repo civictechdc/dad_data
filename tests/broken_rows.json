@@ -641,6 +641,19 @@
     {"row": {"k_suppressed": true, "ballot_records": null, "distinct_voters": null}, "wrong": {"ballot_records": 5, "distinct_voters": 5}},
     {"row": {"k_suppressed": false, "ballot_records": 12, "distinct_voters": 11}, "wrong": {"k_suppressed": true, "ballot_records": 10, "distinct_voters": 10}}
   ],
+  "overseas_ballots_state.not_needed_are_rejected": [
+    {"row": {"Year": 2024, "ballots_rejected": 1000, "rejected_not_needed": 200}, "wrong": {"rejected_not_needed": 1200}},
+    {"row": {"Year": 2016, "ballots_rejected": 1000, "rejected_not_needed": null}, "wrong": {"rejected_not_needed": 200}}
+  ],
+  "overseas_ballots_state.offices_fit": [
+    {"row": {"offices": 67, "offices_with_outcome": 60, "ballots_counted": 900, "ballots_rejected": 100}, "wrong": {"offices_with_outcome": 70}},
+    {"row": {"offices": 67, "offices_with_outcome": 0, "ballots_counted": null, "ballots_rejected": null}, "wrong": {"ballots_rejected": 0}},
+    {"row": {"offices": 67, "offices_with_outcome": 60, "ballots_counted": 900, "ballots_rejected": 100}, "wrong": {"ballots_counted": null}}
+  ],
+  "overseas_ballots_state.rate_fits_counts": [
+    {"row": {"ballots_counted": 900, "ballots_rejected": 100, "outcome_coverage": 0.95, "rejection_rate": 0.1}, "wrong": {"rejection_rate": 0.1111}},
+    {"row": {"ballots_counted": 900, "ballots_rejected": 100, "outcome_coverage": 0.5, "rejection_rate": null}, "wrong": {"rejection_rate": 0.1}}
+  ],
   "polling_wait_times_mrp_county.enough_waits": [
     {"row": {"spae_direct_wait_valid_n": 10, "spae_direct_wait_mean_minutes": 12.5, "spae_direct_wait_over_30m_share": 0.1, "spae_state_wait_valid_n": 150, "spae_state_wait_mean_minutes": 11.0, "spae_state_wait_over_30m_share": 0.12}, "wrong": {"spae_direct_wait_mean_minutes": null, "spae_direct_wait_over_30m_share": null, "spae_state_wait_mean_minutes": null, "spae_state_wait_over_30m_share": null}}
   ],

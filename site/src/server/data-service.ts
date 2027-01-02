@@ -106,6 +106,7 @@ import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure
 import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, fractionWords, joinWithLimit, joinWords, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews, questionTileMeasure } from './question-pages.js';
+import { overseasBallotsPanels } from './panels/overseas-ballots-panel.js';
 import { buildDataLibrary, buildTableDetail, companionTablesFor, loadCompanionCoverage } from './data-library.js';
 import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState, newestCongress } from './districts.js';
 import { buildZipArea } from './zip-codes.js';
@@ -1549,7 +1550,8 @@ export async function getQuestionDetail(slug: string): Promise<QuestionDetailRes
   const store = await getCoreStore();
   const tileMeasure = questionTileMeasure(slug);
   const unusualStates = tileMeasure ? await exploreUnusualSet(store, 'state', tileMeasure, store.latestYear) : undefined;
-  return buildQuestionDetail(store, slug, unusualStates);
+  const page = buildQuestionDetail(store, slug, unusualStates);
+  return page && slug === 'uocava' ? { ...page, history: await overseasBallotsPanels(store) } : page;
 }
 
 export async function getTopicDetail(slug: string): Promise<TopicDetailResponse | null> {
