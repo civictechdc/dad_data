@@ -33,6 +33,7 @@ export const MART7_BASE_COLUMNS = [
   'acs_adult_18plus_lep_share',
   'acs_no_internet_share',
   'has_aiannh_overlap',
+  'aiannh_land_area_share',
   'cps_raked_disability_turnout_rate',
   'cps_raked_nondisability_turnout_rate',
 ] as const;

@@ -1,11 +1,24 @@
-WITH overlaps AS (
+WITH regions AS (
+  -- Connecticut's planning regions are newer than the land file. Its land tracts kept their last six
+  -- digits, while Long Island Sound coastal water tracts (990000, 990100) span multiple legacy
+  -- counties and planning regions, so keep only tracts that map 1-to-1 to a single planning region.
+  SELECT right(tract_geoid, 6) AS tract, min(left(tract_geoid, 5)) AS county
+  FROM cvap_2020_2024_tract
+  WHERE left(tract_geoid, 2) = '09'
+  GROUP BY right(tract_geoid, 6)
+  HAVING count(DISTINCT left(tract_geoid, 5)) = 1
+),
+tract_overlaps AS (
   -- The Census also draws statistical areas for tribes without a reservation (SDTSA and TDSA). They show
   -- where members live, and can cover whole counties. They are not tribal land.
-  SELECT * REPLACE (
-    CASE WHEN regexp_like(aiannh_name, '(SDTSA|TDSA)$') THEN 'none' ELSE aiannh_code END AS aiannh_code,
-    CASE WHEN regexp_like(aiannh_name, '(SDTSA|TDSA)$') THEN 0 ELSE overlap_land_sqm END AS overlap_land_sqm
-  )
-  FROM aiannh_tract_2020
+  SELECT
+    coalesce(regions.county, left(areas.tract_geoid, 5)) || right(areas.tract_geoid, 6) AS tract_geoid,
+    areas.tract_land_sqm,
+    areas.aiannh_name,
+    CASE WHEN regexp_like(areas.aiannh_name, '(SDTSA|TDSA)$') THEN 'none' ELSE areas.aiannh_code END AS aiannh_code,
+    CASE WHEN regexp_like(areas.aiannh_name, '(SDTSA|TDSA)$') THEN 0 ELSE areas.overlap_land_sqm END AS overlap_land_sqm
+  FROM aiannh_tract_2020 areas
+  LEFT JOIN regions ON left(areas.tract_geoid, 2) = '09' AND regions.tract = right(areas.tract_geoid, 6)
 ),
 tracts AS (
   -- Areas can share land, so a tract's tribal land is never more than its land.
@@ -13,8 +26,8 @@ tracts AS (
     tract_geoid,
     max(tract_land_sqm) AS land,
     least(coalesce(sum(overlap_land_sqm), 0), max(tract_land_sqm)) AS tribal_land,
-    bool_or(aiannh_code <> 'none') AS overlaps
-  FROM overlaps
+    bool_or(aiannh_code <> 'none') AS has_overlap
+  FROM tract_overlaps
   GROUP BY tract_geoid
 ),
 land AS (
@@ -23,7 +36,7 @@ land AS (
     sum(land) AS land,
     sum(tribal_land) AS tribal_land,
     count(*) AS tracts,
-    count(CASE WHEN overlaps THEN 1 END) AS overlap_tracts
+    count(CASE WHEN has_overlap THEN 1 END) AS overlap_tracts
   FROM tracts
   GROUP BY 1
 ),
@@ -33,7 +46,7 @@ areas AS (
     count(DISTINCT aiannh_code) AS areas,
     array_to_string(array_sort(array_agg(DISTINCT aiannh_code)), '|') AS codes,
     array_to_string(array_sort(array_agg(DISTINCT aiannh_name)), '|') AS names
-  FROM overlaps
+  FROM tract_overlaps
   WHERE aiannh_code <> 'none'
   GROUP BY 1
 ),
