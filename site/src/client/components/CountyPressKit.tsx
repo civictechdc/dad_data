@@ -12,6 +12,8 @@ import {
   formatPressKitCsv,
   formatPressKitMarkdown,
   PRESS_KIT_FALLBACK_MANIFEST_NOTE,
+  PRESS_KIT_RANGE_LABEL,
+  PRESS_KIT_RANGE_NOTE,
   PRESS_KIT_SOURCE_NOTE,
   type CountyPressKitInput,
   type GrantEntityLinks,
@@ -202,6 +204,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
             </section>
 
             <p className="m-0 text-[14px] text-[var(--ink-soft)]">{PRESS_KIT_SOURCE_NOTE}</p>
+            {packet.measures.some((m) => m.formattedWilsonCI) && <p className="mt-2 mb-0 text-[14px] text-[var(--ink-soft)]">{PRESS_KIT_RANGE_NOTE}</p>}
             <div className="font-mono-data text-[12px] text-[var(--ink-soft)] break-all">
               {packet.activeReleaseId && (
                 <div>
@@ -286,7 +289,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
                     <th scope="col">Measure</th>
                     <th scope="col">Value</th>
                     <th scope="col">Count (out of total)</th>
-                    <th scope="col">95% margin (Wilson)</th>
+                    <th scope="col">{PRESS_KIT_RANGE_LABEL}</th>
                     <th scope="col">Typical peer</th>
                     <th scope="col">Filing status</th>
                     <th scope="col">Source table and SHA-256</th>

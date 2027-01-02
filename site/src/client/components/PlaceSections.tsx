@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { JUDGMENT_NOTE } from '../../inconsistent';
 import { TOPICS } from '../../server/topics';
 import type { MeasureOption, StateDetailResponse, StateMeasureCompare } from '../../server/types';
-import { formatCounts, formatWilsonCI } from '../../server/analytics';
+import { formatCounts, formatWilsonCI, RANGE_NOTE } from '../../server/analytics';
 import { formatPartialCoverageLabel, MeasureRangeBar } from './Charts';
 import { ShowData } from './ShowData';
 import { StatusChip } from './UiPrimitives';
@@ -164,7 +164,7 @@ export function MeasureList({
             {showNumbers && (
               <p className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1 mb-0">
                 {typeof typicalLabel === 'function' ? typicalLabel(m) : typicalLabel}: {m.formattedPeerMedian}
-                {m.wilsonCI ? ` · likely range: ${formatWilsonCI(m.wilsonCI, m.unit)} (sampling range only; does not measure reporting error)` : ''}
+                {m.wilsonCI ? ` · likely range: ${formatWilsonCI(m.wilsonCI, m.unit)} (${RANGE_NOTE})` : ''}
                 {m.numerator !== null && m.denominator !== null
                   ? ` · ${formatCounts(m.numerator, m.denominator, m.unit)}`
                   : ''}

@@ -450,7 +450,9 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             <p className="m-0 text-[13px] text-[var(--ink-muted)]">
               For statisticians: a beta-binomial empirical Bayes estimate, fitted by the method of moments for each measure and
               year to the counties with at least {r.minCases} cases. The likely range is the 95% Wilson interval of the raw rate, so it
-              uses only the county's own counts, and the adjusted rate of a county with few cases can fall outside it.
+              uses only the county's own counts, and the adjusted rate of a county with few cases can fall outside it. Offices
+              count every ballot, so the range isn't a margin of error of a sample. It shows how far chance alone could move a
+              rate from so few cases.
             </p>
           </div>
         </section>

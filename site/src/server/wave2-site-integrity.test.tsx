@@ -220,7 +220,7 @@ test('A2: Clark County qualification, TX Henderson exclusion from furthest/Explo
     measures, showNumbers: true, typicalLabel: 'Typical similar county', view: { level: 'county', state: 'NV', year: 2024 },
   }));
   assert.match(listHtml, /href="#unusual-numbers"[^>]*>See why\.<\/a>/);
-  assert.match(listHtml, /sampling range only; does not measure reporting error/);
+  assert.match(listHtml, /by chance alone; these are full counts, not a sample, and mistakes in the report aren’t covered/);
 
   // 2. selectFurthestCounties excludes usesUnusual (TX Henderson)
   const tiles: CountyGridTile[] = [
