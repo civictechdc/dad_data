@@ -492,7 +492,6 @@ LEGACY_LONG_ANSWER_TITLES: dict[str, int] = {
     "me_absentee_panel_cohorts": 51,
     "polling_wait_times_mrp_county": 56,
     "silver_election_data_coverage": 63,
-    "state_election_legislation": 62,
     "survey_inconsistent_numbers": 51,
     "survey_office_comments": 54,
     "survey_unusual_numbers": 52,

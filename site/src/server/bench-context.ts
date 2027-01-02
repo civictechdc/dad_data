@@ -86,7 +86,8 @@ function pctCell(v: number | null) {
 
 /**
  * Builds the optional `/topics/laws` state election legislation panel from `state-election-legislation`.
- * Keeps proposed bills strictly separate from enacted laws and attributes LegiScan (CC BY 4.0) vs NCSL side by side.
+ * Keeps introduced bills strictly separate from those that passed. NCSL's staff choose their bills, so their list orders the
+ * states. Our word search in LegiScan (CC BY 4.0) stands next to it: it also finds bills that only mention an election.
  */
 export async function buildStateLegislationPanel(
   store: CoreStore,
@@ -98,57 +99,63 @@ export async function buildStateLegislationPanel(
   );
   if (stateRows.length === 0) return null;
 
-  const yearStats = new Map<number, { total: number; both: number }>();
-  for (const r of stateRows) {
-    const yr = cleanNumeric(r.Year);
-    if (!yr) continue;
-    const st = yearStats.get(yr) ?? { total: 0, both: 0 };
-    st.total += 1;
-    if (str(r.source_coverage) === 'both') st.both += 1;
-    yearStats.set(yr, st);
-  }
-  const yearsDesc = [...yearStats.keys()].sort((a, b) => b - a);
-  const chosenYear =
-    yearsDesc.find((yr) => (yearStats.get(yr)?.both ?? 0) >= 10) ??
-    yearsDesc.find((yr) => (yearStats.get(yr)?.both ?? 0) > 0) ??
-    yearsDesc[0];
-  if (!chosenYear) return null;
+  // Two years together: many legislatures sit for two years, and LegiScan's bills all stand in the first.
+  const last = Math.max(
+    ...stateRows
+      .filter((r) => cleanNumeric(r.ncsl_bill_count) !== null)
+      .map((r) => cleanNumeric(r.Year) ?? 0)
+      .filter((year) => year > 0 && year % 2 === 0),
+  );
+  if (!Number.isFinite(last)) return null;
+  const years = [last - 1, last];
 
-  const entries = stateRows
-    .filter((r) => cleanNumeric(r.Year) === chosenYear)
-    .map((r) => ({
-      abbr: str(r.State_Abbr).toUpperCase(),
-      lsProposed: cleanNumeric(r.legiscan_bill_count),
-      lsEnacted: cleanNumeric(r.legiscan_enacted_count),
-      ncslProposed: cleanNumeric(r.ncsl_bill_count),
-      ncslEnacted: cleanNumeric(r.ncsl_enacted_count),
-    }))
-    .filter((e) => e.lsProposed !== null || e.lsEnacted !== null || e.ncslProposed !== null || e.ncslEnacted !== null)
-    .sort((a, b) => {
-      const enactedDiff = (b.lsEnacted ?? b.ncslEnacted ?? -1) - (a.lsEnacted ?? a.ncslEnacted ?? -1);
-      if (enactedDiff !== 0) return enactedDiff;
-      return (b.lsProposed ?? b.ncslProposed ?? -1) - (a.lsProposed ?? a.ncslProposed ?? -1) || a.abbr.localeCompare(b.abbr);
+  const byState = new Map<string, Row[]>();
+  for (const r of stateRows) {
+    if (!years.includes(cleanNumeric(r.Year) ?? 0)) continue;
+    const abbr = str(r.State_Abbr).toUpperCase();
+    byState.set(abbr, [...(byState.get(abbr) ?? []), r]);
+  }
+  const entries = [...byState]
+    .map(([abbr, both]) => {
+      const sum = (column: string) => {
+        const counts = both.map((r) => cleanNumeric(r[column])).filter((v) => v !== null);
+        return counts.length > 0 ? counts.reduce((total, v) => total + v, 0) : null;
+      };
+      return {
+        abbr,
+        listed: sum('ncsl_bill_count'),
+        listedPassed: sum('ncsl_enacted_count'),
+        found: sum('legiscan_bill_count'),
+        foundPassed: sum('legiscan_enacted_count'),
+      };
     })
+    .filter((e) => e.listedPassed !== null)
+    .sort(
+      (a, b) =>
+        (b.listedPassed ?? 0) - (a.listedPassed ?? 0) ||
+        (b.listed ?? 0) - (a.listed ?? 0) ||
+        a.abbr.localeCompare(b.abbr),
+    )
     .slice(0, MAX_ROWS);
 
   if (entries.length === 0) return null;
 
   return {
     id: 'state-election-legislation',
-    eyebrow: `LegiScan (CC BY 4.0) and NCSL, ${chosenYear}`,
+    eyebrow: `NCSL and LegiScan (CC BY 4.0), ${years.join(' and ')}`,
     heading: 'Which states passed the most election bills?',
-    text: `Election bills introduced in ${chosenYear}, and the ones that became law. Two groups count them: LegiScan and the National Conference of State Legislatures (NCSL).`,
+    text: `Bills about elections in ${years.join(' and ')}, added up because many legislatures work in two-year sessions. We have two counts. The first is a list kept by the staff of the National Conference of State Legislatures (NCSL). The second is our own search for words such as “election” and “ballot” in LegiScan’s list of all bills.`,
     table: {
-      columns: ['State', 'Bills, LegiScan', 'Became law, LegiScan', 'Bills, NCSL', 'Became law, NCSL'],
+      columns: ['State', 'Bills, NCSL', 'Passed, NCSL', 'Bills, word search', 'Passed, word search'],
       rows: entries.map((e) => [
         { text: nameOf(store, e.abbr), to: statePath(e.abbr) },
-        countCell(e.lsProposed),
-        countCell(e.lsEnacted),
-        countCell(e.ncslProposed),
-        countCell(e.ncslEnacted),
+        countCell(e.listed),
+        countCell(e.listedPassed),
+        countCell(e.found),
+        countCell(e.foundPassed),
       ]),
     },
-    note: 'An introduced bill is not enacted law. The two groups choose election bills by different rules, and LegiScan’s numbers put all bills of a two-year session in its first year, so the two can be far apart. “Not recorded” means a group has no count for that year, not that there were no bills. LegiScan’s data is under the CC BY 4.0 license.',
+    note: 'The states are in order of the bills that passed on NCSL’s list. Most of these are now law. Some are resolutions, which usually don’t make law. The word search usually finds more, because it also counts bills that only mention an election, such as a tax break that residents must vote on. LegiScan’s data is under the CC BY 4.0 license.',
     link: { label: 'Open the table on election bills', to: '/data/state-election-legislation' },
   };
 }
