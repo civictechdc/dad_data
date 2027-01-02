@@ -29,10 +29,10 @@ import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { giveBackMailRates, mailRejectionBlockedKeys } from './mail-gap.js';
 import { finishTown, giveBackUnmarked, matchCode, rejectWithTables, type TableRates } from './town-corrections.js';
 import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
-import { indexLaws } from './law-in-force.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { applyMailReasonsToCounties } from './mail-reasons.js';
+import { indexLaws } from './law-in-force.js';
 import { amongStates, tellRepeats, withRepeatMapNote } from './repeat-ballots.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
