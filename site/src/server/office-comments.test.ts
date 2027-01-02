@@ -17,7 +17,7 @@ const all = new Map([
   ['a', [everyone, removals, mail]],
   ['b', [everyone]],
 ]);
-const asked = (row: string, name: string, columns: string[]): Asked => ({ office: { surveyRow: row, name }, columns });
+const asked = (row: string, name: string, columns: string[]): Asked => ({ office: { surveyRow: row, name, stateAbbr: 'FL' }, columns });
 
 test('a page gets the comments on the questions behind its marked numbers, the office’s own words first', () => {
   const found = commentsOn(all, [asked('a', 'Flagler County', columnsBehind(['removed']))], true);
@@ -45,6 +45,24 @@ test('only the comments next to a marked or an unusual number are read', () => {
 test('the same words of several offices stand once, with the offices that wrote them', () => {
   const found = commentsOn(all, [asked('a', 'Town of Albion', ['remov_tot']), asked('b', 'Town of Berry', ['remov_tot']), asked('b', 'Town of Berry', ['remov_tot']), asked('b', 'Not marked', [])], false);
   assert.deepEqual(found.map((c) => c.offices), [['Town of Albion'], ['Town of Albion', 'Town of Berry']]);
+});
+
+test('commentsOn shortens MA Boston City to Boston while preserving VT Barre City and MO Kansas City', () => {
+  const shared = new Map([
+    ['ma', [everyone]],
+    ['vt', [everyone]],
+    ['mo', [everyone]],
+  ]);
+  const found = commentsOn(
+    shared,
+    [
+      { office: { surveyRow: 'ma', name: 'Boston City', stateAbbr: 'MA' }, columns: ['remov_tot'] },
+      { office: { surveyRow: 'vt', name: 'Barre City', stateAbbr: 'VT' }, columns: ['remov_tot'] },
+      { office: { surveyRow: 'mo', name: 'Kansas City', stateAbbr: 'MO' }, columns: ['remov_tot'] },
+    ],
+    false,
+  );
+  assert.deepEqual(found.map((c) => c.offices), [['Boston', 'Barre City', 'Kansas City']]);
 });
 
 test('comments tie-break deterministically by words and skip loading when no office has columns', async () => {

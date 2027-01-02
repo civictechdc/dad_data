@@ -196,6 +196,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
           {data.crossingCity && (
             <p className="mt-5 mb-0 text-[15px] text-[var(--ink-soft)]">
               These numbers include all of{' '}
+              {withArticle(data.crossingCity.name).startsWith('the ') ? 'the ' : ''}
               <Link to={`${townPath(data.stateAbbr, data.crossingCity.id)}?year=${data.year}`} className="text-[var(--blue)] underline">
                 {data.crossingCity.name}
               </Link>

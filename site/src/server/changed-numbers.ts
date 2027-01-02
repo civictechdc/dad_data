@@ -5,6 +5,7 @@
 
 import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
+import { withArticle } from '../place-name.js';
 import { countyPath, townPath } from '../places.js';
 import { COUNT_WORDS, listOf, OWN_COUNT, type HeldCount } from './held-back.js';
 import { CHECK_COLUMNS, kindOf, OFFICE_COLUMNS, officeRow, surveyNumber, type Count, type Office, type OfficeCounts } from './offices.js';
@@ -326,7 +327,7 @@ export function pagesOfOffices(store: CoreStore, stateAbbr: string, year: number
 export async function boxesOfTown(store: CoreStore, town: VcuJurisdictionRow, inconsistent: InconsistentNumbers | null): Promise<NumberBoxes> {
   const office = store.officeOfTown.get(town);
   const changes = await loadChanges(town.year);
-  return boxes(inconsistent, (counts) => (office ? ofOffice(store, changes, office, counts, town.jurisdictionName) : null));
+  return boxes(inconsistent, (counts) => (office ? ofOffice(store, changes, office, counts, withArticle(town.jurisdictionName)) : null));
 }
 
 export async function boxesOfCounty(store: CoreStore, county: CountyYearRecord, inconsistent: InconsistentNumbers | null): Promise<NumberBoxes> {

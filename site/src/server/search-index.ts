@@ -29,6 +29,7 @@ export async function buildSearchIndex(
     return {
       name: v.jurisdictionName,
       base: normalizeVcuSearchBaseName(v.jurisdictionName),
+      ...(v.surveyName && { surveyName: v.surveyName }),
       stateAbbr: v.stateAbbr,
       geoId: v.canonicalGeoId,
       grain: v.vcuAdminGrain,

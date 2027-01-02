@@ -3,7 +3,7 @@
 import { LOW_REPORTING_THRESHOLD, MEASURE_SPECS, MIN_TOWN_BASE, type CoreStore, type CountyYearRecord, getMetricFromCounty } from './core-store.js';
 import { isWithinState, WITHIN_STATE_PEERS } from '../within-state.js';
 import { answeredShare, capitalize } from './narrative.js';
-import { joinMeasures } from './place-notes.js';
+import { joinMeasures, withArticle } from './place-notes.js';
 import type { Metric } from './offices.js';
 import type { MeasureUnit, PeerStatus, StateMeasureCompare } from './types.js';
 
@@ -190,4 +190,25 @@ export function measureOfCounties(store: CoreStore, counties: readonly CountyYea
 export function areaOfStatewideReport(stateName: string, areaName: string, wait: 'county' | 'state' | null): string {
   const own = wait === 'county' ? `we have its average wait to vote and ${stateName}'s voting rules` : wait === 'state' ? `we have only ${stateName}'s average wait to vote and its voting rules` : 'we have no numbers of its own';
   return `${stateName} reports to the federal survey as a whole, not area by area. For ${areaName}, ${own}.`;
+}
+
+/** The first sentences of a city or town's page. */
+export function townSummarySentence(
+  name: string,
+  year: number,
+  stateName: string,
+  yearsCount: number,
+  canCompare: boolean,
+  measures: readonly StateMeasureCompare[],
+  doubtful: ReadonlySet<string>,
+  setAside: string,
+): string {
+  const here = withArticle(name);
+  if (measures.every((m) => m.value === null || m.key === 'reporting_score')) {
+    return `We have no usable rates for ${here} in ${year}.${yearsCount === 1 ? ` It is the only election we have for ${here} as a whole.` : ''}`;
+  }
+  if (!canCompare) {
+    return `${capitalize(here)} reports to the federal survey on its own, apart from its county. Too few other places in ${stateName} do that to compare it with them.`;
+  }
+  return summaryOf(here, year, `other ${stateName} offices`, measures, doubtful, setAside);
 }

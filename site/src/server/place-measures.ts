@@ -3,8 +3,9 @@
 // Extracted from data-service.ts to keep data-service.ts shrinking under the god-file ratchet.
 
 import { UNUSUAL } from '../inconsistent.js';
+import { withArticle } from '../place-name.js';
 import { isWithinState } from '../within-state.js';
-import { formatMeasureValue, wilsonInterval } from './analytics.js';
+import { formatMeasureValue, officeName, wilsonInterval } from './analytics.js';
 import type { HeldBackNumbers } from './compared.js';
 import {
   getAvailableYearsForMeasure,
@@ -103,10 +104,11 @@ export function measureLine(
 ): StateMeasureCompare {
   const spec = wordsFor(key, [metric]);
   const area = level === 'state' ? 'state' : 'county';
-  const coverageNote = partialNote(metric, place, area);
+  const here = withArticle(place);
+  const coverageNote = partialNote(metric, here, area);
   const mismatchDetail =
     metric.value === null && metric.missing === 'mismatch'
-      ? mismatchArithmeticSentence(key, year, place, offices)
+      ? mismatchArithmeticSentence(key, year, here, offices)
       : null;
   const activeOnly =
     metric.value !== null &&
@@ -136,13 +138,15 @@ export function measureLine(
       metric.value === null
         ? metric.missing === 'not_reported' && !getAvailableYearsForMeasure(store, key).includes(year)
           ? `We have no number from any state for ${year}.`
-          : whyMissing(
-              metric.missing ?? 'not_reported',
-              key,
-              year,
-              place,
-              mismatchDetail ?? (metric.missing === 'incomplete' ? metric.filed?.toLocaleString('en-US') : filedBehind(key, held)),
-            ).sentence
+          : capitalize(
+              whyMissing(
+                metric.missing ?? 'not_reported',
+                key,
+                year,
+                here,
+                mismatchDetail ?? (metric.missing === 'incomplete' ? metric.filed?.toLocaleString('en-US') : filedBehind(key, held)),
+              ).sentence,
+            )
         : [describeMeasure(spec, metric.value, cmp, level), coverageNote, more].filter(Boolean).join(' '),
     wilsonCI: isGenuineSubsetMeasure(key) ? wilsonInterval(metric.numerator, metric.denominator) : null,
     partialCoverage: partialShare(metric, area),
@@ -220,12 +224,13 @@ export function stateUnusualSensitivity(
 
   if (cleanCmp.status === line.status) return null;
 
-  const flaggedNames = [...new Set(flagged.map((o) => o.name))].sort((a, b) => a.localeCompare(b));
+  const flaggedNames = [...new Set(flagged.map(officeName))].sort((a, b) => a.localeCompare(b));
   const spec = MEASURE_SPECS[key]!;
   const withoutFormatted = cleanMetric.value !== null ? formatMeasureValue(cleanMetric.value, spec.unit) : null;
   // "5 offices" comes first, because a list of names alone can mislead: Georgia is a town in Vermont too.
   const named = joinWithLimit(flaggedNames, 3);
-  const [from, without] = flaggedNames.length === 1 ? [named, named] : [`${flaggedNames.length} offices: ${named}`, 'them'];
+  const one = withArticle(named);
+  const [from, without] = flaggedNames.length === 1 ? [one, one] : [`${flaggedNames.length} offices: ${named}`, 'them'];
   const detail =
     withoutFormatted !== null
       ? `Without ${without}, the rest of the state is ${withoutFormatted} (${cleanCmp.label.toLowerCase()}).`
