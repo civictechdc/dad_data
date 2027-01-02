@@ -70,7 +70,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
   const explanations = [...new Set([
     ...voteCountExplanation(data.auditability),
     ...(data.unusual?.explanations ?? []),
-    ...data.measures.flatMap((measure) => measure.value === null ? [] : possibleExplanations(measure.key)),
+    ...data.measures.flatMap((measure) => measure.value === null ? [] : possibleExplanations(measure.key, undefined, measure.value)),
   ])];
   const townView: MeasureView = { ...view, level: 'town' };
   const county = { fips: data.fips, name: data.countyName, stateAbbr: data.stateAbbr, stateName: data.stateName };
