@@ -43,7 +43,7 @@ import { paperlessSeries } from './paperless.js';
 import type { RateKey } from './offices.js';
 import { loadCheckTests } from './sources.js';
 import { buildStateReportingSummary } from './reporting.js';
-import { capitalize, countOf, countStates, fractionWords, joinWithLimit, perHundred, perHundredShort, yearSpan } from './narrative.js';
+import { answeredShare, capitalize, countOf, countStates, fractionWords, joinWithLimit, perHundred, perHundredShort, yearSpan } from './narrative.js';
 import { QUESTION_BY_SLUG, QUESTIONS } from './questions.js';
 import type { FindingDetail, QuestionDetailResponse, QuestionOverview } from './types.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
@@ -314,7 +314,7 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
     default:
       return (
         (t.reporting.median !== null
-          ? `In ${t.yr}, the typical state answered ${Math.round(t.reporting.median * 100)} in every 100 of the survey's main questions that apply to it. `
+          ? `In ${t.yr}, the typical state answered ${answeredShare(t.reporting.median)} of the survey's main questions that apply to it. `
           : '') + 'We never count a blank as zero.'
       );
   }

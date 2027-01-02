@@ -485,29 +485,6 @@ export function classifyStateTrajectory(
 
 export { erratumMatchesPlace, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
 
-/**
- * Formats a rate (0..1) into plain-English "About N in every 100 ..." phrasing
- * per Data and Democracy voice rules.
- */
-export function formatPer100(rate: number | null, nounPlural: string): string {
-  if (rate === null || !Number.isFinite(rate)) {
-    return `No reported count of ${nounPlural}`;
-  }
-  const per100 = rate * 100;
-  if (per100 < 0.05) {
-    return `Almost none of the ${nounPlural}`;
-  }
-  if (per100 < 0.75) {
-    const per1000 = Math.max(1, Math.round(rate * 1000));
-    return `About ${per1000} in every 1,000 ${nounPlural}`;
-  }
-  if (per100 < 1.5) {
-    return `About 1 in every 100 ${nounPlural}`;
-  }
-  const rounded = per100 < 10 ? Number(per100.toFixed(1)) : Math.round(per100);
-  return `About ${rounded} in every 100 ${nounPlural}`;
-}
-
 export function formatMeasureValue(
   value: number | null,
   unit: MeasureUnit,

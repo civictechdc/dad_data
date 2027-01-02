@@ -12,7 +12,6 @@ import {
   formatCounts,
   formatCourtDetail,
   formatMeasureValue,
-  formatPer100,
   formatPolicyName,
   formatPolicyRuleValue,
   formatRuralPercent,
@@ -200,10 +199,7 @@ test('erratumMatchesPlace scopes jurisdiction errata by county FIPS and measure 
   );
 });
 
-test('formatPer100 and formatMeasureValue follow plain-English voice rules', () => {
-  assert.equal(formatPer100(0.042, 'returned mail ballots'), 'About 4.2 in every 100 returned mail ballots');
-  assert.equal(formatPer100(0.004, 'returned mail ballots'), 'About 4 in every 1,000 returned mail ballots');
-  assert.equal(formatPer100(null, 'returned mail ballots'), 'No reported count of returned mail ballots');
+test('formatMeasureValue follows plain-English voice rules', () => {
   assert.equal(formatMeasureValue(null, 'percent'), 'No number');
   assert.equal(formatMeasureValue(0.0345, 'percent'), '3.45%');
   assert.equal(formatMeasureValue(0.892, 'score'), '89%');

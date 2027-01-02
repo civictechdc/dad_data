@@ -2,7 +2,7 @@
 
 import { LOW_REPORTING_THRESHOLD, MEASURE_SPECS, MIN_TOWN_BASE, type CoreStore, type CountyYearRecord, getMetricFromCounty } from './core-store.js';
 import { isWithinState, WITHIN_STATE_PEERS } from '../within-state.js';
-import { capitalize } from './narrative.js';
+import { answeredShare, capitalize } from './narrative.js';
 import { joinMeasures } from './place-notes.js';
 import type { Metric } from './offices.js';
 import type { MeasureUnit, PeerStatus, StateMeasureCompare } from './types.js';
@@ -87,7 +87,7 @@ export function summaryOf(name: string, year: number, peers: string, measures: r
 export function answeredWords(name: string, reported: number | null, notAvailable: number | null, blank: number | null): string {
   if (reported === null) return '';
   const answered = Math.round(reported * 100);
-  const said = `${capitalize(name)} answered ${answered} in every 100 of the federal survey's main questions that apply to it.`;
+  const said = `${capitalize(name)} answered ${answeredShare(reported)} of the federal survey's main questions that apply to it.`;
   const marked = Math.round((notAvailable ?? 0) * 100);
   if (reported >= LOW_REPORTING_THRESHOLD || marked === 0) return said;
   return `${said} For ${blank === 0 ? `the other ${100 - answered}` : `another ${marked}`}, its offices wrote “data not available”.`;

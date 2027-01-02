@@ -4,8 +4,13 @@
  */
 import type { CheckItem, CheckVerdict } from './types.js';
 
-/** "about 4 in every 100". Small rates switch to every 1,000 or 10,000 so they never read as zero. */
+/** From here on a share would round to 100 in every 100, as if nothing were missing. */
+const NEARLY_ALL = 0.995;
+
+/** "about 4 in every 100". Small rates switch to every 1,000 or 10,000 so they never read as zero, and only a full share reads as all. */
 export function perHundred(rate: number): string {
+  if (rate >= 1) return 'all';
+  if (rate >= NEARLY_ALL) return 'more than 99 in every 100';
   const per100 = rate * 100;
   if (per100 >= 9.95) return `about ${Math.round(per100)} in every 100`;
   if (per100 >= 0.95) return `about ${Number(per100.toFixed(1))} in every 100`;
@@ -24,21 +29,24 @@ export function capitalize(s: string): string {
   return s ? s[0]!.toUpperCase() + s.slice(1) : s;
 }
 
-/** "about 1 in every 100 mail ballots", or "no mail ballots" for a rate of zero. */
+/** How much was answered: "93 in every 100", "more than 99 in every 100" or "all". */
+export const answeredShare = (share: number): string => (share >= NEARLY_ALL ? perHundred(share) : `${Math.round(share * 100)} in every 100`);
+
+/** "about 1 in every 100 mail ballots", "no mail ballots" for a rate of zero, or "all mail ballots" for a full one. */
 export function shareOf(rate: number, plural: string, nextTo: number | null = null): string {
   if (rate === 0) return `no ${plural}`;
-  return `${needSameBase(rate, nextTo) ? `about ${(rate * 100).toFixed(1)} in every 100` : perHundred(rate)} ${plural}`;
+  return `${rate < NEARLY_ALL && needSameBase(rate, nextTo) ? `about ${(rate * 100).toFixed(1)} in every 100` : perHundred(rate)} ${plural}`;
 }
 
 /** "7 in 1,000" next to "1.2 in 100" reads as the larger number, so a pair like that is said per 100. */
 export function needSameBase(a: number, b: number | null): boolean {
-  const base = (rate: number) => perHundredShort(rate).split(' in ')[1];
+  const base = (rate: number) => (rate >= 1 ? '100' : perHundredShort(rate).split(' in ')[1]);
   return b !== null && Math.min(a, b) >= 0.0005 && base(a) !== base(b);
 }
 
 /** perHundredShort, on the same base as the number it stands next to. */
 export function perHundredNextTo(rate: number, nextTo: number): string {
-  return needSameBase(rate, nextTo) ? `${(rate * 100).toFixed(1)} in 100` : perHundredShort(rate);
+  return rate < NEARLY_ALL && needSameBase(rate, nextTo) ? `${(rate * 100).toFixed(1)} in 100` : perHundredShort(rate);
 }
 
 /** Compares a number with a typical one, e.g. "about 2.5 times". Null when it is too close to say so. */

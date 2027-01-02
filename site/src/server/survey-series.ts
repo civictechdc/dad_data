@@ -5,7 +5,7 @@
  */
 import { cleanNumeric, computeQuantiles } from './analytics.js';
 import { is50StateOrDc, str, type CoreStore } from './core-store.js';
-import { countOf, joinWords, yearSpan } from './narrative.js';
+import { answeredShare, countOf, joinWords, yearSpan } from './narrative.js';
 import { loadOptionalParquetTable } from './sources.js';
 import { MIN_COVERAGE } from './state-rate-math.js';
 import { LOW_REPORTING_THRESHOLD } from './thresholds.js';
@@ -134,7 +134,7 @@ export function reportingTrendPanels(store: CoreStore): DataPanel[] {
   const asked = added.flatMap((set) => set.find(([year]) => year === latest)?.[1][0] ?? []);
   const later = added
     .filter((set) => set.length > 1)
-    .map((set) => ` Of the ${set[0]![1][0]!.questions} questions added in ${set[0]![0]}, the typical state answered ${joinWords(set.map(([year, rows]) => `${inHundred(rows)} in every 100 in ${year}`))}.`);
+    .map((set) => ` Of the ${set[0]![1][0]!.questions} questions added in ${set[0]![0]}, the typical state answered ${joinWords(set.map(([year, rows]) => `${answeredShare(answered(rows))} in ${year}`))}.`);
 
   return [
     {

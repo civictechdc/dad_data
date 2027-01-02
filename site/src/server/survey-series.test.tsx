@@ -79,7 +79,7 @@ test('the questions that one survey added are never joined to those of another',
     label: 'New questions, in their first survey', open: true,
     points: [{ year: 2022, value: 1, detail: '36 new questions, 0 states below 80%' }, { year: 2024, value: 0, detail: '85 new questions, 3 states below 80%' }],
   });
-  assert.match(panels[0]!.trend![0]!.note!, /Of the 36 questions added in 2022, the typical state answered 100 in every 100 in 2022 and 100 in every 100 in 2024\./);
+  assert.match(panels[0]!.trend![0]!.note!, /Of the 36 questions added in 2022, the typical state answered all in 2022 and all in 2024\./);
   assert.match(panels[0]!.text, /Of the ones added in 2024, it answered 0\./);
   assert.match(panels[0]!.note!, /and 121 newer ones in 2024\. The reporting score counts only the 42 main ones/);
   // On the page only the questions of every survey have a line.
