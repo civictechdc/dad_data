@@ -222,18 +222,20 @@ test('E2E 6: Explore workbench displays all 30 Alaska wait-time boroughs, guards
   });
 });
 
-test('E2E 7: Question legal tab filters court cases by Purcell pill and keyword search', async () => {
+test('E2E 7: Question legal tab filters court cases by urgent requests and keyword search', async () => {
   await withCleanPage(async (page) => {
     await page.goto(`${BASE_URL}/questions/mail`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1', { timeout: 15_000 });
 
     await page.getByRole('tab', { name: /Laws and court cases/i }).click();
     await page.waitForSelector('#laws-filter-input', { timeout: 10_000 });
-    await page.getByRole('button', { name: /Cites the Purcell rule/i }).click();
+    await page.getByRole('button', { name: 'Urgent requests', exact: true }).click();
     await page.waitForTimeout(150);
 
-    const bodyText = await page.locator('body').innerText();
-    assert.ok(bodyText.includes('Cites the Purcell rule'), 'Purcell filter should remain active');
+    const cards = page.locator('section[aria-labelledby="courts-sub-heading"] .dd-card');
+    const urgent = await cards.count();
+    assert.ok(urgent > 0, 'a filter on the page finds something');
+    assert.equal(await cards.filter({ hasText: 'Urgent request' }).count(), urgent, 'and nothing else');
 
     await page.locator('#laws-filter-input').fill('Pennsylvania');
     await page.waitForTimeout(150);

@@ -79,19 +79,25 @@ const usd = (v: number) => (v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(1)} mil
 const pct = (v: number | null) => formatMeasureValue(v, 'percent');
 const MAX_ROWS = 10;
 
-/** Rule changes that have taken effect, and those with a date still to come. */
-function ruleChanges(store: CoreStore): { past: number; coming: number; years: number[] } {
+/** How a court ends what another court decided. */
+const STOPPED_BY_A_COURT = new Set(['stayed', 'vacated', 'reversed', 'enjoined']);
+
+/** Rule changes that have taken effect, the ones of them that a court made, and those with a date still to come. */
+function ruleChanges(store: CoreStore): { past: number; byCourt: number; byCourtStopped: number; coming: number; years: number[] } {
   const today = new Date().toISOString().slice(0, 10);
   const past = store.lawEvents.filter((e) => str(e.effective_date) && str(e.effective_date) <= today);
   const coming = store.lawEvents.filter((e) => str(e.effective_date) > today);
-  return { past: past.length, coming: coming.length, years: past.map((e) => Number(str(e.effective_date).slice(0, 4))) };
+  const byCourt = past.filter((e) => boolVal(e.is_judicial_override) === true);
+  const stopped = byCourt.filter((e) => STOPPED_BY_A_COURT.has(str(e.ends_kind)) && str(e.end_date) <= today);
+  return { past: past.length, byCourt: byCourt.length, byCourtStopped: stopped.length, coming: coming.length, years: past.map((e) => Number(str(e.effective_date).slice(0, 4))) };
 }
 
 /** The words under a topic's description: how much is waiting on its page. */
 function leadsLine(store: CoreStore, slug: string): string {
   if (slug === 'laws') {
-    const { past, years } = ruleChanges(store);
-    return `${countOf(past, 'rule change')} since ${Math.min(...years)}`;
+    // Not the length of the list of changes: many of its entries leave the rule itself as it was.
+    const { year } = stateRules(store);
+    return `${countOf(changedSinceLastElection(store, year).length, 'voting rule')} changed from ${year - 2} to ${year}`;
   }
   const own = store.findings.filter((f) => f.topicSlug === slug);
   const places = own.filter((f) => f.kind === 'place').length;
@@ -552,7 +558,6 @@ async function newTopicSpec(
       const rules = stateRules(store);
       const changes = ruleChanges(store);
       const sinceLast = changedSinceLastElection(store, rules.year);
-      const purcell = store.purcellCases.filter((c) => boolVal(c.purcell_mentioned_flag)).length;
       return {
         ...base,
         caseLimit: 60,
@@ -561,20 +566,20 @@ async function newTopicSpec(
           {
             label: 'Rule changes on record',
             value: n(changes.past),
-            detail: `Took effect ${yearSpan(changes.years)}.${changes.coming > 0 ? ` ${n(changes.coming)} more have a later date.` : ''}`,
+            detail: `Took effect ${yearSpan(changes.years)}. One law can change several rules, and many changes are only to a detail.${changes.coming > 0 ? ` ${n(changes.coming)} more have a later date.` : ''}`,
             technical: 'law-in-force-events, without the rules already in force when the table starts',
+          },
+          {
+            label: 'Changes made by a court',
+            value: n(changes.byCourt),
+            detail: `Of the rule changes on record.${changes.byCourtStopped > 0 ? ` A court later stopped or paused ${n(changes.byCourtStopped)} of them.` : ''}`,
+            technical: 'is_judicial_override = true',
           },
           {
             label: 'Court records on voting',
             value: n(store.purcellCases.length),
             detail: 'Combined across four overlapping court lists, with duplicates and non-election cases removed.',
             technical: 'purcell-litigation-cases (oncePerLawsuit)',
-          },
-          {
-            label: 'Cases on timing',
-            value: n(purcell),
-            detail: 'Mention the idea that courts should not change rules right before a vote',
-            technical: 'purcell_mentioned_flag = true',
           },
           {
             label: 'Urgent Supreme Court requests',

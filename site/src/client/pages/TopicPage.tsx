@@ -57,7 +57,7 @@ export function TopicPage({
   const [showNumbers, setShowNumbers] = useState(false);
   const [lawSearch, setLawSearch] = useState('');
   const [allRules, setAllRules] = useState(false);
-  const [lawFilter, setLawFilter] = useState<'all' | 'override' | 'purcell' | 'emergency'>('all');
+  const [lawFilter, setLawFilter] = useState<'all' | 'override' | 'emergency'>('all');
 
   usePageTitle(data?.title ?? null);
 
@@ -84,7 +84,7 @@ export function TopicPage({
   const lawQ = lawSearch.trim().toLowerCase();
   const filteredLawEvents = data.lawsAndCourts.lawEvents.filter((ev) => {
     if (lawFilter === 'override' && !ev.isJudicialOverride) return false;
-    if (lawFilter === 'purcell' || lawFilter === 'emergency') return false;
+    if (lawFilter === 'emergency') return false;
     if (
       lawQ &&
       !`${ev.stateName} ${ev.stateAbbr} ${ev.policy} ${ev.value} ${ev.source?.name ?? ''} ${ev.notes} ${ev.ended}`
@@ -98,7 +98,6 @@ export function TopicPage({
   const shownLawEvents = allRules ? filteredLawEvents : filteredLawEvents.slice(0, RULES_AT_FIRST);
   const filteredCourtCases = data.lawsAndCourts.courtCases.filter((c) => {
     if (lawFilter === 'override') return false;
-    if (lawFilter === 'purcell' && !c.purcellMentioned) return false;
     if (lawFilter === 'emergency' && !c.emergencyRelief) return false;
     if (
       lawQ &&
@@ -108,6 +107,13 @@ export function TopicPage({
     }
     return true;
   });
+
+  // A filter that finds nothing on this page isn't offered.
+  const lawFilters = [
+    { id: 'all' as const, label: 'All' },
+    ...(data.lawsAndCourts.lawEvents.some((ev) => ev.isJudicialOverride) ? [{ id: 'override' as const, label: 'Rules changed by a court' }] : []),
+    ...(data.lawsAndCourts.courtCases.some((c) => c.emergencyRelief) ? [{ id: 'emergency' as const, label: 'Urgent requests' }] : []),
+  ];
 
   const topic = 'panels' in data ? data : null;
   const parentTopic = topic ? null : topicOfQuestion(data.slug);
@@ -536,30 +542,25 @@ export function TopicPage({
             </h2>
             <p className="text-[15px] text-[var(--ink-soft)] m-0">
               A change near a finding is a clue, not a cause. Courts often avoid changing rules right
-              before a vote. That is called the Purcell rule, and we mark the cases that cite it.
+              before a vote. Lawyers call this the Purcell rule.
             </p>
           </div>
           <div className="dd-card p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Filter laws and court cases">
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'override', label: 'Court orders' },
-                  { id: 'purcell', label: 'Cites the Purcell rule' },
-                  { id: 'emergency', label: 'Urgent requests' },
-                ] as const
-              ).map((pill) => (
-                <button
-                  key={pill.id}
-                  type="button"
-                  aria-pressed={lawFilter === pill.id}
-                  onClick={() => setLawFilter(pill.id)}
-                  className={`dd-btn !py-1.5 text-[13px] ${lawFilter === pill.id ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
-                >
-                  {pill.label}
-                </button>
-              ))}
-            </div>
+            {lawFilters.length > 1 && (
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Filter laws and court cases">
+                {lawFilters.map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    aria-pressed={lawFilter === pill.id}
+                    onClick={() => setLawFilter(pill.id)}
+                    className={`dd-btn !py-1.5 text-[13px] ${lawFilter === pill.id ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="w-full sm:w-72">
               <label htmlFor="laws-filter-input" className="sr-only">
                 Filter laws and court cases by state or keyword
@@ -575,7 +576,7 @@ export function TopicPage({
             </div>
           </div>
 
-          {hasLaws && lawFilter !== 'purcell' && lawFilter !== 'emergency' && (
+          {hasLaws && lawFilter !== 'emergency' && (
             <section aria-labelledby="laws-sub-heading">
               <h2 id="laws-sub-heading" className="font-serif text-[24px] font-semibold m-0 mb-3">
                 Rule changes
@@ -683,11 +684,6 @@ export function TopicPage({
                           {[STATE_NAME_BY_ABBR.has(c.stateAbbr) ? '' : c.stateAbbr, c.courtName, c.dateFiled || c.year].filter(Boolean).join(' · ')}
                         </span>
                         <div className="flex gap-2">
-                          {c.purcellMentioned && (
-                            <span className="font-mono-data text-[12px] px-2 py-0.5 rounded bg-[var(--orange-soft)] text-[var(--orange-deep)]">
-                              Cites the Purcell rule
-                            </span>
-                          )}
                           {c.emergencyRelief && (
                             <span className="font-mono-data text-[12px] px-2 py-0.5 rounded bg-[var(--blue-soft)] text-[var(--blue-deep)]">
                               Urgent request

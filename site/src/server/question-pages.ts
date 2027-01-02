@@ -651,7 +651,6 @@ export function buildPage(
       dateFiled: str(c.date_filed),
       status: formatCourtDetail(null, c.status),
       topics: str(c.topics),
-      purcellMentioned: Boolean(c.purcell_mentioned_flag),
       emergencyRelief: Boolean(c.emergency_relief_flag),
       ...caseSummary(c),
     }));
