@@ -290,7 +290,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'voter-rolls-eric',
     name: 'Voter lists & ERIC departures',
-    description: 'Multistate roll changes after states left ERIC, outlier removal scores, self-reported race churn, removals in Utah by reason, and registration-mailer tests.',
+    description: 'Multistate roll changes after states left ERIC, outlier removal scores, self-reported race churn, removals in Utah by kind of voter record, and registration-mailer tests.',
     aliases: [
       'eric-exit-multistate-panel-2009-2026',
       'sentinel-churn-anomaly-scores',

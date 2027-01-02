@@ -457,19 +457,17 @@ def add_tables(
 ) -> None:
     """Make room for the tables that the catalog doesn't have yet. Their files are put in later.
 
-    What a contract can't say, such as the years that a table covers, comes from the table it is `like`.
+    What a contract can't say, such as how often a table changes, comes from the table it is `like`.
+    The years and places never do: `state_coverage` takes them from the rows.
     """
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
     records = descriptor["extensions"][DISCOVERY]["records"]
     topics = {topic["id"]: topic for record in records for topic in record.get("topics", [])}
     new = [name for name in added if name not in tables]
     for name, place in added.items():
+        own = {"origin": place["origin"]} if "origin" in place else {}
         if name in tables:
-            if "coverage" in place:
-                [existing] = [
-                    r for r in records if r["target"].get("datasetId") == tables[name]["catalog_id"]
-                ]
-                existing["coverage"] = place["coverage"]
+            tables[name] |= own
             continue  # an earlier release added it
         like, alias = tables[place["like"]], name.replace("_", "-")
         contract = load_contract(name) | {"tags": place["topics"]}
@@ -480,13 +478,12 @@ def add_tables(
             "partition_keys": [],
             "members": [{"sha256": None}],
         }
-        table |= described_by(contract)
+        table |= described_by(contract) | own
         descriptor["tables"].append(table)
         tables[name] = table
         [record] = [r for r in records if r["target"].get("datasetId") == like["catalog_id"]]
         records.append(
-            {key: record[key] for key in ("coverage", "updateFrequency")}
-            | ({"coverage": place["coverage"]} if "coverage" in place else {})
+            {"updateFrequency": record["updateFrequency"]}
             | {"target": {"datasetId": table["catalog_id"], "kind": "dataset"}}
             | {"topics": [topics[topic] for topic in place["topics"]]}
         )

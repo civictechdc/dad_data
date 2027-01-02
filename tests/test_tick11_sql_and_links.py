@@ -679,23 +679,6 @@ def test_catalog_refspec_county_succession_link_and_state_count_copy_honesty() -
     for needle in ("38 U.S. states", "38 states", "22 U.S. states", "22 states", "42 U.S. states"):
         assert needle not in json.dumps(catalog["added"]), needle
         assert needle not in json.dumps(wording), needle
-    assert (
-        "35 U.S. states"
-        in catalog["added"]["cvr_county_forensics_summary"]["coverage"]["geography"]
-    )
-    assert (
-        "35 U.S. states"
-        in catalog["added"]["cvr_county_ballot_method_summary"]["coverage"]["geography"]
-    )
-    assert (
-        "20 U.S. states"
-        in catalog["added"]["enr_ballot_mode_county_summary"]["coverage"]["geography"]
-    )
-    assert "20 states" in catalog["added"]["stage_reconciliation_county"]["coverage"]["geography"]
-    assert (
-        "41 U.S. states"
-        in catalog["added"]["silver_election_data_coverage"]["coverage"]["geography"]
-    )
     for name, expected in (
         ("cvr_county_forensics_summary", "35 U.S. states"),
         ("cvr_county_ballot_method_summary", "35 U.S. states"),

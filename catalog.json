@@ -9,18 +9,21 @@
   "added": {
     "survey_inconsistent_numbers": {
       "like": "eavs_geo_bridge",
+      "covers": "timeseries",
       "topics": ["data-transparency"],
       "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
       "made_from": ["timeseries", "eavs_geo_bridge"]
     },
     "survey_changed_values": {
       "like": "eavs_geo_bridge",
+      "covers": "timeseries",
       "topics": ["data-transparency"],
       "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
       "made_from": ["timeseries"]
     },
     "survey_changed_words": {
       "like": "eavs_geo_bridge",
+      "covers": "timeseries",
       "topics": ["data-transparency"],
       "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
       "made_from": ["timeseries"]
@@ -45,12 +48,14 @@
     },
     "survey_unanswered_numbers": {
       "like": "eavs_geo_bridge",
+      "covers": "timeseries",
       "topics": ["data-transparency"],
       "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
       "made_from": ["timeseries", "eavs_geo_bridge"]
     },
     "survey_unusual_numbers": {
       "like": "eavs_geo_bridge",
+      "covers": "timeseries",
       "topics": ["data-transparency"],
       "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
       "made_from": ["timeseries", "eavs_geo_bridge"]
@@ -59,51 +64,31 @@
       "like": "mail_lifecycle_funnel_7state",
       "topics": ["turnout-benchmarks", "voting-equipment-audits"],
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
-      "made_from": ["dim_state", "dim_county_2022", "timeseries", "medsl_countypres_clean"],
-      "coverage": {
-        "geography": "35 U.S. states where archived cast vote records are available (counties, cities, and statewide files)",
-        "period": {"start": "2004-01-01", "end": "2026-12-31"}
-      }
+      "made_from": ["dim_state", "dim_county_2022", "timeseries", "medsl_countypres_clean"]
     },
     "cvr_county_ballot_method_summary": {
       "like": "mail_lifecycle_funnel_7state",
       "topics": ["turnout-benchmarks"],
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
-      "made_from": ["dim_state", "dim_county_2022"],
-      "coverage": {
-        "geography": "35 U.S. states where archived cast vote records include voting-method fields",
-        "period": {"start": "2004-01-01", "end": "2026-12-31"}
-      }
+      "made_from": ["dim_state", "dim_county_2022"]
     },
     "enr_ballot_mode_county_summary": {
       "like": "mail_lifecycle_funnel_7state",
       "topics": ["turnout-benchmarks"],
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
-      "made_from": ["dim_state", "dim_county_2022"],
-      "coverage": {
-        "geography": "20 U.S. states where structured election-results feeds are archived",
-        "period": {"start": "2020-01-01", "end": "2026-12-31"}
-      }
+      "made_from": ["dim_state", "dim_county_2022"]
     },
     "silver_election_data_coverage": {
       "like": "mail_lifecycle_funnel_7state",
       "topics": ["data-transparency", "voting-equipment-audits"],
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
-      "made_from": ["dim_state", "dim_county_2022"],
-      "coverage": {
-        "geography": "41 U.S. states where archived ballot records, results feeds, or official election PDFs are indexed",
-        "period": {"start": "2000-01-01", "end": "2030-12-31"}
-      }
+      "made_from": ["dim_state", "dim_county_2022"]
     },
     "stage_reconciliation_county": {
       "like": "mail_lifecycle_funnel_7state",
       "topics": ["turnout-benchmarks", "data-transparency"],
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
-      "made_from": ["enr_ballot_mode_county_summary", "cvr_county_forensics_summary", "cvr_county_ballot_method_summary", "timeseries"],
-      "coverage": {
-        "geography": "Places in the 20 states with archived election results. Ballot records and federal survey turnout cover some of these elections.",
-        "period": {"start": "2020-01-01", "end": "2026-12-31"}
-      }
+      "made_from": ["enr_ballot_mode_county_summary", "cvr_county_forensics_summary", "cvr_county_ballot_method_summary", "timeseries"]
     },
     "transparency_trend_state": {
       "like": "transparency_scorecard_state",
@@ -119,6 +104,7 @@
     },
     "dim_postal_district": {
       "like": "usps_spm_county_rollup",
+      "coverage": {"geography": "50 postal districts of the U.S. Postal Service"},
       "topics": ["mail-voting-usps", "geographic-reference"],
       "links": {},
       "made_from": ["usps_spm_zcta3"]
@@ -131,12 +117,14 @@
     },
     "ut_nvra_panel_cohorts": {
       "like": "sentinel_churn_anomaly_scores",
+      "origin": "rule",
       "topics": ["voter-rolls-eric"],
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
       "made_from": ["dim_state", "dim_county_2022"]
     },
     "nv_washoe_mail_cure_transit": {
       "like": "mail_lifecycle_funnel_7state",
+      "coverage": {"geography": "Washoe County, Nevada"},
       "topics": ["mail-voting-usps"],
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
       "made_from": ["dim_state", "dim_county_2022"]
