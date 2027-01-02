@@ -528,7 +528,7 @@ def test_replaced_notes_stand_apart_from_current_ones():
 
 
 def test_catalog_shows_our_notes_in_full():
-    """The catalog hides a longer note behind "Read the full publisher warning"."""
+    """A longer note moves into the details, under "Read the full publisher warning"."""
     words = json.loads((ROOT / "wording.json").read_text(encoding="utf-8"))
     assert not [
         note
