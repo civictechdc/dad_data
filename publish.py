@@ -811,12 +811,6 @@ def rehearse(
         storage,
         before,
         tombstones_path=inputs.tombstones_path,
-        external_companions=inputs.external_companions,
-        require_fl_evid_hourly_companion=(
-            inputs.require_fl_evid_hourly_companion
-            if inputs.require_fl_evid_hourly_companion is not None
-            else True
-        ),
         _verify_prior_disclosure=False,
     )
     storage._resolve(POINTER).write_bytes(new)

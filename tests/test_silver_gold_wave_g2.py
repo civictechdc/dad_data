@@ -299,7 +299,11 @@ def test_cvr_missing_grade_keeps_mask_and_rejects_top_residual_disclosure() -> N
         (5, None, 1),
         (None, 0.005, 1),
         (0, 0, 0),
-        (11, 0.011, 0),
+        (10.5, 0.0105, 1),
+        (11, 0.011, 1),
+        (12, 0.012, 1),
+        (12.5, 0.0125, 0),
+        (13, 0.013, 0),
     ]:
         con.execute(
             "UPDATE masked SET top_contest_residual_votes=?, top_contest_residual_vote_rate=?",

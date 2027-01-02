@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+import math
 from pathlib import Path
 from typing import Any
 
@@ -161,16 +162,13 @@ def _finalize_cvr_tables(
             mask_fields.extend(("all_contests_overvotes", "all_contests_undervotes"))
         for count, rate in CVR_RESIDUAL_PAIRS:
             residual = row.get(count)
-            # all_contests_residual_votes = over + under (2 hidden components), so 1..12 pins
-            # at least one component <= 11; top_contest_residual_votes covers a single contest.
-            upper_bound = (
-                DEFAULT_MIN_CELL_K + 1
-                if count == "all_contests_residual_votes"
-                else DEFAULT_MIN_CELL_K - 1
-            )
+            # Both residuals share the <= min_k + 1 (12) boundary because
+            # top_contest_residual_votes <= all_contests_residual_votes holds on every row.
             if (
                 residual is None
-                or 0 < residual <= upper_bound
+                or not math.isfinite(residual)
+                or residual < 0
+                or 0 < residual <= DEFAULT_MIN_CELL_K + 1
                 or (
                     residual == 0
                     and count == "all_contests_residual_votes"

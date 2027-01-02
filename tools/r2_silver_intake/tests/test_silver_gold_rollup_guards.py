@@ -485,48 +485,65 @@ def test_gate_06_rejects_small_residual_or_orphan_rate_on_hidden_split(scope, vo
 
 
 @pytest.mark.parametrize(
-    ("residual", "mode", "should_mask"),
+    ("scope", "residual", "mode", "should_mask"),
     [
-        (11.0, "separable_explicit", True),
-        (11.5, "separable_explicit", True),
-        (12.0, "separable_explicit", True),  # exact-pin: over >= 1 => under <= 11
-        (13.0, "separable_explicit", False),
-        (0.0, "separable_explicit", True),  # impossible when overvotes was 1..10
-        (12.0, "combined_residual_only", True),
-        (0.0, "combined_residual_only", False),  # genuine combined zero stays zero
+        ("all_contests", 10.5, "separable_explicit", True),
+        ("all_contests", 11.0, "separable_explicit", True),
+        ("all_contests", 11.5, "separable_explicit", True),
+        ("all_contests", 12.0, "separable_explicit", True),
+        ("all_contests", 12.5, "separable_explicit", False),
+        ("all_contests", 13.0, "separable_explicit", False),
+        ("all_contests", 0.0, "separable_explicit", True),  # impossible when overvotes was 1..10
+        ("all_contests", 12.0, "combined_residual_only", True),
+        ("all_contests", 0.0, "combined_residual_only", False),  # genuine combined zero stays zero
+        ("top_contest", 10.5, "separable_explicit", True),
+        ("top_contest", 11.0, "separable_explicit", True),
+        ("top_contest", 12.0, "separable_explicit", True),
+        ("top_contest", 12.5, "separable_explicit", False),
+        ("top_contest", 13.0, "separable_explicit", False),
+        ("top_contest", 0.0, "separable_explicit", False),  # top contest may have 0 residuals
+        ("all_contests", -1.0, "separable_explicit", True),
+        ("top_contest", math.nan, "separable_explicit", True),
+        ("all_contests", math.inf, "separable_explicit", True),
     ],
 )
-def test_forensics_all_contests_residual_exact_pin_12(
-    residual: float, mode: str, should_mask: bool
+def test_forensics_residual_exact_pin_12_and_nonfinite(
+    scope: str, residual: float, mode: str, should_mask: bool
 ) -> None:
     from r2_silver_intake.cli.silver_gold_rollup_cvr import _finalize_cvr_tables
 
-    rate = residual / 1000.0
+    count_col = f"{scope}_residual_votes"
+    rate_col = f"{scope}_residual_vote_rate"
+    rate = residual / 1000.0 if math.isfinite(residual) else 0.01
     row = _method_in("mail_absentee", 1000) | {
         "residual_reporting_mode": mode,
         "top_contest_ballots_evaluated": 1000,
         "all_contests_ballot_evaluations": 1000,
         "all_contests_overvotes": None,
         "all_contests_undervotes": None,
-        "all_contests_residual_votes": residual,
-        "all_contests_residual_vote_rate": rate,
+        "all_contests_residual_votes": 100.0,
+        "all_contests_residual_vote_rate": 0.1,
+        "top_contest_residual_votes": 100.0,
+        "top_contest_residual_vote_rate": 0.1,
+        count_col: residual,
+        rate_col: rate,
     }
     raw_tbl = pa.Table.from_pylist([row], schema=mod.CVR_FORENSICS_SCHEMA)
     errors = guards.validate_gate_06_k11_and_complementary_suppression(None, raw_tbl)
     if should_mask:
-        assert any("all_contests_residual_votes" in e for e in errors), (residual, mode, errors)
+        assert any(count_col in e for e in errors), (scope, residual, mode, errors)
     else:
-        assert errors == [], (residual, mode, errors)
+        assert errors == [], (scope, residual, mode, errors)
 
     finalized, _ = _finalize_cvr_tables([row], [])
     expected_val = None if should_mask else residual
     expected_rate = None if should_mask else rate
-    assert finalized["all_contests_residual_votes"].to_pylist() == [expected_val]
-    assert finalized["all_contests_residual_vote_rate"].to_pylist() == [expected_rate]
+    assert finalized[count_col].to_pylist() == [expected_val]
+    assert finalized[rate_col].to_pylist() == [expected_rate]
     assert guards.validate_gate_06_k11_and_complementary_suppression(None, finalized) == []
 
 
-def test_forensics_suppressed_overvotes_masks_exact_pin_residual_12_only_on_all_contests() -> None:
+def test_forensics_suppressed_overvotes_masks_both_residuals_at_12() -> None:
     from r2_silver_intake.cli.silver_gold_rollup_cvr import _finalize_cvr_tables
 
     row = _method_in("mail_absentee", 1000) | {
@@ -546,6 +563,6 @@ def test_forensics_suppressed_overvotes_masks_exact_pin_residual_12_only_on_all_
     assert finalized["all_contests_undervotes"].to_pylist() == [None]
     assert finalized["all_contests_residual_votes"].to_pylist() == [None]
     assert finalized["all_contests_residual_vote_rate"].to_pylist() == [None]
-    assert finalized["top_contest_residual_votes"].to_pylist() == [12.0]
-    assert finalized["top_contest_residual_vote_rate"].to_pylist() == [0.012]
+    assert finalized["top_contest_residual_votes"].to_pylist() == [None]
+    assert finalized["top_contest_residual_vote_rate"].to_pylist() == [None]
     assert guards.validate_gate_06_k11_and_complementary_suppression(None, finalized) == []

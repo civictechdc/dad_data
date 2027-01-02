@@ -440,13 +440,13 @@ def _forensics_privacy_errors(
                 return [f"forensics row {idx} exposes the all_contests_overvotes complement"]
             for count, rate in CVR_RESIDUAL_PAIRS:
                 votes = row[count]
-                max_bad = min_k + 1 if count == "all_contests_residual_votes" else min_k - 1
                 if votes is None:
                     if row[rate] is not None:
                         return [f"forensics row {idx} exposes {rate} without {count}"]
                 elif (
                     not math.isfinite(votes)
-                    or (votes != 0 and votes <= max_bad)
+                    or votes < 0
+                    or (votes != 0 and votes <= min_k + 1)
                     or (
                         votes == 0
                         and count == "all_contests_residual_votes"

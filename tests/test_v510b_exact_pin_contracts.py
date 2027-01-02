@@ -240,6 +240,7 @@ def test_cvr_forensics_contract_overvotes_k11_rejects_exact_pin_12(
     ("residual", "expected_masked"),
     [
         (0.0, True),
+        (10.5, True),
         (11.0, True),
         (11.5, True),
         (12.0, True),
@@ -262,16 +263,60 @@ def test_cvr_forensics_sql_masks_exact_pin_12_and_keeps_13(
             INSERT INTO {source} (
                 residual_reporting_mode, reconciliation_grade,
                 all_contests_ballot_evaluations, all_contests_overvotes, all_contests_undervotes,
-                all_contests_residual_votes, all_contests_residual_vote_rate
+                all_contests_residual_votes, all_contests_residual_vote_rate,
+                top_contest_residual_votes, top_contest_residual_vote_rate
             )
-            VALUES ('separable_explicit', 'reconciled_strict_1pct', 1000, NULL, NULL, ?, ?)
+            VALUES ('separable_explicit', 'reconciled_strict_1pct', 1000, NULL, NULL, ?, ?, ?, ?)
             """,
-            [residual, rate],
+            [residual, rate, residual, rate],
         )
         got = con.execute(
             f"""
-            SELECT is_suppressed, all_contests_residual_votes, all_contests_residual_vote_rate
+            SELECT is_suppressed,
+                   all_contests_residual_votes, all_contests_residual_vote_rate,
+                   top_contest_residual_votes, top_contest_residual_vote_rate
             FROM ({sql})
             """
         ).fetchone()
-    assert got == (True, None, None) if expected_masked else got == (True, residual, rate)
+    if residual == 0.0:
+        expected = (True, None, None, 0.0, 0.0)
+    elif expected_masked:
+        expected = (True, None, None, None, None)
+    else:
+        expected = (True, residual, rate, residual, rate)
+    assert got == expected
+
+
+@pytest.mark.parametrize(
+    ("top_residual", "expected_violations"),
+    [
+        (0.0, 0),
+        (10.5, 1),
+        (11.0, 1),
+        (12.0, 1),
+        (12.5, 0),
+        (13.0, 0),
+    ],
+)
+def test_cvr_forensics_contract_top_residual_rejects_exact_pin_12(
+    top_residual: float, expected_violations: int
+) -> None:
+    contract = json.loads(
+        (ROOT / "answers/contracts/cvr_county_forensics_summary.json").read_text()
+    )
+    query = next(
+        rule["query"] for rule in contract["schema"][0]["quality"] if rule["id"] == "overvotes_k11"
+    )
+    row = f"""
+        SELECT true AS is_suppressed,
+               NULL::DOUBLE AS all_contests_overvotes,
+               NULL::DOUBLE AS all_contests_undervotes,
+               CAST({top_residual} AS DOUBLE) AS top_contest_residual_votes,
+               CAST({top_residual / 100.0} AS DOUBLE) AS top_contest_residual_vote_rate,
+               100.0 AS all_contests_residual_votes,
+               0.1 AS all_contests_residual_vote_rate
+    """
+    with duckdb.connect() as con:
+        assert (
+            con.execute(query.replace("${object}", f"({row})")).fetchone()[0] == expected_violations
+        )
