@@ -460,6 +460,29 @@ test("A state's ratios add up its counties, so the largest count as much as thei
   assert.doesNotMatch(texas.plainSentence, /IQR|OMB/);
 });
 
+test('the table of rejected mail ballots says where most of them had another ballot accepted, as the county page does', async () => {
+  const ask = { measure: 'mail_rejection_rate', year: 2024 } as const;
+  const rowOf = async (level: 'county' | 'state', state: string, name: RegExp) => {
+    const data = await getExploreData({ ...ask, level, state, pageSize: 200 });
+    return { data, row: data.rows.find((r) => name.test(r.name))! };
+  };
+  const { row: kent } = await rowOf('county', 'DE', /^Kent/);
+  const page = (await getCountyDetail('10001', 2024))!.measures.find((m) => m.key === ask.measure)!;
+  assert.equal(kent.repeatNote, 'Without 364 ballots from voters who already had another ballot accepted: 3.26%, typical');
+  assert.match(page.plainSentence, /364 were from voters who already had another ballot accepted\. Without those, about 3\.3 in every 100/);
+  const { data, row: michigan } = await rowOf('state', 'MI', /^Michigan/);
+  assert.match(michigan.repeatNote!, /: 1\.13%, typical$/);
+  assert.match(data.stateMapNote!, /would be typical in Michigan/);
+  assert.match((await getAllStatesSummary(2024, ask.measure)).tileMap.note!, /would be typical in Michigan/);
+
+  const other = await getExploreData({ measure: 'purge_rate', level: 'state', year: 2024 });
+  assert.ok(other.rows.every((r) => !('repeatNote' in r)) && !other.stateMapNote, 'only on rejected mail ballots');
+  const column = 'rejected_because_another_ballot_was_accepted';
+  const lines = (await exportExploreCsv({ ...ask, level: 'state', state: 'MI' })).csv.trim().split(/\r?\n/);
+  assert.ok(lines[0]!.endsWith(column) && lines[1]!.endsWith(',40419'));
+  assert.doesNotMatch((await exportExploreCsv({ measure: 'purge_rate', level: 'state' })).csv, new RegExp(column));
+});
+
 test('getExploreData keeps the asked level and names the levels that have numbers', async () => {
   const turnout = await getExploreData({ measure: 'turnout_rate', level: 'county', year: 2024 });
   assert.equal(turnout.level, 'county');

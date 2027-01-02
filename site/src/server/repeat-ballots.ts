@@ -2,7 +2,7 @@
 // ballot, but the voter's vote counts. Some states report many of those, so a page says how many there are, and its
 // opening doesn't rest on them.
 
-import { cleanNumeric, normalizeFips, str } from './analytics.js';
+import { cleanNumeric, formatMeasureValue, normalizeFips, str } from './analytics.js';
 import { blankedNumbers } from './blanked-numbers.js';
 import { MIN_TOWN_BASE, metricsByState, type CoreStore } from './core-store.js';
 import { loadDoubtful, mergeDoubtful } from './doubtful-numbers.js';
@@ -96,7 +96,7 @@ export function indexRepeats(rows: readonly Row[], corrections: readonly Row[] =
 const byTable = new WeakMap<Row[], RepeatIndex>();
 
 /** Each office's rejected mail ballots from voters who already had another ballot accepted, by its row in the survey. */
-async function loadRepeats(year: number): Promise<RepeatIndex> {
+export async function loadRepeats(year: number): Promise<RepeatIndex> {
   const rows = await loadOptionalParquetTable('timeseries', ['Year', 'eavs_row_id', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', REPEATS], { year });
   const known = byTable.get(rows);
   if (known) return known;
@@ -203,6 +203,14 @@ export function formatRateDrop(without: number, orig: number): string {
   return `${low}, not ${notHigh}`;
 }
 
+/** The line under a rate in a table: the rate without the repeats, and how that one compares. */
+export function noteRepeats(m: Pick<Metric, 'value' | 'numerator' | 'denominator'>, repeats: number | null, compare: Compare): string | null {
+  const without = m.value === null ? null : withoutRepeats(m.value, m, repeats, compare);
+  if (!without) return null;
+  const standing = without.status === 'no_comparison' ? '' : `, ${compare(without.rate).label.toLowerCase()}`;
+  return `Without ${repeats!.toLocaleString('en-US')} ballots from voters who already had another ballot accepted: ${formatMeasureValue(without.rate, 'percent')}${standing}`;
+}
+
 /** Adds the repeats to the rate's sentence, and marks a rate that is higher than most only because of them. */
 export function sayRepeats(m: StateMeasureCompare, repeats: number | null, compare: Compare): StateMeasureCompare {
   // Never append after Decision A2's trailing "See why." link or compute counterfactual math on unusual counts.
@@ -254,8 +262,9 @@ export function formatStatesHighByRepeats(
   return `Some were from voters who already had another ballot accepted. Without those ballots, the share rejected would ${outcome} in ${joinWords(items)}.`;
 }
 
-/** For a map of the rate: the states that are higher than most only because of the repeats. */
-export async function statesHighByRepeats(store: CoreStore, year: number): Promise<string> {
+/** For a map of the rate: the states that are higher than most only because of the repeats. Empty for other measures. */
+export async function statesHighByRepeats(store: CoreStore, year: number, measureKey: string = RATE): Promise<string> {
+  if (measureKey !== RATE) return '';
   const [repeats, allUnusual, stateUnusual] = await Promise.all([
     loadRepeats(year),
     loadUnusual(year),

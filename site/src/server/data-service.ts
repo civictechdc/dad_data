@@ -29,7 +29,7 @@ import { rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { loadMailReasonRows, partitionMailReasonsByCounty } from './mail-reasons.js';
-import { amongStates, tellRepeats } from './repeat-ballots.js';
+import { amongStates, loadRepeats, statesHighByRepeats, tellRepeats } from './repeat-ballots.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES, MUNICIPALITY_EAVS_STATES,
@@ -1667,6 +1667,8 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
     .sort((a, b) => a.stateName.localeCompare(b.stateName));
 
   const tileMap = buildStateTileMap(store, year, measureKey, await exploreUnusualSet(store, 'state', measureKey, year));
+  const repeatsNote = await statesHighByRepeats(store, year, measureKey);
+  if (repeatsNote) tileMap.note = [tileMap.note, repeatsNote].filter(Boolean).join(' ');
 
   return {
     year,
@@ -2515,13 +2517,17 @@ export async function getExploreData(params: ExploreQueryParams): Promise<Explor
   const { level, measureKey, year } = resolveExploreTarget(store, params);
   const unusual = await exploreUnusualSet(store, level, measureKey, year);
   const stateUnusual = level === 'state' ? unusual : await exploreUnusualSet(store, 'state', measureKey, year);
-  return exploreData(store, params, unusual, stateUnusual);
+  const repeats = measureKey === 'mail_rejection_rate' ? await loadRepeats(year) : undefined;
+  const answer = exploreData(store, params, unusual, stateUnusual, repeats);
+  const note = [answer.stateMapNote, await statesHighByRepeats(store, year, measureKey)].filter(Boolean).join(' ');
+  return note ? { ...answer, stateMapNote: note } : answer;
 }
 
 export async function exportExploreCsv(params: ExploreQueryParams): Promise<{ filename: string; csv: string }> {
   const store = await getCoreStore();
   const { level, measureKey, year } = resolveExploreTarget(store, params);
-  return exploreCsv(store, params, await exploreUnusualSet(store, level, measureKey, year));
+  const repeats = measureKey === 'mail_rejection_rate' ? await loadRepeats(year) : undefined;
+  return exploreCsv(store, params, await exploreUnusualSet(store, level, measureKey, year), repeats);
 }
 
 export { exportPostReleaseReviewsCsv, getPostReleaseReviews } from './post-release-reviews.js';

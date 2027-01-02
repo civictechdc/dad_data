@@ -9,6 +9,7 @@ import {
   formatRateDrop,
   formatStatesHighByRepeats,
   indexRepeats,
+  noteRepeats,
   repeatsIn,
   sayRepeats,
   withoutRepeats,
@@ -89,6 +90,16 @@ test('a rate that is high without them too keeps its place in the opening', () =
   assert.equal(said.onlyByRepeats, undefined);
   assert.match(standsOutIn('Test County', 2024, 'similar counties', [said], new Set()), /rejected/);
   assert.equal(notInSummary([said], new Set()), '');
+});
+
+test('a table names the rate without such ballots, and how that one compares', () => {
+  assert.equal(
+    noteRepeats(rate(), 200, compare),
+    'Without 200 ballots from voters who already had another ballot accepted: 1.02%, typical',
+  );
+  assert.match(noteRepeats(rate(), 100, compare)!, /: 2\.02%, higher than most$/);
+  assert.match(noteRepeats(rate(), 200, (v) => classifyVsPeers(v, []))!, /: 1\.02%$/, 'no comparison, no verdict');
+  for (const repeats of [null, 0, 29]) assert.equal(noteRepeats(rate(), repeats, compare), null);
 });
 
 test('a rate that is not higher than most is never called high by them', () => {
