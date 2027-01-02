@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { CoreStore } from '../core-store.js';
+import type { OptionalPanelLoader, Row } from '../topic-panels.js';
+import { residualCvrScannersPanels, RI_DS200_COLUMNS } from './residual-cvr-scanners-panel.js';
+
+function makeStore(): CoreStore {
+  const statesByAbbr = new Map([
+    ['CA', { abbr: 'CA', name: 'California', isTerritory: false }],
+    ['CO', { abbr: 'CO', name: 'Colorado', isTerritory: false }],
+    ['AK', { abbr: 'AK', name: 'Alaska', isTerritory: false }],
+    ['MD', { abbr: 'MD', name: 'Maryland', isTerritory: false }],
+    ['RI', { abbr: 'RI', name: 'Rhode Island', isTerritory: false }],
+    ['PR', { abbr: 'PR', name: 'Puerto Rico', isTerritory: true }],
+  ]);
+  const countiesByFips = new Map([
+    ['06075', { fips: '06075', stateAbbr: 'CA', name: 'San Francisco County' }],
+    ['08041', { fips: '08041', stateAbbr: 'CO', name: 'El Paso County' }],
+    ['24510', { fips: '24510', stateAbbr: 'MD', name: 'Baltimore city' }],
+    ['44007', { fips: '44007', stateAbbr: 'RI', name: 'Providence County' }],
+    ['44003', { fips: '44003', stateAbbr: 'RI', name: 'Kent County' }],
+  ]);
+  return { statesByAbbr, countiesByFips } as unknown as CoreStore;
+}
+
+function makeLoader(tables: Record<string, Row[]>): OptionalPanelLoader {
+  return async (name) => tables[name] ?? [];
+}
+
+function cvrRow(overrides: Partial<Row> = {}): Row {
+  return {
+    Year: 2024,
+    State_Abbr: 'CO',
+    geo_code: '08041',
+    election_type: 'general',
+    trust_lane: 'official',
+    county_fips_2022: '08041',
+    geo_grain: 'county',
+    canonical_geo_label: 'El Paso County, CO',
+    residual_reporting_mode: 'separable_explicit',
+    partial_cvr_coverage: false,
+    reconciled_vs_official: true,
+    reconciliation_grade: 'reconciled_strict_1pct',
+    top_contest_name: 'Presidential Electors',
+    top_contest_ballots_evaluated: 100000,
+    top_contest_residual_votes: 1500,
+    top_contest_residual_vote_rate: 0.015,
+    all_contests_ballot_evaluations: 1000000,
+    all_contests_undervotes: 120000,
+    all_contests_overvotes: 200,
+    all_contests_residual_votes: 120200,
+    all_contests_residual_vote_rate: 0.1202,
+    is_suppressed: false,
+    ...overrides,
+  };
+}
+
+function methodRow(overrides: Partial<Row> = {}): Row {
+  return {
+    Year: 2024,
+    State_Abbr: 'CO',
+    geo_code: '08041',
+    election_type: 'general',
+    trust_lane: 'official',
+    voting_method_group: 'mail_absentee',
+    county_fips_2022: '08041',
+    ballots_cast: 90000,
+    county_total_ballots: 100000,
+    ballot_share: 0.9,
+    is_suppressed: false,
+    ...overrides,
+  };
+}
+
+function riRow(overrides: Partial<Row> = {}): Row {
+  return {
+    state_abbr: 'RI',
+    county_fips_2022: '44007',
+    municipality_name: 'Providence',
+    election_year: 2018,
+    total_scans: 1000,
+    jam_scans: 2,
+    non_jam_error_scans: 78,
+    no_error_scan_type_count: 920,
+    duration_mean_sec: 3.2,
+    duration_median_sec: 3.0,
+    duration_p99_sec: 12.0,
+    ballot_sheets: 1,
+    bilingual_ballot_flag: true,
+    top_error_scan_type: 'Automatically rejected Ballot with Unreadable mark',
+    ...overrides,
+  };
+}
+
+test('empty tables gracefully yield zero panels', async () => {
+  const panels = await residualCvrScannersPanels(makeStore(), makeLoader({}));
+  assert.deepEqual(panels, []);
+});
+
+test('isolates official trust lane and excludes candidate-only, partial, quarantined, and inconsistent rows', async () => {
+  const rows: Row[] = [
+    cvrRow(),
+    // Must never leak into official totals:
+    cvrRow({ State_Abbr: 'CA', geo_code: '06075', trust_lane: 'third_party_mirror', all_contests_overvotes: 50000, all_contests_residual_votes: 170000 }),
+    cvrRow({ State_Abbr: 'MD', geo_code: '24510', trust_lane: 'civic_reference', all_contests_overvotes: 9000, all_contests_residual_votes: 129000 }),
+    cvrRow({ State_Abbr: 'CA', geo_code: '06075', residual_reporting_mode: 'candidate_selections_only', all_contests_undervotes: null, all_contests_overvotes: null, all_contests_residual_votes: null }),
+    cvrRow({ State_Abbr: 'CA', geo_code: '06075', partial_cvr_coverage: true }),
+    cvrRow({ State_Abbr: 'CA', geo_code: '06075', reconciliation_grade: 'overcount_quarantined', reconciled_vs_official: false }),
+    // Conflicting accounting identity (under + over != residual):
+    cvrRow({ State_Abbr: 'CA', geo_code: '06075', all_contests_undervotes: 1000, all_contests_overvotes: 200, all_contests_residual_votes: 5000 }),
+    // Sentinel / negative values:
+    cvrRow({ State_Abbr: 'MD', geo_code: '24510', all_contests_undervotes: -99, all_contests_overvotes: 20, all_contests_residual_votes: -79 }),
+  ];
+  const methods: Row[] = [
+    methodRow(),
+    methodRow({ voting_method_group: 'in_person_ed', ballots_cast: 10000, ballot_share: 0.1 }),
+    // Third-party method split must never attach to official row:
+    methodRow({ trust_lane: 'third_party_mirror', voting_method_group: 'early_in_person', ballots_cast: 50000, ballot_share: 0.5 }),
+  ];
+  const panels = await residualCvrScannersPanels(makeStore(), makeLoader({
+    'cvr-county-forensics-summary': rows,
+    'cvr-county-ballot-method-summary': methods,
+  }));
+  assert.equal(panels.length, 1);
+  const p = panels[0]!;
+  assert.equal(p.id, 'cvr-residual-breakdown');
+  assert.equal(p.table?.rows.length, 1);
+  const row = p.table!.rows[0]!;
+  assert.equal(row[0]!.text, 'El Paso County, CO');
+  assert.equal(row[0]!.to, '/places/co/08041');
+  assert.equal(row[3]!.text, '12.0%');
+  assert.equal(row[4]!.text, '0.02%');
+  assert.equal(row[5]!.text, '1.5%');
+  assert.equal(row[6]!.text, '90% mail, 10% Election Day');
+  assert.match(p.note ?? '', /2 third-party or civic-reference records/);
+  assert.match(p.note ?? '', /1 official record that lists only candidate choices/);
+  assert.match(p.note ?? '', /2 conflicting records were excluded/);
+  assert.match(p.text, /On the 1 record led by president/);
+  assert.doesNotMatch(p.note ?? '', /Presidential Electors/);
+  assert.doesNotMatch(`${p.heading} ${p.text} ${p.note}`, /\b(fraud|rigged|thrown out|tossed|caused)\b/i);
+});
+
+test('enforces k >= 11 suppression on suppressed flags and raw 1..10 cells', async () => {
+  const rows: Row[] = [
+    cvrRow({ State_Abbr: 'CO', geo_code: '08041', is_suppressed: true, all_contests_overvotes: null, all_contests_undervotes: null }),
+    cvrRow({ State_Abbr: 'CA', geo_code: '06075', canonical_geo_label: 'San Francisco County, CA', all_contests_undervotes: 5, all_contests_overvotes: 0, all_contests_residual_votes: 5 }),
+    cvrRow({ State_Abbr: 'MD', geo_code: '24510', canonical_geo_label: 'Baltimore city, MD', all_contests_undervotes: 500, all_contests_overvotes: 4, all_contests_residual_votes: 504 }),
+    cvrRow({
+      State_Abbr: 'AK',
+      geo_code: 'STATE:AK',
+      geo_grain: 'state',
+      county_fips_2022: null,
+      canonical_geo_label: 'Alaska (Statewide)',
+      top_contest_name: 'BM#1 - 23AMLS',
+      top_contest_residual_votes: 3,
+      all_contests_overvotes: 0,
+      all_contests_undervotes: 1000,
+      all_contests_residual_votes: 1000,
+    }),
+  ];
+  const methods: Row[] = [
+    methodRow({ State_Abbr: 'AK', geo_code: 'STATE:AK', voting_method_group: 'mail_absentee', ballots_cast: 5, county_total_ballots: 500, ballot_share: 0.01 }),
+    methodRow({ State_Abbr: 'AK', geo_code: 'STATE:AK', voting_method_group: 'in_person_ed', ballots_cast: 40, county_total_ballots: 50, ballot_share: 0.8 }),
+  ];
+  const panels = await residualCvrScannersPanels(makeStore(), makeLoader({
+    'cvr-county-forensics-summary': rows,
+    'cvr-county-ballot-method-summary': methods,
+  }));
+  assert.equal(panels.length, 1);
+  const p = panels[0]!;
+  // Only Alaska passes (0 overvotes kept distinct from suppressed; tiny top_contest_residual_votes=3 hidden).
+  assert.equal(p.table?.rows.length, 1);
+  const akRow = p.table!.rows[0]!;
+  assert.equal(akRow[0]!.text, 'Alaska (statewide)');
+  assert.equal(akRow[0]!.to, '/places/ak');
+  assert.equal(akRow[4]!.text, '0.00%');
+  assert.equal(akRow[5]!.text, 'Not given');
+  assert.equal(akRow[6]!.text, 'Not split by method');
+  assert.match(p.note ?? '', /3 privacy-hidden official records/);
+});
+
+test('RI 2018 DS200 panel avoids successful_scans, enforces identity, and stratifies sheet x language', async () => {
+  assert.equal(RI_DS200_COLUMNS.includes('successful_scans' as never), false);
+  const riRows: Row[] = [
+    riRow(),
+    riRow({ municipality_name: 'Central Falls', ballot_sheets: 2, bilingual_ballot_flag: true, total_scans: 500, jam_scans: 0, non_jam_error_scans: 55, no_error_scan_type_count: 445 }),
+    riRow({ municipality_name: 'Warwick', county_fips_2022: '44003', ballot_sheets: 1, bilingual_ballot_flag: false, total_scans: 1000, jam_scans: 1, non_jam_error_scans: 60, no_error_scan_type_count: 939, top_error_scan_type: 'Voter Accepted Blank Ballot' }),
+    // Bad identity row must be excluded:
+    riRow({ total_scans: 100, jam_scans: 5, non_jam_error_scans: 10, no_error_scan_type_count: 90 }),
+    // NULL / sentinel row must be excluded:
+    riRow({ total_scans: -99 }),
+  ];
+  const panels = await residualCvrScannersPanels(makeStore(), makeLoader({
+    'ri-2018-ds200-scanner-calibration': riRows,
+  }));
+  assert.equal(panels.length, 2);
+  const [barPanel, tablePanel] = panels;
+  assert.equal(barPanel!.id, 'ri-2018-ds200-error-types');
+  assert.equal(tablePanel!.id, 'ri-2018-ds200-calibration');
+  assert.equal(tablePanel!.table?.rows.length, 3);
+  assert.equal(tablePanel!.table!.rows[0]![0]!.text, '1 sheet · English only');
+  assert.equal(tablePanel!.table!.rows[2]![0]!.text, '2 sheets · Bilingual');
+  assert.equal(tablePanel!.table!.rows[2]![5]!.text, '11.0%');
+  assert.match(tablePanel!.note ?? '', /one state, one 2018 election, and one scanner model/i);
+  assert.match(tablePanel!.note ?? '', /not how long voters waited/i);
+  assert.match(tablePanel!.note ?? '', /2 rows excluded/);
+  assert.match(tablePanel!.note ?? '', /Providence County/);
+  // Minor alert types (<10 scanners) roll cleanly into "Other alert".
+  assert.equal(barPanel!.bars?.length, 1);
+  assert.match(barPanel!.bars![0]!.label, /^Other alert/);
+});
