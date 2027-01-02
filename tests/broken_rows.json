@@ -679,7 +679,7 @@
     {"row": {"number": 9000.0, "usual_number": 1000.0, "lowest_other": 900.0, "highest_other": 1100.0}, "wrong": {"usual_number": 5000.0}}
   ],
   "transparency_scorecard_jurisdiction.blank_and_anomaly_of_applicable_share:fits_counts": [
-    {"row": {"n_applicable": 32, "n_blank": 1, "blank_and_anomaly_of_applicable_share": 0.03125}, "wrong": {"n_applicable": -1, "n_blank": -1, "blank_and_anomaly_of_applicable_share": 0.0}}
+    {"row": {"n_applicable": 32, "n_blank": 2, "n_blank_other": 1, "blank_and_anomaly_of_applicable_share": 0.03125}, "wrong": {"n_blank_other": 0}}
   ],
   "transparency_scorecard_jurisdiction.blank_and_anomaly_share:fits_counts": [
     {"row": {"n_asked": 42, "n_blank": 3, "blank_and_anomaly_share": 0.07142857142857142}, "wrong": {"n_asked": -1, "n_blank": -1, "blank_and_anomaly_share": 1.0}}
@@ -700,13 +700,17 @@
     {"row": {"n_asked": 31, "n_reported": 26, "reported_share": 0.8387096774193549}, "wrong": {"n_asked": -1, "n_reported": -1, "reported_share": 0.0}}
   ],
   "transparency_scorecard_jurisdiction.scorecard-jur-applicable-conservation": [
-    {"row": {"n_asked": 31, "n_applicable": 0, "n_not_applicable": 30, "n_valid_skip": 1}, "wrong": {"n_asked": -1, "n_applicable": -1, "n_not_applicable": -1, "n_valid_skip": -1}}
+    {"row": {"n_asked": 31, "n_applicable": 0, "n_not_applicable": 29, "n_valid_skip": 1, "n_blank": 1, "n_blank_other": 1}, "wrong": {"n_applicable": 1}},
+    {"row": {"n_asked": 31, "n_applicable": 0, "n_not_applicable": 29, "n_valid_skip": 1, "n_blank": 1, "n_blank_other": 1}, "wrong": {"n_blank": 0}}
   ],
   "transparency_scorecard_jurisdiction.scorecard-jur-asked-conservation": [
     {"row": {"n_asked": 31, "n_reported": 0, "n_not_available": 0, "n_not_applicable": 30, "n_valid_skip": 1, "n_blank": 0}, "wrong": {"n_asked": -1, "n_reported": -1, "n_not_available": -1, "n_not_applicable": 3, "n_valid_skip": -1, "n_blank": -1}}
   ],
   "transparency_scorecard_jurisdiction.valid_skip_share:fits_counts": [
     {"row": {"n_asked": 37, "n_valid_skip": 5, "valid_skip_share": 0.13513513513513514}, "wrong": {"n_asked": -1, "n_valid_skip": -1, "valid_skip_share": 0.0}}
+  ],
+  "transparency_scorecard_state.blank_and_anomaly_of_applicable_share:fits_counts": [
+    {"row": {"blank": 3, "blank_other": 2, "negative_anomaly": 1, "applicable_cells": 32, "blank_and_anomaly_of_applicable_share": 0.0625}, "wrong": {"blank_other": 0}}
   ],
   "transparency_scorecard_state.not_applicable_share:fits_counts": [
     {"row": {"not_applicable": 263, "asked_cells": 2325, "not_applicable_share": 0.11311827956989247}, "wrong": {"not_applicable": -1, "asked_cells": -1, "not_applicable_share": 0.0}}
@@ -724,7 +728,8 @@
     {"row": {"reported": 12, "asked_cells": 37, "reported_share": 0.32432432432432434}, "wrong": {"reported": -1, "asked_cells": 1000, "reported_share": 1.0}}
   ],
   "transparency_scorecard_state.scorecard-state-applicable-cells": [
-    {"row": {"not_applicable": 0, "valid_skip": 0, "asked_cells": 37, "applicable_cells": 37}, "wrong": {"not_applicable": -1, "valid_skip": -1, "asked_cells": -1, "applicable_cells": -1}}
+    {"row": {"not_applicable": 0, "valid_skip": 0, "asked_cells": 37, "blank": 2, "blank_other": 1, "applicable_cells": 36}, "wrong": {"applicable_cells": 37}},
+    {"row": {"not_applicable": 0, "valid_skip": 0, "asked_cells": 37, "blank": 2, "blank_other": 1, "applicable_cells": 36}, "wrong": {"blank": 0}}
   ],
   "transparency_scorecard_state.scorecard-state-asked-cells": [
     {"row": {"total_cells": 42, "not_asked": 0, "asked_cells": 42}, "wrong": {"total_cells": -1, "not_asked": -1, "asked_cells": -1}}
