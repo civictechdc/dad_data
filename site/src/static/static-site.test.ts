@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import { townPath } from '../places.js';
+import { TOPICS } from '../server/topics.js';
 import type { CountyDetailResponse } from '../server/types.js';
 import { fits, savedAnswer } from './files.js';
 import { answerFrom, pastYearsFile, readPastYears } from './past-years.js';
@@ -169,6 +170,39 @@ test('Every place, topic, finding and table has a page and an answer', () => {
   );
   has('/404.html');
   has('/.nojekyll');
+});
+
+test('A page asks for its own answer early, unless that is a large one', () => {
+  const preloadTag = (page: string) =>
+    /<link\b[^>]*\brel="preload"[^>]*\bas="fetch"[^>]*>/.exec(fs.readFileSync(path.join(SITE, page), 'utf-8'))?.[0];
+  const early = (page: string) => {
+    const tag = preloadTag(page);
+    if (!tag) return undefined;
+    const match = /^<link rel="preload" as="fetch" href="([^"]+)" crossorigin fetchpriority="low" \/>$/.exec(tag);
+    assert.ok(match, `${page} preload tag must include crossorigin and fetchpriority="low": ${tag}`);
+    return match[1];
+  };
+  const expected = (answer: string) => (fs.statSync(path.join(SITE, answer)).size > 500_000 ? undefined : answer);
+  const home = read('/api/ddk/summary.json');
+  const county = read('/api/search-index.json').counties[0];
+  const place = `/places/${county.stateAbbr.toLowerCase()}`;
+  const stateAnswer = `/api${place.replace('places', 'places/state')}.json`;
+  const countyAnswer = `/api/places/county/${county.fips}.json`;
+  assert.equal(early('/index.html'), expected('/api/ddk/summary.json'));
+  assert.equal(early(`${place}/index.html`), expected(stateAnswer));
+  assert.equal(early(`${place}/${county.fips}.html`), expected(countyAnswer));
+  assert.ok(fs.statSync(path.join(SITE, '/api/method.json')).size > 500_000, '/api/method.json should exceed 500 KB');
+  assert.equal(early('/how-we-know.html'), undefined);
+  for (const t of home.topics) {
+    assert.equal(early(`/topics/${t.slug}.html`), expected(`/api/topics/${t.slug}.json`), t.slug);
+  }
+  assert.notEqual(early('/questions/mail.html'), '/api/questions/mail.json');
+  assert.equal(early('/questions/uocava.html'), expected('/api/questions/uocava.json'));
+  for (const q of home.questions) {
+    const lead = TOPICS.find((t) => t.leadQuestion === q.slug);
+    const answer = lead ? `/api/topics/${lead.slug}.json` : `/api/questions/${q.slug}.json`;
+    assert.equal(early(`/questions/${q.slug}.html`), expected(answer), q.slug);
+  }
 });
 
 test('A shared link shows the page it leads to, with a picture', { skip: !process.env.SITE_URL && 'needs a build with SITE_URL' }, () => {

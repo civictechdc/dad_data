@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom';
+import ts from 'typescript';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { CITY_BY_ZIP, parseDistrictQuery, searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
@@ -650,4 +652,126 @@ test('sesw4dd-iqwt: underscore-delimited EAVS columns and erratum IDs match jarg
     assert.equal(res.totalCount, 0, partial);
     assert.equal(res.bestMatch, null, partial);
   }
+});
+
+function runtimeImportSpecifiers(code: string, filePath: string): string[] {
+  const scriptKind = filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(filePath, code, ts.ScriptTarget.Latest, false, scriptKind);
+  const specifiers: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
+      const clause = node.importClause;
+      const typeOnly =
+        clause !== undefined &&
+        (clause.isTypeOnly ||
+          (!clause.name &&
+            clause.namedBindings !== undefined &&
+            ts.isNamedImports(clause.namedBindings) &&
+            clause.namedBindings.elements.length > 0 &&
+            clause.namedBindings.elements.every((el) => el.isTypeOnly)));
+      if (!typeOnly) specifiers.push(node.moduleSpecifier.text);
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+      const clause = node.exportClause;
+      const typeOnly =
+        node.isTypeOnly ||
+        (clause !== undefined &&
+          ts.isNamedExports(clause) &&
+          clause.elements.length > 0 &&
+          clause.elements.every((el) => el.isTypeOnly));
+      if (!typeOnly) specifiers.push(node.moduleSpecifier.text);
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      !node.isTypeOnly &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      ts.isStringLiteralLike(node.moduleReference.expression)
+    ) {
+      specifiers.push(node.moduleReference.expression.text);
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments.length >= 1 &&
+      ts.isStringLiteralLike(node.arguments[0]!)
+    ) {
+      specifiers.push(node.arguments[0]!.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return specifiers;
+}
+
+const isExistingFile = (p: string): boolean => fs.statSync(p, { throwIfNoEntry: false })?.isFile() === true;
+
+function resolveRelativeRuntimeImport(fromFile: string, specifier: string): string | undefined {
+  const clean = specifier.replace(/[?#].*$/, '');
+  const base = path.resolve(path.dirname(fromFile), clean);
+  const candidates = /\.jsx?$/.test(base)
+    ? [base.replace(/\.jsx?$/, '.ts'), base.replace(/\.jsx?$/, '.tsx'), base]
+    : [base, `${base}.ts`, `${base}.tsx`, `${base}.json`];
+  candidates.push(path.join(base, 'index.ts'), path.join(base, 'index.tsx'));
+  return candidates.find(isExistingFile);
+}
+
+test('Search downloads its own code only, not the data and lists of corrections behind the numbers', () => {
+  assert.deepEqual(
+    runtimeImportSpecifiers(
+      [
+        "import { type Foo } from './core-store.js';",
+        "import type { Bar } from './sources.js';",
+        "export { type Baz } from './core-store.js';",
+        'export type * from "./sources.js";',
+        "import x from '../data/big.json' with { type: 'json' };",
+        'import "./side-effect.js";',
+        'export * from "./re-export.js";',
+        "const f = () => import('node:fs');",
+        'void x; void f;',
+      ].join('\n'),
+      'synthetic.ts',
+    ),
+    ['../data/big.json', './side-effect.js', './re-export.js', 'node:fs'],
+  );
+
+  const from = path.resolve(import.meta.dirname, 'search.ts');
+  const reachedFrom = new Map<string, string | null>([[from, null]]);
+  const bareImports: Array<{ specifier: string; fromFile: string }> = [];
+  for (const file of reachedFrom.keys()) {
+    if (!/\.tsx?$/.test(file)) continue;
+    for (const specifier of runtimeImportSpecifiers(fs.readFileSync(file, 'utf-8'), file)) {
+      if (!specifier.startsWith('.')) {
+        bareImports.push({ specifier, fromFile: file });
+        continue;
+      }
+      const found = resolveRelativeRuntimeImport(file, specifier);
+      assert.ok(found, `${specifier} in ${file}`);
+      if (!reachedFrom.has(found)) reachedFrom.set(found, file);
+    }
+  }
+  const chain = (file: string, seen = new Set<string>()): string => {
+    if (seen.has(file)) return path.basename(file);
+    seen.add(file);
+    const parent = reachedFrom.get(file);
+    return [parent && chain(parent, seen), path.basename(file)].filter(Boolean).join(' > ');
+  };
+  const files = [...reachedFrom.keys()];
+  assert.ok(files.some((f) => f.endsWith('measure-specs.ts')), 'the imports were followed');
+  assert.ok(files.some((f) => f.endsWith('search_words.json')), 'import attributes (with { type: "json" }) were followed');
+
+  const nodeImport = bareImports.find(({ specifier }) => specifier.startsWith('node:') || isBuiltin(specifier));
+  assert.equal(
+    nodeImport && `${chain(nodeImport.fromFile)} > ${nodeImport.specifier}`,
+    undefined,
+    'browser search must not import Node built-ins',
+  );
+
+  const banned = files.find((f) => {
+    const base = path.basename(f);
+    return base === 'sources.ts' || base === 'core-store.ts' || base.endsWith('.csv');
+  });
+  assert.equal(banned && chain(banned), undefined, 'this import brings server data or corrections into search');
+
+  const largeAsset = files.find((f) => !/\.tsx?$/.test(f) && fs.statSync(f).size > 100_000);
+  assert.equal(largeAsset && chain(largeAsset), undefined, 'this import brings a >100 KB data asset into search');
+
+  const size = files.reduce((sum, f) => sum + fs.statSync(f).size, 0);
+  assert.ok(size < 400_000, `the source files that search needs add up to ${size} bytes`);
 });

@@ -6,7 +6,6 @@ import {
   COUNTY_AND_BOARD_EAVS_STATES,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
   MUNICIPALITY_EAVS_STATES,
-  MIN_WAIT_ANSWERS,
   STATEWIDE_EAVS_STATES,
   str,
   type SurveyWait,
@@ -17,6 +16,7 @@ import type { LanguageTowns } from './equal-access-panels.js';
 import type { LawsByRule } from './law-in-force.js';
 import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
+import { MEASURE_SPECS, type MeasureSpec } from './measure-specs.js';
 import type { RejectedFor } from './provisional-reasons.js';
 import { isPaperlessForAll } from './paperless.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
@@ -28,240 +28,10 @@ import type { ReportingTrend } from './survey-series.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import { BASIS_WORDS, commonBasis, turnoutOn, type DenominatorBasis, type TurnoutFacts, type WithBasis } from './turnout.js';
 import type { CompanionCoverage } from './topics.js';
-import type { FindingDetail, MeasureOption, MeasureUnit, RegistryMetrics, VcuJurisdictionRow } from './types.js';
+import type { FindingDetail, MeasureOption, RegistryMetrics, VcuJurisdictionRow } from './types.js';
 
 export { boolVal, normalizeFips, str } from './analytics.js';
-export { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR };
-
-export interface MeasureSpec {
-  key: string;
-  label: string;
-  shortLabel: string;
-  unit: MeasureUnit;
-  topicSlug: string;
-  description: string;
-  formula: string;
-  eavsItems: string;
-  source: string;
-  nounPlural: string;
-  /** For a share: what happened to them, after nounPlural. */
-  said?: string;
-  /** For a rate: the sentence for a count of zero, which "0.0 for every 1,000 votes" hides. */
-  none?: string;
-  levelSupport: 'both' | 'state';
-  /** For a count per something, what it is counted per, e.g. "poll worker". */
-  per?: string;
-}
-
-export const MEASURE_SPECS: Record<string, MeasureSpec> = {
-  mail_rejection_rate: {
-    key: 'mail_rejection_rate',
-    label: 'Mail ballots rejected',
-    shortLabel: 'Mail rejection',
-    unit: 'percent',
-    topicSlug: 'mail-voting',
-    description: 'Of the mail ballots sent back, the share not counted.',
-    formula: 'Rejected mail ballots ÷ Returned mail ballots (C9a ÷ C1b)',
-    eavsItems: 'C1b, C9a, C9b–C9t',
-    source: 'Federal election survey (EAVS)',
-    nounPlural: 'returned mail ballots',
-    said: 'were rejected',
-    levelSupport: 'both',
-  },
-  mail_return_rate: {
-    key: 'mail_return_rate',
-    label: 'Mail ballots returned',
-    shortLabel: 'Mail return',
-    unit: 'percent',
-    topicSlug: 'mail-voting',
-    description: 'Of the mail ballots sent to voters, the share that came back. Places that mail every voter a ballot are compared only with each other, because many of those ballots go unused.',
-    formula: 'Returned mail ballots ÷ Transmitted mail ballots (C1b ÷ C1a)',
-    eavsItems: 'C1a, C1b',
-    source: 'Federal election survey (EAVS)',
-    nounPlural: 'sent mail ballots',
-    said: 'came back',
-    levelSupport: 'both',
-  },
-  purge_rate: {
-    key: 'purge_rate',
-    label: 'Taken off the voter list',
-    shortLabel: 'Taken off the list',
-    unit: 'percent',
-    topicSlug: 'voter-rolls',
-    description: 'Of the people on the voter list, the share taken off in the two years before the election.',
-    formula: 'Total removals ÷ Total registered voters (A12a ÷ A1a)',
-    eavsItems: 'A1a, A12a–A12k',
-    source: 'Federal election survey (EAVS)',
-    nounPlural: 'registered voters',
-    said: 'were taken off the list',
-    levelSupport: 'both',
-  },
-  nonvoting_removal_rate: {
-    key: 'nonvoting_removal_rate',
-    label: 'Removed after no reply and no vote',
-    shortLabel: 'Removed after no reply and no vote',
-    unit: 'percent',
-    topicSlug: 'voter-rolls',
-    description: 'Of the people on the voter list, the share taken off after not answering a mailed address check and not voting in two federal general elections. In 2006 the survey asked only about not voting in two such elections in a row.',
-    formula: 'Failure-to-respond removals ÷ Total registered voters (A12e ÷ A1a)',
-    eavsItems: 'A1a, A12e, A10a',
-    source: 'Federal election survey (EAVS)',
-    nounPlural: 'registered voters',
-    said: 'were taken off after not answering an address check and not voting',
-    levelSupport: 'both',
-  },
-  provisional_rejection_per_1k: {
-    key: 'provisional_rejection_per_1k',
-    label: 'Provisional ballots rejected per 1,000 votes',
-    shortLabel: 'Provisional ballots rejected',
-    unit: 'per1k',
-    topicSlug: 'votes',
-    description: 'Provisional ballots not counted, for every 1,000 votes cast.',
-    formula: '(Rejected provisional ballots ÷ Total turnout) × 1,000 (E1d ÷ F1a)',
-    eavsItems: 'E1a, E1d, F1a',
-    source: 'Federal election survey (EAVS)',
-    nounPlural: 'votes cast',
-    none: 'no provisional ballots were rejected',
-    levelSupport: 'both',
-  },
-  uocava_rejection_rate: {
-    key: 'uocava_rejection_rate',
-    label: 'Military and overseas ballots rejected',
-    shortLabel: 'Military and overseas',
-    unit: 'percent',
-    topicSlug: 'votes',
-    description: 'Of the ballots sent back by military and overseas voters, the share not counted. Shown for states only.',
-    formula: 'Rejected UOCAVA ballots ÷ Returned UOCAVA ballots (B24a ÷ B11a)',
-    eavsItems: 'B5a, B11a, B24a',
-    source: 'Federal election survey (EAVS)',
-    nounPlural: 'returned overseas and military ballots',
-    said: 'were rejected',
-    levelSupport: 'state',
-  },
-  wait_minutes: {
-    key: 'wait_minutes',
-    label: 'Average wait at the polls',
-    shortLabel: 'Wait at the polls',
-    unit: 'minutes',
-    topicSlug: 'polling-places',
-    description: `Direct weighted average of how long people who voted in person said they waited, from a national survey of about 200 voters per state (not a modeled estimate). Where fewer than ${MIN_WAIT_ANSWERS} people in a county answered, we show the average for the whole state. MIT’s own Elections Performance Index also counts people who dropped off a mail ballot (such as in Colorado, Hawaii, Oregon, Utah and Washington) and uses exact written-in times over an hour, so its averages can be lower where many vote by mail.`,
-    formula: `Direct weighted SPAE mean for the county (n ≥ ${MIN_WAIT_ANSWERS}), else for the state (no MRP model)`,
-    eavsItems: 'SPAE question 12',
-    source: 'Survey of the Performance of American Elections (MIT)',
-    nounPlural: 'in-person voters',
-    levelSupport: 'both',
-  },
-  voters_per_pollworker: {
-    key: 'voters_per_pollworker',
-    label: 'Voters per poll worker',
-    shortLabel: 'Voters / poll worker',
-    unit: 'ratio',
-    topicSlug: 'machines',
-    description: 'People who voted in person, on Election Day or early, for each poll worker. For a state, this is all its voters in person divided by all its poll workers.',
-    formula: 'In-person voters, Election Day and early ÷ Total poll workers ((F1b + F1f) ÷ D7a)',
-    eavsItems: 'D7a, F1b, F1f',
-    source: 'Federal election survey (EAVS)',
-    nounPlural: 'voters',
-    per: 'poll worker',
-    levelSupport: 'both',
-  },
-  reporting_score: {
-    key: 'reporting_score',
-    label: 'Reporting score',
-    shortLabel: 'Reporting score',
-    unit: 'score',
-    topicSlug: 'records',
-    description: "Of the federal survey's main questions that apply to an office, the share it answered with a number. For a state, every office counts the same, whether it has a hundred voters or a million.",
-    formula: 'Reported applicable items ÷ Total applicable items',
-    eavsItems: 'All applicable EAVS sections A–F',
-    source: 'Our reporting scorecard, from EAVS',
-    nounPlural: 'survey questions',
-    levelSupport: 'both',
-  },
-  turnout_rate: {
-    ...BASIS_WORDS.uf_vep,
-    key: 'turnout_rate',
-    label: 'Voter turnout',
-    shortLabel: 'Turnout',
-    unit: 'percent',
-    topicSlug: 'votes',
-    formula: `${BASIS_WORDS.uf_vep.formula}. Where nobody has estimated those, ÷ voting-age citizens (Census Bureau), and the page says so`,
-    eavsItems: 'F1a, UF VEP, ACS CVAP',
-    said: 'cast a ballot',
-    levelSupport: 'state',
-  },
-  voters_per_polling_place: {
-    key: 'voters_per_polling_place',
-    label: 'Voters per polling place',
-    shortLabel: 'Voters / polling place',
-    unit: 'ratio',
-    topicSlug: 'polling-places',
-    description: 'People who voted in person on Election Day, for each polling place open that day.',
-    formula: 'Election Day in-person voters ÷ Election Day polling places (F1b ÷ D3a)',
-    eavsItems: 'F1b, D3a',
-    source: 'Federal election survey (EAVS)',
-    nounPlural: 'voters',
-    per: 'polling place',
-    levelSupport: 'both',
-  },
-  dropboxes_per_100k: {
-    key: 'dropboxes_per_100k',
-    label: 'Drop boxes before Election Day per 100,000 voters',
-    shortLabel: 'Drop boxes',
-    unit: 'per100k',
-    topicSlug: 'polling-places',
-    description: 'Ballot drop boxes open before Election Day, for every 100,000 active registered voters. Boxes there on Election Day only are left out, because some places count one at every polling place and others do not. Some states do not allow drop boxes.',
-    formula: '(Drop boxes used before Election Day ÷ Active registered voters) × 100,000 (C5a ÷ A1b, or C3a where C5a is blank)',
-    eavsItems: 'C3a, C5a, A1b',
-    source: 'Federal election survey (EAVS)',
-    nounPlural: 'registered voters',
-    none: 'no drop boxes were open before Election Day',
-    levelSupport: 'both',
-  },
-  spending_per_voter: {
-    key: 'spending_per_voter',
-    label: 'Election spending per voter, per year',
-    shortLabel: 'Spending per voter',
-    unit: 'dollars',
-    topicSlug: 'money',
-    description:
-      'What local offices spent on elections in a year, for each active registered voter. It is averaged over four years, because buying machines makes one year look high. Each state counts different costs, so compare counties within one state. Smaller counties often spend more per voter because fixed election costs are spread across fewer voters. For a state, this is what its counties spent together, divided by all their voters.',
-    formula: '(Four years of election spending ÷ 4) ÷ Active registered voters',
-    eavsItems: 'State and county budgets, A1b',
-    source: 'State-published county budgets',
-    nounPlural: 'active registered voters',
-    levelSupport: 'both',
-  },
-  disability_turnout_gap: {
-    key: 'disability_turnout_gap',
-    label: 'Turnout gap for voters with disabilities',
-    shortLabel: 'Disability turnout gap',
-    unit: 'points',
-    topicSlug: 'equal-access',
-    description:
-      'Turnout of people without a disability, minus turnout of people with one. Estimated from a Census survey and shown for states only.',
-    formula: 'Turnout without a disability − Turnout with a disability (CPS, adjusted to official turnout)',
-    eavsItems: 'Census CPS Voting Supplement',
-    source: 'Census voting survey, adjusted to official turnout',
-    nounPlural: 'eligible voters',
-    levelSupport: 'state',
-  },
-  no_president_vote_rate: {
-    key: 'no_president_vote_rate',
-    label: 'Ballots with no countable vote for president',
-    shortLabel: 'No countable vote',
-    unit: 'percent',
-    topicSlug: 'votes',
-    description:
-      'Of all ballots, the share with no vote for president that could be counted. The voter skipped it, or marked too many choices. We have this from only some states.',
-    formula: 'Ballots with no countable vote for president ÷ All ballots in the presidential returns',
-    eavsItems: 'MIT Election Data and Science Lab returns',
-    source: 'Certified results, from MIT Election Lab',
-    nounPlural: 'ballots',
-    said: 'had no countable vote for president',
-    levelSupport: 'state',
-  },
-};
+export { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, MEASURE_SPECS, SURVEY_ITEM_YEAR, type MeasureSpec };
 
 export interface CountyYearRecord extends RegistryMetrics {
   year: number;
