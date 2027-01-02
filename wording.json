@@ -1247,9 +1247,10 @@
   },
   "state_election_legislation": {
     "limitations": [
-      "An introduced bill is not enacted law, so the table counts the two apart.",
-      "LegiScan and the National Conference of State Legislatures choose election bills by different rules, so the table has both counts and their difference.",
-      "LegiScan's numbers put all bills of a two-year session in its first year. In a state with such sessions, one year can look very busy and the next almost empty.",
+      "An introduced bill is not enacted law, so the table counts the two apart. Enacted counts include adopted resolutions, not only statutes, and resolutions usually don't make law.",
+      "The table has two counts and their difference. National Conference of State Legislatures staff choose the bills on their list. From LegiScan, we search titles, summaries and subjects for words such as \"election\" and \"ballot\".",
+      "Our search also finds bills that only mention an election: in Georgia's 2025 laws, 65 of 94 matched acts are local property tax breaks whose titles say residents must vote on them. Don't rank states by this count.",
+      "LegiScan puts all bills of a two-year session in its first year, so one year can look busy and the next almost empty. To compare states, add an odd year and the next year; New Jersey starts in even years.",
       "Federal Congress rows appear under US with an empty state code and no state-legislature counts from the National Conference of State Legislatures.",
       "Territories are not covered, and an empty cell means a source has no count for that year, not zero bills."
     ],

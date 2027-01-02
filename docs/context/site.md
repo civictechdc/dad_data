@@ -1,7 +1,7 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (`site/src/`, `58` `*.test.ts*` files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
-- **Last verified commit:** `dda283db` (2026-12-31)
+- **Owned paths:** `site/**` (`site/src/`, `63` `*.test.ts*` files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Last verified commit:** `561764ce` (2027-01-02)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
 
@@ -10,7 +10,7 @@
 `site/` builds and serves `vote.civictechdc.org` using React 19, TypeScript 5.8, Vite 8, Tailwind v4, Express 5, and `hyparquet` (`hyparquet-compressors`).
 The site runs in two modes from the same data core: a live Express 5 server (`dist/server.js`) and a plain-file static export (`site/src/static/build.ts` -> `dist/site/`).
 Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curated CSVs from `answers/assets/` during `npm run build`.
-`site/src/server/data-service.ts` (`2,728L`) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
+`site/src/server/data-service.ts` (`2,706L`) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
 `site/src/normalize.ts` (`933L`, with `site/src/tenex-text.ts`) and `site/src/data/feeds.json` (`1,550L`) are the **canonical wait-time feed contract** shared with `tools/wait_time_poller` (`expert-silver-tools`), while `site/src/server/wait-times.ts` (`864L`) now consumes the Worker's `GET /latest` snapshot when `WAIT_TIME_POLLER_LATEST_URL` is configured.
 `.github/workflows/site.yml` gates `site/**` and every file outside it that the site's tests read (`answers/assets/**`, `answers/contracts/**`, `functions/**`, `catalog.json`, `wording.json`) with `tsc --noEmit`, unit + live tests, Express Playwright E2E, static build/tests, and static Playwright E2E + smoke checks.
 
@@ -18,15 +18,16 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
 - Server data & analytics layer:
-  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (`2,728L`) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (`2,706L`) — Parquet column projections, `CoreStore` assembly, and test injection seam.
   - `site/src/server/types.ts` (`962L`) defines responses shared by the server and browser.
   - `site/src/server/auditability.ts:indexAuditability` & `site/src/server/epistemic-signals.ts:possibleExplanations` — election auditability backdrop (`AuditabilityBackdrop.tsx`) and epistemic signal tiers surfaced across state, county, and finding pages.
   - `site/src/server/registry-context.ts:registryLocalContextFacts` (`83L`) — County pages for 2024+ show official 2026 lists as background; only a reported count carries city coverage; Milwaukee's saved date applies only to polling places; equal access omits claims when zero VA localities qualify.
   - `site/src/server/explore.ts:exploreData` (`522L`) — "Chart and compare" ranking, filters, and download; `site/src/server/peers.ts:compareWithSimilar` (`93L`, `fa73911`) — compares mail ballot return shares only among places that mail every voter one (`mailingEveryone`) or among the rest.
   - `site/src/server/findings.ts:buildFindings` (`890L`), `site/src/server/pattern-findings.ts:buildPatternFindings` (`545L`), `site/src/server/finding-parts.ts:FINDING_RULES` (`91L`), `site/src/server/finding-rules.ts:isListed` (`58L`).
   - `site/src/server/place-notes.ts:fixRuleSentence` (`47L`), `site/src/checks-words.ts:checksWords` (`27L`), `site/src/server/state-rules.ts:rulesOfState` (`76L`), `site/src/server/election-kind.ts:isSameKindOfElection`, `site/src/server/paperless.ts:paperlessSeries`, `site/src/server/reporting.ts:buildStateReportingSummary` (`257L`).
+  - `site/src/server/records-panels.ts:missingForStatesPanels` & `equipmentGapPanels` (`126L`) — Records-page panels listing whole-state missing survey counts (gated by `MOST_VOTERS` voter share and distinguishing worked-out `legal_minimum` counts from `whole_state` zero placeholders) and state-by-state Verified Voting equipment comparison gaps (dynamically keyed on `store.equipmentYear`); `site/src/server/topic-panels.ts:darkGoldDreOfficePanel` (`890L`) now serves the machines page.
   - `site/src/server/survey-series.ts:reportingTrendPanels` & `motorVehiclePanels` (`259L`) + `site/src/client/components/TrendChart.tsx:TrendChart` (`220L`).
-  - `site/src/server/topics.ts:ELECTION_RECORD_TABLES` & `site/src/server/data-library.ts:loadCompanionCoverage` (`1c2de11` lists `stage_reconciliation_county` in site checks); `site/src/server/topic-pages.ts:buildTopicCards` (`968L`).
+  - `site/src/server/topics.ts:ELECTION_RECORD_TABLES` & `site/src/server/data-library.ts:loadCompanionCoverage` (`1c2de11` lists `stage_reconciliation_county` in site checks); `site/src/server/topic-pages.ts:buildTopicCards` (`904L`).
   - `site/src/server/wait-times.ts:summarizeTenexHourlyCheckins` & `site/src/server/wait-times.ts:STANDBY_WAIT_TIMES_SNAPSHOT` (`864L`, `52bf9e4`, `7b8ddf7`, `dd-oddw` closed) — Tenex hourly check-in summarizer plus optional `WAIT_TIME_POLLER_LATEST_URL` HTTPS consumer (strict origin/TLD validation, redirect blocking, bounded timeout & `16 MiB` cap, null-prototype record hardening, `projectTelemetry` PII allowlist projection, Burlington NJ `34005` `feed_id` dual-scale separation, fail-closed standby; `site/src/server/sources.ts` & `site/src/static/sources.ts` parity; `site/src/server/wait-times.test.ts` `992L`).
   - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (`986L`), `site/src/server/errata-match.ts:erratumMatchesPlace` (`108L`, zero-import browser-safe leaf), `site/src/server/missing.ts:showCount` (`191L`), `site/src/server/table-corrections-meta.ts:tableCorrectionsForAlias` (`207L`, `2b9c86b`).
   - `site/src/server/search.ts:searchIndex` (`598L`), `site/src/server/search-index.ts:buildSearchIndex` (`87L`), `site/src/client/transport.ts:createStaticTransport` (opt-in `VITE_DDK_LIVE_SEARCH=1` / Express `DDK_LIVE_SEARCH`).
@@ -54,7 +55,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/src/server/data-service.ts:withCoreStoreForTest`, `site/src/server/search-index.ts:buildSearchIndex` (`loadDistricts`), `site/src/server/survey-series.ts:motorVehiclePanels`, `site/src/server/wait-times.ts:WaitTimesSnapshotLoader` / `FetchLatestWaitTimesOptions`, and `site/src/server/ddk-client.ts:configureDdkClientForTest` inject fakes without monkey-patching globals.
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (off by default).
-- Tests (`site/package.json`): `48` `test:unit` files + `9` `test:live` files + `1` `test:static` file (`58` `*.test.ts*` in `site/src/`).
+- Tests (`site/package.json`): `53` `test:unit` files + `9` `test:live` files + `1` `test:static` file (`63` `*.test.ts*` in `site/src/`).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `(export SITE_URL=https://vote.civictechdc.org && npm run build:static && npm run test:static)` (+ Playwright static E2E/smoke).
 
 ## Prior Decisions & Tradeoffs
@@ -69,7 +70,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## Refactor Backlog
 
-- **God-file no-growth ratchets:** `site/src/server/data-service.ts` (`2,728L`) and `site/src/client/components/Charts.tsx` (`1,294L`). Watch near-cap files including `site/src/server/types.ts` (`962L`), `site/src/server/wait-times.test.ts` (`992L`), `analytics.ts` (`986L`), `topic-pages.ts` (`968L`), `core-store.ts` (`945L`), `normalize.ts` (`933L`).
+- **God-file no-growth ratchets:** `site/src/server/data-service.ts` (`2,706L`) and `site/src/client/components/Charts.tsx` (`1,294L`). Watch near-cap files including `site/src/server/types.ts` (`962L`), `site/src/server/wait-times.test.ts` (`992L`), `analytics.ts` (`986L`), `core-store.ts` (`945L`), `normalize.ts` (`933L`), `topic-pages.ts` (`904L`).
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Wave 4C follow-up (`dd-gi9y`):** Once Wave 4C publishes `federated_cisa_dotgov_coverage`, `federated_openstates_summary`, and citation tables, render CISA `.gov` scope-framed domain registration coverage and OpenStates legislator context on county/state pages.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging outside CI.

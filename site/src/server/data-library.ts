@@ -43,7 +43,7 @@ const TABLE_EXTRA_WARNINGS: Record<string, { match: RegExp; text: string }> = {
   },
   'state-election-legislation': {
     match: /proposed.*enacted|introduced bill is not (?:enacted )?law/i,
-    text: 'An introduced bill is not enacted law. LegiScan (CC BY 4.0) and the National Conference of State Legislatures (NCSL) choose election bills by different rules, and LegiScan’s numbers put all bills of a two-year session in its first year. So the two can be far apart.',
+    text: 'An introduced bill is not enacted law. We search LegiScan (CC BY 4.0) for election words, which also finds bills that only mention an election. LegiScan puts all bills of a two-year session in its first year. The staff of the National Conference of State Legislatures (NCSL) choose the bills on their own list. So the two can be far apart.',
   },
   'federal-voting-judges-summary': {
     match: /alongside.*(?:never|not).*explanation|court context only/i,

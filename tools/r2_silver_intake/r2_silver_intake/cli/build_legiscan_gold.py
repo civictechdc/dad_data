@@ -165,6 +165,13 @@ FALSE_POSITIVE_ONLY_RE = re.compile(
 _CORE_CONFIRM_RE = re.compile(
     r"\b(?:voter|ballot|polling|precinct|suffrage|absentee|redistricting)\b", re.IGNORECASE
 )
+# Words that name an election in a bill about something else. Georgia's titles for property tax
+# breaks end in "a referendum, [...] mandatory execution of election, and judicial remedies": 65 of
+# the 94 acts of 2025 that the patterns above find (Georgia Laws 2025, volumes 1 and 2).
+IN_PASSING_RE = re.compile(
+    r"\b(?:mandatory\s+execution\s+of\s+(?:an?\s+|the\s+)?elections?|elections?\s+to\s+opt\s+(?:in|out))\b",
+    re.IGNORECASE,
+)
 
 BILLS_SUMMARY_SCHEMA = pa.schema(
     [
@@ -308,7 +315,7 @@ def classify_election_bill(
         s and SUBJECT_ELECTION_RE.search(s) and not FALSE_POSITIVE_ONLY_RE.search(s)
         for s in subjects
     )
-    blob = f"{title or ''}\n{description or ''}"
+    blob = IN_PASSING_RE.sub(" ", f"{title or ''}\n{description or ''}")
     text_cats: list[str] = []
     if _FAST_PRESCREEN_RE.search(blob):
         text_cats = [cname for cname, pat in ELECTION_PATTERNS if pat.search(blob)]

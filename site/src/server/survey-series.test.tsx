@@ -53,15 +53,15 @@ test('questions asked in every survey stay apart from newer ones', () => {
   const [panel] = reportingTrendPanels(storeWith({ reportingTrend: TREND }));
   const [all, lost] = panel!.trend!;
   assert.deepEqual(all!.lines, [
-    { label: 'Questions asked every cycle', points: [{ year: 2020, value: 0.8, detail: '268 questions, 1 state below 80%' }, { year: 2024, value: 0.7, detail: '268 questions, 2 states below 80%' }] },
-    { label: 'Newly added questions, in their first survey', open: true, points: [{ year: 2024, value: 0.4, detail: '85 new questions, 3 states below 80%' }] },
+    { label: 'Questions in every survey', points: [{ year: 2020, value: 0.8, detail: '268 questions, 1 state below 80%' }, { year: 2024, value: 0.7, detail: '268 questions, 2 states below 80%' }] },
+    { label: 'New questions, in their first survey', open: true, points: [{ year: 2024, value: 0.4, detail: '85 new questions, 3 states below 80%' }] },
   ]);
   assert.equal(all!.reference!.value, 0.8);
   assert.match(panel!.text, /typical state answered 80 in every 100 in 2020 and 70 in 2024\. Of the ones added in 2024, it answered 40\./);
   assert.match(panel!.note!, /all 268 questions .* 85 newer ones in 2024\. The reporting score counts only the 38 main ones/);
 
   // The other way to count sees only answers that were numbers before, so the first survey has nothing to show.
-  assert.deepEqual(lost!.lines, [{ label: 'Questions asked every cycle', points: [{ year: 2024, value: 0.9, detail: '400 numbers stopped' }] }]);
+  assert.deepEqual(lost!.lines, [{ label: 'Questions in every survey', points: [{ year: 2024, value: 0.9, detail: '400 numbers stopped' }] }]);
   assert.deepEqual(lost!.ranked!.bars.map((b) => [b.label, b.formatted, b.to]), [['Alabama', '30% of answers (300)', '/places/al'], ['Ohio', '10% of answers (100)', '/places/oh']]);
 });
 
@@ -76,7 +76,7 @@ test('the questions that one survey added are never joined to those of another',
   }));
   const [, added] = panels[0]!.trend![0]!.lines;
   assert.deepEqual(added, {
-    label: 'Newly added questions, in their first survey', open: true,
+    label: 'New questions, in their first survey', open: true,
     points: [{ year: 2022, value: 1, detail: '36 new questions, 0 states below 80%' }, { year: 2024, value: 0, detail: '85 new questions, 3 states below 80%' }],
   });
   assert.match(panels[0]!.trend![0]!.note!, /Of the 36 questions added in 2022, the typical state answered 100 in every 100 in 2022 and 100 in every 100 in 2024\./);
@@ -96,8 +96,8 @@ test('the page draws both lines, the 80% line and the switch, and lists the numb
   const panels = reportingTrendPanels(storeWith({ reportingTrend: TREND }));
   const page = (showNumbers: boolean) => renderToStaticMarkup(<MemoryRouter><DataPanels panels={panels} showNumbers={showNumbers} /></MemoryRouter>);
   const closed = page(false);
-  assert.match(closed, /<button[^>]*aria-pressed="true"[^>]*>All missing \(−99\)<\/button><button[^>]*aria-pressed="false"[^>]*>True tracking loss only<\/button>/);
-  assert.match(closed, /aria-label="Do offices answer less than they used to\? All missing \(−99\)\. Questions asked every cycle: 80\.0% in 2020, 70\.0% in 2024\. Newly added questions, in their first survey: 40\.0% in 2024\."/);
+  assert.match(closed, /<button[^>]*aria-pressed="true"[^>]*>Count every missing answer<\/button><button[^>]*aria-pressed="false"[^>]*>Count only numbers that stopped<\/button>/);
+  assert.match(closed, /aria-label="Do offices answer less than they used to\? Count every missing answer\. Questions in every survey: 80\.0% in 2020, 70\.0% in 2024\. New questions, in their first survey: 40\.0% in 2024\."/);
   // One line, because the newer questions have one year only, and the dashed one, on the chart and in its key.
   assert.equal(closed.match(/<polyline/g)?.length, 1);
   assert.equal(closed.match(/stroke-dasharray/g)?.length, 2);

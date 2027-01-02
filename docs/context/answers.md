@@ -30,7 +30,7 @@ When every table builds from every source and passes rules, `answers.py` writes 
   - `answers/tables/stage_reconciliation_county.sql` (`131L`) — reconciles ENR, CVR forensics/method, and EAVS turnout across counties/elections (`tests/test_stage_reconciliation.py` `397L`).
   - `answers/tables/me_absentee_panel_cohorts.sql` (`20L`), `answers/tables/ut_nvra_panel_cohorts.sql` (`33L`), `answers/tables/nv_washoe_mail_cure_transit.sql` (`25L`) (`d517893`, `55d45bd`) — `k>=11` Ring-1 panel cohort Gold tables (`tests/test_silver_curated_topics_and_panels.py` `537L`).
   - `answers/tables/cd_zcta_manski_bounds.sql` (`97L`, `2484ae1`, `fa6f64c`) — Census 2020 block-VAP ZCTA-to-CD Manski bounds (`tests/test_cd_manski_bounds.py` `703L`).
-  - `answers/tables/state_election_legislation.sql` (`87L`, `c95637d`, `fa6f64c`) — LegiScan GAITS Pro 2007–2027 state election bills & rollcalls (`tests/test_legiscan_gold.py` `587L`).
+  - `answers/tables/state_election_legislation.sql` (`87L`, `c95637d`, `fa6f64c`) — LegiScan GAITS Pro 2007–2027 state election bills & rollcalls (`tests/test_legiscan_gold.py` `654L`).
   - `answers/tables/federal_voting_judges_summary.sql` counts Federal Judicial Center voting cases filed from 60 days before the federal November election through Election Day. This timing proxy is separate from reported Purcell mentions and emergency relief. See `tests/test_judge_answers.py`.
 - `answers.ddk.json` (`62L`, `52` artifacts), `answers/sources.json` (`4,405L`, `180` entries), `answers/tables/survey_answer_codes.sql` (`8L`), `answers/tables/timeseries_codes.sql`, `scripts/run_check_tests.py:evaluate_checks`, `expected_changes.json` (`1L` when empty).
 
