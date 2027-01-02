@@ -10,8 +10,9 @@ import { MIN_PEERS, UNUSUAL_SPREAD } from '../../server/analytics';
 import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
 import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_COVERAGE, MIN_FULL_STATE_COVERAGE } from '../../server/state-rate-math';
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
-import { CONTACT_EMAIL, ERRATA_EDIT_URL, SITE_NAME, usePageTitle } from '../site';
+import { CONTACT_EMAIL, ERRATA_EDIT_URL, REPO_URL, SITE_NAME, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { checkTestWords, finiteNumber, longDate } from '../../check-test';
 import { percent } from '../../percent';
 
 /** The list of known errors is over a thousand lines long, so the page opens with the first few. */
@@ -22,20 +23,11 @@ function lastYear(years: string | undefined): number | null {
   return Number(years?.match(/\d{4}/g)?.at(-1)) || null;
 }
 
-/** Parses an optional numeric string, returning null when missing or non-finite. */
-function finiteNumber(value: string | undefined): number | null {
-  if (value === undefined || value.trim() === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
 function basisLabel(basis: string | undefined): string {
   if (basis === 'contradiction') return 'Contradiction';
   if (basis === 'judgment') return 'Judgment call';
   return 'Not specified';
 }
-
-const longDate = (day?: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
 
 export function MethodPage({ initialData = null }: { initialData?: Awaited<ReturnType<typeof api.getMethod>> | null } = {}) {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getMethod>> | null>(initialData);
@@ -91,18 +83,34 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
 
   const test = data.checkTest;
   const example = data.example;
-  const testPlanted = finiteNumber(test?.planted);
-  const testCaught = finiteNumber(test?.caught);
-  const testUnweightedRecall =
-    finiteNumber(test?.unweighted_recall) ??
-    (testPlanted !== null && testPlanted > 0 && testCaught !== null ? testCaught / testPlanted : null);
-  const testVoterRecall = finiteNumber(test?.voter_weighted_recall);
-  const testShockCases = finiteNumber(test?.shock_cases);
-  const testShockFp = finiteNumber(test?.shock_false_positives);
-  const testShockFpRate =
-    finiteNumber(test?.shock_fp_rate) ??
-    (testShockCases !== null && testShockCases > 0 && testShockFp !== null ? testShockFp / testShockCases : null);
-  const testRulesChecked = finiteNumber(test?.rules_checked);
+  const testWords = checkTestWords(test);
+  const testRules = finiteNumber(test?.rules_checked);
+  const testSeed = test?.seed?.trim() || '';
+  const testSha = test?.git_sha?.trim() || '';
+  const provenanceParts: React.ReactNode[] = [];
+  if (testWords && ((testRules !== null && testRules > 0) || testSeed || testSha)) {
+    provenanceParts.push(
+      <a key="script" href={`${REPO_URL}/blob/main/scripts/run_check_tests.py`} className="text-[var(--blue)] underline">
+        our script
+      </a>,
+    );
+    if (testSeed) {
+      provenanceParts.push(`its starting number ${testSeed} (the “seed”)`);
+    }
+    if (testSha) {
+      const ruleLabel =
+        testRules !== null && testRules > 0
+          ? `the ${n(testRules)} ${testRules === 1 ? 'rule' : 'rules'} of that day`
+          : 'the rules of that day';
+      provenanceParts.push(
+        <a key="rules" href={`${REPO_URL}/tree/${encodeURIComponent(testSha)}/sources`} className="text-[var(--blue)] underline">
+          {ruleLabel}
+        </a>,
+      );
+    } else if (testRules !== null && testRules > 0) {
+      provenanceParts.push(`the ${n(testRules)} ${testRules === 1 ? 'rule' : 'rules'}`);
+    }
+  }
   const own = data.stateFiles;
   const judged = data.errata.filter((e) => e.basis === 'judgment').length;
   const listed = new Map(data.datasets.map((d) => [d.alias, d.rows]));
@@ -199,15 +207,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           <p className="text-[16px] text-[var(--ink-soft)] m-0 mt-3 max-w-[70ch] leading-relaxed">
             We don't rank findings by the most shocking number. A finding moves up when it stands out in more comparisons,
             and it is left out when the records behind it are thin, documented as inconsistent, or marked as unusual.
-            {test &&
-              ` To test our checks, we put ${test.planted} made-up mistakes into a copy of the survey on ${longDate(test.date)}. The checks caught ${test.caught}` +
-                (testVoterRecall !== null && testUnweightedRecall !== null
-                  ? ` (${percent(testUnweightedRecall, 1)} unweighted, ${percent(testVoterRecall, 1)} weighted by registered voters)`
-                  : '') +
-                (testShockCases !== null && testShockFp !== null
-                  ? `, and falsely flagged ${n(testShockFp)} of ${n(testShockCases)} realistic policy shifts${testShockFpRate !== null ? ` (${percent(testShockFpRate, 1)})` : ''}`
-                  : '') +
-                '. That says how good the checks are, not how many mistakes are left on this site.'}
+            {testWords && ` ${testWords} That says how good the checks are, not how many mistakes are left on this site.`}
           </p>
         </header>
 
@@ -296,21 +296,20 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             </li>
             <li>
               <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}
-              {test
-                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. In the newest test (${longDate(test.date)}), the checks caught ${test.caught}.` +
-                  (testVoterRecall !== null && testUnweightedRecall !== null
-                    ? ` That is ${percent(testUnweightedRecall, 1)} unweighted and ${percent(testVoterRecall, 1)} weighted by registered voters` +
-                      (testRulesChecked !== null ? ` across ${n(testRulesChecked)} survey check rules` : '') +
-                      (test.seed || test.git_sha
-                        ? ` (${[test.seed && `seed ${test.seed}`, test.git_sha && `rules ${test.git_sha}`].filter(Boolean).join(', ')})`
-                        : '') +
-                      '.'
-                    : '') +
-                  (testShockCases !== null && testShockFp !== null
-                    ? ` We also tested ${n(testShockCases)} realistic policy shifts where counts stayed internally consistent (such as universal-mail transitions, early-voting expansion, and registration surges); our checks falsely flagged ${n(testShockFp)} of ${n(testShockCases)}${testShockFpRate !== null ? ` (${percent(testShockFpRate, 1)})` : ''}.`
-                    : '') +
-                  ' That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.'
-                : 'Some numbers on this site are wrong without a mark.'}
+              {testWords ?? 'Some numbers on this site are wrong without a mark.'}
+              {provenanceParts.length > 1 && (
+                <>
+                  {' You can repeat the test with '}
+                  {provenanceParts.map((part, idx) => (
+                    <React.Fragment key={idx}>
+                      {idx > 0 && (idx === provenanceParts.length - 1 ? ' and ' : ', ')}
+                      {part}
+                    </React.Fragment>
+                  ))}
+                  .
+                </>
+              )}
+              {testWords && ' That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.'}
             </li>
             <li>
               <strong className="text-[var(--ink)]">What our checks can and can’t see.</strong> We would rather miss a

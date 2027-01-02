@@ -132,7 +132,7 @@ function NorthCarolina({ model, change }: { model: Act1MailEssayModel; change: (
         The share fixed is the number voters fixed divided by all those flagged ballots.
       </p>
       <p className={detail}>
-        <strong>Unsuppressed counties only.</strong> We hide small groups to protect voters.
+        <strong>Only counties whose counts we can show.</strong> We hide small groups to protect voters.
         Different counties contribute to each row, so these rates may differ from statewide rates.
       </p>
       {adjusted && (

@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanNumeric, computeQuantiles } from './analytics.js';
 import { computeStateMetric, getMetricFromCounty, MEASURE_SPECS, metricsByState } from './core-store.js';
+import { percent } from '../percent.js';
 import { withoutSideLabels } from './case-summaries.js';
 import {
   getCoreStore,
@@ -378,5 +379,14 @@ test('a number from a survey of few people says so, and no state is ranked on ro
   const allegheny = (await getCountyDetail('42003', 2020))!.measures.find((m) => m.key === 'wait_minutes')!;
   for (const wait of [measure(vt2020!, 'wait_minutes'), allegheny]) {
     assert.equal(wait.plainSentence, 'We have no number from any state for 2020.');
+  }
+});
+
+test('the ways to mark a ballot read as one sentence each, and none that exists is 0%', async () => {
+  const { markingMethods } = (await getTopicDetail('machines'))!.equipmentBreakdown!;
+  assert.ok(markingMethods.length > 3);
+  for (const m of markingMethods) {
+    assert.match(m.label, /^[A-Z][^A-Z]*$/, m.label);
+    assert.ok(m.count > 0 && !/^0\.0%/.test(percent(m.sharePct / 100, 1)), `${m.label}: ${m.sharePct}`);
   }
 });

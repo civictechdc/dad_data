@@ -682,7 +682,7 @@ test('E2E 16: Mail comparisons keep paired rates, link ZIP codes to counties, an
       assert.ok(counties! > 0 && flagged! >= 11 && (fixed === 0 || fixed! >= 11) && flagged! >= fixed!);
       assert.ok(flagged === fixed || flagged! - fixed! >= 11);
     }
-    assert.match(await essay.innerText(), /Unsuppressed counties only/);
+    assert.match(await essay.innerText(), /Only counties whose counts we can show/);
     assert.doesNotMatch(await essay.innerText(), /ALL_SUPPRESSED/);
     assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
     await toggles.nth(0).click();
