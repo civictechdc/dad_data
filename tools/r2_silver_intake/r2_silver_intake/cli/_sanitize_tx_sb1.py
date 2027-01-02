@@ -13,9 +13,8 @@ import pyarrow.parquet as pq
 from r2_silver_intake.k11_strata import DEFAULT_K11_THRESHOLD
 
 _TX_CE_KEYS = ("Year", "county_fips_2022", "election_label")
-_TX_GROUP_KEYS = ("county_fips_2022", "election_label", "record_stage")
+_TX_GROUP_KEYS = ("Year", "county_fips_2022", "election_label", "record_stage")
 _TX_REQUIRED_COLS = (
-    "Year",
     *_TX_GROUP_KEYS,
     "reject_category",
     "reject_reason",
@@ -38,6 +37,7 @@ def _needs_strict_slack(residual: int, n_sup: int, k_min: int) -> bool:
 def _close_tx_cross_stage_funnels(
     data: dict[str, list[Any]],
     groups: dict[tuple[Any, ...], list[int]],
+    counts: list[int | None],
     totals: list[int | None],
     sup: list[bool],
     mask_total_rows: list[bool],
@@ -90,7 +90,8 @@ def _close_tx_cross_stage_funnels(
                     if not r_idxs or _vis_tot(stage_map, rej_s) is not None:
                         continue
                     n_sup_r = sum(sup[i] for i in r_idxs)
-                    upper = diff - (oth_v or 0)
+                    pub_r = sum(counts[i] or 0 for i in r_idxs if not sup[i])
+                    upper = diff - (oth_v or 0) - pub_r
                     if n_sup_r > 0 and upper > 0 and _needs_strict_slack(upper, n_sup_r, k_min):
                         if _mask_stage(stage_map, "ballot_accepted"):
                             masked_stages += 1
@@ -98,6 +99,25 @@ def _close_tx_cross_stage_funnels(
                             break
                 if changed:
                     continue
+                masked_rej = [
+                    s
+                    for s in ("application_rejected", "ballot_rejected")
+                    if s in stage_map and _vis_tot(stage_map, s) is None
+                ]
+                n_sup_joint = sum(sum(sup[i] for i in stage_map[s]) for s in masked_rej)
+                pub_joint = sum(
+                    counts[i] or 0 for s in masked_rej for i in stage_map[s] if not sup[i]
+                )
+                upper_joint = diff - (arej or 0) - (brej or 0) - pub_joint
+                if (
+                    n_sup_joint > 0
+                    and upper_joint > 0
+                    and _needs_strict_slack(upper_joint, n_sup_joint, k_min)
+                ):
+                    if _mask_stage(stage_map, "ballot_accepted"):
+                        masked_stages += 1
+                        changed = True
+                        continue
             for rej_s, rej_v in (("application_rejected", arej), ("ballot_rejected", brej)):
                 if rej_v is not None and 0 < req - rej_v < k_min:
                     if _mask_stage(stage_map, rej_s):
@@ -215,7 +235,7 @@ def sanitize_tx_sb1_mail_rejections(
                 mask_total_rows[i] = True
 
     cross_stage_masked = _close_tx_cross_stage_funnels(
-        data, groups, totals, sup, mask_total_rows, k_min=k_min
+        data, groups, counts, totals, sup, mask_total_rows, k_min=k_min
     )
     out_totals = [None if mask_total_rows[i] else totals[i] for i in range(n_rows)]
     out_data = dict(

@@ -444,3 +444,65 @@ def test_nc_rejects_subcount_gt_total_and_cli_main(tmp_path: Path) -> None:
         main(["tx-sb1", "--input", str(src), "--output", str(dst), "--receipt", str(rec_path)]) == 0
     )
     assert dst.is_file() and rec_path.is_file()
+
+
+def test_tx_sb1_joint_both_suppressed_rejection_bound_and_multiyear_keys(tmp_path: Path) -> None:
+    def _t(
+        yr: int, fips: str, stage: str, cat: str, cnt: int | None, tot: int | None, sup: bool
+    ) -> dict:
+        r = _txrow(fips, cat, cnt, tot, sup, "k11_suppressed" if sup else "none")
+        r["Year"] = yr
+        r["record_stage"] = stage
+        return r
+
+    rows = [
+        # 48017 style: req=48, acc=35 -> diff=13 across 4 suppressed rejection rows (13-3=10<=11).
+        _t(2022, "48017", "application_requested", "Requested", 48, 48, False),
+        _t(2022, "48017", "ballot_accepted", "Accepted", 35, 35, False),
+        _t(2022, "48017", "application_rejected", "A1", None, None, True),
+        _t(2022, "48017", "application_rejected", "A2", None, None, True),
+        _t(2022, "48017", "ballot_rejected", "B1", None, None, True),
+        _t(2022, "48017", "ballot_rejected", "B2", None, None, True),
+        # Same county + election_label across two years must stay isolated via Year in group key.
+        _t(2024, "48017", "application_requested", "Requested", 100, 100, False),
+        _t(2024, "48017", "ballot_accepted", "Accepted", 80, 80, False),
+    ]
+    src = _write_pq(tmp_path / "tx_joint.parquet", rows, _TX_SCHEMA)
+    dst = tmp_path / "tx_joint_clean.parquet"
+    rec = sanitize_tx_sb1_mail_rejections(src, dst)
+    assert rec["cross_stage_masked"] == 1
+    out = pq.read_table(dst).to_pydict()
+    assert out["is_k11_suppressed"][1] is True
+    assert out["county_stage_total"][1] is None
+    assert out["record_count"][6] == 100
+    assert out["record_count"][7] == 80
+
+
+def test_flagged_margins_rejects_total_checkins_small_and_suppressed_nonnull(
+    tmp_path: Path,
+) -> None:
+    from r2_silver_intake.k11_strata import check_flagged_suppression_margins
+
+    small_row = [
+        _ncrow("S1", "D1", 5, 0, 5)
+        | {"is_suppressed": False, "sdr_suppressed": False, "accepted_suppressed": False}
+    ]
+    small_p = tmp_path / "nc_small_tot.parquet"
+    pq.write_table(pa.Table.from_pylist(small_row), small_p)
+    with pq.ParquetFile(small_p) as pf:
+        ok, reason, _ = check_flagged_suppression_margins(
+            pf, flag_cols=("is_suppressed", "sdr_suppressed", "accepted_suppressed")
+        )
+    assert not ok and reason == "grouped_small_count_below_k11"
+
+    leaked_row = [
+        _ncrow("S1", "D1", 50, 0, 50)
+        | {"is_suppressed": True, "sdr_suppressed": True, "accepted_suppressed": True}
+    ]
+    leaked_p = tmp_path / "nc_sup_tot.parquet"
+    pq.write_table(pa.Table.from_pylist(leaked_row), leaked_p)
+    with pq.ParquetFile(leaked_p) as pf:
+        ok, reason, _ = check_flagged_suppression_margins(
+            pf, flag_cols=("is_suppressed", "sdr_suppressed", "accepted_suppressed")
+        )
+    assert not ok and reason == "suppressed_non_null_base_count"

@@ -541,7 +541,10 @@ def check_flagged_suppression_margins(
         and f.name not in parent_cols
         and f.name not in flags
         and _COUNT_COL_RE.search(f.name.casefold())
-        and not _NON_COUNT_TOKEN_RE.search(f.name.casefold())
+        and (
+            f.name.casefold() == "total_checkins"
+            or not _NON_COUNT_TOKEN_RE.search(f.name.casefold())
+        )
     ]
     if not parent_cols and not count_cols:
         flag_tbl = pf.read(columns=flags)
@@ -577,7 +580,11 @@ def check_flagged_suppression_margins(
     row_flags: list[str] = []
     for fc in flags:
         fc_cf = fc.casefold()
-        if fc_cf.endswith("_suppressed") and fc_cf not in {"is_suppressed", "is_k11_suppressed"}:
+        if fc_cf.endswith("_suppressed") and fc_cf not in {
+            "is_suppressed",
+            "is_k11_suppressed",
+            "k_suppressed",
+        }:
             prefix = fc_cf.removesuffix("_suppressed")
             targets = [c for c in count_cols if c.casefold().startswith(f"{prefix}_")]
             if targets:
