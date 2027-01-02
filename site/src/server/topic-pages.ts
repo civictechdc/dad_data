@@ -751,13 +751,18 @@ async function panelsFor(
     case 'machines':
       return darkGoldDreOfficePanel(store);
 
-    case 'records':
+    case 'records': {
+      const [equipmentPanels, recPanels] = await Promise.all([
+        equipmentGapPanels(store),
+        reconciliationPanels(store),
+      ]);
       return [
         ...missingForStatesPanels(store),
         ...reportingTrendPanels(store),
-        ...(await equipmentGapPanels(store)),
-        ...(await reconciliationPanels(store)),
+        ...equipmentPanels,
+        ...recPanels,
       ];
+    }
 
     case 'equal-access':
       return equalAccessPanels(store, t.yr, t.counties);
