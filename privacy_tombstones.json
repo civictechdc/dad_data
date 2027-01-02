@@ -1,0 +1,127 @@
+{
+  "schema_version": "dad_data_privacy_tombstones.v1",
+  "bucket": "dad-spicygov",
+  "public_base_url": "https://dad.spicygov.ai",
+  "tombstones": [
+    {
+      "remote_key": "data/objects/02766a59a5a797dac76c75589c10aba733dfe682f0d3e83a14b4d825fe97dd2f/mail_lifecycle_funnel_7state.parquet",
+      "sha256": "02766a59a5a797dac76c75589c10aba733dfe682f0d3e83a14b4d825fe97dd2f",
+      "table": "mail_lifecycle_funnel_7state",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded pre-remediation 7-state funnel Parquet (106,849 B, 1,354 rows) exposing unredacted 1..10 stage/attrition/rejection counts absent or suppressed in live release 2310f20b8e9d (un-redaction oracle).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/804333200c9c451423b866e0c3a0b6f96adff5b39baccfd87abe7494c968c495/mail_lifecycle_birdie_disparities_k11.parquet",
+      "sha256": "804333200c9c451423b866e0c3a0b6f96adff5b39baccfd87abe7494c968c495",
+      "table": "mail_lifecycle_birdie_disparities_k11",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded pre-remediation disparity Parquet (83,965 B, 5,039 rows) failing check_grouped_disclosure with shared_denominator_single_group_disclosure (19 unsafe geo strata).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/external/companions_local/state_admin/mail_lifecycle/mail_lifecycle_birdie_disparities_k11.parquet",
+      "sha256": "823474f3ef7cabfc1536ce96a4c1f7e16336b61d3171ffecb709dcc98a7a9c0e",
+      "table": "mail_lifecycle_birdie_disparities_k11",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded external disparity Parquet (81,959 B, 5,079 rows) failing check_grouped_disclosure with single_group_stratum_disclosure (40 unsafe strata).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/external/companions_local/state_admin/mail_lifecycle/mail_lifecycle_funnel_7state.parquet",
+      "sha256": "8f5dfdb05912bdce0a7a81b689c0e5b44e6ed99963e8fa3769c02bb37993f4fd",
+      "table": "mail_lifecycle_funnel_7state",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded external pre-remediation 7-state funnel Parquet (134,728 B, 1,238 rows) exposing unredacted 1..10 stage, attrition, and rejection cells (un-redaction oracle).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/127b9d965d986f470abb87d5d5e94524b0fea8f5f8d4687c65c971105cd63864/mail_lifecycle_funnel_7state.parquet",
+      "sha256": "127b9d965d986f470abb87d5d5e94524b0fea8f5f8d4687c65c971105cd63864",
+      "table": "mail_lifecycle_funnel_7state",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded pre-remediation 7-state funnel Parquet (107,504 B, 1,348 rows) exposing unredacted 1..10 stage, attrition, and rejection cells (un-redaction oracle).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/b0b33ba270bfd0fd2d6759b6827a81eceb1e7a7f567b71e9af089e68114b2838/mail_lifecycle_funnel_7state.parquet",
+      "sha256": "b0b33ba270bfd0fd2d6759b6827a81eceb1e7a7f567b71e9af089e68114b2838",
+      "table": "mail_lifecycle_funnel_7state",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded pre-remediation 7-state funnel Parquet (107,499 B, 1,348 rows) exposing unredacted 1..10 stage, attrition, and rejection cells (un-redaction oracle).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/b35ab3ba82f3a7855c6641ef6c1c5fee2167b184adaabe69d16be181819efd0d/mail_lifecycle_funnel_7state.parquet",
+      "sha256": "b35ab3ba82f3a7855c6641ef6c1c5fee2167b184adaabe69d16be181819efd0d",
+      "table": "mail_lifecycle_funnel_7state",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded pre-remediation 7-state funnel Parquet (105,929 B, 1,348 rows) exposing unredacted 1..10 stage, attrition, and rejection cells (un-redaction oracle).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/cc3da47b756bbb1f5084d272cc5ac5212a7c1d87052b409c60f36c583c619884/mail_lifecycle_funnel_7state.parquet",
+      "sha256": "cc3da47b756bbb1f5084d272cc5ac5212a7c1d87052b409c60f36c583c619884",
+      "table": "mail_lifecycle_funnel_7state",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded pre-remediation 7-state funnel Parquet (105,934 B, 1,348 rows) exposing unredacted 1..10 stage, attrition, and rejection cells (un-redaction oracle).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/external/companions_local/state_admin/mail_lifecycle/nc_mail_arrival_county_agg.parquet",
+      "sha256": "04b0f28479a65785d857d4b485bafc3cf1e876fb8f048b30d49c6765aa4861b6",
+      "table": "nc_mail_arrival_county_agg",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded unredacted NC county mail-arrival Parquet (61,811 B, 398 rows) exposing 1..10 ballot, rejection, and daily-arrival counts (un-redaction oracle).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/external/companions_local/state_admin/mail_lifecycle/nc_mail_arrival_county_race_k11.parquet",
+      "sha256": "0fc86e02edd657d2bc1ffc3a05958fda2567d6dd0af75386606ce76347a24fa3",
+      "table": "nc_mail_arrival_county_race_k11",
+      "issue_ref": "V4-10-B1",
+      "reason": "Superseded external NC county-by-race Parquet (70,674 B, 4,609 rows vs live 4,249 rows), acting as an un-redaction oracle against live k>=11 suppression.",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/f8902e6e498f0cb567e502659ec6f32af3124304560056160e75ab0935897919/nc_mail_arrival_county_race_k11.parquet",
+      "sha256": "f8902e6e498f0cb567e502659ec6f32af3124304560056160e75ab0935897919",
+      "table": "nc_mail_arrival_county_race_k11",
+      "issue_ref": "V4-11-B1",
+      "reason": "Superseded NC county-by-race Parquet (64,662 B, 4,706 rows vs live 4,249 rows), acting as an un-redaction oracle against live k>=11 suppression.",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/external/companions_local/state_admin/mail_lifecycle/mail_lifecycle_late_risk.parquet",
+      "sha256": "88fe2823efbc6d70cf3ed9caef119677cb967ecbf683ba874dca3c356fbd84ec",
+      "table": "mail_lifecycle_late_risk",
+      "issue_ref": "V4-10-B1",
+      "reason": "Retired table absent from live release 2310f20b8e9d (247,447 B, 6,288 rows) exposing unredacted 1..10 county mail defect, cure, and rejection counts (e.g., 146 stage_5_flagged_defect_count, 227 rej_postal_late_count).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/af347afd036a522dd60e403890bb13533148c512933836c3642f04036f24f220/nc_mail_arrival_county_race_k11.parquet",
+      "sha256": "af347afd036a522dd60e403890bb13533148c512933836c3642f04036f24f220",
+      "table": "nc_mail_arrival_county_race_k11",
+      "issue_ref": "V4-11-B1",
+      "reason": "Superseded NC county-by-race Parquet (43,324 B, 4,249 rows) un-redacting cells suppressed in live release 2310f20b8e9d (164 ballots_accepted, 164 ballots_rejected_total, 69 rej_postal_late, 69 rej_signature_witness_envelope, 51 ballots_cured, 6 share_arrived_by_t0, 68 late_rejection_rate, 68 signature_witness_defect_rate, 1 ballots_sent, 1 ballots_returned).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/79192d52fb93c5b29ad6c739324b7ef11d296908dcf2d23da1b8d08d2a79e7b9/ut_nvra_panel_cohorts.parquet",
+      "sha256": "79192d52fb93c5b29ad6c739324b7ef11d296908dcf2d23da1b8d08d2a79e7b9",
+      "table": "ut_nvra_panel_cohorts",
+      "issue_ref": "V4-11-B1",
+      "reason": "Superseded UT NVRA panel cohort Parquet (5,096 B, 343 rows) exposing 4 panel_removal_records cells (counties 49003, 49021, 49043, 49051) that are k11_suppressed in live release 2310f20b8e9d to prevent complementary disclosure.",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/f0aa81b20ae68e62a684079365939057fc6394dc54c8b29700ed464546ec6bf5/sentinel_churn_anomaly_scores.parquet",
+      "sha256": "f0aa81b20ae68e62a684079365939057fc6394dc54c8b29700ed464546ec6bf5",
+      "table": "sentinel_churn_anomaly_scores",
+      "issue_ref": "V4-11-B1",
+      "reason": "Superseded sentinel churn anomaly Parquet (644,346 B, 12,677 rows) exposing 1 suppressed row (observed_removal_rate, excess_churn_zscore, eb_posterior_churn_rate, nmf_reconstruction_residual, is_churn_anomaly_flag) that is NULL in live release 2310f20b8e9d.",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    }
+  ]
+}

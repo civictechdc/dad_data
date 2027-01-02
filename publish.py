@@ -25,7 +25,7 @@ R2_SECRET_ACCESS_KEY (R2_BUCKET_NAME optionally overrides `catalog.json`'s `owne
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -123,6 +123,13 @@ from publish_gates import (
     check_survey_freshness,
     tested_release,
     validate_acceptance_caps,
+)
+from publish_tombstones import (
+    TOMBSTONES_PATH,
+    PrivacyTombstone,
+    check_no_tombstoned_members,
+    load_tombstones,
+    verify_tombstones_absent,
 )
 from publisher_discovery import check_disclosure
 from read import survey_inputs_digest as _survey_inputs_digest
@@ -389,6 +396,8 @@ class PublishInputs:
     observed_at: str | None = None  # the time goes into the release's number
     release_id: str | None = None  # the only release that may go out, if given
     prior_release_id: str | None = None  # the live release this rehearsal was built on
+    tombstones_path: Path | None = None  # defaults to TOMBSTONES_PATH when omitted
+    verify_tombstones: Callable[[Sequence[PrivacyTombstone]], list[str]] | None = None
 
 
 _UNFINISHED = (
@@ -537,6 +546,13 @@ def publish_copies(
         sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
     retire_tables(descriptor, settings["retired"])
     check_mail_disparities(descriptor["tables"], new, storage.get_bytes)
+    tombstones = load_tombstones(inputs.tombstones_path or TOMBSTONES_PATH)
+    if found := check_no_tombstoned_members(descriptor["tables"], tombstones):
+        sys.exit(
+            "\n".join(
+                ["Nothing was published. Candidate references tombstoned privacy objects:", *found]
+            )
+        )
     with tempfile.TemporaryDirectory() as copies:
         pins, peers = read_peers(settings["peers"], Path(copies))
         if found := connect_tables(descriptor, settings, pins):
@@ -599,6 +615,16 @@ def publish_copies(
         expected_prior_release_id=live["release_id"],
         anonymous_fetch=reader(storage),
     )
+    if inputs.verify_tombstones is not None:
+        tombstone_errors = inputs.verify_tombstones(tombstones)
+    elif isinstance(storage, R2S3StorageAdapter):
+        tombstone_errors = verify_tombstones_absent(
+            tombstones, base_url=SITE, transport=whole_answer
+        )
+    else:
+        tombstone_errors = []
+    if tombstone_errors:
+        sys.exit("\n".join(["Post-publish privacy tombstone check failed:", *tombstone_errors]))
     print(f"{len(new)} new files. Release {bundle.release_id} replaces {live['release_id']}.")
     return live["release_id"]
 
@@ -612,7 +638,9 @@ def _read_pointer_with_etag(storage: ObjectStoragePort) -> tuple[bytes, str]:
     return _read_version(storage, POINTER)
 
 
-def restore(storage: ObjectStoragePort, release_id: str) -> None:
+def restore(
+    storage: ObjectStoragePort, release_id: str, *, tombstones_path: Path | None = None
+) -> None:
     """Make an earlier release live again, after checking that all its files are still online."""
     pointer = storage.get_bytes(saved_pointer(release_id))
     replaced, live = _read_pointer_with_etag(storage)
@@ -623,6 +651,13 @@ def restore(storage: ObjectStoragePort, release_id: str) -> None:
         fetch, destination, staged_pointer_bytes=pointer, **checks
     )
     check_mail_disparities(prior["manifest"]["logical_tables"], {}, storage.get_bytes)
+    tombstones = load_tombstones(tombstones_path or TOMBSTONES_PATH)
+    if found := check_no_tombstoned_members(prior["manifest"]["logical_tables"], tombstones):
+        sys.exit(
+            "\n".join(
+                ["Nothing was restored. Release references tombstoned privacy objects:", *found]
+            )
+        )
     put_once(
         storage, saved_pointer(json.loads(replaced)["release_id"]), replaced, "application/json"
     )
