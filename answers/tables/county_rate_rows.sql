@@ -78,6 +78,10 @@ SELECT "Year", "State_Abbr", county_fips_2022, voters, unit_offices,
          WHEN pair['rate'] IN ('notice_unreturned', 'notice_undeliverable', 'notice_update', 'notice_nochange') THEN notice_outcomes_bad
          ELSE false
        END AS is_unsure,
+       CASE
+         WHEN pair['rate'] IN ('returned', 'rejected') THEN mail_overage
+         ELSE false
+       END AS has_mail_overage,
        array_has_any(blanked, make_array(pair['part_col'], pair['whole_col'])) IS TRUE AS has_wrong_answer
 FROM (
   SELECT *, unnest(make_array(
@@ -100,6 +104,7 @@ FROM (
   )) AS pair
   FROM (SELECT *, impossible_mail(mail_trans_tot, mail_ret, mail_count, mail_rej_tot, turnout_mail) AS mail_impossible,
                mail_rejections_unsure("Year", "State_Abbr", mail_trans_tot, mail_ret, mail_count, mail_rej_tot, turnout_mail) AS mail_unsure,
+               (mail_count + mail_rej_tot > mail_ret) IS TRUE AS mail_overage,
                (mail_cure_rej > mail_rej_tot) IS TRUE AS cure_rej_bad,
                (mail_rej_late > mail_rej_tot) IS TRUE
                  OR (mail_rej_novotersign > mail_rej_tot) IS TRUE
