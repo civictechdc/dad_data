@@ -131,7 +131,7 @@ export const TOPICS: TopicMeta[] = [
     ],
     whyItMatters: [
       'Local governments pay for most of what happens on Election Day: staff, machines, buildings and printing.',
-      'No national record of election spending exists. Only some states publish budgets that can be compared, so this page covers part of the country.',
+      'No national record of election spending exists. We have budgets that can be compared from only some states, so this page covers part of the country.',
     ],
   },
   {

@@ -250,7 +250,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     unit: 'percent',
     topicSlug: 'votes',
     description:
-      'Of all ballots, the share with no vote for president that could be counted. The voter skipped it, or marked too many choices. Few states publish this.',
+      'Of all ballots, the share with no vote for president that could be counted. The voter skipped it, or marked too many choices. We have this from only some states.',
     formula: 'Ballots with no countable vote for president ÷ All ballots in the presidential returns',
     eavsItems: 'MIT Election Data and Science Lab returns',
     source: 'Certified results, from MIT Election Lab',
