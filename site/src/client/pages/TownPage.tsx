@@ -18,11 +18,11 @@ import { withArticle } from '../../place-name';
 const linkClass = 'text-[var(--blue)] underline underline-offset-2';
 
 /** One city, town or other office that runs its own elections and reports on its own. */
-export function TownPage() {
+export function TownPage({ initialData = null }: { initialData?: TownDetailResponse | null } = {}) {
   const { state = '', id = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const yearParam = Number(params.get('year')) || undefined;
-  const [data, setData] = useState<TownDetailResponse | null>(null);
+  const [data, setData] = useState<TownDetailResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const [showNumbers, setShowNumbers] = useState(false);
   const latest = useLatest();

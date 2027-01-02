@@ -40,9 +40,7 @@ import {
   formatPolicyRuleValue,
   formatRuralPercent,
   formatVcuDisplayName,
-  isDataError, isMaterialPartialCounty,
-  officeName,
-  shortPlaceName,
+  isDataError, isMaterialPartialCounty, officeName, shortPlaceName,
   MIN_PEERS,
   MIN_WAIT_ANSWERS,
   surveyWait,
@@ -100,7 +98,7 @@ import { evidenceInBrief } from './erratum-parts.js';
 import { activeErrata, errorsOfCounty, errorsOfState, errorsOfTown } from './known-errors.js';
 import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
 import { buildFindings } from './findings.js';
-import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, stateSummary, summaryOf } from './place-words.js';
+import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, stateSummary, summaryOf, townSummarySentence } from './place-words.js';
 import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, fractionWords, joinWithLimit, joinWords, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews, questionTileMeasure } from './question-pages.js';
@@ -1192,7 +1190,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       reportingPct: vcuScore?.reportingPct ?? null,
       reportingTier: vcuScore?.reportingTier ?? null,
       hasUpstreamErrataFlag: hasUpstreamErrata,
-      heldBack: heldBackForTown(yr, abbr, geoId, displayName),
+      heldBack: heldBackForTown(yr, abbr, geoId, withArticle(jurisdictionName)),
       smallNSuppressedFlag: smallN,
       pworkerStatutoryFloorFlag: pwFloor,
       pollWorkersMissing: workersWithoutRate(r, turnTot, regTot ?? turnTot),
@@ -2243,7 +2241,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     ['registered voters', 'registered', rec.registTot],
     ['ballots cast', 'ballots', rec.turnoutTot],
   ] as const) {
-    const blank = offices.filter((o) => o[count] === null && o.size > 0).map(officeName);
+    const blank = offices.filter((o) => o[count] === null && o.size > 0).map((o) => withArticle(officeName(o)));
     if (total === null || blank.length === 0) continue;
     unknowns.push(`The county's total of ${what} leaves out ${joinWithLimit(blank, 3)}, which sent no usable number.`);
   }
@@ -2447,12 +2445,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
 
   const countyFips = town.countyFips ?? town.primaryCountyFips ?? null;
   const name = town.jurisdictionName;
-  const here = withArticle(name);
-  const summarySentence = measures.every((m) => m.value === null || m.key === 'reporting_score')
-      ? `We have no usable rates for ${here} in ${year}.${years.length === 1 ? ` It is the only election we have for ${here} as a whole.` : ''}`
-      : !canCompare
-        ? `${name} reports to the federal survey on its own, apart from its county. Too few other places in ${stateName} do that to compare it with them.`
-        : summaryOf(here, year, `other ${stateName} offices`, measures, doubtful, notInSummary(measures, stoodOut));
+  const summarySentence = townSummarySentence(name, year, stateName, years.length, canCompare, measures, doubtful, notInSummary(measures, stoodOut));
   return {
     id: town.canonicalGeoId,
     name,

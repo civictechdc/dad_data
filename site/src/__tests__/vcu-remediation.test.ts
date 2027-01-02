@@ -418,6 +418,12 @@ test('Explore county peer isolation separates statistical rollups from single-cl
     const bostonExplore = await getExploreData({ measure: 'mail_rejection_rate', level: 'town', year: 2024, state: 'MA', q: 'Boston' });
     assert.equal(bostonExplore.rows.length, 1);
     assert.equal(bostonExplore.rows[0]?.id, '2502507000');
+    assert.equal(bostonExplore.rows[0]?.name, 'Boston, MA');
+
+    const bostonCityExplore = await getExploreData({ measure: 'mail_rejection_rate', level: 'town', year: 2024, state: 'MA', q: 'Boston City' });
+    assert.equal(bostonCityExplore.rows.length, 1);
+    assert.equal(bostonCityExplore.rows[0]?.id, '2502507000');
+    assert.equal(bostonCityExplore.rows[0]?.name, 'Boston, MA');
 
     // Jargon ("DRE") still beats partial VCU substring ("Dresden") and routes to /topics/machines
     const dreRes = await searchAll('DRE');
@@ -468,9 +474,12 @@ test('PlacesIndexPage grain badge handles both municipality and municipality_and
   assert.equal(shortPlaceName('Old Town', 'ME'), 'Old Town');
   assert.equal(shortPlaceName('Kansas City', 'MO'), 'Kansas City');
   assert.equal(withArticle('City of Milwaukee'), 'the City of Milwaukee');
+  assert.equal(withArticle(withArticle('City of Milwaukee')), 'the City of Milwaukee');
   assert.equal(withArticle('Town of Abrams - Oconto County'), 'the Town of Abrams');
   assert.equal(withArticle('District of Columbia'), 'the District of Columbia');
   assert.equal(withArticle('Boston'), 'Boston');
+  assert.equal(withArticle('Isle of Wight County'), 'Isle of Wight County');
+  assert.equal(withArticle('Lake of the Woods County'), 'Lake of the Woods County');
 });
 
 test('End-to-end verification against local Tier-C Parquets (when EAVS_VERIFY_TIER_C_DIR is set)', async (t) => {

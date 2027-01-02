@@ -229,7 +229,8 @@ export function stateUnusualSensitivity(
   const withoutFormatted = cleanMetric.value !== null ? formatMeasureValue(cleanMetric.value, spec.unit) : null;
   // "5 offices" comes first, because a list of names alone can mislead: Georgia is a town in Vermont too.
   const named = joinWithLimit(flaggedNames, 3);
-  const [from, without] = flaggedNames.length === 1 ? [named, named] : [`${flaggedNames.length} offices: ${named}`, 'them'];
+  const one = withArticle(named);
+  const [from, without] = flaggedNames.length === 1 ? [one, one] : [`${flaggedNames.length} offices: ${named}`, 'them'];
   const detail =
     withoutFormatted !== null
       ? `Without ${without}, the rest of the state is ${withoutFormatted} (${cleanCmp.label.toLowerCase()}).`

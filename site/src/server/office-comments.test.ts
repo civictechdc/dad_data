@@ -47,6 +47,24 @@ test('the same words of several offices stand once, with the offices that wrote 
   assert.deepEqual(found.map((c) => c.offices), [['Town of Albion'], ['Town of Albion', 'Town of Berry']]);
 });
 
+test('commentsOn shortens MA Boston City to Boston while preserving VT Barre City and MO Kansas City', () => {
+  const shared = new Map([
+    ['ma', [everyone]],
+    ['vt', [everyone]],
+    ['mo', [everyone]],
+  ]);
+  const found = commentsOn(
+    shared,
+    [
+      { office: { surveyRow: 'ma', name: 'Boston City', stateAbbr: 'MA' }, columns: ['remov_tot'] },
+      { office: { surveyRow: 'vt', name: 'Barre City', stateAbbr: 'VT' }, columns: ['remov_tot'] },
+      { office: { surveyRow: 'mo', name: 'Kansas City', stateAbbr: 'MO' }, columns: ['remov_tot'] },
+    ],
+    false,
+  );
+  assert.deepEqual(found.map((c) => c.offices), [['Boston', 'Barre City', 'Kansas City']]);
+});
+
 test('comments tie-break deterministically by words and skip loading when no office has columns', async () => {
   const tied = new Map([['a', [{ ...removals, words: 'Zeta.' }, { ...removals, words: 'Alpha.' }]]]);
   assert.deepEqual(commentsOn(tied, [asked('a', 'Flagler County', ['remov_tot'])], true).map((c) => c.words), ['Alpha.', 'Zeta.']);
