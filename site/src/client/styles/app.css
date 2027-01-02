@@ -677,3 +677,8 @@
 [id] {
   scroll-margin-top: calc(var(--header-height) + 16px);
 }
+
+/* And of the tabs below it, which stay in view too. The small line above a panel's heading shows as well. */
+[role="tabpanel"] [id] {
+  scroll-margin-top: calc(var(--header-height) + 104px);
+}

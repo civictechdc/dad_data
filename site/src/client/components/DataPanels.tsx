@@ -101,14 +101,41 @@ function PanelTrend({ views, heading, showNumbers }: { views: NonNullable<DataPa
   );
 }
 
+const isWide = (p: DataPanel) => Boolean(p.table || p.trend);
+/** Bars come first, two to a row, then the tables and charts that take the full width. */
+const inReadingOrder = (panels: DataPanel[]) => [...panels.filter((p) => !isWide(p)), ...panels.filter(isWide)];
+
+/** From this many panels on, a page lists its questions first, so nobody has to scroll through all of them to find one. */
+const MIN_PANELS_TO_LIST = 5;
+
+/** Links to the panels below. Each group is in the order its panels have on the page. */
+export function PanelQuestions({ groups }: { groups: DataPanel[][] }) {
+  const panels = groups.flatMap(inReadingOrder);
+  if (panels.length < MIN_PANELS_TO_LIST) return null;
+  return (
+    <nav aria-labelledby="panel-questions-heading">
+      <h2 id="panel-questions-heading" className="font-serif text-[26px] font-semibold m-0 mb-2">
+        What else can you find here?
+      </h2>
+      <ul className="list-none m-0 p-0 md:columns-2 gap-x-10">
+        {panels.map((p) => (
+          <li key={p.id} className="break-inside-avoid">
+            <a href={`#panel-${p.id}-heading`} className="inline-flex items-center min-h-[44px] py-1.5 text-[15px] text-[var(--blue)] underline">
+              {p.heading}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
 /** A topic's extra looks at the data. Bars sit two to a row. Tables and charts over the years take the full width. */
 export function DataPanels({ panels, showNumbers = false }: { panels: DataPanel[]; showNumbers?: boolean }) {
-  const isWide = (p: DataPanel) => Boolean(p.table || p.trend);
   const pairs = panels.filter((p) => !isWide(p));
-  const inOrder = [...pairs, ...panels.filter(isWide)];
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-      {inOrder.map((p) => {
+      {inReadingOrder(panels).map((p) => {
         // A lone bar panel would leave a hole beside it.
         const alone = pairs.length % 2 === 1 && pairs[pairs.length - 1] === p;
         return (
