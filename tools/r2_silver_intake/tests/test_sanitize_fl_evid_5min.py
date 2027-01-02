@@ -28,14 +28,14 @@ _KEYS = ("county_fips_2022", "election_year", "voting_date", "bucket_hour_local"
 
 
 def _independent_attack(sanitized_path: Path, hourly_path: Path, *, k_min: int = 11) -> list[str]:
-    """Zero-shared-code attacker checking cells, single-race, and n_5min_buckets subtraction."""
+    """Zero-shared-code attacker checking cells, single-race, suppressed hours, and cy totals."""
     errors: list[str] = []
     t5 = pq.read_table(sanitized_path).to_pydict()
     th = pq.read_table(hourly_path).to_pydict()
     n5 = len(t5["total_checkins"])
 
     by_key: dict[tuple[Any, ...], dict[str, int]] = defaultdict(
-        lambda: {"rows": 0, "sum_tot": 0, "hid_tot": 0, "sum_aft": 0, "hid_aft": 0}
+        lambda: {"rows": 0, "pub_rows": 0, "sum_tot": 0, "hid_tot": 0, "sum_aft": 0, "hid_aft": 0}
     )
     for i in range(n5):
         tot = t5["total_checkins"][i]
@@ -65,6 +65,7 @@ def _independent_attack(sanitized_path: Path, hourly_path: Path, *, k_min: int =
         acc = by_key[tuple(t5[k][i] for k in _KEYS)]
         acc["rows"] += 1
         if tot is not None:
+            acc["pub_rows"] += 1
             acc["sum_tot"] += int(tot)
         else:
             acc["hid_tot"] += 1
@@ -73,23 +74,65 @@ def _independent_attack(sanitized_path: Path, hourly_path: Path, *, k_min: int =
         elif aft_flag:
             acc["hid_aft"] += 1
 
+    pub_hr_by_cy: dict[tuple[Any, Any], int] = defaultdict(int)
+    sup_keys_by_cy: dict[tuple[Any, Any], list[tuple[Any, ...]]] = defaultdict(list)
+    cy_totals: dict[tuple[Any, Any], int] = {}
     for j in range(len(th["total_checkins"])):
-        if th["k_suppressed"][j] or th["total_checkins"][j] is None:
-            continue
         key = tuple(th[k][j] for k in _KEYS)
+        cy = (key[0], key[1])
+        if th["sqlite_county_year_total"][j] is not None:
+            cy_totals[cy] = int(th["sqlite_county_year_total"][j])
+        if th["k_suppressed"][j] or th["total_checkins"][j] is None:
+            sup_keys_by_cy[cy].append(key)
+            if by_key[key]["pub_rows"] > 0:
+                errors.append(f"suppressed_hour_unmasked:{key}")
+            continue
         h_tot = int(th["total_checkins"][j])
         h_aft = int(th["after_7pm_checkins"][j])
-        h_bkt = int(th["n_5min_buckets"][j])
+        h_bkt = th["n_5min_buckets"][j]
+        pub_hr_by_cy[cy] += h_tot
         acc = by_key[key]
-        n_dropped = max(0, h_bkt - acc["rows"])
-        n_hid_tot = acc["hid_tot"] + n_dropped
         rem_tot = h_tot - acc["sum_tot"]
-        if rem_tot < 0 or (rem_tot > 0 and (n_hid_tot <= 1 or rem_tot - (n_hid_tot - 1) < k_min)):
-            errors.append(f"hourly_tot_subtract:{key}")
         rem_aft = h_aft - acc["sum_aft"]
-        n_hid_aft = acc["hid_aft"] + n_dropped
-        if rem_aft < 0 or (rem_aft > 0 and (n_hid_aft <= 1 or rem_aft - (n_hid_aft - 1) < k_min)):
-            errors.append(f"hourly_aft_subtract:{key}")
+        if h_bkt is None and acc["hid_tot"] == 0:
+            if rem_tot < 0 or (0 < rem_tot < k_min):
+                errors.append(f"hourly_tot_subtract:{key}")
+        else:
+            n_hid_tot = acc["hid_tot"] + (
+                max(0, int(h_bkt) - acc["rows"]) if h_bkt is not None else 0
+            )
+            if rem_tot < 0 or (
+                rem_tot > 0 and (n_hid_tot <= 1 or rem_tot - (n_hid_tot - 1) < k_min)
+            ):
+                errors.append(f"hourly_tot_subtract:{key}")
+        if h_bkt is None and acc["hid_aft"] == 0:
+            if rem_aft < 0 or (0 < rem_aft < k_min):
+                errors.append(f"hourly_aft_subtract:{key}")
+        else:
+            n_hid_aft = acc["hid_aft"] + (
+                max(0, int(h_bkt) - acc["rows"]) if h_bkt is not None else 0
+            )
+            if rem_aft < 0 or (
+                rem_aft > 0 and (n_hid_aft <= 1 or rem_aft - (n_hid_aft - 1) < k_min)
+            ):
+                errors.append(f"hourly_aft_subtract:{key}")
+
+    for cy, h_cy in cy_totals.items():
+        sup_keys = sup_keys_by_cy[cy]
+        unmasked = [k for k in sup_keys if by_key[k]["pub_rows"] > 0]
+        vis = pub_hr_by_cy[cy] + sum(by_key[k]["sum_tot"] for k in unmasked)
+        n_rem = len(sup_keys) - len(unmasked)
+        rem = h_cy - vis
+        if rem < 0 or (
+            rem > 0
+            and (
+                rem < k_min
+                or n_rem == 0
+                or (n_rem == 1 and vis > 0)
+                or (n_rem >= 2 and rem - (n_rem - 1) < k_min)
+            )
+        ):
+            errors.append(f"county_year_leak:{cy}")
     return errors
 
 
@@ -124,15 +167,18 @@ def _make_row(
     }
 
 
-def _write_hourly(path: Path, rows: list[dict[str, Any]]) -> None:
+def _write_hourly(
+    path: Path, rows: list[dict[str, Any]], *, extra_sup_hours: set[int] = frozenset()
+) -> None:
     grouped: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         grouped[tuple(r[k] for k in _KEYS)].append(r)
+    cy_tot = sum(int(r["total_checkins"]) for r in rows)
     h_rows = []
     for key, items in grouped.items():
         tot = sum(int(x["total_checkins"]) for x in items)
         aft = sum(int(x["after_7pm_checkins"]) for x in items)
-        sup = tot < 11
+        sup = tot < 11 or key[3] in extra_sup_hours
         h_rows.append(
             {
                 "election_year": key[1],
@@ -153,15 +199,15 @@ def _write_hourly(path: Path, rows: list[dict[str, Any]]) -> None:
                 "black_checkins_k11": None,
                 "hispanic_checkins_k11": None,
                 "asian_other_unknown_checkins_k11": None,
-                "sqlite_county_year_total": 1000,
+                "sqlite_county_year_total": cy_tot if extra_sup_hours else None,
             }
         )
     pq.write_table(pa.Table.from_pylist(h_rows), path)
 
 
-def test_sanitize_nullable_mode_closes_cells_single_race_and_hours(tmp_path: Path) -> None:
+def test_sanitize_defaults_to_drop_mode_and_hides_suppressed_hours(tmp_path: Path) -> None:
     rows = [
-        # Hour 10: 1 small bucket (3) + 12 + 25 (single race -> demo suppressed) + 24 (2 races >=11)
+        # Hour 10: 1 small (3) + 12 + 25 (single race) + 24 (2 races >=11)
         _make_row("A", "10:00", 10, 3),
         _make_row("B", "10:00", 10, 12),
         _make_row("C", "10:00", 10, 25, races=(25, 0, 0, 0), demo_sup=False),
@@ -171,52 +217,63 @@ def test_sanitize_nullable_mode_closes_cells_single_race_and_hours(tmp_path: Pat
         _make_row("B", "19:00", 19, 15, after7=True),
         _make_row("C", "19:00", 19, 12, after7=False),
         _make_row("D", "19:00", 19, 20, after7=False),
+        # Manatee-style complementary-suppressed hour pair: hr 8 (25) + hr 17 (10), cy=35
+        _make_row("A", "08:00", 8, 25),
+        _make_row("A", "17:00", 17, 10),
     ]
     raw_p = tmp_path / "in.parquet"
     hourly_p = tmp_path / "hourly.parquet"
     out_p = tmp_path / "out.parquet"
     pq.write_table(pa.Table.from_pylist(rows), raw_p)
-    _write_hourly(hourly_p, rows)
+    _write_hourly(hourly_p, rows, extra_sup_hours={8, 17})
+
+    # Planted negative control: publishing hr 8 (25) unmasks suppressed hr 8 and leaks hr 17=10.
+    unmasked_p = tmp_path / "unmasked.parquet"
+    pq.write_table(
+        pa.Table.from_pylist([r for r in rows if r["bucket_hour_local"] == 8]), unmasked_p
+    )
+    errs = _independent_attack(unmasked_p, hourly_p)
+    assert any("suppressed_hour_unmasked" in e for e in errs)
+    assert any("county_year_leak" in e for e in errs)
 
     receipt = sanitize_fl_evid_5min(raw_p, out_p, hourly_parquet=hourly_p)
     assert receipt["gate_passed"] is True
-    assert receipt["mode"] == "null_suppressed"
-    assert receipt["input_rows"] == receipt["output_rows"] == len(rows)
-    assert receipt["rows_dropped"] == 0
-    assert receipt["primary_total_suppressed"] == 2
-    assert receipt["complementary_total_suppressed"] == 2
-    assert receipt["input_single_race_rows"] == 1
+    assert receipt["mode"] == "drop_suppressed"
+    assert receipt["suppressed_hour_rows_hidden"] == 2
+    assert receipt["suppressed_hour_unmasking_leaks"] == 0
+    assert receipt["county_year_leaks"] == 0
+    assert receipt["output_rows"] == 4
+    assert receipt["rows_dropped"] == 6
     assert receipt["output_demo_unsuppressed_rows"] == 1
+    assert not pq.read_schema(out_p).field("total_checkins").nullable
     assert tuple(pq.read_schema(out_p).names) == EXPECTED_COLUMNS
     assert _independent_attack(out_p, hourly_p) == []
 
 
-def test_sanitize_drop_mode_and_attacker_negative_control(tmp_path: Path) -> None:
+def test_sanitize_null_mode_opt_in_and_attacker_negative_control(tmp_path: Path) -> None:
     rows = [
         _make_row("A", "10:00", 10, 4),
         _make_row("B", "10:00", 10, 12),
         _make_row("C", "10:00", 10, 30),
     ]
     raw_p, hourly_p = tmp_path / "in.parquet", tmp_path / "hourly.parquet"
-    drop_p, leak_p = tmp_path / "drop.parquet", tmp_path / "leak.parquet"
+    null_p, leak_p = tmp_path / "null.parquet", tmp_path / "leak.parquet"
     pq.write_table(pa.Table.from_pylist(rows), raw_p)
     _write_hourly(hourly_p, rows)
 
-    # Planted negative control: dropping only row A leaks 4 via n_5min_buckets & total subtraction.
     pq.write_table(pa.Table.from_pylist(rows[1:]), leak_p)
     assert any("hourly_tot_subtract" in e for e in _independent_attack(leak_p, hourly_p))
 
     receipt = sanitize_fl_evid_5min(
-        raw_p, drop_p, hourly_parquet=hourly_p, drop_suppressed_rows=True
+        raw_p, null_p, hourly_parquet=hourly_p, drop_suppressed_rows=False
     )
-    assert receipt["mode"] == "drop_suppressed"
-    assert receipt["output_rows"] == 1
-    assert receipt["rows_dropped"] == 2
-    assert not pq.read_schema(drop_p).field("total_checkins").nullable
-    assert _independent_attack(drop_p, hourly_p) == []
+    assert receipt["mode"] == "null_suppressed"
+    assert receipt["output_rows"] == 3
+    assert receipt["rows_dropped"] == 0
+    assert _independent_attack(null_p, hourly_p) == []
 
 
-def test_sanitize_rejects_bad_schema_and_prenulled_input(tmp_path: Path) -> None:
+def test_sanitize_rejects_bad_schema_duplicate_hourly_and_small_hourly(tmp_path: Path) -> None:
     bad_p, out_p = tmp_path / "bad.parquet", tmp_path / "out.parquet"
     pq.write_table(
         pa.Table.from_pylist([{"county_fips_2022": "12086", "total_checkins": 12}]), bad_p
@@ -227,15 +284,30 @@ def test_sanitize_rejects_bad_schema_and_prenulled_input(tmp_path: Path) -> None
     rows = [_make_row("A", "10:00", 10, 20), _make_row("B", "10:00", 10, 15)]
     hourly_p, nulled_p = tmp_path / "hourly.parquet", tmp_path / "nulled.parquet"
     _write_hourly(hourly_p, rows)
-    rows[0]["total_checkins"] = None
-    rows[0]["after_7pm_checkins"] = None
-    pq.write_table(pa.Table.from_pylist(rows), nulled_p)
+    rows_nulled = [dict(rows[0], total_checkins=None, after_7pm_checkins=None), rows[1]]
+    pq.write_table(pa.Table.from_pylist(rows_nulled), nulled_p)
     with pytest.raises(ValueError, match="already has null total_checkins"):
         sanitize_fl_evid_5min(nulled_p, out_p, hourly_parquet=hourly_p)
 
+    # Duplicate hourly key rejected even with allow_upstream_pigeonhole=True.
+    raw_p = tmp_path / "raw.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), raw_p)
+    ht = pq.read_table(hourly_p)
+    dup_p = tmp_path / "dup_h.parquet"
+    pq.write_table(pa.concat_tables([ht, ht]), dup_p)
+    with pytest.raises(ValueError, match="duplicate hourly"):
+        sanitize_fl_evid_5min(raw_p, out_p, hourly_parquet=dup_p, allow_upstream_pigeonhole=True)
+
+    # Unsuppressed hourly total < k_min rejected even with allow_upstream_pigeonhole=True.
+    small_h = tmp_path / "small_h.parquet"
+    small_rows = ht.to_pydict()
+    small_rows["total_checkins"][0] = 9
+    pq.write_table(pa.Table.from_pydict(small_rows), small_h)
+    with pytest.raises(ValueError, match="below k_min"):
+        sanitize_fl_evid_5min(raw_p, out_p, hourly_parquet=small_h, allow_upstream_pigeonhole=True)
+
 
 def test_sanitize_upstream_pigeonhole_fails_closed_by_default(tmp_path: Path) -> None:
-    # Hourly total=12 across 4 buckets has max_possible=12-3=9 < 11 even with all rows hidden.
     rows = [_make_row(loc, "10:00", 10, 3) for loc in ("A", "B", "C", "D")]
     raw_p, hourly_p, out_p = tmp_path / "in.parquet", tmp_path / "h.parquet", tmp_path / "o.parquet"
     pq.write_table(pa.Table.from_pylist(rows), raw_p)
@@ -248,10 +320,15 @@ def test_sanitize_upstream_pigeonhole_fails_closed_by_default(tmp_path: Path) ->
     receipt = sanitize_fl_evid_5min(
         raw_p, out_p, hourly_parquet=hourly_p, allow_upstream_pigeonhole=True
     )
+    assert receipt["mode"] == "drop_suppressed"
+    assert receipt["output_rows"] == 0
+    assert receipt["rows_dropped"] == 4
     assert receipt["row_gate_passed"] is True
     assert receipt["hourly_gate_passed"] is False
     assert receipt["gate_passed"] is False
     assert receipt["partial_hourly_leaks"] == 0
+    assert receipt["suppressed_hour_unmasking_leaks"] == 0
+    assert receipt["county_year_leaks"] == 0
     assert receipt["upstream_hourly_pigeonhole_total_hours"] == 1
     assert receipt["upstream_hourly_pigeonhole_5min_rows_suppressed"] == 4
 
@@ -263,7 +340,7 @@ def test_cli_help_and_receipt_has_no_home_leaks(tmp_path: Path) -> None:
         text=True,
         check=True,
     )
-    assert "--drop-suppressed-rows" in help_res.stdout
+    assert "--null-suppressed-rows" in help_res.stdout
 
     rows = [
         _make_row("A", "10:00", 10, 5),
@@ -297,4 +374,5 @@ def test_cli_help_and_receipt_has_no_home_leaks(tmp_path: Path) -> None:
     assert "~/" not in text
     doc = json.loads(text)
     assert doc["gate_passed"] is True
+    assert doc["mode"] == "drop_suppressed"
     assert _independent_attack(out_p, hourly_p) == []

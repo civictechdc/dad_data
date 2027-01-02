@@ -71,7 +71,7 @@ def _hourly_row(**overrides: Any) -> dict[str, Any]:
         "black_checkins_k11": None,
         "hispanic_checkins_k11": None,
         "asian_other_unknown_checkins_k11": None,
-        "sqlite_county_year_total": 50000,
+        "sqlite_county_year_total": None,
     }
     return base | overrides
 
@@ -201,6 +201,10 @@ def test_has_wide_k11_columns_ignores_flag_names() -> None:
                 "demographic_suppressed_flag": False,
             },
             "wide_k11_hidden_total_leak",
+        ),
+        (
+            {"k_suppressed": False, "total_checkins": None, "after_7pm_checkins": None},
+            "wide_k11_unsuppressed_null_total",
         ),
         ({"total_checkins": -1}, "wide_k11_invalid_count"),
         ({"demographic_suppressed_flag": None}, "wide_k11_invalid_flag_type"),
@@ -355,6 +359,132 @@ def test_wide_k11_gate_hourly_cross_table_closure(
         assert reason == "wide_k11_hourly_subtraction_leak"
 
 
+def test_wide_k11_gate_resolves_alternative_total_column_names() -> None:
+    raw = _parquet_bytes(
+        [
+            {
+                "county_fips_2022": "12086",
+                "total_voters": 32,
+                "white_voters_k11": 11,
+                "black_voters_k11": 11,
+                "hispanic_voters_k11": 0,
+                "demographic_suppressed_flag": False,
+            }
+        ]
+    )
+    with _open_pf(raw) as pf:
+        ok, reason, _ = check_wide_k11_disclosure(pf, require_wide_columns=True)
+    assert not ok
+    assert reason == "wide_k11_small_demo_residual"
+
+
+def test_wide_k11_gate_blocks_suppressed_hour_unmasking_and_county_year_leak() -> None:
+    # Manatee-style exploit: two k_suppressed=True hours, county-year total=35,
+    # 5-min publishes 25 in hr 8 and hides 10 in hr 17 -> unmasks hr 8 and leaks hr 17=10.
+    five_min = [
+        _evid_row(bucket_hour_local=8, bucket_5min_local="08:00", total_checkins=25),
+        _evid_row(
+            bucket_hour_local=17,
+            bucket_5min_local="17:00",
+            total_checkins=None,
+            after_7pm_checkins=None,
+        ),
+    ]
+    hourly = [
+        _hourly_row(
+            bucket_hour_local=8,
+            n_5min_buckets=None,
+            total_checkins=None,
+            after_7pm_checkins=None,
+            k_suppressed=True,
+            suppression_kind="k11_suppressed",
+            sqlite_county_year_total=35,
+        ),
+        _hourly_row(
+            bucket_hour_local=17,
+            n_5min_buckets=None,
+            total_checkins=None,
+            after_7pm_checkins=None,
+            k_suppressed=True,
+            suppression_kind="k11_suppressed",
+            sqlite_county_year_total=35,
+        ),
+    ]
+    with _open_pf(_parquet_bytes(five_min)) as pf, _open_pf(_parquet_bytes(hourly)) as hpf:
+        ok, reason, detail = check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True)
+    assert not ok
+    assert reason == "wide_k11_hourly_subtraction_leak"
+    assert "suppressed_hour_unmasking=1" in detail
+    assert "county_year_leaks=1" in detail
+
+    # Dropping both suppressed hours passes cleanly.
+    empty_5m = [_evid_row(bucket_hour_local=10, total_checkins=24)]
+    hourly_ok = [
+        *(dict(r, sqlite_county_year_total=59) for r in hourly),
+        _hourly_row(
+            bucket_hour_local=10, n_5min_buckets=1, total_checkins=24, sqlite_county_year_total=59
+        ),
+    ]
+    with _open_pf(_parquet_bytes(empty_5m)) as pf, _open_pf(_parquet_bytes(hourly_ok)) as hpf:
+        assert check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True) == (
+            True,
+            "",
+            "",
+        )
+
+
+@pytest.mark.parametrize(
+    ("five_min_rows", "hourly_tot", "hourly_aft", "expect_ok"),
+    [
+        # Dropped all 5-min rows when n_5min_buckets is null and h_tot >= 11 -> safe.
+        (
+            [_evid_row(bucket_hour_local=11, total_checkins=20)],
+            30,
+            0,
+            True,
+        ),
+        # Partial published 5-min leaves rem=5 < 11 -> fails.
+        ([_evid_row(total_checkins=25)], 30, 0, False),
+        # Exact match rem=0 -> safe.
+        ([_evid_row(total_checkins=30)], 30, 0, True),
+        # Overshoot rem=-5 -> fails.
+        ([_evid_row(total_checkins=35)], 30, 0, False),
+        # Partial after_7pm leaves rem_aft=5 < 11 -> fails.
+        (
+            [_evid_row(after_7pm_flag=True, total_checkins=25, after_7pm_checkins=25)],
+            40,
+            30,
+            False,
+        ),
+    ],
+)
+def test_wide_k11_gate_no_bucket_drop_mode_residuals(
+    five_min_rows: list[dict[str, Any]],
+    hourly_tot: int,
+    hourly_aft: int,
+    expect_ok: bool,
+) -> None:
+    hourly = [
+        _hourly_row(
+            bucket_hour_local=10,
+            n_5min_buckets=None,
+            total_checkins=hourly_tot,
+            after_7pm_checkins=hourly_aft,
+        )
+    ]
+    if five_min_rows[0]["bucket_hour_local"] == 11:
+        hourly.append(
+            _hourly_row(
+                bucket_hour_local=11, n_5min_buckets=1, total_checkins=20, after_7pm_checkins=0
+            )
+        )
+    with _open_pf(_parquet_bytes(five_min_rows)) as pf, _open_pf(_parquet_bytes(hourly)) as hpf:
+        ok, reason, _ = check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True)
+    assert ok is expect_ok
+    if not expect_ok:
+        assert reason == "wide_k11_hourly_subtraction_leak"
+
+
 def test_wide_k11_gate_rejects_unverifiable_hourly_join() -> None:
     raw5 = _parquet_bytes([_evid_row()])
     bad_hourly = _parquet_bytes([{"county_fips_2022": "12086", "total_checkins": 24}])
@@ -362,6 +492,20 @@ def test_wide_k11_gate_rejects_unverifiable_hourly_join() -> None:
         ok, reason, _ = check_wide_k11_disclosure(pf, hourly_pf=hpf)
     assert not ok
     assert reason == "wide_k11_unverifiable_hourly_join"
+
+    dup_hourly = _parquet_bytes([_hourly_row(total_checkins=24), _hourly_row(total_checkins=24)])
+    with _open_pf(raw5) as pf, _open_pf(dup_hourly) as hpf:
+        ok, reason, detail = check_wide_k11_disclosure(pf, hourly_pf=hpf)
+    assert not ok
+    assert reason == "wide_k11_unverifiable_hourly_join"
+    assert "duplicate_hourly_key" in detail
+
+    small_hourly = _parquet_bytes([_hourly_row(total_checkins=9)])
+    with _open_pf(raw5) as pf, _open_pf(small_hourly) as hpf:
+        ok, reason, detail = check_wide_k11_disclosure(pf, hourly_pf=hpf)
+    assert not ok
+    assert reason == "wide_k11_unverifiable_hourly_join"
+    assert "unsuppressed_hourly_small_total" in detail
 
 
 def test_publish_gates_schema_driven_auto_detects_unlisted_wide_k11_table() -> None:
