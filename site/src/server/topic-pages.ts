@@ -55,6 +55,7 @@ import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-cha
 import { auditabilityPanels } from './panels/auditability-panel.js';
 import { residualCvrScannersPanels } from './panels/residual-cvr-scanners-panel.js';
 import { buildGrantReceiptsPanels, buildPurcellCitationsPanel } from './panels/grants-purcell-panel.js';
+import { buildLawsCourtsPanel } from './panels/laws-courts-panel.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
@@ -819,10 +820,12 @@ async function panelsFor(
 
     case 'laws': {
       const rules = stateRules(store);
-      const [urgentRows, lawsPanels, purcellCitationsPanel] = await Promise.all([
+      const [urgentRows, lawsPanels, purcellCitationsPanel, shiftsPanel] = await Promise.all([
         loadSupremeCourt(),
         darkGoldLawsPanels(store),
         buildPurcellCitationsPanel(store),
+        buildLawsCourtsPanel(store),
+      ]);
       ]);
       const changes = changedSinceLastElection(store, rules.year);
       const urgent = urgentRequests(urgentRows).slice(0, MAX_ROWS);
@@ -870,6 +873,7 @@ async function panelsFor(
         },
         ...lawsPanels,
         ...(purcellCitationsPanel ? [purcellCitationsPanel] : []),
+        ...(shiftsPanel ? [shiftsPanel] : []),
       ];
     }
 
