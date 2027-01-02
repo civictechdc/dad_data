@@ -44,6 +44,7 @@ import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-a
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { darkGoldLawsPanels } from './bench-context.js';
+import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
@@ -688,9 +689,10 @@ async function panelsFor(
     }
 
     case 'money': {
-      const [{ payments, grants }, budgetPanels] = await Promise.all([
+      const [{ payments, grants }, budgetPanels, outlierPanels] = await Promise.all([
         moneyPromise ?? loadMoney(),
         darkGoldMoneyPanel(store),
+        moneyOutliersPanels(store),
       ]);
       const payers = groupSum(payments, (r) => `${str(r.jurisdiction_name)}, ${str(r.State_Abbr)}`, (r) => cleanNumeric(r.award_or_paid_usd)).slice(0, MAX_ROWS);
       const years = groupSum(grants, (r) => str(r.tax_year), (r) => cleanNumeric(r.total_grant_usd)).sort((a, b) => a.key.localeCompare(b.key));
@@ -741,6 +743,7 @@ async function panelsFor(
           note: 'Many states have since banned or limited private grants for elections.',
         },
         ...budgetPanels,
+        ...outlierPanels,
       ];
     }
 
