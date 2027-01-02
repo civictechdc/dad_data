@@ -2,7 +2,7 @@ import React, { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { countyPath, statePath } from '../../places';
 import type {
-  CureGapDumbbellRow, EricExitStateSparkline, CountyMailTrip,
+  CureGroup, EricExitStateSparkline, CountyMailTrip,
 } from '../../server/mail-roll-essay';
 import { SortableTable } from './SortableTable';
 import { ShowNumbersToggle } from './UiPrimitives';
@@ -30,23 +30,26 @@ function Numbers({ caption, children }: { caption: string; children: React.React
   );
 }
 
-export function RaceNumbers({ rows, adjusted }: { rows: readonly CureGapDumbbellRow[]; adjusted: boolean }) {
-  const caption = 'North Carolina mail ballot fixes by self-reported race, unsuppressed counties only';
+export function RaceNumbers({ groups }: { groups: readonly CureGroup[] }) {
+  const caption = 'North Carolina mail ballots fixed, by county and by the race voters reported';
   return (
     <Numbers caption={caption}>
-      <SortableTable caption={caption} rows={[...rows]} columns={[
-        { label: 'Self-reported race', value: r => r.groupLabel },
-        { label: 'Counties shown', value: r => r.unsuppressedCountyCount },
-        { label: 'Ballots fixed', value: r => r.curedCount },
-        { label: 'Ballots flagged', value: r => r.flaggedCount },
-        { label: 'Share fixed', value: r => r.unadjustedCureRate },
-        ...(adjusted ? [{ label: 'Share after adjustment', value: (r: CureGapDumbbellRow) => r.controlledCureRate }] : []),
+      <SortableTable caption={caption} rows={groups.flatMap(g => g.counties)} columns={[
+        { label: 'County', value: r => r.countyName },
+        { label: 'Voters', value: r => r.voters },
+        { label: 'Fixed', value: r => r.own.fixed },
+        { label: 'Flagged', value: r => r.own.flagged },
+        { label: 'Share fixed', value: r => r.own.fixed / r.own.flagged },
+        { label: 'White voters, fixed', value: r => r.white.fixed },
+        { label: 'White voters, flagged', value: r => r.white.flagged },
+        { label: 'White voters, share fixed', value: r => r.white.fixed / r.white.flagged },
       ]} empty="No groups to show.">
         {r => (
-          <tr key={r.race}>
-            <th scope="row">{r.groupLabel}</th><td>{r.unsuppressedCountyCount}</td>
-            <td>{count(r.curedCount)}</td><td>{count(r.flaggedCount)}</td><td>{pct(r.unadjustedCureRate, 2)}</td>
-            {adjusted && <td>{pct(r.controlledCureRate, 2)}</td>}
+          <tr key={`${r.countyName}-${r.voters}`}>
+            <th scope="row">{r.countyName}</th><td>{r.voters}</td>
+            {[r.own, r.white].flatMap((b, i) => [
+              <td key={`fixed-${i}`}>{count(b.fixed)}</td>, <td key={`flagged-${i}`}>{count(b.flagged)}</td>, <td key={`share-${i}`}>{pct(b.fixed / b.flagged)}</td>,
+            ])}
           </tr>
         )}
       </SortableTable>

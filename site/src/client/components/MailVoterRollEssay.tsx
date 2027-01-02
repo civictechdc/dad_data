@@ -1,11 +1,13 @@
 import React, { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
+import { percent } from '../../percent';
 import { countyPath, statePath } from '../../places';
+import { joinWords } from '../../server/narrative';
 import {
-  ACT1_COPY, ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lateByDistance, lookupZipMailExposure,
+  ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lateByDistance, lookupZipMailExposure,
   type Act1MailEssayInput, type Act1MailEssayModel, type Act2VoterRollInput, type Act2VoterRollModel,
-  type CureAdjustmentMode, type DeadlineDistanceCell, type EricSlopeGroupSummary,
+  type DeadlineDistanceCell, type EricSlopeGroupSummary,
   type NoticeRateState,
 } from '../../server/mail-roll-essay';
 import { count, CountyLink, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
@@ -14,7 +16,7 @@ import { NewTabLink, UnknownsBox } from './UiPrimitives';
 
 const question = 'font-serif text-[26px] sm:text-[30px] font-semibold m-0';
 const subheading = 'font-serif text-[21px] font-semibold m-0';
-const card = 'dd-card p-4 sm:p-5 space-y-3 min-w-0';
+const card = 'dd-card p-4 sm:p-5 flex flex-col gap-3 min-w-0';
 const detail = 'text-[14px] text-[var(--ink-soft)] m-0';
 const lead = 'text-[16px] bg-[var(--paper-sunk)] border-l-4 border-[var(--orange)] rounded-r-[6px] p-4 m-0 max-w-[75ch]';
 const aside = 'border-l-2 border-dashed border-[var(--ink-muted)] pl-3 space-y-1 text-[14px]';
@@ -37,10 +39,10 @@ function RejectionRates({ cells, outcome, heading }: {
                 <span>{cell.label}</span>
                 <strong className="font-mono-data">{pct(c.rate, 2)}</strong>
               </div>
-              {c.wilsonCI && (
+              {c.amongCounties && (
                 <p className={detail}>
                   {count(c.numerator)} out of {count(c.denominator)} returned ballots.
-                  {' '}95% margin (Wilson) {pct(c.wilsonCI.low, 2)} to {pct(c.wilsonCI.high, 2)}.
+                  {c.matchedCount > 1 && ` In the typical county it was ${percent(c.amongCounties.median, 2)}, and in the middle half of the counties ${percent(c.amongCounties.p25, 2)} to ${percent(c.amongCounties.p75, 2)}.`}
                 </p>
               )}
               <p className={detail}>
@@ -120,63 +122,55 @@ function CountyLookup({ model, initialQuery }: { model: Act1MailEssayModel; init
 const circle = 'inline-block size-3 rounded-full border-2 border-[var(--ink)] bg-[var(--surface)]';
 const square = 'inline-block size-3 bg-[var(--blue-deep)]';
 
-function NorthCarolina({ model, change }: { model: Act1MailEssayModel; change: (mode: CureAdjustmentMode) => void }) {
-  const rows = model.cureDumbbellRows;
-  const adjusted = rows.some(r => r.hasControlledRate);
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function NorthCarolina({ model }: { model: Act1MailEssayModel }) {
+  const groups = model.cureRows;
   return (
     <section className={card}>
       <p className="eyebrow m-0">North Carolina</p>
       <h3 className={subheading}>Who gets a flagged mail ballot fixed in time?{model.ncElectionYear && ` (${model.ncElectionYear})`}</h3>
+      {model.cureAnswer && <p className={lead}>{model.cureAnswer}</p>}
       <p className={detail}>
-        We count ballots voters fixed plus ballots rejected for a signature, witness or envelope problem as flagged.
-        The share fixed is the number voters fixed divided by all those flagged ballots.
+        Flagged ballots are the ones voters fixed, plus those rejected for a signature, witness or envelope problem. A
+        voter whose mail ballot wasn’t fixed
+        {' '}<NewTabLink className="text-[var(--blue)] underline underline-offset-2" href="https://www.ncsbe.gov/voting/vote-mail/faq-voting-mail">could still vote in person</NewTabLink>.
       </p>
       <p className={detail}>
-        <strong>Unsuppressed counties only.</strong> We hide small groups to protect voters.
-        Different counties contribute to each row, so these rates may differ from statewide rates.
+        Counties differ a lot in how many flagged ballots get fixed. So we set each group next to white voters in the
+        same counties, and use only counties where both groups are large enough to show.
       </p>
-      {adjusted && (
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Choose how to compare ballot fixes">
-          {(['unadjusted', 'controlled'] as const).map(mode => (
-            <button key={mode} type="button" aria-pressed={mode === model.adjustmentMode}
-              className={button(mode === model.adjustmentMode)} onClick={() => change(mode)}>{ACT1_COPY.adjustmentModes[mode]}</button>
-          ))}
-        </div>
-      )}
-      {rows.length > 0 ? <>
+      {groups.length > 0 ? <>
         <div className="flex flex-wrap gap-4 items-center text-[14px]">
-          <span><i aria-hidden="true" className={circle} /> Reported share fixed</span>
-          {adjusted && <span><i aria-hidden="true" className={square} /> Adjusted for county and first-time mail voting</span>}
+          <span><i aria-hidden="true" className={circle} /> The group named</span>
+          <span><i aria-hidden="true" className={square} /> White voters in the same counties</span>
         </div>
         <ul className="list-none m-0 p-0 divide-y divide-[var(--line)]">
-          {rows.map(r => (
-            <li key={r.race} className="space-y-1 py-3">
-              <div className="flex flex-wrap justify-between gap-2 text-[15px]">
-                <strong>{r.groupLabel} · {pct(model.adjustmentMode === 'controlled' && adjusted ? r.controlledCureRate : r.unadjustedCureRate)}</strong>
-                <span>{r.unsuppressedCountyCount} {r.unsuppressedCountyCount === 1 ? 'county' : 'counties'} shown</span>
-              </div>
-              <div className="relative mx-1.5 h-4 flex items-center" aria-hidden="true">
-                <span className="w-full h-px bg-[var(--ink-muted)]" />
-                {r.controlledCureRate !== null && <span className="absolute h-0.5 bg-[var(--ink-muted)]" style={{
-                  left: pct(Math.min(r.unadjustedCureRate, r.controlledCureRate), 3),
-                  width: pct(Math.abs(r.unadjustedCureRate - r.controlledCureRate), 3),
-                }} />}
-                <span className={`absolute -translate-x-1/2 ${circle}`} style={{ left: pct(r.unadjustedCureRate, 3) }} />
-                {r.controlledCureRate !== null && (
-                  <span className={`absolute -translate-x-1/2 ${square}`} style={{ left: pct(r.controlledCureRate, 3) }} />
-                )}
-              </div>
-              <p className={detail}>
-                {count(r.curedCount)} of {count(r.flaggedCount)} fixed
-                {adjusted && ` · Reported ${pct(r.unadjustedCureRate)} · Adjusted ${pct(r.controlledCureRate)}`}
-              </p>
-            </li>
-          ))}
+          {groups.map(g => {
+            const [own, white] = [g.own.fixed / g.own.flagged, g.white.fixed / g.white.flagged];
+            const where = g.counties.length === 1 ? g.counties[0]!.countyName : `the same ${g.counties.length} counties`;
+            return (
+              <li key={g.voters} className="space-y-1 py-3">
+                <div className="flex flex-wrap justify-between gap-2 text-[15px]">
+                  <strong>{capital(g.voters)} · {percent(own)}</strong>
+                  <span>White voters in {where} · {percent(white)}</span>
+                </div>
+                <div className="relative mx-1.5 h-4 flex items-center" aria-hidden="true">
+                  <span className="w-full h-px bg-[var(--ink-muted)]" />
+                  <span className={`absolute -translate-x-1/2 ${circle}`} style={{ left: pct(own, 3) }} />
+                  <span className={`absolute -translate-x-1/2 ${square}`} style={{ left: pct(white, 3) }} />
+                </div>
+                <p className={detail}>
+                  {count(g.own.fixed)} of {count(g.own.flagged)} fixed, and {count(g.white.fixed)} of {count(g.white.flagged)} for white voters, in {joinWords(g.counties.map(c => c.countyName))}
+                </p>
+              </li>
+            );
+          })}
         </ul>
-      </> : <p>No groups with publishable counts of flagged ballots.</p>}
+      </> : <p>No county has two groups large enough to show.</p>}
       {model.suppressedGroupCount > 0 && <p className={detail}><strong>{model.privacyHeading}.</strong></p>}
       <p className={detail}>{model.raceFooter}</p>
-      <RaceNumbers rows={rows} adjusted={adjusted} />
+      <RaceNumbers groups={groups} />
     </section>
   );
 }
@@ -188,8 +182,7 @@ export interface MailEssayAct1Props {
 
 export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Props) {
   const id = useId();
-  const [adjustmentMode, setAdjustment] = useState<CureAdjustmentMode>(input.adjustmentMode ?? 'unadjusted');
-  const model = useMemo(() => buildAct1MailEssay({ ...input, adjustmentMode }), [input, adjustmentMode]);
+  const model = useMemo(() => buildAct1MailEssay(input), [input]);
   const national = model.nationalNoCureSummary;
   const answer = lateByDistance(model.cells);
   const reportYear = input.electionYear ?? national?.year;
@@ -213,7 +206,7 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
           </p>}
         </>}
       </section>
-      <NorthCarolina model={model} change={setAdjustment} />
+      <NorthCarolina model={model} />
       <section aria-labelledby={id} className="flex flex-col gap-3">
         <h2 id={id} className={question}>{model.heading}</h2>
         {answer && <p className={lead}>{answer}</p>}

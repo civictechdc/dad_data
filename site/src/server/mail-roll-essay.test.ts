@@ -106,7 +106,6 @@ const SAMPLE_NC_RACE_ROWS: readonly NcMailRaceInputRow[] = [
     ballotsRejected: 50,
     rejPostalLate: 20,
     rejSignatureWitness: 30,
-    controlledCureRate: 0.58,
   },
   {
     year: 2024,
@@ -123,7 +122,6 @@ const SAMPLE_NC_RACE_ROWS: readonly NcMailRaceInputRow[] = [
     ballotsRejected: 40,
     rejPostalLate: 15,
     rejSignatureWitness: 25,
-    controlledCureRate: 0.49,
   },
   {
     year: 2024,
@@ -140,7 +138,6 @@ const SAMPLE_NC_RACE_ROWS: readonly NcMailRaceInputRow[] = [
     ballotsRejected: 15,
     rejPostalLate: 0,
     rejSignatureWitness: 15,
-    controlledCureRate: 0.54,
   },
   {
     year: 2024,
@@ -441,7 +438,6 @@ test('Act 1 lists counties without ranking them, guards NaN inputs, preserves ca
       },
     ],
     ncRaceRows: SAMPLE_NC_RACE_ROWS,
-    adjustmentMode: 'unadjusted',
   });
   assert.ok(!Object.keys(mail.countiesByName[0]!).some((k) => /score/i.test(k)), 'no composite score');
   assert.deepEqual(mail.countiesByName.map((c) => c.countyName), mail.countiesByName.map((c) => c.countyName).sort((a, b) => a.localeCompare(b)));
@@ -451,16 +447,7 @@ test('Act 1 lists counties without ranking them, guards NaN inputs, preserves ca
   assert.equal(mail.lostVotesUnderstatementFlag, true);
   assert.equal(mail.nationalNoCureSummary, null);
   assert.doesNotMatch(mail.leadInsight, /1\.83|×/);
-  assert.ok(!mail.cureDumbbellRows.some((r) => r.race === 'ALL_SUPPRESSED' || r.race === 'American Indian'));
-
-  const adjusted = buildAct1MailEssay({
-    counties: SAMPLE_COUNTIES,
-    ncRaceRows: SAMPLE_NC_RACE_ROWS,
-    adjustmentMode: 'controlled',
-  });
-  const whiteControlled = adjusted.cureDumbbellRows.find((r) => r.race === 'White')!;
-  assert.equal(whiteControlled.activeCureRate, 0.58);
-  assert.equal(whiteControlled.hasControlledRate, true);
+  assert.deepEqual(mail.cureRows.map((g) => g.voters), ['Black voters'], 'small groups and the ones hidden to protect them stay out');
 
   const zipHit = lookupZipMailExposure(mail.countiesByName, '27601');
   assert.equal(zipHit.length, 1);
@@ -526,7 +513,6 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
   assert.ok(html.indexOf('Did it help when voters could fix a problem?') < html.indexOf('Did ballots from far away arrive late?'));
   assert.match(html, /How often did signatures fail to match/);
   assert.match(html, /Small groups hidden to protect voter privacy/);
-  assert.match(html, /Account for county and first-time mail voting/);
   assert.match(html, /Race as voters reported it/);
   assert.match(html, /How did address checks change after states left ERIC/);
   assert.match(html, /role="switch" aria-checked="false" aria-live="polite" aria-label="Exclude Ohio"/);
@@ -537,18 +523,15 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
   assert.match(html, /href="\/how-we-know#errata"/);
   assert.match(html, />Inconsistent<\/strong>/);
   assert.match(html, /2020, National Change of Address updates and schedules set by state law/);
-  assert.match(html, /Unsuppressed counties only/);
-  assert.match(html, /1 county shown/);
-  assert.match(html, /voters fixed plus ballots rejected for a signature, witness or envelope problem/);
-  assert.match(html, /Reported share fixed/);
-  assert.match(html, /Adjusted for county and first-time mail voting/);
+  assert.match(html, /voters fixed, plus those rejected for a signature, witness or envelope problem/);
+  assert.match(html.replace(/<!-- -->/g, ""), /White voters in Wake County · 71%/);
   assert.match(html, /rounded-full border-2/);
   assert.match(html, /size-3 bg-\[var\(--blue-deep\)\]/);
   assert.match(html, /mx-1\.5/);
   assert.match(html, /stroke-dasharray="6 4"/);
   assert.match(html, /stroke="var\(--ink-muted\)"/);
   assert.doesNotMatch(html, /line-strong|font-size="(?:[0-9]|1[01])"|American Indian|ALL_SUPPRESSED/);
-  assert.match(html, /95% margin \(Wilson\)/);
+  assert.doesNotMatch(html, /Wilson/, 'a full count of ballots has no margin of error');
   assert.match(html, /1 of 1 county reported both counts/);
   assert.match(html, /viewBox="0 0 680 190"/);
   assert.match(html, /min-h-\[44px\]/);
@@ -601,12 +584,12 @@ test('Returned minus accepted and the remaining pending count both protect group
   }
   assert.equal(applyK11CureSuppression([{ ...pending, ballotsAccepted: 1739 }]).suppressedRowCount, 0);
   const groups = buildAct1MailEssay({
-    counties: [], ncRaceRows: [pending, ...['A', 'B'].map((ethnicity) => ({
-      ...SAMPLE_NC_RACE_ROWS[0]!, countyFips: '37001', ethnicity, ballotsFlagged: 102,
-    }))],
+    counties: [], ncRaceRows: [pending, ...['White', 'Black'].flatMap((race) => ['A', 'B'].map((ethnicity) => ({
+      ...SAMPLE_NC_RACE_ROWS[0]!, countyFips: '37001', race, ethnicity,
+    })))],
   });
-  assert.equal(groups.cureDumbbellRows[0]!.unsuppressedCountyCount, 1);
-  assert.equal(groups.cureDumbbellRows[0]!.flaggedCount, 204);
+  assert.equal(groups.cureRows[0]!.counties.length, 1);
+  assert.deepEqual([groups.cureRows[0]!.own.flagged, groups.cureRows[0]!.white.flagged], [204, 204]);
 });
 
 test('Unpaired totals and unmatched moves stay unknown, with evidence named for the actual state', () => {
@@ -628,15 +611,23 @@ test('Unpaired totals and unmatched moves stay unknown, with evidence named for 
   assert.doesNotMatch(html, /Ohio|Montgomery|stroke-dasharray|NaN|Infinity/);
 });
 
-test('Flagged counts must match the stated formula and a partial adjustment cannot stand in for the group', () => {
+test('Flagged counts must match the stated formula, and each group is compared with white voters in the same counties', () => {
   const row = SAMPLE_NC_RACE_ROWS[0]!;
   assert.throws(() => applyK11CureSuppression([{ ...row, ballotsFlagged: row.ballotsFlagged + 11 }]), /flagged ballots/);
-  const model = buildAct1MailEssay({ counties: [], adjustmentMode: 'controlled',
-    ncRaceRows: [row, { ...row, countyFips: '37001', controlledCureRate: null }] });
-  const group = model.cureDumbbellRows[0]!;
-  assert.equal(group.unsuppressedCountyCount, 2);
-  assert.equal(group.controlledCureRate, null);
-  assert.equal(group.unadjustedCureRate, 72 / (72 + 30));
+  const black = (countyFips: string, fixed: number) => ({
+    ...row, countyFips, race: 'BLACK OR AFRICAN AMERICAN', ballotsCured: fixed, ballotsFlagged: fixed + row.rejSignatureWitness,
+  });
+  const white = (countyFips: string) => ({ ...row, countyFips, race: 'WHITE' });
+  // Alamance has white voters only. They can't stand for the other counties.
+  const model = buildAct1MailEssay({ counties: [], ncRaceRows: [
+    white('37001'), white('37063'), black('37063', 20), white('37081'), black('37081', 30), white('37183'), black('37183', 90),
+  ] });
+  assert.equal(model.cureRows.length, 1);
+  const group = model.cureRows[0]!;
+  assert.deepEqual(group.own, { fixed: 140, flagged: 230 });
+  assert.deepEqual(group.white, { fixed: 3 * 72, flagged: 3 * 102 });
+  assert.equal(model.cureAnswer, 'In 2 of the 3 counties where we can show both, ballots of Black or African American voters were fixed less often than those of white voters.');
+  assert.equal(buildAct1MailEssay({ counties: [], ncRaceRows: [white('37063'), black('37063', 20)] }).cureAnswer, null, 'one county says nothing about the state');
 });
 
 test('Act 2 compares unanswered notices in the same states without narrowing the notices-sent group', () => {

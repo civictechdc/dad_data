@@ -662,7 +662,7 @@ test('E2E 16: Mail comparisons keep paired rates, link ZIP codes to counties, an
     const cells = essay.locator('section > div[aria-live="polite"]');
     const all = await cells.innerText();
     assert.match(all, /signatures fail to match/);
-    assert.match(all, /95% margin \(Wilson\)/);
+    assert.match(all, /In the typical county it was [\d.]+%, and in the middle half of the counties [\d.]+% to [\d.]+%/);
     await essay.locator('select').selectOption('NC');
     assert.notEqual(await cells.innerText(), all);
     assert.match(await cells.innerText(), /signatures fail to match/);
@@ -676,13 +676,15 @@ test('E2E 16: Mail comparisons keep paired rates, link ZIP codes to counties, an
     }
     assert.equal(await essay.locator('table:visible caption').count(), 1);
     const groups = await essay.locator('table').nth(0).locator('tbody tr').evaluateAll(rows =>
-      rows.map(row => Array.from(row.querySelectorAll('td')).slice(0, 3).map(c => Number(c.textContent?.replace(/,/g, '')))));
+      rows.map(row => Array.from(row.querySelectorAll('td')).map(c => Number(c.textContent?.replace(/,/g, '')))));
     assert.ok(groups.length > 0);
-    for (const [counties, fixed, flagged] of groups) {
-      assert.ok(counties! > 0 && flagged! >= 11 && (fixed === 0 || fixed! >= 11) && flagged! >= fixed!);
-      assert.ok(flagged === fixed || flagged! - fixed! >= 11);
+    // After the group's name: fixed, flagged and the share, then the same for white voters in that county.
+    for (const row of groups) for (const at of [1, 4]) {
+      const [fixed, flagged] = [row[at]!, row[at + 1]!];
+      assert.ok(flagged >= 11 && (fixed === 0 || fixed >= 11));
+      assert.ok(flagged === fixed || flagged - fixed >= 11);
     }
-    assert.match(await essay.innerText(), /Unsuppressed counties only/);
+    assert.match(await essay.innerText(), /White voters in the same \d+ counties · \d/);
     assert.doesNotMatch(await essay.innerText(), /ALL_SUPPRESSED/);
     assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
     await toggles.nth(0).click();
