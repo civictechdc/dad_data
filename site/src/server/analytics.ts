@@ -321,9 +321,38 @@ function rangeAt(steps: readonly { below: number }[], at: number, unit = ''): st
   return below === Infinity ? `${say(from)}${unit} or more` : `${say(from)}${unit} to ${say(below)}${unit}`;
 }
 
+/** Written out once. One page asks for the groups of 200,000 counties and years, and formatting a number is slow. */
+const SIZE_RANGES = PEER_SIZES.map((_, i) => rangeAt(PEER_SIZES, i));
+const SETTING_RANGES = PEER_SETTINGS.map((_, i) => rangeAt(PEER_SETTINGS, i, '%'));
+
 /** The groups in words, for the page on how we work. */
-export const PEER_SIZE_WORDS = PEER_SIZES.map((s, i) => `${s.label} (${rangeAt(PEER_SIZES, i)})`);
-export const PEER_SETTING_WORDS = PEER_SETTINGS.map((s, i) => `${s.label} (${rangeAt(PEER_SETTINGS, i, '%')})`);
+export const PEER_SIZE_WORDS = PEER_SIZES.map((s, i) => `${s.label} (${SIZE_RANGES[i]})`);
+export const PEER_SETTING_WORDS = PEER_SETTINGS.map((s, i) => `${s.label} (${SETTING_RANGES[i]})`);
+
+export type PeerBucket = Readonly<{ bucketKey: string; label: string; range: string }>;
+
+function buildPeerBucket(sizeAt: number, settingAt: number, hasRural: boolean, isRollup: boolean): PeerBucket {
+  const size = PEER_SIZES[sizeAt]!;
+  const setting = PEER_SETTINGS[settingAt]!;
+  const settingLabel = hasRural ? setting.label : 'mixed urban-rural';
+  const sizeRange = SIZE_RANGES[sizeAt]!;
+  const ruralRange = SETTING_RANGES[settingAt]!;
+  const range = hasRural
+    ? `${sizeRange} voters, and ${ruralRange} of people in rural areas`
+    : `${sizeRange} voters; no Census rural share here, so grouped with ${ruralRange} rural ${isRollup ? 'county areas' : 'counties'}`;
+  return Object.freeze(
+    isRollup
+      ? { bucketKey: `statistical_rollup_${size.key}_${setting.key}`, label: `${size.label} ${settingLabel} county areas added up from town reports`, range }
+      : { bucketKey: `${size.key}_${setting.key}`, label: `${size.label} ${settingLabel} counties`, range },
+  );
+}
+
+/** All 48 frozen peer-group descriptors precomputed once to avoid per-row string and object allocations. */
+const PEER_BUCKETS = PEER_SIZES.map((_, sizeAt) =>
+  PEER_SETTINGS.map((_, settingAt) =>
+    [false, true].map((hasRural) => [false, true].map((isRollup) => buildPeerBucket(sizeAt, settingAt, hasRural, isRollup))),
+  ),
+);
 
 /**
  * The group of similar counties that a county is compared within: its size and how rural it is. `range` says both in numbers.
@@ -334,22 +363,13 @@ export function computePeerBucket(
   registeredVoters: number | null,
   ruralPct: number | null,
   options?: { isStatisticalCountyRollup?: boolean },
-): { bucketKey: string; label: string; range: string } | null {
+): PeerBucket | null {
   if (registeredVoters === null || !Number.isFinite(registeredVoters)) return null;
   const sizeAt = PEER_SIZES.findIndex((s) => registeredVoters < s.below);
-  const size = PEER_SIZES[sizeAt]!;
   // Where the Census gives no rural share, a county goes with the middle (25% to 65% rural) group.
   const hasRural = ruralPct !== null && Number.isFinite(ruralPct);
   const settingAt = hasRural ? PEER_SETTINGS.findIndex((s) => ruralPct < s.below) : 1;
-  const setting = PEER_SETTINGS[settingAt]!;
-  const settingLabel = hasRural ? setting.label : 'mixed urban-rural';
-  const ruralRange = rangeAt(PEER_SETTINGS, settingAt, '%');
-  const range = hasRural
-    ? `${rangeAt(PEER_SIZES, sizeAt)} voters, and ${ruralRange} of people in rural areas`
-    : `${rangeAt(PEER_SIZES, sizeAt)} voters; no Census rural share here, so grouped with ${ruralRange} rural ${options?.isStatisticalCountyRollup ? 'county areas' : 'counties'}`;
-  return options?.isStatisticalCountyRollup
-    ? { bucketKey: `statistical_rollup_${size.key}_${setting.key}`, label: `${size.label} ${settingLabel} county areas added up from town reports`, range }
-    : { bucketKey: `${size.key}_${setting.key}`, label: `${size.label} ${settingLabel} counties`, range };
+  return PEER_BUCKETS[sizeAt]![settingAt]![hasRural ? 1 : 0]![options?.isStatisticalCountyRollup ? 1 : 0]!;
 }
 
 /**
@@ -604,6 +624,15 @@ export function formatVcuDisplayName(
 
   return toTitleCaseCounty(s);
 }
+
+/** These states add the kind of place to every name in the survey. */
+const NAMES_WITH_KIND = new Set(['CT', 'IL', 'MA', 'RI']);
+
+/** "Boston City" is Boston, and "Hartford Town" is Hartford. The page says what kind of place it is. */
+export const shortPlaceName = (displayName: string, stateAbbr: string): string =>
+  NAMES_WITH_KIND.has(stateAbbr) ? displayName.replace(/ (City|Town)$/, '') : displayName;
+
+export const officeName = (office: { name: string; stateAbbr: string }): string => shortPlaceName(office.name, office.stateAbbr);
 
 /**
  * Extracts a normalized municipal base name for exact-match VCU search ranking

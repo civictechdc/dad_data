@@ -9,12 +9,14 @@ import { formatMeasureValue } from './analytics.js';
 import { buildCoreStoreFromTables, getCountyDetail, getStateDetail, withCoreStoreForTest } from './data-service.js';
 import { exploreCsv, exploreData, resolveExploreTarget } from './explore.js';
 import { lateByDistance, type DeadlineDistanceCell } from './mail-essay-act1.js';
-import { MIN_TOWN_BASE } from './core-store.js';
+import { computeStateMetric, MIN_TOWN_BASE } from './core-store.js';
 import { timesAs } from './narrative.js';
 import type { Metric } from './offices.js';
-import { answeredWords, areaOfStatewideReport, perMany, sayYears, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
+import { measureLine, stateUnusualSensitivity } from './place-measures.js';
+import { answeredWords, areaOfStatewideReport, perMany, sayYears, stateSummary, summaryOf, tooFewToCompare, townSummarySentence } from './place-words.js';
 import { provisionalSentence, type Totals } from './question-pages.js';
-import type { StateMeasureCompare } from './types.js';
+import type { PeerComparison, StateMeasureCompare } from './types.js';
+import { indexUnusual } from './unusual-numbers.js';
 
 const measure = (key: string, label: string, status: StateMeasureCompare['status']) => ({ key, label, status }) as StateMeasureCompare;
 const metric = (numerator: number, denominator: number) => ({ value: numerator / denominator, numerator, denominator }) as Metric;
@@ -267,4 +269,102 @@ test('small per100k rates never round to 0.0 and provisionalSentence fallback st
   const stripped = fallback.replace(/^In \d{4},\s+/, '');
   assert.equal(`${stripped[0]!.toUpperCase()}${stripped.slice(1)}`, '1.4 provisional ballots were rejected for every 1,000 votes cast.');
   assert.equal(provisionalSentence({ yr: 2024, provisionalShare: { rate: null, numerator: null, denominator: null }, provisional: { rate: null } } as Totals), '');
+});
+
+test('measureLine capitalizes sentence-initial withArticle, and stateUnusualSensitivity adds "the" for a single WI office', () => {
+  const states = ['WI', 'TX', 'FL', 'NY', 'PA', 'OH', 'IL', 'GA', 'NC', 'MI', 'VA', 'WA'];
+  const store = buildCoreStoreFromTables({
+    dimStates: states.map((abbr, i) => ({ State_Abbr: abbr, state_fips: String(i + 1).padStart(2, '0'), state_full: abbr, is_territory: false })),
+    dimCounties: [
+      { county_fips_2022: '55079', State_Abbr: 'WI', county_name: 'Milwaukee County' },
+      { county_fips_2022: '55025', State_Abbr: 'WI', county_name: 'Dane County' },
+    ],
+    timeseries: [
+      { eavs_row_id: '2024|WI|5507953000|CITY OF MILWAUKEE|1', Year: 2024, State_Abbr: 'WI', FIPSCode: '5507953000', county_fips: '55079', Jurisdiction_Name: 'CITY OF MILWAUKEE', regist_tot: 300_000, retrn_tot: 5000, rej_tot: 1200 },
+      { eavs_row_id: '2024|WI|5502548000|CITY OF MADISON|1', Year: 2024, State_Abbr: 'WI', FIPSCode: '5502548000', county_fips: '55025', Jurisdiction_Name: 'CITY OF MADISON', regist_tot: 200_000, retrn_tot: 4000, rej_tot: 200 },
+      { eavs_row_id: '2024|WI|5502500001|OTHER WI OFFICES|1', Year: 2024, State_Abbr: 'WI', FIPSCode: '5502500001', county_fips: '55025', Jurisdiction_Name: 'OTHER WI OFFICES', regist_tot: 5_000_000, retrn_tot: 25_000, rej_tot: 1050 },
+      ...states.slice(1).map((abbr, i) => ({
+        eavs_row_id: `2024|${abbr}|${String(i + 2).padStart(2, '0')}00100000|COUNTY|1`,
+        Year: 2024, State_Abbr: abbr, FIPSCode: `${String(i + 2).padStart(2, '0')}00100000`,
+        county_fips: `${String(i + 2).padStart(2, '0')}001`, Jurisdiction_Name: 'COUNTY',
+        regist_tot: 1_000_000, retrn_tot: 10_000, rej_tot: 350 + i * 15,
+      })),
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const noCmp: PeerComparison = { status: 'no_comparison', label: 'No comparison', value: null, peerMedian: null, peerP25: null, peerP75: null, peerCount: 0, ratio: null, zScore: null, diff: null };
+  const missingNone: Metric = { value: null, numerator: null, denominator: null, coverage: 0, missing: 'none_to_count' };
+  const missingSmall: Metric = { value: null, numerator: null, denominator: null, coverage: 0, missing: 'too_small' };
+
+  const milwaukeeLine = measureLine(store, 'mail_rejection_rate', 2024, missingNone, noCmp, 'town', 'City of Milwaukee');
+  assert.match(milwaukeeLine.plainSentence, /^The City of Milwaukee reported no mail ballots sent back for 2024,/);
+  const abramsLine = measureLine(store, 'mail_rejection_rate', 2024, missingSmall, noCmp, 'town', 'Town of Abrams - Oconto County');
+  assert.match(abramsLine.plainSentence, /^The Town of Abrams reported this for 2024,/);
+
+  const wiMetric = computeStateMetric(store, 'WI', 2024, 'uocava_rejection_rate');
+  const wiLine: StateMeasureCompare = {
+    key: 'uocava_rejection_rate', topicSlug: 'votes', label: 'Military and overseas ballots rejected', source: 'EAVS', unit: 'percent',
+    value: wiMetric.value, formattedValue: '8.82%', peerMedian: 0.0425, peerP25: 0.038, peerP75: 0.047, formattedPeerMedian: '4.25%',
+    status: 'higher', statusLabel: 'Higher than most', plainSentence: 'About 8.8 in every 100 returned ballots were rejected.',
+    numerator: wiMetric.numerator, denominator: wiMetric.denominator, wilsonCI: null, zScore: 4.5,
+  };
+  const singleUnusual = indexUnusual([
+    { Year: 2024, level: 'office', eavs_row_id: '2024|WI|5507953000|CITY OF MILWAUKEE|1', State_Abbr: 'WI', place_id: '55079', question: 'rej_tot', number: 1200, lowest_other: 50, highest_other: 120, other_surveys: 4, reason: 'far_from_other_surveys', evidence: 'Far above prior surveys.' },
+  ]);
+  const single = stateUnusualSensitivity(store, 'WI', 2024, 'uocava_rejection_rate', wiLine, singleUnusual);
+  assert.ok(single?.flips);
+  assert.deepEqual(single.flaggedNames, ['City of Milwaukee']);
+  assert.match(single.note, /an unusual number from the City of Milwaukee\. Without the City of Milwaukee, /);
+
+  const multiUnusual = indexUnusual([
+    { Year: 2024, level: 'office', eavs_row_id: '2024|WI|5507953000|CITY OF MILWAUKEE|1', State_Abbr: 'WI', place_id: '55079', question: 'rej_tot', number: 1200, lowest_other: 50, highest_other: 120, other_surveys: 4, reason: 'far_from_other_surveys', evidence: 'Far above prior surveys.' },
+    { Year: 2024, level: 'office', eavs_row_id: '2024|WI|5502548000|CITY OF MADISON|1', State_Abbr: 'WI', place_id: '55025', question: 'rej_tot', number: 200, lowest_other: 40, highest_other: 90, other_surveys: 4, reason: 'far_from_other_surveys', evidence: 'Far above prior surveys.' },
+  ]);
+  const multi = stateUnusualSensitivity(store, 'WI', 2024, 'uocava_rejection_rate', wiLine, multiUnusual);
+  assert.ok(multi?.flips);
+  assert.deepEqual(multi.flaggedNames, ['City of Madison', 'City of Milwaukee']);
+  assert.match(multi.note, /unusual numbers from 2 offices: City of Madison and City of Milwaukee\. Without them, /);
+});
+
+test('townSummarySentence and county blank-office unknowns use withArticle and shortPlaceName consistently', async () => {
+  const usable = [{ ...measure('mail_rejection_rate', 'Mail ballots rejected', 'no_comparison'), value: 0.02 } as StateMeasureCompare];
+  const empty = [{ ...measure('mail_rejection_rate', 'Mail ballots rejected', 'no_comparison'), value: null } as StateMeasureCompare];
+  assert.match(
+    townSummarySentence('City of Milwaukee', 2024, 'Wisconsin', 2, false, usable, new Set(), ''),
+    /^The City of Milwaukee reports to the federal survey on its own, apart from its county\./,
+  );
+  assert.equal(
+    townSummarySentence('Town of Abrams - Oconto County', 2024, 'Wisconsin', 1, true, empty, new Set(), ''),
+    'We have no usable rates for the Town of Abrams in 2024. It is the only election we have for the Town of Abrams as a whole.',
+  );
+
+  const store = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'WI', state_fips: '55', state_full: 'Wisconsin', is_territory: false },
+      { State_Abbr: 'MA', state_fips: '25', state_full: 'Massachusetts', is_territory: false },
+    ],
+    dimCounties: [
+      { county_fips_2022: '55139', State_Abbr: 'WI', county_name: 'WINNEBAGO COUNTY' },
+      { county_fips_2022: '25025', State_Abbr: 'MA', county_name: 'SUFFOLK COUNTY' },
+    ],
+    timeseries: [
+      { eavs_row_id: '2024|WI|5513955750|CITY OF NEENAH|1', Year: 2024, State_Abbr: 'WI', FIPSCode: '5513955750', county_fips: '55139', Jurisdiction_Name: 'CITY OF NEENAH', regist_tot: null, turnout_tot: 15_000 },
+      { eavs_row_id: '2024|WI|5513960500|CITY OF OSHKOSH|1', Year: 2024, State_Abbr: 'WI', FIPSCode: '5513960500', county_fips: '55139', Jurisdiction_Name: 'CITY OF OSHKOSH', regist_tot: 40_000, turnout_tot: 30_000 },
+      { eavs_row_id: '2024|MA|2502507000|BOSTON CITY|1', Year: 2024, State_Abbr: 'MA', FIPSCode: '2502507000', county_fips: '25025', Jurisdiction_Name: 'BOSTON CITY', regist_tot: null, turnout_tot: 250_000 },
+      { eavs_row_id: '2024|MA|2502513205|CHELSEA CITY|1', Year: 2024, State_Abbr: 'MA', FIPSCode: '2502513205', county_fips: '25025', Jurisdiction_Name: 'CHELSEA CITY', regist_tot: 20_000, turnout_tot: 12_000 },
+    ],
+    mart3: [
+      { Year: 2024, State_Abbr: 'WI', county_fips_2022: '55139', eavs_regist_tot: 40_000, eavs_turnout_tot: 45_000 },
+      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25025', eavs_regist_tot: 20_000, eavs_turnout_tot: 262_000 },
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  await withCoreStoreForTest(store, async () => {
+    const winnebago = await getCountyDetail('55139', 2024);
+    assert.ok(winnebago?.unknowns?.includes("The county's total of registered voters leaves out the City of Neenah, which sent no usable number."));
+    const suffolk = await getCountyDetail('25025', 2024);
+    assert.ok(suffolk?.unknowns?.includes("The county's total of registered voters leaves out Boston, which sent no usable number."));
+  });
 });

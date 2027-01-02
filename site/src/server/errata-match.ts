@@ -74,7 +74,7 @@ const NON_COUNTY_PREFIX_BOARD_COUNTY: Readonly<Record<string, string>> = {
  * and optional measure without over-flagging unrelated counties or unrelated measures.
  */
 export function erratumMatchesPlace(
-  erratum: Record<string, string>,
+  erratum: Readonly<Record<string, string>>,
   target: { stateAbbr: string; fips?: string | null; year?: number; measureKey?: string },
 ): boolean {
   const errState = (erratum.state_abbr ?? '').trim().toUpperCase();

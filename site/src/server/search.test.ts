@@ -149,7 +149,8 @@ function makeBaseIndex(overrides: Partial<SearchIndex> = {}): SearchIndex {
     ],
     vcus: [
       {
-        name: 'Hartford Town',
+        name: 'Hartford',
+        surveyName: 'Hartford Town',
         base: 'hartford',
         stateAbbr: 'CT',
         geoId: 'CT_37000',
@@ -291,6 +292,7 @@ test('Exact county names and 5-digit FIPS win bestMatch even after >15 substring
   assert.equal(stLouisCity.bestMatch?.to, '/places/mo/towns/MO_65000');
   const hartfordCt = searchIndex(index, 'Hartford Town, Connecticut');
   assert.equal(hartfordCt.bestMatch?.to, '/places/ct/towns/CT_37000');
+  assert.equal(hartfordCt.bestMatch?.title, 'Hartford, CT');
 });
 
 test('Places that share a name go by size, none is called the best match, and the page says how to find a city', () => {
@@ -427,6 +429,26 @@ test('buildSearchIndex indexes all 9 topics and injected districts without parqu
     { code: '12', stateAbbr: 'CA', name: "California's 12th Congressional District", path: '/places/ca/districts/12' },
     { code: 'at-large', stateAbbr: 'AK', name: "Alaska's At-Large Congressional District", path: '/places/ak/districts/at-large' },
   ]);
+});
+
+test('buildSearchIndex -> searchIndex round-trips shortened MA Boston on both short and survey queries', async () => {
+  const store = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'MA', state_fips: '25', state_full: 'Massachusetts', is_territory: false, eavs_reporting_grain: 'municipality', admin_authority_grain: 'municipality', has_county_election_admin: false },
+    ],
+    dimCounties: [{ county_fips_2022: '25025', State_Abbr: 'MA', county_name: 'SUFFOLK COUNTY', is_statistical_county_rollup: true }],
+    mart9: [
+      { Year: 2024, State_Abbr: 'MA', canonical_geo_id: '2502507000', fips_10_digit: '2502507000', Jurisdiction_Name: 'BOSTON CITY', county_fips_2022: '25025', vcu_admin_grain: 'city', is_multi_county_vcu: false, eavs_regist_tot: 438_498 },
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const idx = await buildSearchIndex(store, async () => []);
+  for (const query of ['Boston', 'Boston City', 'Boston, MA', 'Boston City, MA']) {
+    const res = searchIndex(idx, query);
+    assert.equal(res.bestMatch?.to, '/places/ma/towns/2502507000', `${query} should resolve to Boston`);
+    assert.equal(res.bestMatch?.title, 'Boston, MA', `${query} should display shortened title Boston, MA`);
+  }
 });
 
 test('Topics search cleanly, route jargon without leadQuestion duplication, and render in SearchResultsView', () => {

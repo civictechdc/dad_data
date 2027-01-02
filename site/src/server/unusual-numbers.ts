@@ -1,8 +1,9 @@
 // Combine survey comparisons and individual reviews for place pages. Unusual counts stay in rates.
 
+import { withArticle } from '../place-name.js';
 import { countyPath, townPath } from '../places.js';
 import { UNUSUAL } from '../inconsistent.js';
-import { cleanNumeric, str } from './analytics.js';
+import { cleanNumeric, officeName, str } from './analytics.js';
 import { blankedNumbers } from './blanked-numbers.js';
 import { evidenceSignal, plainEvidence, possibleExplanations, type CorroborationAnchor } from './epistemic-signals.js';
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
@@ -70,7 +71,7 @@ export async function loadUnusual(year: number): Promise<UnusualByOffice> {
 }
 
 /** Keep comparisons for the filed death count only, after row and place exclusions. */
-export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Row[] = []): UnusualByOffice {
+export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: readonly Row[] = []): UnusualByOffice {
   const blanked = blankedNumbers(corrections, ['remov_death']);
   const deaths = new Map(deathRows.filter((row) => !blanked.onRow(row).size).map((row) => [officeRow(row), cleanNumeric(row.remov_death)]));
   const byOffice = new Map<string, Unusual[]>();
@@ -268,7 +269,7 @@ function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[]
   const one = matches.length === 1;
   const told = matches.flatMap(({ found }) => found);
   const places = matches.map(({ office, found }) => ({
-    name: office.name,
+    name: officeName(office),
     path: pathOf(office),
     numbers: found.map((u) => {
       const comparison = [u.comparison, u.others && `${rangeOf(u.others)} in ${u.others.surveys} other surveys`, u.why].filter(Boolean).join('. ');
@@ -307,7 +308,7 @@ export async function unusualInTown(store: CoreStore, town: VcuJurisdictionRow):
   const office = store.officeOfTown.get(town);
   if (!office) return null;
   const all = await loadUnusual(town.year);
-  const told = describe(ofOffice(all, office), town.jurisdictionName, comparedFiles(store.catalog, town.year, [], '', [office]), (count) =>
+  const told = describe(ofOffice(all, office), withArticle(town.jurisdictionName), comparedFiles(store.catalog, town.year, [], '', [office]), (count) =>
     otherYears(store, office, count, townPath(town.stateAbbr, town.canonicalGeoId)));
   return withComments(told, all, [office], town.year);
 }

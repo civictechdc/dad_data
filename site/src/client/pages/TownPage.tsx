@@ -13,15 +13,16 @@ import { ErrorState, LoadingState, ShowNumbersToggle } from '../components/UiPri
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { percent } from '../../percent';
+import { withArticle } from '../../place-name';
 
 const linkClass = 'text-[var(--blue)] underline underline-offset-2';
 
 /** One city, town or other office that runs its own elections and reports on its own. */
-export function TownPage() {
+export function TownPage({ initialData = null }: { initialData?: TownDetailResponse | null } = {}) {
   const { state = '', id = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const yearParam = Number(params.get('year')) || undefined;
-  const [data, setData] = useState<TownDetailResponse | null>(null);
+  const [data, setData] = useState<TownDetailResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const [showNumbers, setShowNumbers] = useState(false);
   const latest = useLatest();
@@ -89,7 +90,7 @@ export function TownPage() {
               )}
               {data.missingYear !== null && (
                 <p className="text-[15px] text-[var(--ink-soft)] mt-3 mb-0" role="status">
-                  We have no record for {data.name} in {data.missingYear}. This is {data.year}.
+                  We have no record for {withArticle(data.name)} in {data.missingYear}. This is {data.year}.
                 </p>
               )}
             </div>
@@ -137,7 +138,7 @@ export function TownPage() {
       <div className="dd-container py-10 space-y-12">
         <section aria-labelledby="town-compare-heading">
           <h2 id="town-compare-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
-            How does {data.name} compare in {data.year}?
+            How does {withArticle(data.name)} compare in {data.year}?
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[72ch]">
             {data.canCompare
@@ -149,7 +150,7 @@ export function TownPage() {
 
         <section aria-labelledby="town-history-heading">
           <h2 id="town-history-heading" className="font-serif text-[26px] font-semibold m-0 mb-4">
-            How has {data.name} changed over time?
+            How has {withArticle(data.name)} changed over time?
           </h2>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Past elections">
             <SortableTable

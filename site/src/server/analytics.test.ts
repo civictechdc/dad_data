@@ -86,6 +86,35 @@ test('classifyVsPeers distinguishes higher, lower, typical, and not_reported', (
   assert.equal(fewPeers.peerMedian, null);
 });
 
+test('The words of a group of similar counties are built once and reused frozen across calls', () => {
+  // One page asks for 200,000 groups. Reusing precomputed frozen descriptors avoids repeated formatting and allocations.
+  const midMixed = computePeerBucket(20_000, 40)!;
+  assert.deepEqual(midMixed, {
+    bucketKey: 'mid_mixed',
+    label: 'mid-sized suburban and small-town counties',
+    range: '15,000 to 75,000 voters, and 25% to 65% of people in rural areas',
+  });
+  assert.equal(computePeerBucket(20_000, 40), midMixed);
+  assert.equal(computePeerBucket(60_000, 50), midMixed);
+  assert.equal(Object.isFrozen(midMixed), true);
+
+  const metroNoRural = computePeerBucket(300_000, null)!;
+  assert.deepEqual(metroNoRural, {
+    bucketKey: 'metro_mixed',
+    label: 'very large mixed urban-rural counties',
+    range: '250,000 or more voters; no Census rural share here, so grouped with 25% to 65% rural counties',
+  });
+  assert.equal(computePeerBucket(400_000, Number.NaN), metroNoRural);
+  assert.equal(Object.isFrozen(metroNoRural), true);
+
+  const rollupNoRural = computePeerBucket(300_000, null, { isStatisticalCountyRollup: true })!;
+  assert.equal(rollupNoRural.bucketKey, 'statistical_rollup_metro_mixed');
+  assert.equal(rollupNoRural.range, '250,000 or more voters; no Census rural share here, so grouped with 25% to 65% rural county areas');
+  assert.equal(computePeerBucket(500_000, null, { isStatisticalCountyRollup: true }), rollupNoRural);
+  assert.notEqual(rollupNoRural, metroNoRural);
+  assert.equal(Object.isFrozen(rollupNoRural), true);
+});
+
 test('computePeerBucket treats pdb_pct_rural_pop_cen_2020 strictly as 0-100 percent', () => {
   const ruralSmall = computePeerBucket(8_000, 82)!;
   assert.equal(ruralSmall.bucketKey, 'small_rural');
