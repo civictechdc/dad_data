@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildCoreStoreFromTables } from '../data-service.js';
+import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
 import { buildReconciliationPanels, reconciliationPanels } from './reconciliation-panel.js';
 
 type Row = Record<string, unknown>;
@@ -53,6 +54,44 @@ test('empty or missing table returns [] cleanly without throwing', async () => {
   assert.equal(requestedTable, 'stage-reconciliation-county');
   assert.deepEqual(panels, []);
   assert.deepEqual(buildReconciliationPanels(store, []), []);
+});
+
+test('default loader skips network fetch when catalog omits stage-reconciliation-county', async (t) => {
+  clearDdkCacheForTest();
+  t.after(() => clearDdkCacheForTest());
+  let fetchCalls = 0;
+  configureDdkClientForTest({
+    fetchFn: async () => {
+      fetchCalls += 1;
+      throw new Error('unexpected network fetch');
+    },
+  });
+  const panels = await reconciliationPanels(makeStore());
+  assert.deepEqual(panels, []);
+  assert.equal(fetchCalls, 0);
+});
+
+test('exact ±1% / ±5% IEEE-754 boundaries and sub-0.0005% crossings match status labels exactly', () => {
+  const store = makeStore();
+  const [panel] = buildReconciliationPanels(store, [
+    baseRow({ geo_code: '13003', county_fips_2022: '13003', canonical_geo_label: 'Atkinson County, GA', cvr_county_total_ballots: 10100, benchmark_eavs_turnout_tot: 10000 }),
+    baseRow({ geo_code: '13089', county_fips_2022: '13089', canonical_geo_label: 'DeKalb County, GA', cvr_county_total_ballots: 9900, benchmark_eavs_turnout_tot: 10000 }),
+    baseRow({ geo_code: '13135', county_fips_2022: '13135', canonical_geo_label: 'Gwinnett County, GA', cvr_county_total_ballots: 10500, benchmark_eavs_turnout_tot: 10000 }),
+    baseRow({ State_Abbr: 'MI', geo_code: '26159', county_fips_2022: '26159', canonical_geo_label: 'Van Buren County, MI', cvr_county_total_ballots: 9500, benchmark_eavs_turnout_tot: 10000 }),
+    baseRow({ State_Abbr: 'VA', geo_code: '51001', county_fips_2022: '51001', canonical_geo_label: 'Accomack County, VA', cvr_county_total_ballots: 1050004, benchmark_eavs_turnout_tot: 1000000 }),
+    baseRow({ State_Abbr: 'NC', geo_code: '37001', county_fips_2022: '37001', canonical_geo_label: 'Alamance County, NC', statutory_noise_regime: 'none_known', cvr_county_total_ballots: 1010004, benchmark_eavs_turnout_tot: 1000000 }),
+  ]);
+  assert.ok(panel);
+  const byCounty = new Map(panel.table!.rows.map((r) => [r[0]!.text, r]));
+  assert.deepEqual(byCounty.get('Atkinson County, GA')!.slice(4), [{ text: '+100 (+1.00%)', sort: 100 }, { text: 'Checks agree (within 1%)' }]);
+  assert.deepEqual(byCounty.get('DeKalb County, GA')!.slice(4), [{ text: '−100 (−1.00%)', sort: -100 }, { text: 'Checks agree (within 1%)' }]);
+  assert.deepEqual(byCounty.get('Gwinnett County, GA')!.slice(4), [{ text: '+500 (+5.00%)', sort: 500 }, { text: 'Within 5% (check difference)' }]);
+  assert.deepEqual(byCounty.get('Van Buren County, MI')!.slice(4), [{ text: '−500 (−5.00%)', sort: -500 }, { text: 'Within 5% (check difference)' }]);
+  assert.deepEqual(byCounty.get('Accomack County, VA')!.slice(4), [{ text: '+50,004 (+5.0004%)', sort: 50004 }, { text: 'Ballot records higher (over 5%)' }]);
+  assert.deepEqual(byCounty.get('Alamance County, NC')!.slice(4), [{ text: '+10,004 (+1.0004%)', sort: 10004 }, { text: 'Within 5% (check difference)' }]);
+  assert.match(panel.text, /5 of 6 official county-election checks/);
+  assert.match(panel.text, /2 are within 1%\./);
+  assert.match(panel.text, /1 shows a gap above 5%\./);
 });
 
 test('ballot-vs-survey panel uses 6 cols, deduplicates categories, tracks no_comparable_counts, and guards NC copy', () => {

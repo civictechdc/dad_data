@@ -25,7 +25,7 @@ const COLUMNS = [
 ] as const;
 
 const [MAX_DISPLAY_ROWS, MAX_GAP_ROWS, MAX_AGREE_ROWS] = [10, 6, 4];
-const [CLOSE_PCT, MATCH_PCT, RATIO_TOLERANCE] = [0.01, 0.05, 1e-4];
+const RATIO_TOLERANCE = 1e-4;
 const NC_NOISE_REGIME = 'nc_gs_163_132_5g_small_precinct_masking';
 const LANE_ORDER = ['official', 'civic_reference', 'third_party_mirror'] as const;
 const TRUST_LANE_LABELS: Readonly<Record<string, string>> = {
@@ -56,26 +56,35 @@ const isNcNoise = (stateAbbr: string, r: Row) => stateAbbr === 'NC' || str(r.sta
 const phrase = (count: number, singular: string, plural: string) => `${n(count)} ${count === 1 ? singular : plural}`;
 const countyLink = (store: CoreStore, stateAbbr: string, fips: string | null) =>
   fips && store.countiesByFips.has(fips) ? countyPath(stateAbbr, fips) : is50StateOrDc(store, stateAbbr) ? statePath(stateAbbr) : undefined;
-function signedPctDiff(ratio: number, diff: number) {
+const isWithin1 = (diff: number, right: number) => Math.abs(diff) * 100 <= right;
+const isWithin5 = (diff: number, right: number) => Math.abs(diff) * 20 <= right;
+const isOver5 = (diff: number, right: number) => Math.abs(diff) * 20 > right;
+const isNcMajor = (r: ComparisonRow) => isOver5(r.diff, r.rightCount) && r.ncNoise;
+const isNonNcMajor = (r: ComparisonRow) => isOver5(r.diff, r.rightCount) && !r.ncNoise;
+function signedPctDiff(diff: number, right: number) {
   if (diff === 0) return '0.0%';
-  const pct = (ratio - 1) * 100;
-  const abs = Math.abs(pct);
-  const sign = pct > 0 ? '+' : '−';
+  const absDiff = Math.abs(diff);
+  const abs = (absDiff / right) * 100;
+  const sign = diff > 0 ? '+' : '−';
   if (abs < 0.005) return `${sign}<0.01%`;
   if (abs < 0.05) return `${sign}${abs.toFixed(2)}%`;
+  if (absDiff * 100 === right) return `${sign}1.00%`;
+  if (absDiff * 20 === right) return `${sign}5.00%`;
   if ((abs >= 0.95 && abs <= 1.05) || (abs >= 4.95 && abs <= 5.05)) {
-    const d2 = abs.toFixed(2);
-    return `${sign}${(d2 === '1.00' && abs !== 1) || (d2 === '5.00' && abs !== 5) ? abs.toFixed(3) : d2}%`;
+    for (let d = 2; d <= 6; d += 1) {
+      const s = abs.toFixed(d);
+      if (s !== (1).toFixed(d) && s !== (5).toFixed(d)) return `${sign}${s}%`;
+    }
+    return `${sign}${Math.abs(abs - 1) < Math.abs(abs - 5) ? (abs > 1 ? '>1' : '<1') : (abs > 5 ? '>5' : '<5')}%`;
   }
   return `${sign}${abs.toFixed(1)}%`;
 }
 
-function statusFor(ratio: number, diff: number, ncNoise: boolean, leftName: string): string {
-  const absGap = Math.abs(ratio - 1);
+function statusFor(diff: number, right: number, ncNoise: boolean, leftName: string): string {
   if (diff === 0) return 'Checks agree (exact match)';
-  if (absGap <= CLOSE_PCT) return 'Checks agree (within 1%)';
-  if (absGap <= MATCH_PCT) return 'Within 5% (check difference)';
-  return ncNoise ? 'NC privacy rule applies' : ratio > 1 ? `${leftName} higher (over 5%)` : `${leftName} lower (over 5%)`;
+  if (isWithin1(diff, right)) return 'Checks agree (within 1%)';
+  if (isWithin5(diff, right)) return 'Within 5% (check difference)';
+  return ncNoise ? 'NC privacy rule applies' : diff > 0 ? `${leftName} higher (over 5%)` : `${leftName} lower (over 5%)`;
 }
 function countyPlaceLabel(store: CoreStore, stateAbbr: string, fips: string | null, rawLabel: string): string {
   if (rawLabel) return rawLabel;
@@ -84,7 +93,7 @@ function countyPlaceLabel(store: CoreStore, stateAbbr: string, fips: string | nu
 }
 function selectDisplayRows(rows: readonly ComparisonRow[]): ComparisonRow[] {
   const byGapDesc = [...rows].sort((a, b) =>
-    Number(b.absGapPct > MATCH_PCT && !b.ncNoise) - Number(a.absGapPct > MATCH_PCT && !a.ncNoise)
+    Number(isNonNcMajor(b)) - Number(isNonNcMajor(a))
     || b.absGapPct - a.absGapPct || Math.abs(b.diff) - Math.abs(a.diff)
     || a.stateAbbr.localeCompare(b.stateAbbr) || a.label.localeCompare(b.label) || b.year - a.year,
   );
@@ -134,7 +143,7 @@ function pooledLargestStateNote(rows: readonly ComparisonRow[], store: CoreStore
   if (right <= 0) return '';
   const state = store.statesByAbbr.get(largest.stateAbbr)?.name ?? largest.stateAbbr;
   const isMajority = largest.items.length > rows.length / 2;
-  return ` In ${state} ${largest.year} (${n(largest.items.length)} counties), ballot records total ${n(left)} against ${n(right)} in the federal survey (${signedCount(left - right)}, ${signedPctDiff(left / right, left - right)}).${isMajority ? ` Because ${state} ${largest.year} makes up most of these checks, this total reflects ${state}, not the nation.` : ''}`;
+  return ` In ${state} ${largest.year} (${n(largest.items.length)} counties), ballot records total ${n(left)} against ${n(right)} in the federal survey (${signedCount(left - right)}, ${signedPctDiff(left - right, right)}).${isMajority ? ` Because ${state} ${largest.year} makes up most of these checks, this total reflects ${state}, not the nation.` : ''}`;
 }
 
 function makeReasonSummary(stats: ScopeStats): string {
@@ -208,8 +217,8 @@ function collectComparisons(store: CoreStore, rows: readonly Row[]) {
       const diff = topVotes - right;
       singleRace.set(`${baseKey}|${suffix}`, {
         key: `${baseKey}|${suffix}`, year, stateAbbr, fips, label, electionDate, trustLane, comparisonLabel,
-        leftCount: topVotes, rightCount: right, ratio, diff, absGapPct: Math.abs(ratio - 1), ncNoise,
-        statusLabel: statusFor(ratio, diff, ncNoise, 'Results'),
+        leftCount: topVotes, rightCount: right, ratio, diff, absGapPct: Math.abs(diff) / right, ncNoise,
+        statusLabel: statusFor(diff, right, ncNoise, 'Results'),
       });
     };
     if (isSingle && category === 'candidate' && topVotes !== null) {
@@ -231,7 +240,7 @@ function collectComparisons(store: CoreStore, rows: readonly Row[]) {
           row: {
             key: `${baseKey}|cvr_eavs`, year, stateAbbr, fips, label, electionDate, trustLane,
             comparisonLabel: 'Ballot records vs. federal survey', leftCount: cvrTotal, rightCount: eavsTurnout,
-            ratio, diff, absGapPct: Math.abs(ratio - 1), ncNoise, statusLabel: statusFor(ratio, diff, ncNoise, 'Ballot records'),
+            ratio, diff, absGapPct: Math.abs(diff) / eavsTurnout, ncNoise, statusLabel: statusFor(diff, eavsTurnout, ncNoise, 'Ballot records'),
           },
         });
       }
@@ -284,7 +293,7 @@ function makePanel(
         ...(opts.includeCheck ? [{ text: r.comparisonLabel }] : []),
         { text: n(r.leftCount), sort: r.leftCount },
         { text: n(r.rightCount), sort: r.rightCount },
-        { text: `${signedCount(r.diff)} (${signedPctDiff(r.ratio, r.diff)})`, sort: r.diff },
+        { text: `${signedCount(r.diff)} (${signedPctDiff(r.diff, r.rightCount)})`, sort: r.diff },
         { text: r.statusLabel },
       ]),
     },
@@ -294,8 +303,8 @@ function makePanel(
 }
 
 const majorGapSentence = (rows: readonly ComparisonRow[]) => {
-  const hasNcMajor = rows.some((r) => r.absGapPct > MATCH_PCT && r.ncNoise);
-  const over5 = rows.filter((r) => r.absGapPct > MATCH_PCT && !r.ncNoise).length;
+  const hasNcMajor = rows.some(isNcMajor);
+  const over5 = rows.filter(isNonNcMajor).length;
   if (over5 > 0) return `${n(over5)} ${over5 === 1 ? 'shows' : 'show'} a gap above 5%${hasNcMajor ? ' outside North Carolina privacy masking' : ''}.`;
   return hasNcMajor ? 'None exceed 5% outside North Carolina privacy masking.' : 'None exceed 5%.';
 };
@@ -324,7 +333,7 @@ export function buildReconciliationPanels(store: CoreStore, rows: readonly Row[]
   const panels: DataPanel[] = [];
 
   for (const { lane, items } of partitionLanes(singleRace)) {
-    const within5 = items.filter((r) => r.absGapPct <= MATCH_PCT).length;
+    const within5 = items.filter((r) => isWithin5(r.diff, r.rightCount)).length;
     const extra = lane === 'official' ? singleRace.length - items.length : 0;
     const laneLabel = TRUST_LANE_LABELS[lane] ?? lane;
     panels.push(makePanel(store, {
@@ -340,8 +349,8 @@ export function buildReconciliationPanels(store: CoreStore, rows: readonly Row[]
   }
 
   for (const { lane, items } of partitionLanes(ballotsVsSurvey)) {
-    const within5 = items.filter((r) => r.absGapPct <= MATCH_PCT).length;
-    const within1 = items.filter((r) => r.absGapPct <= CLOSE_PCT).length;
+    const within5 = items.filter((r) => isWithin5(r.diff, r.rightCount)).length;
+    const within1 = items.filter((r) => isWithin1(r.diff, r.rightCount)).length;
     const exact = items.filter((r) => r.diff === 0).length;
     const extra = lane === 'official' ? ballotsVsSurvey.length - items.length : 0;
     const laneLabel = TRUST_LANE_LABELS[lane] ?? lane;
@@ -369,5 +378,6 @@ export async function reconciliationPanels(
   store: CoreStore,
   load: OptionalReconciliationLoader = loadOptionalParquetTable,
 ): Promise<DataPanel[]> {
+  if (load === loadOptionalParquetTable && !store.catalog?.tableMap.has(TABLE)) return [];
   return buildReconciliationPanels(store, await load(TABLE, [...COLUMNS]));
 }
