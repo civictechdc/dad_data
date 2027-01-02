@@ -616,9 +616,12 @@
     "ballot_rtn_dt": "The day the voters voted.",
     "voting_mode": "Always early voting in person.",
     "raw_ballot_req_type": "What the state called early voting in that file.",
-    "total_checkins": "Voters who voted at the site that day.",
-    "sdr_checkins": "Those who registered at the same time.",
-    "accepted_checkins": "Those whose ballot the state's file marks as accepted."
+    "total_checkins": "Voters who voted at the site that day, left empty when hidden to protect voter privacy.",
+    "sdr_checkins": "Those who registered at the same time, left empty when hidden to protect voter privacy.",
+    "accepted_checkins": "Those whose ballot the state's file marks as accepted, left empty when hidden to protect voter privacy.",
+    "is_suppressed": "Whether the row's check-in counts are hidden to protect voter privacy.",
+    "sdr_suppressed": "Whether the same-day registration count is hidden to protect voter privacy.",
+    "accepted_suppressed": "Whether the accepted-ballot count is hidden to protect voter privacy."
   },
   "nc_2020_2026_polling_places": {
     "election_dt": "Election Day.",

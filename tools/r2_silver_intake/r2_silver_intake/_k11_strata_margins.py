@@ -60,7 +60,8 @@ _EXCLUDED_PARENT_RE = re.compile(
     r"n|num|count|cnt)(?:$|_)"
 )
 _COUNT_COL_RE = re.compile(
-    r"(?:^|_)(?:count|ballots|records|voters|cast|sent|returned|accepted|rejected|removed|n)$"
+    r"(?:^|_)(?:count|ballots|records|voters|cast|sent|returned|accepted|rejected|removed|"
+    r"checkins|n)$"
 )
 _NON_COUNT_TOKEN_RE = re.compile(
     r"(?:^|_)(?:year|fips|id|code|rate|share|pct|percent|ratio|prop|frac|ci\d*|se|moe|mae|rmse|"
@@ -571,9 +572,26 @@ def check_flagged_suppression_margins(
     table = pf.read(columns=cols)
     if any(table[fc].null_count for fc in flags):
         return False, "k11_unverifiable_strata", {}
-    data = table.to_pydict()
-    sup_arr = [any(bool(data[fc][i]) for fc in flags) for i in range(table.num_rows)]
-    any_sup = any(sup_arr)
+    data = table.select(cols).to_pydict()
+    col_flag_targets: dict[str, list[str]] = {}
+    row_flags: list[str] = []
+    for fc in flags:
+        fc_cf = fc.casefold()
+        if fc_cf.endswith("_suppressed") and fc_cf not in {"is_suppressed", "is_k11_suppressed"}:
+            prefix = fc_cf.removesuffix("_suppressed")
+            targets = [c for c in count_cols if c.casefold().startswith(f"{prefix}_")]
+            if targets:
+                col_flag_targets[fc] = targets
+                continue
+        row_flags.append(fc)
+    sup_arr = (
+        [any(bool(data[fc][i]) for fc in row_flags) for i in range(table.num_rows)]
+        if row_flags
+        else [False] * table.num_rows
+    )
+    any_sup = any(sup_arr) or any(
+        bool(data[fc][i]) for fc in col_flag_targets for i in range(table.num_rows)
+    )
     # Preserve bare-column non-grouped summary fixtures with no suppressed rows (e.g.
     # ["county_fips_2022", "voters", "is_k11_suppressed"] with is_k11_suppressed=False).
     check_count_cols = (
@@ -585,7 +603,10 @@ def check_flagged_suppression_margins(
     for i in range(table.num_rows):
         for cc in check_count_cols:
             raw_val = data[cc][i]
-            if sup_arr[i]:
+            col_is_sup = sup_arr[i] or any(
+                bool(data[fc][i]) for fc, targets in col_flag_targets.items() if cc in targets
+            )
+            if col_is_sup:
                 if _is_present_value(raw_val):
                     sup_non_null += 1
                 continue

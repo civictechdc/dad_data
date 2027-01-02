@@ -124,6 +124,8 @@ _SUPPRESSION_FLAG_COLS: frozenset[str] = frozenset(
         "k_suppressed",
         "is_suppressed",
         "is_k11_suppressed",
+        "sdr_suppressed",
+        "accepted_suppressed",
         "suppression_flag",
         "demographic_suppressed",
         "demographic_suppressed_flag",
@@ -285,7 +287,7 @@ def check_mail_disparities(
         )
         data: bytes | None = None
         if wide_name is None and not contract_is_wide and not suffix_is_k11 and not contract_flags:
-            if contract_cols or len(table.get("members") or ()) != 1:
+            if len(table.get("members") or ()) != 1:
                 continue
             cand = _load_single_member(
                 table, str(obj or tname).replace("-", "_"), replacements, read

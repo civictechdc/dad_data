@@ -265,7 +265,8 @@ def test_nc_early_vote_masks_direct_within_row_complement_and_2d_margins(tmp_pat
         # Separate day/site pair testing within-row complements while total stays visible:
         _ncrow("S3", "D3", 15, 5, 15),  # non_sdr=10 -> sdr masked, total kept!
         _ncrow("S4", "D4", 20, 0, 18),  # unaccepted=2 -> accepted masked, total kept!
-        _ncrow("S5", "D5", 100, 0, 100),  # safe zeros for sdr/unaccepted!
+        # Separate election_dt verifies safe zeros stay visible when no sibling leaks exist:
+        _ncrow("S5", "D5", 100, 0, 100) | {"election_dt": "2020-11-03", "election_year": 2020},
     ]
     src = _write_pq(tmp_path / "nc.parquet", rows, _NC_SCHEMA)
     dst = tmp_path / "nc_clean.parquet"
@@ -282,10 +283,11 @@ def test_nc_early_vote_masks_direct_within_row_complement_and_2d_margins(tmp_pat
     assert out["total_checkins"][4] == 15
     assert out["sdr_checkins"][4] is None
     assert out["sdr_suppressed"][4] is True
-    assert out["accepted_checkins"][4] == 15
+    # Dual-complement closure hides accepted across the entire 2024 county (S4 unacc=2 unclosable).
+    assert out["accepted_suppressed"][4] is True
     assert out["is_suppressed"][5] is False
     assert out["total_checkins"][5] == 20
-    assert out["sdr_checkins"][5] == 0
+    assert out["sdr_checkins"][5] is None
     assert out["accepted_checkins"][5] is None
     assert out["accepted_suppressed"][5] is True
     assert out["is_suppressed"][6] is False
@@ -298,3 +300,147 @@ def test_sanitizers_reject_k_min_below_11(tmp_path: Path) -> None:
     p = tmp_path / "dummy.parquet"
     with pytest.raises(ValueError, match="k_min must be an integer >= 11"):
         sanitize_tx_sb1_mail_rejections(p, tmp_path / "out.parquet", k_min=10)
+    with pytest.raises(ValueError, match="k_min must be an integer >= 11"):
+        sanitize_sentinel_voter_churn(p, tmp_path / "out.parquet", k_min=True)  # type: ignore[arg-type]
+
+
+def test_sentinel_attack_ab_off_by_one_rem_14_sum_lb_4(tmp_path: Path) -> None:
+    # Two hidden transitions (max_lb=2 each -> sum_lb=4) with rem=14 -> max_cell=11 (leak!).
+    # Must pull in companion transition (40) so rem=54 and rem - sum_lb >= 11.
+    rows = [
+        _srow("active_to_active", "overall", "ALL", 200, 254),
+        _srow("active_to_inactive", "overall", "ALL", 40, 254),
+        _srow("active_to_dropped_from_file", "overall", "ALL", None, 254, True),
+        _srow("inactive_to_inactive", "overall", "ALL", None, 254, True),
+        _srow("active_to_dropped_from_file", "party_bucket", "DEM", None, 254, True),
+        _srow("active_to_dropped_from_file", "party_bucket", "REP", None, 254, True),
+        _srow("inactive_to_inactive", "party_bucket", "DEM", None, 254, True),
+        _srow("inactive_to_inactive", "party_bucket", "REP", None, 254, True),
+    ]
+    src = _write_pq(tmp_path / "sent_ab.parquet", rows, _SENTINEL_SCHEMA)
+    dst = tmp_path / "sent_ab_clean.parquet"
+    rec = sanitize_sentinel_voter_churn(src, dst)
+    assert rec["t0_complementary_added"] == 1
+    assert rec["grouped_gate_passed"] is True
+    out = pq.read_table(dst).to_pydict()
+    assert out["is_suppressed"][0] is False
+    assert out["is_suppressed"][1] is True
+
+
+def test_sentinel_rejects_null_flag_bad_rate_and_missing_overall(tmp_path: Path) -> None:
+    bad_flag = [
+        _srow("active_to_active", "overall", "ALL", 100, 100),
+    ]
+    bad_flag[0]["is_suppressed"] = None
+    with pytest.raises(ValueError, match="expected non-null bool"):
+        sanitize_sentinel_voter_churn(
+            _write_pq(tmp_path / "bf.parquet", bad_flag, _SENTINEL_SCHEMA), tmp_path / "o1.parquet"
+        )
+
+    bad_rate = [_srow("active_to_active", "overall", "ALL", 100, 100)]
+    bad_rate[0]["voter_churn_rate"] = 1.5
+    with pytest.raises(ValueError, match="rate/share out of"):
+        sanitize_sentinel_voter_churn(
+            _write_pq(tmp_path / "br.parquet", bad_rate, _SENTINEL_SCHEMA), tmp_path / "o2.parquet"
+        )
+
+    bad_ent = [_srow("new_registrant", "overall", "ALL", 50, 100, cohort="t1_entrants")]
+    bad_ent[0]["voter_churn_rate"] = 0.5
+    with pytest.raises(ValueError, match="invalid non-null voter_churn_rate"):
+        sanitize_sentinel_voter_churn(
+            _write_pq(tmp_path / "be.parquet", bad_ent, _SENTINEL_SCHEMA), tmp_path / "o3.parquet"
+        )
+
+    miss_ov = [_srow("active_to_active", "party_bucket", "DEM", 50, 100)]
+    with pytest.raises(ValueError, match="missing overall row"):
+        sanitize_sentinel_voter_churn(
+            _write_pq(tmp_path / "mo.parquet", miss_ov, _SENTINEL_SCHEMA), tmp_path / "o4.parquet"
+        )
+
+
+def test_tx_sb1_cross_stage_funnel_and_premasked_singleton(tmp_path: Path) -> None:
+    def _t(fips: str, stage: str, cat: str, cnt: int | None, tot: int | None, sup: bool) -> dict:
+        r = _txrow(fips, cat, cnt, tot, sup, "k11_suppressed" if sup else "none")
+        r["record_stage"] = stage
+        return r
+
+    rows = [
+        # 48001: req=48, acc=47 -> diff=1 (cross-stage leak!) -> must mask ballot_accepted.
+        _t("48001", "application_requested", "Requested", 48, 48, False),
+        _t("48001", "ballot_accepted", "Accepted", 47, 47, False),
+        # 48003: req=17, acc=15, suppressed ballot_rejected -> diff=2 traps rejected!
+        _t("48003", "application_requested", "Requested", 17, 17, False),
+        _t("48003", "ballot_accepted", "Accepted", 15, 15, False),
+        _t("48003", "ballot_rejected", "Sig", None, None, True),
+        # 48005: pre-masked total (None) with n_sup==1 and visible 30 -> must suppress 30!
+        _t("48005", "ballot_rejected", "A", None, None, True),
+        _t("48005", "ballot_rejected", "B", 30, None, False),
+        # 48007: safe funnel (req=100, acc=80, diff=20 >= 11) -> untouched!
+        _t("48007", "application_requested", "Requested", 100, 100, False),
+        _t("48007", "ballot_accepted", "Accepted", 80, 80, False),
+    ]
+    src = _write_pq(tmp_path / "tx_cs.parquet", rows, _TX_SCHEMA)
+    dst = tmp_path / "tx_cs_clean.parquet"
+    rec = sanitize_tx_sb1_mail_rejections(src, dst)
+    assert rec["cross_stage_masked"] >= 2
+    assert rec["complementary_added"] == 1
+    assert rec["flagged_gate_passed"] is True
+    assert rec["audit_gate_passed"] is True
+    out = pq.read_table(dst).to_pydict()
+    assert out["is_k11_suppressed"][0] is False
+    assert out["is_k11_suppressed"][1] is True
+    assert out["county_stage_total"][1] is None
+    assert out["is_k11_suppressed"][3] is True
+    assert out["is_k11_suppressed"][6] is True
+    assert out["record_count"][7] == 100
+    assert out["record_count"][8] == 80
+
+
+def test_nc_dual_complement_statewide_day_and_zero_companion_rejection(tmp_path: Path) -> None:
+    # Old Fort Depot style complement leak: site has unacc=1 on D2 while tot is visible everywhere.
+    # D1/D2 have zero unacc on D1 and 1 unacc on D2; whole site must hide accepted_checkins.
+    rows = [
+        _ncrow("OLD_FORT", "D1", 93, 0, 93),
+        _ncrow("OLD_FORT", "D2", 99, 0, 98),  # unacc=1
+        _ncrow("SAFE_SITE", "D1", 200, 20, 180),  # unacc=20, sdr=20
+        _ncrow("SAFE_SITE", "D2", 200, 25, 175),  # unacc=25, sdr=25
+        # Small statewide day row (total=5) on D3 must trigger companion on D3 or election.
+        _ncrow("TINY_SITE", "D3", 5, 0, 5),
+        _ncrow("OTHER_SITE", "D3", 20, 0, 20),
+    ]
+    # Add second election day so county_elec/state_elec remain safe while D1/D2 stay distinct.
+    src = _write_pq(tmp_path / "nc_dc.parquet", rows, _NC_SCHEMA)
+    dst = tmp_path / "nc_dc_clean.parquet"
+    rec = sanitize_nc_early_vote_site_daily(src, dst)
+    assert rec["accepted_complement_tight_margins_after"] == 0
+    assert rec["accepted_visible_total_complement_tight_margins_after"] == 0
+    assert rec["sdr_complement_tight_margins_after"] == 0
+    assert rec["total_partial_tight_margins_after"] == 0
+    assert rec["flagged_gate_passed"] is True
+    assert rec["audit_gate_passed"] is True
+    out = pq.read_table(dst).to_pydict()
+    # Both OLD_FORT rows must have accepted_suppressed=True (no partial 192-191=1 leak).
+    assert out["accepted_suppressed"][0] is True
+    assert out["accepted_suppressed"][1] is True
+    # TINY_SITE (5) and OTHER_SITE (20) on D3 both suppressed for total_checkins.
+    assert out["is_suppressed"][4] is True
+    assert out["is_suppressed"][5] is True
+
+
+def test_nc_rejects_subcount_gt_total_and_cli_main(tmp_path: Path) -> None:
+    from r2_silver_intake.cli.sanitize_live_companions import main
+
+    bad_nc = [_ncrow("S1", "D1", 10, 11, 10)]
+    with pytest.raises(ValueError, match="subcount > total"):
+        sanitize_nc_early_vote_site_daily(
+            _write_pq(tmp_path / "bnc.parquet", bad_nc, _NC_SCHEMA), tmp_path / "out.parquet"
+        )
+
+    good_tx = [_txrow("48001", "A", 20, 50, False), _txrow("48001", "B", 30, 50, False)]
+    src = _write_pq(tmp_path / "cli_tx.parquet", good_tx, _TX_SCHEMA)
+    dst = tmp_path / "cli_tx_out.parquet"
+    rec_path = tmp_path / "cli_rec.json"
+    assert (
+        main(["tx-sb1", "--input", str(src), "--output", str(dst), "--receipt", str(rec_path)]) == 0
+    )
+    assert dst.is_file() and rec_path.is_file()
