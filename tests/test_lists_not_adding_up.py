@@ -135,11 +135,11 @@ def test_the_number_that_breaks_the_sum_is_named_once() -> None:
             "remov_tot",
             4000,
             (
-                "The reported 2012 list (10,000), plus 1,000 new registrations, minus 4,000 removals gives 7,000, "
-                "compared with 10,000 reported in 2014 (a raw gap of +3,000, or 30% of the larger list, 10,000). "
-                "Across the state's offices in 2014, the typical raw gap is about 0%. "
-                "Substituting this office's typical midterm removals for a list of this size (about 1,000) "
-                "reduces the raw gap by at least half; one of these answers or a change in list accounting may explain the difference."
+                "The office reported 10,000 voters in 2012. Adding the 1,000 new registrations and taking off the 4,000 removals "
+                "that it reported since then gives 7,000, but it reported 10,000 in 2014. That is 3,000 more, or 30% of the larger list (10,000). "
+                "In the state's typical office in 2014, the list and this sum are less than 1% apart. "
+                "With the number of removals that is usual for this office before a midterm and for a list of this size (about 1,000), "
+                "the difference would be at most half as large. One of these numbers may be wrong, or the office may have changed how it counts its list."
             ),
         ),
         (
@@ -147,11 +147,12 @@ def test_the_number_that_breaks_the_sum_is_named_once() -> None:
             "reg_valid",
             9000,
             (
-                "The reported 2014 list (10,000), plus 9,000 new registrations, minus 1,000 removals gives 18,000, "
-                "compared with 10,000 reported in 2016 (a raw gap of -8,000, or 80% of the larger list, 10,000). "
-                "Across the state's offices in 2016, the typical raw gap is about 0%. "
-                "Substituting this office's typical presidential-cycle new registrations for a list of this size (about 1,000) "
-                "reduces the raw gap by at least half; one of these answers or a change in list accounting may explain the difference."
+                "The office reported 10,000 voters in 2014. Adding the 9,000 new registrations and taking off the 1,000 removals "
+                "that it reported since then gives 18,000, but it reported 10,000 in 2016. That is 8,000 fewer, or 80% of the larger list (10,000). "
+                "In the state's typical office in 2016, the list and this sum are less than 1% apart. "
+                "With the number of new registrations that is usual for this office before a presidential election "
+                "and for a list of this size (about 1,000), "
+                "the difference would be at most half as large. One of these numbers may be wrong, or the office may have changed how it counts its list."
             ),
         ),
         # The sums of 2018 and of 2020 both fail, because of one list.
@@ -160,11 +161,11 @@ def test_the_number_that_breaks_the_sum_is_named_once() -> None:
             "regist_tot",
             5000,
             (
-                "The reported 2016 list (10,000), plus 1,000 new registrations, minus 1,000 removals gives 10,000, "
-                "compared with 5,000 reported in 2018 (a raw gap of -5,000, or 50% of the larger list, 10,000). "
-                "Across the state's offices in 2018, the typical raw gap is about 0%. "
-                "Compared with neighboring lists (10,000 in 2016 and 10,000 in 2020), substituting the neighboring count "
-                "for the 2018 list reduces the raw gap by at least half; one of these answers or a change in list accounting may explain the difference."
+                "The office reported 10,000 voters in 2016. Adding the 1,000 new registrations and taking off the 1,000 removals "
+                "that it reported since then gives 10,000, but it reported 5,000 in 2018. That is 5,000 fewer, or 50% of the larger list (10,000). "
+                "In the state's typical office in 2018, the list and this sum are less than 1% apart. "
+                "The list of 2018 also stands out from the ones nearby: 10,000 in 2016 and 10,000 in 2020. With the last of these in its place, "
+                "the difference would be at most half as large. One of these numbers may be wrong, or the office may have changed how it counts its list."
             ),
         ),
     ]
@@ -180,7 +181,7 @@ def test_a_part_that_makes_the_total_odd_is_named_too() -> None:
         # Not its deaths: they are compared with the deaths in the county.
         ("2-2014", "remov_tot", 4000),
     ]
-    whole = "This component alone exceeds the 1,000 that the office typically reports in similar cycles for all voters taken off the list. "
+    whole = "This part alone is above the 1,000 that the office usually reports for all voters taken off the list before such an election. "
     assert found[0][3] == whole + found[1][3]
 
 
@@ -188,7 +189,10 @@ def test_an_odd_list_in_the_newest_survey_does_not_hide_behind_the_one_before() 
     # Turnout (6,000) > reported regist_tot (5,000) corroborates the endpoint drop.
     found = named("CASE WHEN o = 3 AND y = 2020 THEN 5000 ELSE regist_tot END AS regist_tot")
     assert [row[:3] for row in found] == [("3-2020", "regist_tot", 5000)]
-    assert "Compared with neighboring lists (10,000 in 2018 and 10,000 in 2016)" in found[0][3]
+    assert (
+        "The list of 2020 also stands out from the ones nearby: 10,000 in 2018 and 10,000 in 2016."
+        in found[0][3]
+    )
 
 
 def test_an_office_is_compared_with_its_state() -> None:
@@ -201,7 +205,10 @@ def test_an_office_is_compared_with_its_state() -> None:
     # raw gap from 50% to 20% (<= 50% of raw gap) AND cuts the peer-adjusted off from 30% to 0%.
     found = named("CASE WHEN o = 1 AND y = 2014 THEN 6000 ELSE 3000 END AS remov_tot")
     assert [row[:3] for row in found] == [("1-2014", "remov_tot", 6000)]
-    assert "the typical raw gap is about 20% above the accounting sum." in found[0][3]
+    assert (
+        "In the state's typical office in 2014, the list is about 20% above this sum."
+        in found[0][3]
+    )
 
 
 def test_what_cannot_be_told_is_not_named() -> None:
@@ -255,7 +262,10 @@ def test_year_before_attribution_preserves_prior_place_id_and_place_name() -> No
         5000.0,
     )
     assert (row["place_id"], row["place_name"]) == ("old-place-3", "Old Office 3")
-    assert "Compared with neighboring lists (10,000 in 2012 and 10,000 in 2014)" in row["evidence"]
+    assert (
+        "also stands out from the ones nearby: 10,000 in 2012 and 10,000 in 2014."
+        in row["evidence"]
+    )
 
 
 def test_duplicate_office_year_and_na_office_code_are_excluded() -> None:
@@ -292,9 +302,9 @@ def test_negative_expected_and_voters_equal_expected_prose() -> None:
     # Negative expected: 10,000 + 1,000 - 22,482 = -11,482 must format with a comma.
     neg = named("CASE WHEN o = 1 AND y = 2014 THEN 22482 ELSE remov_tot END AS remov_tot")
     assert [row[:3] for row in neg] == [("1-2014", "remov_tot", 22482)]
-    assert "gives -11,482, compared with 10,000 reported in 2014" in neg[0][3]
+    assert "gives -11,482, but it reported 10,000 in 2014." in neg[0][3]
     assert "-11482" not in neg[0][3]
-    assert "(a raw gap of +21,482, or 215% of the larger list, 10,000)." in neg[0][3]
+    assert "That is 21,482 more, or 215% of the larger list (10,000)." in neg[0][3]
 
     # Exact match in a skewed state (+20% typical gap): raw gap is 0%, so substituting typical removals
     # would WORSEN the raw gap (0% -> 20%) and must NOT emit an attribution.
@@ -325,14 +335,16 @@ def test_non_consecutive_years_and_hiatus_bounds() -> None:
         years=(2010, 2022, 2),
     )
     assert [row[:3] for row in one_skip] == [("3-2020", "regist_tot", 5000)]
-    assert "Compared with neighboring lists (10,000 in 2018 and 10,000 in 2014)" in one_skip[0][3]
+    assert (
+        "also stands out from the ones nearby: 10,000 in 2018 and 10,000 in 2014." in one_skip[0][3]
+    )
 
 
 def test_size_floor_catches_latest_cycle_collapse_and_usual_requires_two_other_years() -> None:
     # Latest-cycle regist_tot collapse below 1,000 (10,000 -> 500) is caught via c.size >= 1000.
     collapsed = named("CASE WHEN o = 3 AND y = 2020 THEN 500 ELSE regist_tot END AS regist_tot")
     assert [row[:3] for row in collapsed] == [("3-2020", "regist_tot", 500)]
-    assert "compared with 500 reported in 2020 (a raw gap of -9,500" in collapsed[0][3]
+    assert "but it reported 500 in 2020. That is 9,500 fewer," in collapsed[0][3]
 
     # Fewer than 2 other same-kind (midterm) years with remov_tot must NOT attribute.
     one_other_year = named(
@@ -377,7 +389,7 @@ def test_docspec_datafusion_parity_for_lists_not_adding_up(tmp_path: Path) -> No
         ("3-2010", "regist_tot", 2010, "old-3", "Old County 3", 5000.0),
         ("4-2020", "regist_tot", 2020, "place-4", "County 4", 500.0),
     ]
-    assert "gives -11,482, compared with 10,000 reported in 2014" in docspec_rows[1]["evidence"]
+    assert "gives -11,482, but it reported 10,000 in 2014." in docspec_rows[1]["evidence"]
 
     # Also verify skewed-state DocSpec DataFusion parity (worsening substitution blocked; spike caught).
     skewed_dir = tmp_path / "skewed"
@@ -386,7 +398,7 @@ def test_docspec_datafusion_parity_for_lists_not_adding_up(tmp_path: Path) -> No
     skewed_docspec = _run_lists_docspec(skewed_dir, skewed)
     assert skewed_docspec == _run_lists_duckdb(skewed)
     assert len(skewed_docspec) == 1
-    assert "typical raw gap is about 20% above the accounting sum." in skewed_docspec[0]["evidence"]
+    assert "the list is about 20% above this sum." in skewed_docspec[0]["evidence"]
 
 
 @pytest.mark.parametrize("engine", ["duckdb", "docspec"])
