@@ -190,6 +190,10 @@ def _load_hourly_state(hourly_pf: pq.ParquetFile, k_min: int) -> tuple[HourlySta
                 if not isinstance(data[sup_c][i], bool):
                     return None, "invalid_hourly_k_suppressed"
                 if data[sup_c][i]:
+                    if any(
+                        data[c][i] is not None for c in (tot_c, *(x for x in (aft_c, bkt_c) if x))
+                    ):
+                        return None, "suppressed_hourly_non_null_count"
                     if any(data[c][i] is not None for c in h_demo_cols):
                         return None, "suppressed_hourly_non_null_demographic"
                     suppressed.add(key)

@@ -133,18 +133,22 @@ def _close_group(idxs: list[int], hidden: set[int], data: dict[str, list[Any]], 
 
 def _close_demo_group(
     idxs: list[int],
+    hidden: set[int],
     demo_open: set[int],
     h_demos: dict[str, float],
     h_bkt: int | None,
     data: dict[str, list[Any]],
     k_min: int,
+    *,
+    dropped: bool,
 ) -> int:
     """Suppress smallest demo-open rows in one county-date-hour until demo residuals hold."""
     shared = [c for c in DEMO_COLS if c.casefold() in h_demos]
     if not shared or not demo_open:
         return 0
     loc_c, bkt_c = data["polling_location"], data["bucket_5min_local"]
-    n_drop = max(0, h_bkt - len(idxs)) if h_bkt is not None else 0
+    denom_rows = sum(i not in hidden for i in idxs) if dropped else len(idxs)
+    n_drop = max(0, h_bkt - denom_rows) if h_bkt is not None else 0
     ordered = sorted(
         demo_open,
         key=lambda i: (
@@ -157,7 +161,7 @@ def _close_demo_group(
     pos = 0
     while demo_open:
         leaking = False
-        n_hid_d = len(idxs) - len(demo_open)
+        n_hid_d = denom_rows - len(demo_open)
         for col in shared:
             pub_d = float(sum(int(data[col][i] or 0) for i in demo_open))
             rem_d = h_demos[col.casefold()] - pub_d
@@ -419,7 +423,14 @@ def sanitize_fl_evid_5min(
                 comp_demo_sup += int(demo_fc[i] is False)
         if hourly_state is not None and key in hourly_state.demo_published and key in published:
             comp_demo_sup += _close_demo_group(
-                idxs, demo_open, hourly_state.demo_published[key], published[key][2], data, k_min
+                idxs,
+                hidden,
+                demo_open,
+                hourly_state.demo_published[key],
+                published[key][2],
+                data,
+                k_min,
+                dropped=drop_suppressed_rows,
             )
         demo_kept.update(demo_open)
 

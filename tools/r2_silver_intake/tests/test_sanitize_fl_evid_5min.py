@@ -474,3 +474,56 @@ def test_sanitize_closes_exact_pin_and_hourly_demographic_residuals(tmp_path: Pa
     assert rec_sd["output_demo_unsuppressed_rows"] == 0
     assert rec_sd["suppressed_demo_hour_unmasking_leaks"] == 0
     assert _independent_attack(out_sup_d, hr_sup_d) == []
+
+
+def test_sanitize_closes_demo_group_under_drop_mode_when_n_5min_buckets_null(
+    tmp_path: Path,
+) -> None:
+    """MAJOR #2: dropped hidden rows must NOT inflate n_hid_d when n_5min_buckets is NULL."""
+    from r2_silver_intake.k11_wide_gate import check_wide_k11_disclosure
+
+    rows = [
+        _make_row("A", "10:00", 10, 30, races=(15, 15, 0, 0), demo_sup=False),
+        _make_row("B", "10:00", 10, 20, races=(20, 0, 0, 0), demo_sup=True),
+        _make_row("C", "10:00", 10, 8),
+        _make_row("D", "10:00", 10, 7),
+    ]
+    hourly_rows = [
+        {
+            "election_year": 2016,
+            "state_abbr": "FL",
+            "county_fips_2022": "12086",
+            "county_code": "DAD",
+            "county_name": "Miami-Dade",
+            "voting_date": "2016-11-04",
+            "bucket_hour_local": 10,
+            "n_polling_locations": 4,
+            "n_5min_buckets": None,
+            "total_checkins": 65,
+            "after_7pm_checkins": 0,
+            "k_suppressed": False,
+            "suppression_kind": "none",
+            "demographic_suppressed": False,
+            "white_checkins_k11": 35,
+            "black_checkins_k11": 30,
+            "hispanic_checkins_k11": 0,
+            "asian_other_unknown_checkins_k11": 0,
+            "sqlite_county_year_total": None,
+        }
+    ]
+    raw_p, hr_p, out_p = tmp_path / "r.pq", tmp_path / "h.pq", tmp_path / "o.pq"
+    pq.write_table(pa.Table.from_pylist(rows), raw_p)
+    pq.write_table(pa.Table.from_pylist(hourly_rows), hr_p)
+
+    receipt = sanitize_fl_evid_5min(raw_p, out_p, hourly_parquet=hr_p, drop_suppressed_rows=True)
+    assert receipt["gate_passed"] is True
+    assert receipt["output_rows"] == 2
+    assert receipt["output_demo_unsuppressed_rows"] == 0
+    assert receipt["partial_demo_hourly_leaks"] == 0
+    with pq.ParquetFile(out_p) as pf, pq.ParquetFile(hr_p) as hpf:
+        assert check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True) == (
+            True,
+            "",
+            "",
+        )
+    assert _independent_attack(out_p, hr_p) == []

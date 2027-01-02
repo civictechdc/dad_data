@@ -765,3 +765,278 @@ def test_sentinel_voter_churn_exact_pin_rejected_and_safe_slack_passes() -> None
     # Safe slack: rem=13 across n_sup=2 -> 13 - (2 - 1) == 12 > 11 -> PASSES.
     good = _parquet_bytes(_churn_rows(684))
     _run_gate([_table_entry("sentinel_voter_churn_k11", good)])
+
+
+def test_grouped_k11_blocker1_major3_and_suppressed_hourly_non_null() -> None:
+    common = {
+        "county_fips_2022": "37003",
+        "State_Abbr": "NC",
+        "snapshot_t0_date": "2024-11-05",
+        "snapshot_t1_date": "2026-12-14",
+        "eric_status": "never_eric",
+        "cohort_group": "t0_panel",
+        "status_transition": "inactive_to_inactive",
+    }
+
+    # 1a. Unknown numeric count column (n_voters) with stratification_dim -> REJECTED.
+    unk_dim = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "n_voters": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "18-19",
+                "n_voters": 38,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "20-24",
+                "n_voters": None,
+                "is_suppressed": True,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "25-29",
+                "n_voters": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="k11_unrecognized_grouped_schema"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", unk_dim)])
+
+    # 1b. Unknown numeric count column (n_voters) without stratification_dim -> REJECTED.
+    unk_plain = _parquet_bytes(
+        [
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race_group": "white",
+                "n_voters": 38,
+                "is_suppressed": False,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race_group": "black",
+                "n_voters": None,
+                "is_suppressed": True,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race_group": "hispanic",
+                "n_voters": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="k11_unrecognized_grouped_schema"):
+        _run_gate([_table_entry("unknown_counts_k11", unk_plain)])
+
+    # 1c. Unsuppressed small base count (voter_count=5) -> REJECTED.
+    small_unsup = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "WHITE",
+                "voter_count": 45,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "BLACK",
+                "voter_count": 5,
+                "is_suppressed": False,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="grouped_small_count_below_k11"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", small_unsup)])
+
+    # 1d. Suppressed row leaking non-null voter_count=5 -> REJECTED.
+    sup_leak = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "BLACK",
+                "voter_count": 5,
+                "is_suppressed": True,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "HISPANIC",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="suppressed_non_null_base_count"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", sup_leak)])
+
+    # 1e. Unsuppressed overall row with voter_count=None -> REJECTED.
+    null_overall = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": None,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "BLACK",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "HISPANIC",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="k11_unverifiable_strata"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", null_overall)])
+
+    # 3a. Non-stratification_dim ALL label exact-pin (50 - 38 = 12, n_sup=2) -> REJECTED.
+    all_label_pin = _parquet_bytes(
+        [
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race": "white",
+                "voter_count": 38,
+                "is_suppressed": False,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race": "black",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race": "hispanic",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="exact_pin_margin_slack_disclosure"):
+        _run_gate([_table_entry("race_summary_k11", all_label_pin)])
+
+    # 3b. Sole ALL_SUPPRESSED whole-stratum rollover under stratification_dim -> PASSES.
+    sole_rollover = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "ALL_SUPPRESSED",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    _run_gate([_table_entry("sentinel_voter_churn_k11", sole_rollover)])
+
+    # 3c. Partial rollover (ALL_SUPPRESSED + visible real sibling) -> REJECTED.
+    partial_rollover = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "ALL_SUPPRESSED",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "18-19",
+                "voter_count": 30,
+                "is_suppressed": False,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="exact_pin_margin_slack_disclosure"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", partial_rollover)])
+
+    # 5. Suppressed hourly row leaking non-null count/bucket -> REJECTED.
+    raw5 = _parquet_bytes([_evid_row(total_checkins=None, after_7pm_checkins=None)])
+    for leak_field in (
+        {"total_checkins": 24},
+        {"after_7pm_checkins": 12},
+        {"n_5min_buckets": 2},
+    ):
+        bad_hr = _parquet_bytes(
+            [
+                _hourly_row(
+                    n_5min_buckets=None,
+                    total_checkins=None,
+                    after_7pm_checkins=None,
+                    k_suppressed=True,
+                    suppression_kind="k11_suppressed",
+                )
+                | leak_field
+            ]
+        )
+        with _open_pf(raw5) as pf, _open_pf(bad_hr) as hpf:
+            ok, reason, detail = check_wide_k11_disclosure(pf, hourly_pf=hpf)
+        assert not ok
+        assert reason == "wide_k11_unverifiable_hourly_join"
+        assert "suppressed_hourly_non_null_count" in detail

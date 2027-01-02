@@ -797,6 +797,51 @@ def test_v510_fl_evid_hourly_single_race_pigeonhole_and_joint_gate(tmp_path: Pat
             "",
         )
 
+    # Bonus: Pass 2 county-year exact-pin (day1=5 + day2=7 -> rem=12, n_sup=2) suppresses day3=20.
+    ev_cy = _write_pq(
+        tmp_path / "evid_cy_pin.parquet",
+        {
+            "county_fips_2022": ["12001"] * 4,
+            "state_abbr": ["FL"] * 4,
+            "county_code": ["ALA"] * 4,
+            "county_name": ["Alachua County"] * 4,
+            "election_year": [2016] * 4,
+            "voting_date": ["2016-10-24", "2016-10-25", "2016-10-26", "2016-10-27"],
+            "polling_location": ["A"] * 4,
+            "bucket_5min_local": ["08:00"] * 4,
+            "bucket_hour_local": [8, 8, 8, 8],
+            "after_7pm_flag": [False] * 4,
+            "total_checkins": [5, 7, 20, 40],
+            "after_7pm_checkins": [0] * 4,
+            "white_checkins_k11": [None] * 4,
+            "black_checkins_k11": [None] * 4,
+            "hispanic_checkins_k11": [None] * 4,
+            "asian_other_unknown_checkins_k11": [None] * 4,
+            "demographic_suppressed_flag": [True] * 4,
+        },
+    )
+    evsq_cy = _write_pq(
+        tmp_path / "evid_sq_cy.parquet",
+        {
+            "source_r2_key": ["raw/fl/evid.sqlite3"],
+            "source_sha256": ["a" * 64],
+            "source_table": ["evid"],
+            "county": ["ALA"],
+            "location_or_precinct": ["A"],
+            "election_label": ["2016"],
+            "time_bucket_5min": ["2000-01-01 08:00:00"],
+            "status_label": [""],
+            "checkin_count": [72],
+        },
+    )
+    ev_cy_out = tmp_path / "silver_fl_evid_hourly_cy.parquet"
+    build_fl_evid_hourly_checkins(ev_cy, evsq_cy, ev_cy_out)
+    cy_by_date = {r["voting_date"]: r for r in pq.read_table(ev_cy_out).to_pylist()}
+    assert cy_by_date["2016-10-24"]["k_suppressed"] is True
+    assert cy_by_date["2016-10-25"]["k_suppressed"] is True
+    assert cy_by_date["2016-10-26"]["k_suppressed"] is True
+    assert cy_by_date["2016-10-27"]["k_suppressed"] is False
+
 
 def test_p2_exact_duplicate_columns_and_heterogeneous_failed_rule_count(tmp_path: Path) -> None:
     """P2-1 & P2-2: exact duplicate columns fail closed AND gate failed_rule_count counts them."""

@@ -256,7 +256,7 @@ def test_r6_high1_gate_rejects_zero_vis_cure_placeholder_rows() -> None:
 
 
 def test_r6_high2_k11_strata_rejects_state_vs_county_eff_swe_residual_slack() -> None:
-    """R6-HIGH-2: state eff_swe=50, cty A sig+env=24, cty B cure_d-cure_n=20, 2 hidden -> rem=6."""
+    """R6-HIGH-2: state eff_swe=52, cty A sig+env=24, cty B cure_d-cure_n=22, 2 hidden -> rem=6."""
     # Each metric individually has >=2 hidden counties and large per-metric slack,
     # ONLY the combined effective SWE (sig+env on 37001 + cure on 37003) leaves rem=6!
     # State row: sig=26, env=26 (eff_swe=52), cure suppressed
@@ -325,7 +325,7 @@ def test_r6_high2_k11_strata_rejects_state_vs_county_eff_swe_residual_slack() ->
             numerator_n=15.0,
         ),
     ]
-    # Counties C (37005) & D (37007): sig/env suppressed (2 hidden counties, eff_swe rem = 50-44 = 6!)
+    # Counties C (37005) & D (37007): sig/env suppressed (2 hidden counties, eff_swe rem = 52-46 = 6!)
     # Add black_nh companions so within-county single-group suppression passes.
     for c_id in ("37005", "37007"):
         for m in ("rej_signature_mismatch_rate", "rej_objective_envelope_rate"):
