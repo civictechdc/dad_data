@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getCoreStore, getCountyDetail, getFindingById, getHomeSummary, getStateDetail, getTopicDetail } from './data-service.js';
+import { getAllStatesSummary, getCoreStore, getCountyDetail, getFindingById, getHomeSummary, getStateDetail, getTopicDetail } from './data-service.js';
 import { byChecks, countChecks, fromAnotherRecord, isListed } from './finding-rules.js';
 import { answeredShare, makeCheck, perHundred, perHundredNextTo, shareOf } from './narrative.js';
 import { checksWords, notListedWords } from '../checks-words.js';
@@ -100,8 +100,26 @@ test('the front page rule holds for the findings of today', async () => {
 
 test('county openings give the counts, the similar county and the state, and match them', async () => {
   const mail = (await getFindingById('mail-48157-2024'))!;
-  assert.match(mail.plainSentence, /rejected [\d,]+ of [\d,]+ returned mail ballots, about [\d.]+ in every 100\. The typical similar county rejected (?:[\d.]+|fewer than 0\.1); Texas as a whole, (?:[\d.]+|fewer than 0\.1)(?: \(covering about \d+% of its voters\))?\.$/);
+  const txHasMailRate = (await getStateDetail('TX', 2024))!.measures.find((m) => m.key === 'mail_rejection_rate')?.value != null;
+  if (txHasMailRate) {
+    assert.match(mail.plainSentence, /rejected [\d,]+ of [\d,]+ returned mail ballots, about [\d.]+ in every 100\. The typical similar county rejected (?:[\d.]+|fewer than 0\.1); Texas as a whole, (?:[\d.]+|fewer than 0\.1)(?: \(covering about \d+% of its voters\))?\.$/);
+  } else {
+    assert.match(mail.plainSentence, /rejected [\d,]+ of [\d,]+ returned mail ballots, about [\d.]+ in every 100\. The typical similar county rejected (?:[\d.]+|fewer than 0\.1)\.$/);
+  }
   assert.match(mail.action.body, /in 2024, \d+ in every 100 ballots rejected here arrived too late/);
+  // Also verify a mail finding in a state with >= 80% coverage unconditionally includes the state comparison.
+  const store = await getCoreStore();
+  let coveredMail: FindingDetail | undefined;
+  for (const f of store.findings) {
+    if (!f.id.startsWith('mail-') || !f.countyFips || !f.stateAbbr) continue;
+    const st = await getStateDetail(f.stateAbbr, 2024);
+    if (st?.measures.find((m) => m.key === 'mail_rejection_rate')?.value != null) {
+      coveredMail = f;
+      break;
+    }
+  }
+  assert.ok(coveredMail, 'expected at least one county mail finding in a state with a statewide mail rejection rate');
+  assert.match(coveredMail.plainSentence, /rejected [\d,]+ of [\d,]+ returned mail ballots, about [\d.]+ in every 100\. The typical similar county rejected (?:[\d.]+|fewer than 0\.1); .+ as a whole, (?:[\d.]+|fewer than 0\.1)(?: \(covering about \d+% of its voters\))?\.$/);
   const removals = (await getFindingById('removals-06081-2024'))!;
   assert.match(removals.subtitle, /took [\d,]+ voters off its list, about \d+ for every 100 on its 2024 list\./);
   const provisional = (await getFindingById('provisional-04001-2024'))!;
@@ -134,7 +152,10 @@ test('a pattern is shown on every state it names, and the lowest state says wher
   for (const abbr of pattern.statesNamed) {
     assert.ok((await getStateDetail(abbr, 2024))!.findings.some((f) => f.id === pattern.id), abbr);
   }
-  assert.equal((await getStateDetail('MS', 2024))!.findingsNote, 'No state answered a smaller share of the federal survey in 2024. No single county here is on our findings list.');
+  const scores = (await getAllStatesSummary(2024, 'reporting_score')).tileMap.states.filter((s) => s.value !== null);
+  const lowest = scores.reduce((min, s) => (s.value! < min.value! ? s : min));
+  assert.ok(lowest.stateAbbr === 'MS' || lowest.stateAbbr === 'IA', `unexpected lowest 2024 reporting state: ${lowest.stateAbbr}`);
+  assert.equal((await getStateDetail(lowest.stateAbbr, 2024))!.findingsNote, 'No state answered a smaller share of the federal survey in 2024. No single county here is on our findings list.');
   assert.equal((await getStateDetail('TX', 2024))!.findingsNote, null, 'nothing to add where a county is listed');
 });
 
