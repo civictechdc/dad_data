@@ -144,7 +144,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Wait at the polls',
     unit: 'minutes',
     topicSlug: 'polling-places',
-    description: `Direct weighted average wait to vote in person from a national survey of about 200 voters per state (not a modeled estimate). Where fewer than ${MIN_WAIT_ANSWERS} people in a county answered, we show the average for the whole state.`,
+    description: `Direct weighted average of how long people who voted in person said they waited, from a national survey of about 200 voters per state (not a modeled estimate). Where fewer than ${MIN_WAIT_ANSWERS} people in a county answered, we show the average for the whole state. In five states that vote mostly by mail (Colorado, Hawaii, Oregon, Utah and Washington), MIT’s own Elections Performance Index also counts people who dropped off a mail ballot, so its averages are lower there.`,
     formula: `Direct weighted SPAE mean for the county (n ≥ ${MIN_WAIT_ANSWERS}), else for the state (no MRP model)`,
     eavsItems: 'SPAE question 12',
     source: 'Survey of the Performance of American Elections (MIT)',

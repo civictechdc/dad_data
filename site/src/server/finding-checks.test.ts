@@ -173,7 +173,7 @@ test('topics without a finding say so plainly, and the first lines answer their 
   const topics = (await getHomeSummary()).topics;
   for (const slug of ['money', 'equal-access']) assert.equal(topics.find((t) => t.slug === slug)!.leadsLine, 'See what the records show');
   assert.match((await getTopicDetail('mail-voting'))!.plainIntro, /^Nearly all the ones sent back did\. In 2024, about [\d,]+,000, or 1\.\d in every 100, were rejected in the [\d,]+ counties with usable numbers, plus Alaska's statewide report\./);
-  assert.match((await getTopicDetail('polling-places'))!.plainIntro, /^In the typical state, voters waited about \d+ minutes on average/);
+  assert.match((await getTopicDetail('polling-places'))!.plainIntro, /^In the typical state, people who voted in person waited about \d+ minutes on average/);
 });
 
 test('national KPIs separate territories from conflicting filings and keep polling-place typos out of visible copy', async () => {

@@ -72,9 +72,9 @@ export function WaitTimesPage({
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[72ch]">
             {past.typicalMinutes !== null &&
-              `In the typical state, voters waited about ${Math.round(past.typicalMinutes)} minutes on average. `}
+              `In the typical state, people who voted in person waited about ${Math.round(past.typicalMinutes)} minutes on average. `}
             These counties had the longest averages among the {n(past.countiesWithOwn)} where at least{' '}
-            {past.minAnswers} voters answered a national survey. An average from so few can be off by several minutes.
+            {past.minAnswers} in-person voters answered a national survey. An average from so few can be off by several minutes.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

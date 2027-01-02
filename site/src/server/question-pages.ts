@@ -640,7 +640,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Typical wait to vote',
         value: wait !== null ? `${wait.toFixed(1)} min` : 'No usable number',
-        detail: `Average in the typical state, ${store.waitYear}`,
+        detail: `Average of people who voted in person, in the typical state, ${store.waitYear}`,
         technical: `Median of the states' weighted SPAE means, where n ≥ ${MIN_WAIT_ANSWERS}`,
       },
     ];

@@ -453,7 +453,7 @@ export async function newTopicSpec(
         {
           label: 'Typical wait to vote',
           value: wait !== null ? `${wait.toFixed(1)} min` : none,
-          detail: `Average in the typical state, ${store.waitYear}`,
+          detail: `Average of people who voted in person, in the typical state, ${store.waitYear}`,
           technical: `Median of the states' weighted SPAE means, where n ≥ ${MIN_WAIT_ANSWERS}`,
         },
       ];
@@ -462,7 +462,7 @@ export async function newTopicSpec(
         kpis,
         intro:
           load !== null
-            ? `${wait !== null ? `In the typical state, voters waited about ${Math.round(wait)} minutes on average in ${store.waitYear}, according to a national voter survey. ` : ''}On Election Day ${t.yr}, the typical county had one polling place for every ${n(load)} people who voted in person.`
+            ? `${wait !== null ? `In the typical state, people who voted in person waited about ${Math.round(wait)} minutes on average in ${store.waitYear}, according to a national voter survey. ` : ''}On Election Day ${t.yr}, the typical county had one polling place for every ${n(load)} people who voted in person.`
             : `See how many polling places each county opened in ${t.yr}.`,
       };
     }
