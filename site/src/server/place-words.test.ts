@@ -273,6 +273,38 @@ test('a count of zero is said in words, not as "0.0 for every 1,000 votes"', () 
   assert.equal(say('provisional_rejection_per_1k', 0.01, null), 'Fewer than 0.1 for every 1,000 votes.');
 });
 
+test('a single-measure summary avoids echoing plain-word zero sentences while keeping non-zero labels', () => {
+  const mk = (key: string, value: number, peerMedian: number, status: StateMeasureCompare['status']): StateMeasureCompare => ({
+    ...measure(key, MEASURE_SPECS[key]!.label, status),
+    unit: MEASURE_SPECS[key]!.unit,
+    value,
+    peerMedian,
+    plainSentence: describeMeasure(MEASURE_SPECS[key]!, value, { peerMedian, peerCount: 500 } as PeerComparison, 'county'),
+  });
+  const said = (m: StateMeasureCompare) => summaryOf('Test County', 2024, 'similar counties', [m], new Set(), '');
+
+  assert.equal(
+    said(mk('dropboxes_per_100k', 0, 17.6, 'lower')),
+    'In 2024, Test County was lower than most similar counties on one measure: no drop boxes were open before Election Day. The typical similar county: 17.6 for every 100,000 active voters.',
+  );
+  assert.equal(
+    said(mk('provisional_rejection_per_1k', 0, 1.5, 'lower')),
+    'In 2024, Test County was lower than most similar counties on one measure: no provisional ballots were rejected. The typical similar county: 1.5 for every 1,000 votes.',
+  );
+  assert.equal(
+    said(mk('dropboxes_per_100k', 2.5, 17.6, 'lower')),
+    'In 2024, Test County was lower than most similar counties on drop boxes open before Election Day: 2.5 for every 100,000 active voters. The typical similar county: 17.6.',
+  );
+  assert.equal(
+    said(mk('provisional_rejection_per_1k', 7.2, 1.5, 'higher')),
+    'In 2024, Test County was higher than most similar counties on rejected provisional ballots: 7.2 for every 1,000 votes. The typical similar county: 1.5.',
+  );
+  assert.equal(
+    said(mk('wait_minutes', 0, 10, 'lower')),
+    'In 2024, Test County was lower than most similar counties on time waiting to vote: about 0 minutes. The typical similar county: 10.',
+  );
+});
+
 test('small per100k rates never round to 0.0 and provisionalSentence fallback stays valid', () => {
   assert.equal(formatMeasureValue(0.02, 'per100k'), 'under 0.1 per 100,000');
   assert.equal(formatMeasureValue(0, 'per100k'), '0.0 per 100,000');
