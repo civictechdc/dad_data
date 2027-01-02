@@ -23,7 +23,6 @@ export {
   compareCures,
   lateByDistance,
   pairedBallotRate,
-  nationalMailComparison,
   lookupZipMailExposure,
   LOST_VOTES_UNDERSTATEMENT_NOTE,
   SELF_REPORTED_RACE_FOOTER,
@@ -35,6 +34,7 @@ export {
   type DeadlineDistanceCell,
   type MailDeadlineRule,
   type NationalNoCureSummary,
+  type RepeatsOf,
   type CountyMailTrip,
 } from './mail-essay-act1.js';
 

@@ -107,7 +107,7 @@ export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: re
   return byOffice;
 }
 
-const explanationOf = (found: Unusual[]) => [...new Set(found.flatMap((u) => possibleExplanations(u.question ?? u.count!, u.anchor)))];
+const explanationOf = (found: Unusual[]) => [...new Set(found.flatMap((u) => possibleExplanations(u.question ?? u.count!, u.anchor, u.number)))];
 function nameOf(u: Unusual): string {
   if (u.question === 'remov_death') return 'Voters taken off the list after they died';
   return u.count === null ? capitalize(surveyColumnWords(u.question)!) : label(u.count);
