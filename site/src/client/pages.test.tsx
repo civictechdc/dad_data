@@ -517,6 +517,11 @@ test('Inline links inside muted text blocks carry default underlines (WCAG 1.4.1
   );
   assert.match(changesHtml, /<a [^>]*class="[^"]*\bunderline\b[^"]*"[^>]*>[^<]+<\/a>/);
 
+  const filedIn = (stateName: string) =>
+    renderAt(<ChangesCard stateName={stateName} courtCaseTotal={230} changes={[{ date: '2024-01-01', category: 'court', title: 'Case', detail: 'Filed' }]} />);
+  assert.match(filedIn('District of Columbia'), /of 230 court cases\..*aren’t about D\.C\.’s own elections/, 'a court in D.C. hears suits about the whole country');
+  assert.doesNotMatch(filedIn('Ohio'), /own elections/);
+
   const measureHtml = renderAt(<MeasureLink measure="mail_rejection_rate" view={{ level: 'county' }}>Mail rejected</MeasureLink>);
   assert.match(measureHtml, /class="[^"]*\bunderline\b/);
 

@@ -435,7 +435,8 @@
       "Covers federal trial and appeals courts under Article III of the Constitution. American Samoa, Guam, the Northern Mariana Islands and the U.S. Virgin Islands have territorial courts and no district bench rows here.",
       "Supreme Court Database records carry noncommercial terms and are left out of this table.",
       "Appeals court judge counts cover an entire multi-state circuit and repeat on every state in that circuit. Never add them across states.",
-      "Case rows whose circuit code was left blank appear under an unknown circuit label and stay separate from bench counts."
+      "Case rows whose circuit code was left blank appear under an unknown circuit label and stay separate from bench counts.",
+      "The state is where the court sits. Most of the lawsuits under D.C. name a federal agency or official, and many come from states and counties elsewhere, so they aren't about D.C.'s own elections."
     ],
     "publishers": [
       "fjc"
@@ -1134,6 +1135,7 @@
       "One case can appear in several trackers, so counting rows overstates the number of lawsuits.",
       "The trackers choose cases in their own way. Democracy Docket was founded by a lawyer whose firm brings many of these cases.",
       "The state is empty when a case covers several states or the whole country.",
+      "The state of a Federal Judicial Center case is where the court sits. Most of the lawsuits under D.C. name a federal agency or official, and many come from states and counties elsewhere, so they aren't about D.C.'s own elections.",
       "Democracy Docket doesn't allow its work to be republished without permission.",
       "The Federal Judicial Center's site asks programs not to read its case file, so we use a copy that we saved on December 24, 2026. Later cases from it are missing.",
       "That file cuts the name of each side after 30 characters, so long names end early."

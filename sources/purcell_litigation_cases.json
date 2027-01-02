@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Court cases about voting from four lists, with marks for emergency orders and for the Purcell rule, which tells courts not to change voting rules close to an election.",
-    "limitations": "The same case can be on more than one list, so count each list on its own. The marks come from words in the publisher's text, so a case can lack one that fits. The Federal Judicial Center extract omits names and docket numbers. It includes circuit and disposition codes when available and a closing date for terminated cases."
+    "limitations": "The same case can be on more than one list, so count each list on its own. The marks come from words in the publisher's text, so a case can lack one that fits. The Federal Judicial Center extract cuts each side's name after 30 characters. It includes the docket number, circuit and disposition codes when available, and a closing date for terminated cases. Its state is where the court sits: most cases under DC are suits against the federal government, many of them by other states."
   },
   "schema": [
     {
