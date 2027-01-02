@@ -523,7 +523,8 @@
     {"row": {"vra_sec203_covered": false, "vra_sec203_language_count": 0, "vra_sec203_determination_year": 2021}, "wrong": {"vra_sec203_covered": true, "vra_sec203_language_count": -1, "vra_sec203_determination_year": null}}
   ],
   "mart_7_equity_disability_tribal_litigation.mart7-vra-sec203-scope-consistency": [
-    {"row": {"vra_sec203_covered": false, "vra_sec203_scope": "none", "vra_sec203_covered_mcd_count": 0, "vra_sec203_covered_vap_share": 0.0}, "wrong": {"vra_sec203_covered": true, "vra_sec203_scope": "statewide", "vra_sec203_covered_mcd_count": -1, "vra_sec203_covered_vap_share": 1.0}}
+    {"row": {"vra_sec203_covered": false, "vra_sec203_scope": "none", "vra_sec203_covered_mcd_count": 0, "vra_sec203_covered_vap_share": 0.0, "vra_sec203_covered_places": null, "vra_sec203_languages": null}, "wrong": {"vra_sec203_covered": true, "vra_sec203_scope": "county", "vra_sec203_covered_mcd_count": -1, "vra_sec203_covered_vap_share": 1.0, "vra_sec203_covered_places": "Boston city", "vra_sec203_languages": "Hispanic"}},
+    {"row": {"vra_sec203_covered": null, "vra_sec203_scope": null, "vra_sec203_covered_mcd_count": null, "vra_sec203_covered_vap_share": null, "vra_sec203_covered_places": null, "vra_sec203_languages": null}, "wrong": {"vra_sec203_covered": false, "vra_sec203_scope": "none", "vra_sec203_covered_mcd_count": 0, "vra_sec203_covered_vap_share": 0.0, "vra_sec203_covered_places": "Boston city", "vra_sec203_languages": "Hispanic"}}
   ],
   "mart_7_equity_disability_tribal_litigation.same_eligible_voters": [
     {"row": {"county_cvap_5yr_est": 50000.0, "tribal_total_cvap_est": 49000.0}, "wrong": {"county_cvap_5yr_est": 70000.0}}
