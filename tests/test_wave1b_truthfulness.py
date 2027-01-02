@@ -829,6 +829,7 @@ def test_m7_unusual_states_nd_and_far_numbers_2020_covid_guard() -> None:
             'INSERT INTO jurisdictions (eavs_row_id, "Year", "State_Abbr", canonical_geo_id, voters, regist_tot, turnout_tot, confnotc_nochange, confnotc_update) VALUES (?,?,?,?,?,?,?,?,?)',
             [f"al-{y}", y, "AL", "01001", 10000.0, 10000.0, 6000.0, nochange, update],
         )
+    con.execute(f"CREATE TABLE state_question_sums AS {duck_sql('state_question_sums')}")
     us = con.sql(
         f'SELECT "State_Abbr", "Year", question, evidence FROM ({duck_sql("unusual_states")})'
     ).fetchall()

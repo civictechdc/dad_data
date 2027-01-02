@@ -17,7 +17,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         set(re.findall(r"'question': '(\w+)', 'number': \w\.", duck_sql("usable_numbers")))
     )
     questions += sorted(
-        set(re.findall(r"'question': '(\w+)', 'number': d\.", duck_sql("unusual_states")))
+        set(re.findall(r"'question': '(\w+)', 'number': d\.", duck_sql("state_question_sums")))
         - {*questions}
     )
     columns = ", ".join(
@@ -138,6 +138,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         "odd_numbers",
         "few_active_voters",
         "lists_not_adding_up",
+        "state_question_sums",
         "unusual_states",
     ):
         con.execute(f"CREATE TABLE {table} AS {duck_sql(table)}")
