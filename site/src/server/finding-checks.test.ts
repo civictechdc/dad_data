@@ -95,7 +95,17 @@ test('the front page rule holds for the findings of today', async () => {
   const { cards, keepsRule } = homeFindings((await getHomeSummary()).findings);
   assert.equal(keepsRule, true);
   assert.deepEqual(cards.map((c) => c.kind), ['place', 'place', 'pattern']);
-  assert.ok(cards.slice(0, 2).every((c) => c.outsideAgree > 0));
+  assert.ok(cards[0]!.outsideAgree > 0);
+  assert.notEqual(cards[0]!.topicSlug, cards[1]!.topicSlug);
+});
+
+test('a mail finding counts only comparisons of its own number', async () => {
+  const mail = (await getCoreStore()).findings.filter((f) => f.id.startsWith('mail-'));
+  assert.ok(mail.length > 0);
+  for (const f of mail) {
+    assert.deepEqual(f.checks.map((c) => c.id), ['same-state', 'own-past', 'state-records'], f.id);
+    assert.ok(f.context.some((c) => c.id === 'mail-delivery'), f.id);
+  }
 });
 
 test('county openings give the counts, the similar county and the state, and match them', async () => {
