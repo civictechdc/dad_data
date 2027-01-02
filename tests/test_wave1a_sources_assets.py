@@ -294,7 +294,7 @@ def test_b12_doubtful_numbers_neutral_prose_and_vt_sos_citations() -> None:
     ]
     assert len(nc_pworker) == 6
     for row in nc_pworker:
-        assert row["unusual"].startswith("The remaining usable offices reported ")
+        assert row["unusual"].startswith("The counties whose numbers we can use reported ")
 
     with (ASSETS / "upstream_errata.csv").open(newline="", encoding="utf-8") as handle:
         errata = {r["erratum_id"]: r for r in csv.DictReader(handle)}
