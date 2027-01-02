@@ -14,6 +14,33 @@ export interface RuleHistory {
   endedRules: ReadonlyMap<string, string>;
   lawPanelByStateYear: ReadonlyMap<string, LawEvent>;
   ericTimeline: Array<Record<string, string>>;
+  lastDaysToFix?: ReadonlyMap<string, string>;
+}
+
+/**
+ * The last day to fix a mail ballot, as each state told the Election Assistance Commission, by "2024:AZ". The Commission
+ * has asked since 2022. Without a day, the state says that voters can't fix one.
+ */
+export function readLastDaysToFix(rows: ReadonlyArray<Record<string, unknown>>): Map<string, string> {
+  const days = new Map<string, string>();
+  for (const r of rows) {
+    const [, month, day, year] = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(str(r.cure_deadline)) ?? [];
+    const iso = `${year}-${month}-${day}`;
+    if (cleanNumeric(r.cure_use) === 1 && isIsoDay(iso)) days.set(`${cleanNumeric(r.Year)}:${str(r.State_Abbr).toUpperCase()}`, iso);
+  }
+  return days;
+}
+
+/**
+ * The days after Election Day to fix a mail ballot. The table of laws gives the days that every voter can count on. So its 0
+ * can also mean that only some problems have to be fixed by Election Day (Arizona: a missing signature, but not one that
+ * doesn't match). Where the state's own answer nearest to that year is a later day, the 0 isn't a deadline.
+ */
+function daysToFix(h: RuleHistory, abbr: string, year: number, days: unknown): unknown {
+  if (cleanNumeric(days) !== 0) return days;
+  const answers = [...(h.lastDaysToFix ?? [])].filter(([key]) => key.endsWith(`:${abbr}`)).map(([key, day]) => ({ asked: Number(key.slice(0, 4)), day }));
+  const nearest = answers.sort((a, b) => Math.abs(a.asked - year) - Math.abs(b.asked - year) || b.asked - a.asked)[0];
+  return nearest && nearest.day > electionDayOf(nearest.asked) ? undefined : days;
 }
 
 /**
@@ -91,6 +118,7 @@ function ericChangedSince(h: RuleHistory, abbr: string, year: number, today: str
 
 const STATE_RULES = 'State voting rules';
 const ERIC = 'ERIC membership records';
+const STATE_ANSWERS = "the states' answers to the Election Assistance Commission";
 
 /** The rules of a state at that year's election. None before 2016, when the table has a row for each state and nothing in it. */
 export function rulesOfState(h: RuleHistory, abbr: string, year: number, today = new Date().toISOString().slice(0, 10)): StateRule[] {
@@ -102,15 +130,17 @@ export function rulesOfState(h: RuleHistory, abbr: string, year: number, today =
     source: STATE_RULES,
     since: changedSince(h, abbr, year, policy, value, today),
   });
+  const lastDay = h.lastDaysToFix?.get(`${year}:${abbr}`);
   const rules: StateRule[] = [
     rule('Who can vote by mail', 'mail_eligibility', law.tpm_mail_eligibility),
     {
       ...rule('Fixing a mail ballot problem', 'mail_cure', law.tpm_mail_cure),
-      value: formatPolicyRuleValue(law.tpm_mail_cure, law.tpm_mail_cure_days, 'mail_cure'),
+      value: formatPolicyRuleValue(law.tpm_mail_cure, daysToFix(h, abbr, year, law.tpm_mail_cure_days), 'mail_cure'),
       since:
         changedSince(h, abbr, year, 'mail_cure', law.tpm_mail_cure, today) ??
         daysChangedSince(h, abbr, year, law, 'mail_cure', 'tpm_mail_cure', 'tpm_mail_cure_days', today),
     },
+    ...(lastDay ? [{ label: 'Last day to fix a mail ballot', value: `The state says ${formatDay(lastDay)}`, source: STATE_ANSWERS }] : []),
     {
       ...rule('Mail ballot deadline', 'mail_receipt_deadline', law.tpm_mail_receipt_deadline),
       value: formatPolicyRuleValue(law.tpm_mail_receipt_deadline, law.tpm_mail_receipt_deadline_days, 'mail_receipt_deadline'),

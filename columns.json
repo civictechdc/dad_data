@@ -459,7 +459,7 @@
     "tpm_felony_restoration": "When people with a felony conviction can vote again.",
     "tpm_no_dpoc": "Whether a person must show a document that proves citizenship to register.",
     "tpm_mail_cure": "Whether a voter is told about a problem with a mail ballot, and can fix it.",
-    "tpm_mail_cure_days": "Days after Election Day to fix it.",
+    "tpm_mail_cure_days": "Days after Election Day to fix it, for any problem with the signature. With 0, at least some problems have to be fixed by Election Day.",
     "tpm_no_witness": "Whether a mail ballot needs a witness or a notary.",
     "tpm_permanent_mail_list": "Who can sign up once to get a mail ballot for every election.",
     "tpm_ctx_mail_processing": "When officials may start to process mail ballots: when they arrive, some days before Election Day, or on Election Day.",

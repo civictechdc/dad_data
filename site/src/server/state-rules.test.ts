@@ -6,7 +6,7 @@ import { formatPolicyRuleValue } from './analytics.js';
 import { isSameKindOfElection, kindOfElection } from './election-kind.js';
 import { byChecks } from './finding-rules.js';
 import { paperlessThenAndNow } from './question-pages.js';
-import { rulesOfState, type RuleHistory } from './state-rules.js';
+import { readLastDaysToFix, rulesOfState, type RuleHistory } from './state-rules.js';
 import { surveyToCome, yearToCome } from './survey-to-come.js';
 import type { FindingDetail } from './types.js';
 
@@ -119,6 +119,27 @@ test('0-day Election Day cure deadlines format explicitly and are not dropped as
   // Null later days still omits the days-only change note.
   const nullLaterPanel = new Map<string, Record<string, unknown>>([['2024:NH', law], ['2026:NH', { ...law, tpm_mail_cure_days: null }]]);
   assert.equal(sinceOf(history({ lawPanelByStateYear: nullLaterPanel, lawEvents }), 'Fixing a mail ballot problem'), undefined);
+});
+
+test('a state\'s own last day to fix a ballot stands next to the law, and overrules a deadline of zero days', () => {
+  const answer = (State_Abbr: string, Year: number, cure_deadline: string | null, cure_use = 1) => ({ State_Abbr, Year, cure_use, cure_deadline });
+  const lastDaysToFix = readLastDaysToFix([
+    answer('NH', 2022, '11/16/2022'), answer('NH', 2024, '11/10/2024'), answer('VT', 2024, '11/05/2024'),
+    answer('ME', 2024, null, 2), answer('OH', 2024, '11/09/2024', 2), answer('PA', 2024, '13/40/2024'),
+  ]);
+  assert.deepEqual([...lastDaysToFix], [['2022:NH', '2022-11-16'], ['2024:NH', '2024-11-10'], ['2024:VT', '2024-11-05']]);
+
+  const zero = { ...law, tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 0 };
+  const lawPanelByStateYear = new Map(['NH', 'VT', 'ME'].flatMap((abbr) => [2020, 2024, 2026].map((year) => [`${year}:${abbr}`, zero] as const)));
+  const fix = (abbr: string, year: number) =>
+    rulesOfState(history({ lawPanelByStateYear, lastDaysToFix }), abbr, year, '2026-12-29').filter((r) => /fix/i.test(r.label)).map((r) => r.value);
+  // Arizona's case: a signature that doesn't match can be fixed for days after the election, a missing one can't.
+  assert.deepEqual(fix('NH', 2024), ['Voters are told and can fix it', 'The state says November 10, 2024']);
+  // The Commission hasn't asked about these years, so the nearest answer decides, and no day is shown.
+  assert.deepEqual(fix('NH', 2020), ['Voters are told and can fix it']);
+  assert.deepEqual(fix('NH', 2026), ['Voters are told and can fix it']);
+  assert.deepEqual(fix('VT', 2024), ['Voters are told and can fix it, by Election Day', 'The state says November 5, 2024']);
+  assert.deepEqual(fix('ME', 2024), ['Voters are told and can fix it, by Election Day']);
 });
 
 test('a presidential year is only ever compared with presidential years', () => {

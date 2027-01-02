@@ -27,7 +27,7 @@ import { officialCountExample } from './official-count-example.js';
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
 import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
-import { rulesOfState } from './state-rules.js';
+import { readLastDaysToFix, rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { loadMailReasonRows, partitionMailReasonsByCounty } from './mail-reasons.js';
 import { amongStates, tellRepeats, withRepeatMapNote } from './repeat-ballots.js';
@@ -484,6 +484,7 @@ export interface CoreStoreTableInputs {
   turnoutGapRows?: Array<Record<string, any>>;
   errataRows?: ReadonlyArray<Readonly<Record<string, string>>>;
   ericTimeline?: Array<Record<string, string>>;
+  policySurvey?: Array<Record<string, any>>;
 }
 
 /** True when an EAVS row represents a whole state (never Wisconsin multi-county cities 53000/33000). */
@@ -1378,6 +1379,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     errataRows,
     errataByState,
     ericTimeline,
+    lastDaysToFix: readLastDaysToFix(inputs.policySurvey ?? []),
     findings: [],
     findingsById: new Map(),
     latestYear,
@@ -1429,6 +1431,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       reportingTrend,
       companionCoverage,
       auditabilityInputs,
+      policySurvey,
     ] = await Promise.all([
       loadParquetTable('dim-state', [...PARQUET_TABLE_COLUMNS['dim-state']]),
       loadParquetTable('dim-county-2022', [...PARQUET_TABLE_COLUMNS['dim-county-2022']]),
@@ -1458,6 +1461,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadReportingTrend(),
       loadCompanionCoverage(catalog, loadOptionalParquetTable),
       loadAuditabilityInputs(equipmentYear),
+      loadOptionalParquetTable('policy-survey', ['State_Abbr', 'Year', 'cure_use', 'cure_deadline']),
     ]);
 
     const newest = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
@@ -1496,6 +1500,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       reportingTrend,
       mailReasonRows,
       unusual,
+      policySurvey,
     });
     if (store.availableYears.length === 0) throw new Error('No election years found in the county tables');
     storeCache = store;

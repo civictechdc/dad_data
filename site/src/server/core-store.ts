@@ -436,6 +436,8 @@ export interface CoreStore {
   errataRows: ReadonlyArray<Readonly<Record<string, string>>>;
   errataByState: Map<string, Array<Readonly<Record<string, string>>>>;
   ericTimeline: Array<Record<string, string>>;
+  /** By "2024:AZ". See `readLastDaysToFix`. */
+  lastDaysToFix: ReadonlyMap<string, string>;
   /** The findings that are listed: most of their checks agree. */
   findings: FindingDetail[];
   /** Also holds those whose checks disagree. They have a page but are never listed. */
