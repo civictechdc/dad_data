@@ -816,7 +816,7 @@ export function formatPolicyRuleValue(raw: unknown, daysRaw?: unknown, policyKey
     if (key === 'postmark_grace') return `Can arrive up to ${count} after Election Day if mailed on time`;
     return /cure/.test(key) ? `${base}, until ${count} after Election Day` : `${base} (${count})`;
   }
-  return base;
+  return days === 0 && /cure/.test(key) ? `${base}, by Election Day` : base;
 }
 
 /** What state law says about checking results. A blank means nobody recorded it, not that there is no such law. */

@@ -47,10 +47,11 @@ import { ericRctOutreachPanels } from './panels/eric-rct-outreach-panel.js';
 import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
 import { churnEricPanels } from './panels/churn-eric-panel.js';
 import { buildAccessGapsPanels } from './panels/access-gaps-panel.js';
-import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
+import { appendSentence, buildPage, buildQuestionOverviews, nationalTotals, pollingPlacesTechnical, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { darkGoldLawsPanels } from './bench-context.js';
 import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
+import { isIsoDay } from './law-status.js';
 import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
 import { auditabilityPanels } from './panels/auditability-panel.js';
 import { residualCvrScannersPanels } from './panels/residual-cvr-scanners-panel.js';
@@ -84,19 +85,25 @@ const usd = (v: number) => (v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(1)} mil
 const pct = (v: number | null) => formatMeasureValue(v, 'percent');
 const MAX_ROWS = 10;
 
-/** Rule changes that have taken effect, and those with a date still to come. */
-function ruleChanges(store: CoreStore): { past: number; coming: number; years: number[] } {
+/** How a court ends what another court decided. */
+const STOPPED_BY_A_COURT = new Set(['stayed', 'vacated', 'reversed', 'enjoined']);
+
+/** Rule changes that have taken effect, the ones of them that a court made, and those with a date still to come. */
+function ruleChanges(store: CoreStore): { past: number; byCourt: number; byCourtStopped: number; coming: number; years: number[] } {
   const today = new Date().toISOString().slice(0, 10);
   const past = store.lawEvents.filter((e) => str(e.effective_date) && str(e.effective_date) <= today);
   const coming = store.lawEvents.filter((e) => str(e.effective_date) > today);
-  return { past: past.length, coming: coming.length, years: past.map((e) => Number(str(e.effective_date).slice(0, 4))) };
+  const byCourt = past.filter((e) => boolVal(e.is_judicial_override) === true);
+  const stopped = byCourt.filter((e) => STOPPED_BY_A_COURT.has(str(e.ends_kind)) && isIsoDay(str(e.end_date)) && str(e.end_date) <= today);
+  return { past: past.length, byCourt: byCourt.length, byCourtStopped: stopped.length, coming: coming.length, years: past.map((e) => Number(str(e.effective_date).slice(0, 4))) };
 }
 
 /** The words under a topic's description: how much is waiting on its page. */
 function leadsLine(store: CoreStore, slug: string): string {
   if (slug === 'laws') {
-    const { past, years } = ruleChanges(store);
-    return `${countOf(past, 'rule change')} since ${Math.min(...years)}`;
+    // Not the length of the list of changes: many of its entries leave the rule itself as it was.
+    const { year } = stateRules(store);
+    return `${countOf(changedSinceLastElection(store, year).length, 'voting rule')} changed from ${year - 2} to ${year}`;
   }
   const own = store.findings.filter((f) => f.topicSlug === slug);
   const places = own.filter((f) => f.kind === 'place').length;
@@ -393,7 +400,7 @@ const outcome = (r: Row) => {
   return granted && /denied/i.test(relief) ? 'Granted in part' : granted ? 'Granted' : /denied/i.test(relief) ? 'Denied' : relief || 'Not recorded';
 };
 
-async function newTopicSpec(
+export async function newTopicSpec(
   store: CoreStore,
   slug: string,
   t: Totals,
@@ -418,12 +425,13 @@ async function newTopicSpec(
       const boxes = t.counties.reduce((sum, c) => sum + (c.dropboxes ?? 0), 0);
       const boxCounties = t.counties.filter((c) => (c.dropboxes ?? 0) > 0).length;
       const wait = getTypicalWait(store);
+      const places = t.together('pollingPlaces', total, ' polling places', n);
       const kpis: Kpis = [
         {
           label: 'Polling places open',
           value: n(total),
-          detail: `On Election Day ${t.yr}, in ${n(reported)} counties that reported`,
-          technical: `Sum of eavs_pollplace_ed_${t.yr}`,
+          detail: `On Election Day ${t.yr}, in ${countOf(reported, 'county', 'counties')} with a usable number`,
+          technical: pollingPlacesTechnical(store, t.yr, total, places),
         },
         {
           label: 'Voters for each one',
@@ -471,6 +479,8 @@ async function newTopicSpec(
           for (const o of offices) cast += o.ballots ?? 0;
         }
       }
+      const ballots = t.together('ballots', cast, ' ballots');
+      const ballotScope = ballots.said && !ballots.hasStatesDcGap ? '' : ', from the offices with usable numbers';
       const prov = provisionalSentence(t).replace(/^In \d{4},\s+/, '');
       const provText = prov ? ` ${prov[0]!.toUpperCase()}${prov.slice(1)}` : '';
       return {
@@ -483,8 +493,8 @@ async function newTopicSpec(
           {
             label: 'Ballots cast',
             value: formatCompactNumber(cast),
-            detail: `In ${countStates(reporting)}, from the offices that gave a number we can use, ${t.yr}`,
-            technical: `${n(cast)} (EAVS ${SURVEY_ITEM_YEAR} F1a, without the numbers marked as inconsistent)`,
+            detail: appendSentence(`In ${countStates(reporting)}${ballotScope}, ${t.yr}`, ballots.said),
+            technical: `${n(cast)} (EAVS ${SURVEY_ITEM_YEAR} F1a, without the numbers marked as inconsistent)${ballots.exact}`,
           },
           {
             label: 'Typical turnout',
@@ -557,7 +567,6 @@ async function newTopicSpec(
       const rules = stateRules(store);
       const changes = ruleChanges(store);
       const sinceLast = changedSinceLastElection(store, rules.year);
-      const purcell = store.purcellCases.filter((c) => boolVal(c.purcell_mentioned_flag)).length;
       return {
         ...base,
         caseLimit: 60,
@@ -566,20 +575,20 @@ async function newTopicSpec(
           {
             label: 'Rule changes on record',
             value: n(changes.past),
-            detail: `Took effect ${yearSpan(changes.years)}.${changes.coming > 0 ? ` ${n(changes.coming)} more have a later date.` : ''}`,
+            detail: `Took effect ${yearSpan(changes.years)}. One law can change several rules, and many changes are only to a detail.${changes.coming > 0 ? ` ${n(changes.coming)} more have a later date.` : ''}`,
             technical: 'law-in-force-events, without the rules already in force when the table starts',
+          },
+          {
+            label: 'Changes made by a court',
+            value: n(changes.byCourt),
+            detail: `Of the rule changes on record.${changes.byCourtStopped > 0 ? ` A court later stopped or paused ${n(changes.byCourtStopped)} of them.` : ''}`,
+            technical: 'is_judicial_override = true; stopped: ends_kind in (stayed, vacated, reversed, enjoined)',
           },
           {
             label: 'Court records on voting',
             value: n(store.purcellCases.length),
             detail: 'Combined across four overlapping court lists, with duplicates and non-election cases removed.',
             technical: 'purcell-litigation-cases (oncePerLawsuit)',
-          },
-          {
-            label: 'Cases on timing',
-            value: n(purcell),
-            detail: 'Mention the idea that courts should not change rules right before a vote',
-            technical: 'purcell_mentioned_flag = true',
           },
           {
             label: 'Urgent Supreme Court requests',

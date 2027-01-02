@@ -409,7 +409,6 @@ export const PARQUET_TABLE_COLUMNS = {
     'date_filed',
     'status',
     'topics',
-    'purcell_mentioned_flag',
     'emergency_relief_flag',
     'summary_excerpt',
   ],

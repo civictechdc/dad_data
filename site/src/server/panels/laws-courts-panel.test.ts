@@ -66,6 +66,7 @@ test('projects only used columns and separates enacted bills, FJC 60-day filings
   assert.equal((FJC_LATE_FILING_COLUMNS as readonly string[]).includes('fjc_voting_cases_filed_count'), false);
   assert.equal((LAW_PANEL_COLUMNS as readonly string[]).includes('vv_audit_statute_required_flag'), false);
   assert.equal((LAW_PANEL_COLUMNS as readonly string[]).includes('vv_rla_authorized_or_required_flag'), false);
+  assert.equal((PURCELL_LITIGATION_COLUMNS as readonly string[]).includes('purcell_mentioned_flag'), false);
 
   const panel = await buildLawsCourtsPanel(
     makeStore(2024, [
@@ -128,7 +129,9 @@ test('projects only used columns and separates enacted bills, FJC 60-day filings
   const rowsByState = new Map(panel.table!.rows.map((r) => [r[0]!.text, r]));
   assert.equal(rowsByState.has('Puerto Rico'), false);
   assert.equal(rowsByState.has('Hawaii'), false);
-  assert.equal(rowsByState.size, 4);
+  // AZ only had purcell_mentioned_flag=true (no emergency filing or rule/bill/FJC rows) and must be excluded.
+  assert.equal(rowsByState.has('Arizona'), false);
+  assert.equal(rowsByState.size, 3);
 
   // NC: 'unknown' -> 'some' must NOT count (2, not 3); passed=6, introduced=48; FJC 60d=3; urgent=1.
   const nc = rowsByState.get('North Carolina')!;
@@ -142,17 +145,15 @@ test('projects only used columns and separates enacted bills, FJC 60-day filings
   assert.equal(ga[3]!.missing, true);
   assert.equal(ga[4]!.text, '10');
 
-  const az = rowsByState.get('Arizona')!;
-  assert.equal(az[1]!.text, 'Not recorded');
-  assert.equal(az[1]!.missing, true);
-  assert.equal(az[5]!.text, '0');
+  assert.deepEqual(panel.table!.rows.map((r) => r[0]!.text), ['North Carolina', 'District of Columbia', 'Georgia']);
 
-  assert.deepEqual(panel.table!.rows.map((r) => r[0]!.text), ['North Carolina', 'District of Columbia', 'Georgia', 'Arizona']);
-
-  // Exact countStates, singular grammar, Purcell gloss, and R1 caveats.
+  // Exact countStates, singular grammar, federal-opinions pointer (no broken Purcell keyword count), and R1 caveats.
   assert.match(panel.text, /Across 3 states and D\.C\. in the 2022–2024 cycle/);
   assert.match(panel.text, /1 state and D\.C\. changed at least one voting rule \(3 rule changes total\)/);
-  assert.match(panel.text, /1 urgent court filing and 1 case text mentioning the Purcell rule \(avoiding court rule changes right before a vote\) \(Arizona\)/);
+  assert.match(panel.text, /1 urgent court filing; federal court decisions citing the Purcell rule \(warning against late rule changes before a vote\) are counted separately in the federal-opinions panel on this page\./);
+  assert.doesNotMatch(panel.text, /case text|mentioning the Purcell rule|Arizona/);
+  assert.doesNotMatch(panel.note!, /Purcell-mention/);
+  assert.match(panel.note!, /Federal court opinions citing Purcell v\. Gonzalez are counted separately from CourtListener/);
   assert.match(panel.text, /Federal Judicial Center \(FJC\)/);
   assert.match(panel.note!, /National Conference of State Legislatures \(NCSL\)/);
   assert.match(panel.note!, /civil voting-rights docket code/);

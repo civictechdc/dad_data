@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 import hashlib
 import json
@@ -117,6 +117,7 @@ WIDE_K11_GATED_TABLES: tuple[str, ...] = (
     "silver_fl_evid_hourly_checkins",
 )
 _FL_HOURLY_NAMES = frozenset({"silver_fl_evid_hourly_checkins", "silver-fl-evid-hourly-checkins"})
+_HOURLY_COMPANION_ENV = "DAD_SILVER_FL_EVID_HOURLY_PATH"
 
 
 def _contract_schema_names(table: dict) -> list[str]:
@@ -163,17 +164,44 @@ def _find_table_bytes(
     return None
 
 
+def _read_external_companion(
+    name: str, external_companions: Mapping[str, Path] | None
+) -> bytes | None:
+    path: Path | None = None
+    if external_companions is not None:
+        path = external_companions.get(name) or external_companions.get(name.replace("_", "-"))
+    elif name == "silver_fl_evid_hourly_checkins":
+        env_val = os.environ.get(_HOURLY_COMPANION_ENV, "").strip()
+        if env_val:
+            path = Path(env_val)
+    if path is None:
+        return None
+    if not path.is_file():
+        raise SystemExit(
+            f"{name} external companion path is missing or not a file: {path}. "
+            "Provide a valid companion Parquet before publishing."
+        )
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise SystemExit(f"{name} external companion could not be read: {exc}") from None
+
+
 def _check_wide_k11_tables(
     tables: list[dict],
     wide_bytes: dict[str, bytes],
     replacements: dict[str, Path],
     read: Callable[[str], bytes],
+    *,
+    external_companions: Mapping[str, Path] | None = None,
 ) -> None:
     hourly_raw = wide_bytes.get("silver_fl_evid_hourly_checkins")
     if hourly_raw is None and "fl_2012_2016_evid_5min_checkins" in wide_bytes:
         hourly_raw = _find_table_bytes(
             tables, _FL_HOURLY_NAMES, "silver_fl_evid_hourly_checkins", replacements, read
         )
+    if hourly_raw is None and "fl_2012_2016_evid_5min_checkins" in wide_bytes:
+        hourly_raw = _read_external_companion("silver_fl_evid_hourly_checkins", external_companions)
     for name, raw in wide_bytes.items():
         use_hourly = name == "fl_2012_2016_evid_5min_checkins" and hourly_raw is not None
         with pq.ParquetFile(pa.BufferReader(raw)) as pf:
@@ -193,7 +221,11 @@ def _check_wide_k11_tables(
 
 
 def check_mail_disparities(
-    tables: list[dict], replacements: dict[str, Path], read: Callable[[str], bytes]
+    tables: list[dict],
+    replacements: dict[str, Path],
+    read: Callable[[str], bytes],
+    *,
+    external_companions: Mapping[str, Path] | None = None,
 ) -> None:
     """Verify explicit, wide, and schema-discovered k>=11 tables pass privacy gates before upload."""
     gated = {k: (n, req) for n, req in K11_GATED_TABLES for k in (n, n.replace("_", "-"))}
@@ -209,7 +241,7 @@ def check_mail_disparities(
             data = _load_single_member(table, name, replacements, read)
             with pq.ParquetFile(pa.BufferReader(data)) as pf:
                 ok, reason, detail = check_grouped_disclosure(
-                    pf, require_disparities=require_disparities
+                    pf, require_disparities=require_disparities, require_grouped=True
                 )
             if not ok:
                 raise SystemExit(
@@ -236,7 +268,9 @@ def check_mail_disparities(
             ):
                 wide_bytes[name] = data
             else:
-                ok, reason, detail = check_grouped_disclosure(pf, require_disparities=False)
+                ok, reason, detail = check_grouped_disclosure(
+                    pf, require_disparities=False, require_grouped=True
+                )
                 if not ok:
                     raise SystemExit(
                         f"{name} failed {reason} {detail}. Rebuild {name} with "
@@ -244,7 +278,13 @@ def check_mail_disparities(
                     )
 
     if wide_bytes:
-        _check_wide_k11_tables(tables, wide_bytes, replacements, read)
+        _check_wide_k11_tables(
+            tables,
+            wide_bytes,
+            replacements,
+            read,
+            external_companions=external_companions,
+        )
 
     funnel_names = frozenset({"mail_lifecycle_funnel_7state", "mail-lifecycle-funnel-7state"})
     birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
