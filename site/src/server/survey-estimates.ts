@@ -1,7 +1,7 @@
 // Numbers worked out from a survey of a few people in each state. Chance alone moves them, so a page says what they rest on.
 
 import { FEW_WAIT_ANSWERS_LABEL, isRoughMeasure, ROUGH_STATUS_LABEL } from '../rough-measures.js';
-import { cleanNumeric, computeQuantiles, formatMeasureValue } from './analytics.js';
+import { cleanNumeric, computeQuantiles, formatMeasureValue, str } from './analytics.js';
 import { computeStateMetric, getAvailableYearsForMeasure, metricsByState, type CoreStore } from './core-store.js';
 import { kindOfElection } from './election-kind.js';
 import { joinWords } from './narrative.js';
@@ -44,10 +44,12 @@ export const TURNOUT_GAP_COLUMNS = ['Year', 'State_Abbr', 'cps_raked_disability_
 export function turnoutGaps(byCounty: readonly Record<string, unknown>[], byState: readonly Record<string, unknown>[] = []): Map<string, TurnoutGap> {
   const gaps = new Map<string, TurnoutGap>();
   for (const r of byState.length > 0 ? byState : byCounty) {
+    const yr = cleanNumeric(r.Year);
+    const abbr = str(r.State_Abbr).toUpperCase();
     const withDisability = cleanNumeric(r.cps_raked_disability_turnout_rate, { maxRate: 1 });
     const without = cleanNumeric(r.cps_raked_nondisability_turnout_rate, { maxRate: 1 });
-    if (withDisability === null || without === null || !r.Year || !r.State_Abbr) continue;
-    gaps.set(`${Number(r.Year)}:${String(r.State_Abbr).toUpperCase()}`, { withDisability, without, gap: without - withDisability, ...gapMargin(r) });
+    if (!yr || !abbr || withDisability === null || without === null) continue;
+    gaps.set(`${yr}:${abbr}`, { withDisability, without, gap: without - withDisability, ...gapMargin(r) });
   }
   return gaps;
 }

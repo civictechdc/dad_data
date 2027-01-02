@@ -18,6 +18,7 @@ import {
   isRoughMeasure,
   mayHaveNoGap,
   ROUGH_STATUS_LABEL,
+  turnoutGaps,
 } from './survey-estimates.js';
 import { buildTopicDetail } from './topic-pages.js';
 import { buildStateTileMap } from './views.js';
@@ -111,6 +112,26 @@ test('Alaska, which has no county rows, gets its turnout gap from the table by s
   assert.deepEqual(after.rows.find(([name]) => name === 'Alaska')?.slice(1, 5), ['51.8%', '65.4%', '13.6 points', '11.7 points']);
   assert.deepEqual(after.rows.filter(([name]) => name !== 'Alaska'), before.rows, 'the other states keep their numbers');
   assert.match(behindEstimate(after.store, 'AK', 2024, 'disability_turnout_gap'), /about 92 people with disabilities/);
+});
+
+test('turnoutGaps ignores sentinel/blank Year or blank State_Abbr and trims state codes', () => {
+  const valid = {
+    cps_raked_disability_turnout_rate: 0.52,
+    cps_raked_nondisability_turnout_rate: 0.65,
+    cps_raked_disability_turnout_gap_margin: 0.11,
+    cps_disability_people: 92,
+  };
+  const gaps = turnoutGaps([], [
+    { Year: -99, State_Abbr: 'AK', ...valid },
+    { Year: '', State_Abbr: 'AK', ...valid },
+    { Year: '   ', State_Abbr: 'AK', ...valid },
+    { Year: 0, State_Abbr: 'AK', ...valid },
+    { Year: 2024, State_Abbr: '   ', ...valid },
+    { Year: 2024, State_Abbr: null, ...valid },
+    { Year: '2024', State_Abbr: ' ak ', ...valid },
+  ]);
+  assert.deepEqual([...gaps.keys()], ['2024:AK']);
+  assert.equal(gaps.get('2024:AK')?.people, 92);
 });
 
 test('buildStateTileMap neutralizes rough measures and small-sample wait_minutes states', () => {

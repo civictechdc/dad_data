@@ -10,7 +10,7 @@
 `answers.py` (`957L`) compiles SQL and job definitions under `answers/tables/` (`155` files: `150` `.sql`, `5` `.json`), metadata in `answers/sources.json` (`4,433L`, `181` entries), and contracts under `answers/contracts/` (`53` files matching `53` `answers.ddk.json` artifacts) into a single DocSpec job writing Parquet tables to `out/answers/`.
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
 `--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private or not-yet-uploaded Wave 2/3 mirror columns empty (skipping strict rule failures on absent inputs; `a5bdc2d` lets a new table be empty while `answers.py:without_files` finds a missing input, and `scripts/new_wrong_rows.py` lets it lack states or counties (the `every_` rules), whereas a previously populated table may do neither).
-`publish.py` reads visitor copy from `columns.json` (`1,213L`), `plain_words.json` (`1,556L`), `questions.json` and `wording.json` (`1,718L`); each approved change in `expected_changes.json` applies to specific file checksums.
+`publish.py` reads visitor copy from `columns.json` (`1,213L`), `plain_words.json` (`1,556L`), `questions.json` and `wording.json` (`1,731L`); each approved change in `expected_changes.json` applies to specific file checksums.
 `scripts/run_check_tests.py` (`735L`) and `scripts/audit_table_checks.py` (`738L`) plant synthetic errors into DuckDB panels to prove survey check SQL catches known defect classes.
 `answers/limits.json` pins `compute_threads: 1` (8 GiB memory/scratch, `batch_rows: 8192`) for deterministic, low-RAM answer builds.
 
