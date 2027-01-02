@@ -8,9 +8,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { UnusualBox } from '../client/components/Inconsistent.js';
 import { UnknownsBox } from '../client/components/UiPrimitives.js';
 import { buildCoreStoreFromTables } from './data-service.js';
-import { evidenceSignal, plainEvidence } from './epistemic-signals.js';
+import { evidenceSignal, plainEvidence, possibleExplanations, voteCountExplanation } from './epistemic-signals.js';
 import { describe, indexUnusual, ofOffice, UNUSUAL_QUESTIONS, usesUnusualMeasure } from './unusual-numbers.js';
-import type { UnusualNumbers } from './types.js';
+import type { AuditabilityDetails, UnusualNumbers } from './types.js';
 
 const LEGACY = 'H4sIAAAAAAACE4WVMW/TQBTHz07qWm0KqOpZtchwQqpVJGq5paUdWKpmQapEBV2QKiwnvmBDYoc7x1VRhwp1ZqwEn4GZgZmhSB0Q' +
   'I2JCDJ36GXg+O6ldnCR6uTs/v997d/93Sva2n61iBTdw4wCrGIlvFaP5OkJIlS6nkfiMmoHcx/tlpAJj2G77LTp+NT5DK+wH0dH4' +
@@ -105,7 +105,7 @@ test('both unusual-number schemas render the same counts, comparisons and plain-
   assert.match(before, /305/);
   assert.match(before, /46/);
   assert.match(before, /12 deaths/);
-  assert.match(before, /Original explanation\..*First-time voters.*several years after they died/);
+  assert.match(before, /Original explanation\..*first-time voters.*several years after they died/);
   assertPlain(before);
   for (const word of ['BMD', 'RLA', 'CVR', 'E3']) {
     const planted = renderNotice(legacy, ['First explanation', word, 'Last explanation']);
@@ -151,4 +151,17 @@ test('death-removal anomalies do not flag total purge_rate in place tables and p
   ).get('county')!;
   assert.equal(usesUnusualMeasure(totalRemoved, 'purge_rate'), true);
   assert.equal(plainEvidence('HMPBs and BMDs'), 'hand-marked paper ballots and ballot-marking machines');
+});
+
+test('what stands under "What don\'t we know?" says what we don\'t know', () => {
+  const measures = ['mail_rejection_rate', 'mail_return_rate', 'mailRejected', 'mailSent', 'turnout_rate', 'ballots'];
+  const shown = [
+    ...measures.flatMap((m) => possibleExplanations(m)),
+    ...possibleExplanations('remov_death', 'census_deaths'),
+    ...voteCountExplanation({ voteCountDifference: 75 } as AuditabilityDetails),
+  ];
+  assert.equal(new Set(shown).size, 5);
+  for (const text of shown) assert.match(text, /^(?:Why|How many) /, text);
+  assert.match(shown.at(-1)!, /counted 75 votes differently/);
+  assert.deepEqual(voteCountExplanation({ voteCountDifference: 0 } as AuditabilityDetails), []);
 });
