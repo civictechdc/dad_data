@@ -7,6 +7,7 @@ import { TOPICS } from '../../server/topics';
 import type { MeasureOption, StateDetailResponse, StateMeasureCompare } from '../../server/types';
 import { formatCounts, formatWilsonCI, RANGE_NOTE } from '../../server/analytics';
 import { formatPartialCoverageLabel, MeasureRangeBar } from './Charts';
+import { LawListCredit } from './LawListCredit';
 import { ShowData } from './ShowData';
 import { NewTabLink, StatusChip } from './UiPrimitives';
 import { MeasureLink, type MeasureView } from './PlaceText';
@@ -330,6 +331,7 @@ export function ChangesCard({
           {showAll ? 'Show fewer' : `Show all ${changes.length}`}
         </button>
       )}
+      {changes.some((c) => c.category === 'law') && <LawListCredit className="text-[13px] text-[var(--ink-muted)] mt-4 mb-0" />}
       {cases < courtCaseTotal && (
         <p className="text-[13px] text-[var(--ink-muted)] mt-4 mb-0">
           This list has every rule change on record, but only the {cases} newest of {courtCaseTotal.toLocaleString('en-US')} court cases.
