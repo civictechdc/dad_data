@@ -62,6 +62,7 @@ import {
   type Row,
 } from './topic-panels.js';
 import { mailSqueezePanel } from './panels/mail-squeeze-panel.js';
+import { mailRejectionsDeepPanels } from './panels/mail-rejections-deep-panel.js';
 import {
   buildTopicMailEssayInput,
   buildTopicVendorLedgerPayload,
@@ -641,9 +642,10 @@ async function panelsFor(
         })
         .sort((a, b) => b.days - a.days)
         .slice(0, MAX_ROWS);
-      const [extraPanels, squeezePanels] = await Promise.all([
+      const [extraPanels, squeezePanels, deepPanels] = await Promise.all([
         darkGoldMailPanels(store),
         mailSqueezePanel(store),
+        mailRejectionsDeepPanels(store),
       ]);
       return [
         {
@@ -663,6 +665,7 @@ async function panelsFor(
         },
         ...extraPanels,
         ...squeezePanels,
+        ...deepPanels,
       ];
     }
 
