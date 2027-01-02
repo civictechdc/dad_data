@@ -21,11 +21,15 @@ import { loadChanges } from '../server/changed-numbers.js';
 import { loadMoreAnswers } from '../server/compared.js';
 import { loadComments } from '../server/office-comments.js';
 import { loadUnusual } from '../server/unusual-numbers.js';
+import { getCoreStore } from '../server/data-service.js';
 import { getDdkCatalog, loadedTables } from '../server/ddk-client.js';
+import { exploreYears, loadExploreSheet } from '../server/explore.js';
+import { EXPLORE_LEVELS, packSheet } from '../server/explore-sheet.js';
 import type { SearchIndex } from '../server/search.js';
 import { catalogFile, fits, savedAnswer, tableFile, type SavedTable } from './files.js';
 import { placeNotes, type PlaceNotes } from './place-notes.js';
 import { packYears, pastYearsFile } from './past-years.js';
+import { EXPLORE_INDEX_FILE, sheetFile, type ExploreIndex } from './explore-files.js';
 
 const OUT = path.resolve('dist/site');
 const SITE_NAME = 'Data and Democracy';
@@ -67,6 +71,21 @@ async function savePastYears(places: ReadonlyMap<string, number>, years: readonl
     }
   }
   for (const [file, answers] of files) await write(file, gzipSync(JSON.stringify(packYears(answers))));
+}
+
+/** Saves every measure, level and year of "Chart and compare", with all its places. */
+async function saveExploreSheets(): Promise<void> {
+  const store = await getCoreStore();
+  const index: ExploreIndex = { latestYear: store.latestYear, years: exploreYears(store) };
+  for (const level of EXPLORE_LEVELS) {
+    for (const [measureKey, years] of Object.entries(index.years[level])) {
+      for (const year of years) {
+        const target = { measureKey, level, year };
+        await write(sheetFile(target), gzipSync(JSON.stringify(packSheet(await loadExploreSheet(store, target)))));
+      }
+    }
+  }
+  await write(EXPLORE_INDEX_FILE, JSON.stringify(index));
 }
 
 interface Page {
@@ -210,6 +229,7 @@ async function saveAnswers(): Promise<Page[]> {
     await save(`/api/explore?measure=${m.key}&level=state`);
     await save(`/api/explore?measure=${m.key}&level=town`);
   }
+  await saveExploreSheets();
 
   const results = await save<{ years: number[]; states: Array<{ abbr: string }> }>('/api/background/president');
   for (const { abbr } of results.states) {

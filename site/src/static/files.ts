@@ -1,7 +1,9 @@
 // Which answers the static site has as files, and what each file is called. The build and the browser
 // both use these names.
 
-/** Explore's own settings when nothing is chosen. Leaving them out gives the same answer. */
+import { isRoughMeasure } from '../rough-measures';
+
+/** Explore's own settings when nothing is chosen. Leaving them out gives the same answer, except for rough measures: they open by name. */
 const EXPLORE_DEFAULTS: Record<string, string> = {
   level: 'county',
   sortBy: 'value',
@@ -25,8 +27,9 @@ export interface SavedAnswer {
 }
 
 function cleanQuery(path: string, query: URLSearchParams): Array<[string, string]> {
+  const rough = isRoughMeasure(query.get('measure') ?? '');
   return Array.from(query.entries())
-    .filter(([k, v]) => v !== '' && !(path === '/api/explore' && EXPLORE_DEFAULTS[k] === v))
+    .filter(([k, v]) => v !== '' && !(path === '/api/explore' && EXPLORE_DEFAULTS[k] === v && !(k.startsWith('sort') && rough)))
     .map(([k, v]): [string, string] => [k, k === 'state' ? v.toUpperCase() : v])
     .sort(([a], [b]) => a.localeCompare(b));
 }
@@ -46,7 +49,8 @@ export function savedAnswer(path: string, query: URLSearchParams): SavedAnswer |
   const settings = cleanQuery(path, query);
   const inName = settings.filter(([k]) => saved.includes(k));
   const rest = settings.filter(([k]) => !saved.includes(k));
-  if (rest.some(([k]) => k !== 'year' && k !== 'measure')) return null;
+  // Explore's other years have files of their own, in explore-files.ts.
+  if (rest.some(([k]) => (k !== 'year' && k !== 'measure') || path === '/api/explore')) return null;
   if (path === '/api/post-release-reviews.json') return { file: '/api/post-release-reviews.json', mustMatch: {} };
   // County codes work with or without their first zero, as on the server.
   const place = path.toLowerCase().replace(/^(\/api\/places\/county\/)(\d{4})$/, (_, start, code) => `${start}0${code}`);

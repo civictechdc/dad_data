@@ -40,9 +40,11 @@ export function answerFrom(past: PastYears, mustMatch: SavedAnswer['mustMatch'])
   return fits(answer, mustMatch) ? answer : null;
 }
 
-/** Reads the file. Some hosts unpack it on the way, so this looks at the bytes and not at the name. */
-export async function readPastYears(bytes: Uint8Array<ArrayBuffer>): Promise<PastYears> {
+/** Reads a compressed file. Some hosts unpack it on the way, so this looks at the bytes and not at the name. */
+export async function readPacked<T>(bytes: Uint8Array<ArrayBuffer>): Promise<T> {
   const packed = bytes[0] === 0x1f && bytes[1] === 0x8b;
   const body = packed ? new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')) : bytes;
-  return (await new Response(body).json()) as PastYears;
+  return (await new Response(body).json()) as T;
 }
+
+export const readPastYears = readPacked<PastYears>;

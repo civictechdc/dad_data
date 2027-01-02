@@ -17,11 +17,12 @@ import { MOST_VOTERS, officeCoverageSize, partialShare, provisionalOutcomes, uns
 import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
 import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type OtherYears } from './compared.js';
-import { loadExploreCsv, loadExploreData, type ExploreQueryParams } from './explore.js';
+import { exploreUnusualSet, loadExploreCsv, loadExploreData } from './explore.js';
+import type { ExploreQueryParams } from './explore-sheet.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, peerGroupFields, peerWords, similarCounties } from './peers.js';
 import { applyUnanswered, boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredByReason } from './changed-numbers.js';
-import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
-import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
+import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
+import { applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
 import { mailReasonsContradict } from './site-integrity.js';
 import { loadStateTurnout, newestTurnoutOf, outsideBallots, readNewestTurnout, withTurnout } from './newest-turnout.js';
 import { surveyToCome, yearToCome } from './survey-to-come.js';
@@ -2440,26 +2441,11 @@ export async function getStateVcus(
   return getVcuList({ state: abbr, county: countyParam, year: yearParam });
 }
 
-async function exploreUnusualSet(
-  store: CoreStore,
-  level: 'county' | 'state' | 'town',
-  measureKey: string,
-  year: number,
-): Promise<Set<string>> {
-  const unusual = await placesWithUnusual(store, level, measureKey, year);
-  if (level === 'state' && isRateKey(measureKey)) addStateSensitiveUnusual(store, measureKey, year, await loadUnusual(year), unusual);
-  return unusual;
-}
+export const getExploreData = async (params: ExploreQueryParams): Promise<ExploreResponse> =>
+  loadExploreData(await getCoreStore(), params);
 
-export async function getExploreData(params: ExploreQueryParams): Promise<ExploreResponse> {
-  const store = await getCoreStore();
-  return loadExploreData(store, params, (level, measureKey, year) => exploreUnusualSet(store, level, measureKey, year));
-}
-
-export async function exportExploreCsv(params: ExploreQueryParams): Promise<{ filename: string; csv: string }> {
-  const store = await getCoreStore();
-  return loadExploreCsv(store, params, (level, measureKey, year) => exploreUnusualSet(store, level, measureKey, year));
-}
+export const exportExploreCsv = async (params: ExploreQueryParams): Promise<{ filename: string; csv: string }> =>
+  loadExploreCsv(await getCoreStore(), params);
 
 export { exportPostReleaseReviewsCsv, getPostReleaseReviews } from './post-release-reviews.js';
 

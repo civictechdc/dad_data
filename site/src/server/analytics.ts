@@ -231,10 +231,10 @@ export const MIN_PEERS = 10;
  */
 export function classifyVsPeers(
   value: number | null,
-  peerValues: Array<number | null | undefined>,
+  peerValues: Array<number | null | undefined> | QuantileSummary | null,
   opts: { higherIsNotable?: boolean; zThreshold?: number; minAbsoluteDiff?: number } = {},
 ): PeerComparison {
-  const all = computeQuantiles(peerValues);
+  const all = Array.isArray(peerValues) ? computeQuantiles(peerValues) : peerValues;
   const q = all && all.count >= MIN_PEERS ? all : null;
   if (value === null || !Number.isFinite(value)) {
     return {

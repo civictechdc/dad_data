@@ -11,6 +11,8 @@ import vm from 'node:vm';
 import { townPath } from '../places.js';
 import { TOPICS } from '../server/topics.js';
 import type { CountyDetailResponse } from '../server/types.js';
+import { EXPLORE_LEVELS } from '../server/explore-sheet.js';
+import { createExploreFiles, EXPLORE_INDEX_FILE, sheetFile, type ExploreIndex } from './explore-files.js';
 import { fits, savedAnswer } from './files.js';
 import { answerFrom, pastYearsFile, readPastYears } from './past-years.js';
 
@@ -39,6 +41,7 @@ test('An answer for another year or measure is never shown in place of the one a
   assert.equal(fits(read(latest.file), latest.mustMatch), true);
   assert.equal(file('/api/explore?measure=purge_rate&state=TX'), null);
   assert.equal(file('/api/explore?measure=purge_rate&page=2'), null);
+  assert.equal(file('/api/explore?measure=purge_rate&year=2020'), null);
 });
 
 test('Every earlier election a place page offers opens from a saved file', async () => {
@@ -63,6 +66,33 @@ test('Every earlier election a place page offers opens from a saved file', async
     }
   }
   assert.ok(checked > 40_000, `only ${checked} past years checked`);
+});
+
+test('"Chart and compare" answers a choice of state, year or measure from saved files', async () => {
+  const asked: string[] = [];
+  const explore = createExploreFiles((async (input) => {
+    asked.push(String(input));
+    return new Response(fs.readFileSync(path.join(SITE, String(input))));
+  }) as typeof fetch);
+  const { years } = read(EXPLORE_INDEX_FILE) as ExploreIndex;
+  for (const level of EXPLORE_LEVELS) {
+    for (const [measureKey, list] of Object.entries(years[level])) {
+      for (const year of list) assert.ok(fs.existsSync(path.join(SITE, sheetFile({ measureKey, level, year }))), `${level} ${measureKey} ${year}`);
+    }
+  }
+  // What the page opens with is saved apart, and is the same answer.
+  const opensWith = read(file('/api/explore?measure=purge_rate')!.file);
+  assert.deepEqual(JSON.parse(JSON.stringify(await explore.answer(new URLSearchParams('measure=purge_rate')))), opensWith);
+  const georgia = await explore.answer(new URLSearchParams('measure=purge_rate&state=GA&year=2020'));
+  assert.equal(georgia?.year, 2020);
+  assert.equal(georgia.totalMatched, 159);
+  assert.ok(georgia.rows.every((r) => r.stateAbbr === 'GA'));
+  const table = await explore.csv(new URLSearchParams('measure=purge_rate&state=GA&compareWith=turnout_rate'));
+  assert.equal(table?.csv.trim().split('\n').length, 160);
+  assert.ok(!asked.some((f) => f.startsWith('/engine/')));
+  // A phone downloads one of these for each choice.
+  const largest = Math.max(...asked.map((f) => fs.statSync(path.join(SITE, f)).size));
+  assert.ok(largest < 300_000, `${largest} bytes`);
 });
 
 test('Saved county answers keep the 2026 list, its scope and the reason for missing survey answers', () => {

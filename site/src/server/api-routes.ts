@@ -1,6 +1,7 @@
 // Every read-only address under /api, in one place. The server answers requests with it, the static
 // build saves its answers as files, and the static site runs it in the browser for the rest.
 
+import { flag, int, text } from './query.js';
 import {
   exportExploreCsv,
   exportFindingCsv,
@@ -30,6 +31,7 @@ import {
   searchAll,
 } from './data-service.js';
 import { defaultDdkSearchClient, isLiveDdkSearchEnabled } from './ddk-search-client.js';
+import { exploreParams } from './explore-sheet.js';
 import { evaluateFacetCohortGuard, isVoterPanelK11Dataset } from './k11-facet-cohort-guard.js';
 
 export type ApiResult =
@@ -45,30 +47,11 @@ const ok = (json: unknown): ApiResult => ({ status: 200, json });
 const orNotFound = (json: unknown, what: string): ApiResult =>
   json ? ok(json) : { status: 404, error: `${what} not found` };
 
-const text = (q: URLSearchParams, key: string) => q.get(key)?.trim() || undefined;
-const flag = (q: URLSearchParams, key: string) => ['1', 'true', 'yes'].includes(q.get(key) ?? '');
-function int(q: URLSearchParams, key: string): number | undefined {
-  const n = Number.parseInt(q.get(key) ?? '', 10);
-  return Number.isFinite(n) ? n : undefined;
-}
 function strictInt(q: URLSearchParams, key: string): number | undefined {
   const raw = q.get(key);
   if (raw === null || raw.trim() === '') return undefined;
   return /^-?\d+$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN;
 }
-
-const exploreFilters = (q: URLSearchParams) => ({
-  measure: text(q, 'measure'),
-  compareWith: text(q, 'compareWith'),
-  level: q.get('level') === 'state' ? ('state' as const) : q.get('level') === 'town' ? ('town' as const) : ('county' as const),
-  year: int(q, 'year'),
-  state: text(q, 'state'),
-  q: text(q, 'q'),
-  hideErrata: flag(q, 'hideErrata'),
-  minCoverage80: flag(q, 'minCoverage80'),
-  sortBy: text(q, 'sortBy'),
-  sortDir: q.get('sortDir') === 'asc' ? ('asc' as const) : ('desc' as const),
-});
 
 /** The first pattern that fits wins. `:x` stands for one part of the address. */
 const ROUTES: Array<[pattern: string, handler: Handler]> = [
@@ -205,9 +188,9 @@ const ROUTES: Array<[pattern: string, handler: Handler]> = [
   ],
   [
     '/api/explore',
-    async (_, q) => ok(await getExploreData({ ...exploreFilters(q), page: int(q, 'page'), pageSize: int(q, 'pageSize') })),
+    async (_, q) => ok(await getExploreData(exploreParams(q))),
   ],
-  ['/api/explore/export.csv', async (_, q) => ({ status: 200, ...(await exportExploreCsv(exploreFilters(q))) })],
+  ['/api/explore/export.csv', async (_, q) => ({ status: 200, ...(await exportExploreCsv(exploreParams(q))) })],
   ['/api/wait-times', async () => ok(await getWaitTimesPayload())],
   ['/api/method', async () => ok(await getMethodPayload())],
   ['/api/post-release-reviews', async () => ok(await getPostReleaseReviews())],
