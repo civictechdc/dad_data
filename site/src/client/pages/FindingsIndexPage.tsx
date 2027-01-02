@@ -17,8 +17,8 @@ const TOPIC_FILTERS = [
   ...TOPICS.map((t) => ({ slug: t.slug, label: t.name })),
 ];
 
-export function FindingsIndexPage() {
-  const [findings, setFindings] = useState<FindingCardSummary[] | null>(null);
+export function FindingsIndexPage({ initialData = null }: { initialData?: { findings: FindingCardSummary[] } | null } = {}) {
+  const [findings, setFindings] = useState<FindingCardSummary[] | null>(initialData?.findings ?? null);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   const [selectedTopic, setSelectedTopic] = useState('');

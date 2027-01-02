@@ -24,6 +24,7 @@ import { loadUnusual } from '../server/unusual-numbers.js';
 import { getDdkCatalog, loadedTables } from '../server/ddk-client.js';
 import type { SearchIndex } from '../server/search.js';
 import { catalogFile, fits, savedAnswer, tableFile, type SavedTable } from './files.js';
+import { hasPageText, pageText } from './page-text.js';
 import { placeNotes, type PlaceNotes } from './place-notes.js';
 import { packYears, pastYearsFile } from './past-years.js';
 
@@ -112,12 +113,39 @@ function pageHtml(shell: string, page: Page, address: string): string {
       .replace(/(name="description"\s+content=")[^"]*/, (_, start) => start + text)
       .replace(/(property="og:description"\s+content=")[^"]*/, (_, start) => start + text);
   }
-  if (page.notes) html = html.replace('</noscript>', () => page.notes + '</noscript>');
+  if (page.notes) html = html.replace('</main>', () => page.notes + '</main>');
   return html;
 }
 
 /** The pages of `SITE_PAGES` that open with one answer. */
-const OPENS_WITH: Record<string, string | undefined> = { '/findings': '/api/findings', '/data': '/api/data', '/how-we-know': '/api/method' };
+const OPENS_WITH: Record<string, string | undefined> = {
+  '/topics': '/api/ddk/summary',
+  '/findings': '/api/findings',
+  '/places': '/api/places/states',
+  '/data': '/api/data',
+  '/how-we-know': '/api/method',
+};
+
+function answerFile(address: string): string {
+  const { pathname, searchParams } = new URL(address, 'http://localhost');
+  const saved = savedAnswer(pathname, searchParams);
+  if (!saved) throw new Error(`Preload route "${address}" has no saved static answer`);
+  return saved.file;
+}
+
+/** What index.html says first to readers without scripts. Each page has its own text there instead. */
+const PLAIN_TITLE = `<h1>${SITE_NAME}</h1>`;
+
+/** Adds what the page says, for readers that don't run scripts: all of it, or its title and summary. */
+async function withText(html: string, page: Page): Promise<string> {
+  if (!html.includes(PLAIN_TITLE)) throw new Error('index.html has no title for readers without scripts');
+  const file = page.opensWith && answerFile(page.opensWith);
+  const text = hasPageText(page.path)
+    ? pageText(page.path, file && JSON.parse(await fs.readFile(path.join(OUT, file), 'utf-8')))
+    : `<h1>${escapeHtml(page.title)}</h1>${page.description ? `\n<p>${escapeHtml(page.description)}</p>` : ''}`;
+  const numbers = file ? `\n<p><a href="${escapeHtml(file)}">The numbers on this page as a data file (JSON)</a></p>` : '';
+  return html.replace(PLAIN_TITLE, () => text + numbers);
+}
 
 /** A larger answer would hold up the script on a slow connection. */
 const MAX_EARLY_BYTES = 500_000;
@@ -125,13 +153,11 @@ const MAX_EARLY_BYTES = 500_000;
 /** Lets the browser fetch the page's own answer beside the script, instead of only once the script asks for it. */
 async function fetchEarly(html: string, { opensWith }: Page): Promise<string> {
   if (!opensWith) return html;
-  const { pathname, searchParams } = new URL(opensWith, 'http://localhost');
-  const saved = savedAnswer(pathname, searchParams);
-  if (!saved) throw new Error(`Preload route "${opensWith}" has no saved static answer`);
-  if ((await fs.stat(path.join(OUT, saved.file))).size > MAX_EARLY_BYTES) return html;
+  const file = answerFile(opensWith);
+  if ((await fs.stat(path.join(OUT, file))).size > MAX_EARLY_BYTES) return html;
   return html.replace(
     '</head>',
-    () => `  <link rel="preload" as="fetch" href="${escapeHtml(saved.file)}" crossorigin fetchpriority="low" />\n  </head>`,
+    () => `  <link rel="preload" as="fetch" href="${escapeHtml(file)}" crossorigin fetchpriority="low" />\n  </head>`,
   );
 }
 
@@ -243,7 +269,7 @@ async function saveAnswers(): Promise<Page[]> {
     };
     const state = await savePlace<StateDetailResponse>(`/api/places/state/${abbr}`);
     await save(`/api/places/state/${abbr}/vcus`);
-    pages.push({ path: `/places/${abbr}`, title: state.stateName, description: state.summarySentence, notes: placeNotes(state), opensWith: `/api/places/state/${abbr}` });
+    pages.push({ path: `/places/${abbr}`, title: state.stateName, description: state.summarySentence, opensWith: `/api/places/state/${abbr}` });
     for (const c of state.countyGrid) {
       const county = await savePlace<PlaceNotes & { summarySentence: string }>(`/api/places/county/${c.fips}`);
       pages.push({ path: `/places/${abbr}/${c.fips}`, title: `${c.countyName}, ${stateAbbr}`, description: county.summarySentence, notes: placeNotes(county), opensWith: `/api/places/county/${c.fips}` });
@@ -283,7 +309,7 @@ async function savePages(pages: Page[]): Promise<void> {
   for (const page of pages) {
     // A page with others under it needs its own folder. The rest are single files.
     const file = page.path === '/' ? '/index.html' : parents.has(page.path) ? `${page.path}/index.html` : `${page.path}.html`;
-    await write(file, await fetchEarly(pageHtml(shell, page, addressOf(page)), page));
+    await write(file, await withText(await fetchEarly(pageHtml(shell, page, addressOf(page)), page), page));
   }
   // The host sends this for any other address. The site then finds the page, or says there isn't one.
   await write('/404.html', shell);

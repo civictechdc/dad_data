@@ -5,7 +5,7 @@ import { api, type AllStatesSummaryResponse, type CountyOption } from '../api';
 import { useCopy } from '../use-copy';
 import { useLatest } from '../use-latest';
 import { ErrorState } from './UiPrimitives';
-import { Icon } from './Masthead';
+import { Icon } from './Icon';
 import { trackAction } from '../telemetry';
 
 const QUESTIONS = [
