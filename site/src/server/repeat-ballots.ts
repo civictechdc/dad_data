@@ -23,9 +23,9 @@ const REPEATS = 'mail_rej_othcounted';
 type Row = Record<string, unknown>;
 
 /** A page mentions them from this share of its rejected ballots on. */
-const WORTH_SAYING = 0.1;
+export const WORTH_SAYING = 0.1;
 /** A few ballots explain nothing. */
-const MIN_REPEATS = 11;
+export const MIN_REPEATS = 11;
 
 /** Indexed `mail_rej_othcounted` counts alongside row/total blanks and unusual flags so missing values are never coerced to 0. */
 export interface RepeatIndex {
@@ -96,7 +96,7 @@ export function indexRepeats(rows: readonly Row[], corrections: readonly Row[] =
 const byTable = new WeakMap<Row[], RepeatIndex>();
 
 /** Each office's rejected mail ballots from voters who already had another ballot accepted, by its row in the survey. */
-async function loadRepeats(year: number): Promise<RepeatIndex> {
+export async function loadRepeats(year: number): Promise<RepeatIndex> {
   const rows = await loadOptionalParquetTable('timeseries', ['Year', 'eavs_row_id', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', REPEATS], { year });
   const known = byTable.get(rows);
   if (known) return known;
