@@ -35,6 +35,7 @@ REBUILT = (*SURVEY_TABLES, *SETTINGS["rebuilt"])
 BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
 PLACEHOLDER = re.compile(r"\w+ column '[^']*' \(")  # such as "t column 'x' (x; unit/scale: count)."
 UNIT = re.compile(r" \(unit/scale: [^()]*\)")
+MAKER = {"name": "Civic Tech DC", "url": "https://github.com/civictechdc/dad_data"}
 
 
 def carried_contract(dataset: dict, definition: dict) -> dict:
@@ -202,7 +203,7 @@ def add_sources(
             for publisher in publishers
         ]
         makers = "; ".join(publisher["name"].rstrip(".") for publisher in publishers)
-        citation = f"Civic Tech DC, Data and Democracy. {table['title']}. Made from: {makers}."
+        citation = f"{MAKER['name']}, Data and Democracy. {table['title']}. Made from: {makers}."
         if name in CONTRACTS or len(publishers) > 1:  # a table that we compiled
             record["license"] = own = sources["licenses"][sources["own"]]
             citation += f" License for our own work: {own['name']} ({own['url']})."
@@ -211,10 +212,10 @@ def add_sources(
 
 
 def ask_plainly(descriptor: dict, questions: dict[str, dict]) -> None:
-    """Give the catalog's questions their words in `questions.json`, and their tables' own names."""
+    """Give the catalog's questions their words in `questions.json`, their tables' own names and us."""
     tables = {table["catalog_id"]: table for table in descriptor["tables"]}
     for guide in descriptor["extensions"]["urn:ddk:publisher:discovery"].get("guides", []):
-        guide |= questions[guide["id"]]
+        guide |= questions[guide["id"]] | {"author": MAKER}
         for asked in guide["links"]:
             if table := tables.get(asked["target"].get("datasetId")):
                 asked |= {"label": table["title"], "purpose": table["description"]}
@@ -252,7 +253,7 @@ def use_plain_words(tables: list[dict], plain: dict[str, dict]) -> None:
 
 
 def use_plain_catalog(descriptor: dict, plain: dict[str, str]) -> None:
-    """The same for what the catalog says about links between tables, and about a table's places."""
+    """The same for the catalog's links between tables, the places in a table, and its groups of tables."""
     for joined in descriptor["relationships"]:
         if text := plain.get(joined.get("meaning", "")):
             joined["meaning"] = text
@@ -260,6 +261,10 @@ def use_plain_catalog(descriptor: dict, plain: dict[str, str]) -> None:
         coverage = record.get("coverage") or {}
         if text := plain.get(coverage.get("geography", "")):
             coverage["geography"] = text
+    for group in descriptor["products"].values():
+        for words in (group, group.get("description", {})):
+            for part in words.keys() & {"name", "purpose", "limitations"}:
+                words[part] = plain.get(words[part], words[part])
 
 
 def add_texts(
