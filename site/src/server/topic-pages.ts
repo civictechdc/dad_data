@@ -226,13 +226,15 @@ const CONFIGS: Record<string, PageConfig> = {
     lawPattern: /./,
     courtPattern: /./,
     sources: () => [
-      'State voting rules, year by year',
+      'Times, Places and Manner, a list of state voting laws',
       'Lawsuits over voting rules',
       'Supreme Court orders in election cases',
       'Verified Voting audit laws',
     ],
     limitations: [
       'We track the rules most likely to change how people vote. We do not track every election law.',
+      'These are the rules on paper. What voters met at the polls can differ.',
+      'The authors of Times, Places and Manner researched its entries with the help of AI tools. They say that they checked them against the text of the law, order or ruling wherever it could be read.',
       'A court case is listed because of its subject. That does not mean it changed a rule.',
       'A change near an odd number is a clue, not a cause.',
     ],

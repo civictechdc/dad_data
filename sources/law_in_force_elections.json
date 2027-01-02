@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "The rules for voting in each state and D.C. at every November federal election since 2016, such as who can vote by mail and which ID to show.",
-    "limitations": "From Times, Places and Manner, which is free to reuse with credit (CC BY 4.0). Its authors keep adding and correcting records."
+    "limitations": "From Times, Places and Manner, which is free to reuse with credit (CC BY 4.0). Its authors keep adding and correcting records. They say that they researched the entries with the help of AI tools and checked them against the text of the law, order or ruling wherever it could be read."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://timesplacesandmanner.org/"}],
   "servers": [
