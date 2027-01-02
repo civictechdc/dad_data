@@ -327,7 +327,7 @@ test("a county lists its own reporting errors, not another county's, and names a
 test('each town goes with its own row of the survey, whatever code the row has', () => {
   const plain = (name: string) => name.replace(/ - .* County$/, '').toUpperCase();
   const off = [...store.officeOfTown]
-    .filter(([t, o]) => plain(o.name) !== plain(t.jurisdictionName))
+    .filter(([t, o]) => plain(o.name) !== plain(t.surveyName ?? t.jurisdictionName))
     .map(([t, o]) => `${t.year} ${t.stateAbbr} ${t.canonicalGeoId} ${t.jurisdictionName}: ${o.name}`);
   assert.deepEqual(off, []);
 });

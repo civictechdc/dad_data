@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parquetMetadata, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
+import { withArticle } from '../place-name.js';
 import {
   formatVcuDisplayName,
+  shortPlaceName,
   getStateGrainBadge,
   isMaterialPartialCounty,
   normalizeVcuSearchBaseName,
@@ -322,7 +324,7 @@ test('Explore level=town minCoverage80 joins jurisdiction scorecard, metric-spec
     assert.equal(covIds.has('0900108070'), false, 'CT Bridgeport (69%) must be excluded by minCoverage80');
     assert.equal(covIds.has('3301500001'), false, 'Unscored 2024 VCU must not borrow parent county score >=80%');
     assert.equal(cov80.rows.find((r) => r.id === '3301517940')?.reportingPct, 0.90);
-    assert.equal(cov80.rows.find((r) => r.id === '2500937995')?.name, 'Manchester-by-the-Sea Town, MA');
+    assert.equal(cov80.rows.find((r) => r.id === '2500937995')?.name, 'Manchester-by-the-Sea, MA');
     assert.equal(cov80.rows.find((r) => r.id === '3301517940')?.name, 'Derry, NH');
 
     const unscored = await getExploreData({ measure: 'mail_rejection_rate', level: 'town', year: 2018, minCoverage80: true });
@@ -459,6 +461,16 @@ test('PlacesIndexPage grain badge handles both municipality and municipality_and
   assert.equal(formatVcuDisplayName('CITY OF MILWAUKEE - MULTIPLE COUNTIES', { stateAbbr: 'WI', vcuAdminGrain: 'city' }), 'City of Milwaukee');
   assert.equal(normalizeVcuSearchBaseName('City of Milwaukee'), 'milwaukee');
   assert.equal(normalizeVcuSearchBaseName('Boston City'), 'boston');
+  // Four states add the kind of place to every name. Elsewhere it belongs to the name: Barre City is not Barre.
+  assert.equal(shortPlaceName('Boston City', 'MA'), 'Boston');
+  assert.equal(shortPlaceName('Hartford Town', 'CT'), 'Hartford');
+  assert.equal(shortPlaceName('Barre City', 'VT'), 'Barre City');
+  assert.equal(shortPlaceName('Old Town', 'ME'), 'Old Town');
+  assert.equal(shortPlaceName('Kansas City', 'MO'), 'Kansas City');
+  assert.equal(withArticle('City of Milwaukee'), 'the City of Milwaukee');
+  assert.equal(withArticle('Town of Abrams - Oconto County'), 'the Town of Abrams');
+  assert.equal(withArticle('District of Columbia'), 'the District of Columbia');
+  assert.equal(withArticle('Boston'), 'Boston');
 });
 
 test('End-to-end verification against local Tier-C Parquets (when EAVS_VERIFY_TIER_C_DIR is set)', async (t) => {
@@ -571,6 +583,6 @@ test('End-to-end verification against local Tier-C Parquets (when EAVS_VERIFY_TI
     assert.match((middlesex.unknowns ?? []).join(' '), /covers all local budgets in .*no separate county government/i);
 
     const essex = await getCountyDetail('25009', 2024);
-    assert.ok(essex?.constituentVcus?.some((v) => v.jurisdictionName === 'Manchester-by-the-Sea Town'));
+    assert.ok(essex?.constituentVcus?.some((v) => v.jurisdictionName === 'Manchester-by-the-Sea'));
   });
 });

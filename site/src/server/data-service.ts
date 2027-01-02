@@ -41,6 +41,8 @@ import {
   formatRuralPercent,
   formatVcuDisplayName,
   isDataError, isMaterialPartialCounty,
+  officeName,
+  shortPlaceName,
   MIN_PEERS,
   MIN_WAIT_ANSWERS,
   surveyWait,
@@ -1147,6 +1149,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const vcuAdminGrain = str(r.vcu_admin_grain) || str(dimRow?.vcu_admin_grain) || null;
     const displayName =
       formatVcuDisplayName(rawName, { stateAbbr: abbr, vcuAdminGrain }) || geoId;
+    const jurisdictionName = shortPlaceName(displayName, abbr);
 
     // Join jurisdiction-level transparency scorecard by (Year, State_Abbr, FIPSCode/geoId) or name
     const fips10 = matchCode(abbr, rawName, str(r.fips_10_digit) || str(dimRow?.fips_10_digit));
@@ -1164,7 +1167,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       year: yr,
       stateAbbr: abbr,
       canonicalGeoId: geoId,
-      jurisdictionName: displayName,
+      jurisdictionName,
+      ...(displayName !== jurisdictionName && { surveyName: displayName }),
       countyFips,
       primaryCountyFips,
       vcuAdminGrain,
@@ -1239,10 +1243,10 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const { code, rates } = townTables[i]!;
     const byCode = officeByCode.get(`${row.year}:${row.stateAbbr}:${code}`);
     // The survey gives some offices no code, so those go by name. Their rates stay as the town table has them.
-    const office = byCode ?? officeByName.get(`${row.year}:${row.stateAbbr}:${row.jurisdictionName.toUpperCase()}`);
+    const office = byCode ?? officeByName.get(`${row.year}:${row.stateAbbr}:${(row.surveyName ?? row.jurisdictionName).toUpperCase()}`);
     if (office) giveBackUnmarked(row, rates, office);
     finishTown(row, rates, office?.rejected);
-    if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, row.jurisdictionName, (kinds) => (office ? filedCounts([office], kinds) : {}));
+    if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, withArticle(row.jurisdictionName), (kinds) => (office ? filedCounts([office], kinds) : {}));
     if (!office) return;
     officeOfTown.set(row, office);
     if (!byCode) return;
@@ -2239,7 +2243,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     ['registered voters', 'registered', rec.registTot],
     ['ballots cast', 'ballots', rec.turnoutTot],
   ] as const) {
-    const blank = offices.filter((o) => o[count] === null && o.size > 0).map((o) => o.name);
+    const blank = offices.filter((o) => o[count] === null && o.size > 0).map(officeName);
     if (total === null || blank.length === 0) continue;
     unknowns.push(`The county's total of ${what} leaves out ${joinWithLimit(blank, 3)}, which sent no usable number.`);
   }
@@ -2443,11 +2447,12 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
 
   const countyFips = town.countyFips ?? town.primaryCountyFips ?? null;
   const name = town.jurisdictionName;
+  const here = withArticle(name);
   const summarySentence = measures.every((m) => m.value === null || m.key === 'reporting_score')
-      ? `We have no usable rates for ${name} in ${year}.${years.length === 1 ? ` It is the only election we have for ${name} as a whole.` : ''}`
+      ? `We have no usable rates for ${here} in ${year}.${years.length === 1 ? ` It is the only election we have for ${here} as a whole.` : ''}`
       : !canCompare
         ? `${name} reports to the federal survey on its own, apart from its county. Too few other places in ${stateName} do that to compare it with them.`
-        : summaryOf(name, year, `other ${stateName} offices`, measures, doubtful, notInSummary(measures, stoodOut));
+        : summaryOf(here, year, `other ${stateName} offices`, measures, doubtful, notInSummary(measures, stoodOut));
   return {
     id: town.canonicalGeoId,
     name,
