@@ -13,6 +13,8 @@ from publish_catalog import ROOT, SETTINGS, add_sources
 from publisher_discovery import (
     ASSEMBLY,
     DISCOVERY,
+    EARLIER_NOTES,
+    LONG_NOTE,
     MAX_DISCOVERY_BYTES,
     WARNING_RATIO,
     _check_size,
@@ -99,7 +101,7 @@ def test_licenses_survive_a_refresh_without_duplicating_legacy_credits():
     result = apply_review(data, review(), previous)
     record = next(r for r in result["records"] if r["target"]["datasetId"] == key)
     assert "license" not in record
-    assert {"summary": "Earlier notice."} in record["cautions"]
+    assert {"summary": EARLIER_NOTES, "details": "Earlier notice."} in record["cautions"]
     assert record["publishers"] == previous[key]["publishers"]
     assert all(set(p) <= {"name", "url"} for p in record["publishers"])
     assert record["terms"] == previous[key]["terms"]
@@ -397,7 +399,7 @@ def test_superseded_technical_notes_are_replaced_while_preserving_other_cautions
     result = apply_review(data, review(), previous)
     record = next(r for r in result["records"] if r["target"]["datasetId"] == key)
     summaries = [c["summary"] for c in record["cautions"]]
-    assert {"summary": "Earlier notice."} in record["cautions"]
+    assert {"summary": EARLIER_NOTES, "details": "Earlier notice."} in record["cautions"]
     assert {
         "summary": "Publisher technical notes, part 1.",
         "details": "Updated technical notes.",
@@ -490,3 +492,134 @@ def test_unreplaced_survey_table_keeps_prior_technical_notes_instead_of_duplicat
     d4, r4, w4 = make_case("Updated survey notes.", prior_plain_cautions=prior_cautions)
     add_sources(d4, w4, sources)
     assert r4["technicalNotes"] == "Updated survey notes."
+
+
+def test_replaced_notes_stand_apart_from_current_ones():
+    data = review()
+    current = data["records"][0]
+    key = current["target"]["datasetId"]
+    previous = {r["target"]["datasetId"]: deepcopy(r) for r in data["records"]}
+    terms = {"summary": "Source terms.", "details": "CC BY 4.0"}
+    previous[key]["cautions"] = [
+        {"summary": "Covers 42 states."},
+        {"summary": "Connecticut is missing."},
+        {"summary": LONG_NOTE, "details": "An old long note."},
+        terms,
+        {"summary": EARLIER_NOTES, "details": "Covers 41 states.\nCovers 39 states."},
+    ]
+    current["cautions"] = [
+        {"summary": "Covers 41 states."},
+        {"summary": "Connecticut is missing. So is Alaska."},
+    ]
+    result = apply_review(data, review(), previous)
+    cautions = next(r for r in result["records"] if r["target"]["datasetId"] == key)["cautions"]
+    # A note that still stands, alone or within a longer one, isn't an earlier one.
+    earlier = "Covers 42 states.\nAn old long note.\nCovers 39 states."
+    assert cautions == [
+        *current["cautions"],
+        terms,
+        {"summary": EARLIER_NOTES, "details": earlier},
+    ]
+
+    previous[key]["cautions"] = [{"summary": f"{n} " + "x" * 200} for n in range(30)]
+    result = apply_review(data, review(), previous)
+    cautions = next(r for r in result["records"] if r["target"]["datasetId"] == key)["cautions"]
+    assert cautions[-1]["details"].startswith("0 x") and 3600 < len(cautions[-1]["details"]) <= 3900
+
+
+def test_replaced_plain_note_matching_technical_notes_still_lands_in_earlier_notes():
+    data = review()
+    current = data["records"][0]
+    key = current["target"]["datasetId"]
+    previous = {r["target"]["datasetId"]: deepcopy(r) for r in data["records"]}
+    previous[key]["cautions"] = [
+        {"summary": "Covers 42 states."},
+        {"summary": "Old source caveat."},
+    ]
+    source_terms = {
+        "summary": "Source terms for publishers 1–1. Check each source before reuse.",
+        "details": "Old source caveat.",
+    }
+    current["cautions"] = [
+        {"summary": "Covers 50 states."},
+        source_terms,
+    ]
+    current["technicalNotes"] = "Background: Covers 42 states. Expanded in later release."
+    result = apply_review(data, review(), previous)
+    cautions = next(r for r in result["records"] if r["target"]["datasetId"] == key)["cautions"]
+    assert {
+        "summary": "Publisher technical notes, part 1.",
+        "details": "Background: Covers 42 states. Expanded in later release.",
+    } in cautions
+    assert {
+        "summary": EARLIER_NOTES,
+        "details": "Covers 42 states.\nOld source caveat.",
+    } in cautions
+
+
+def test_split_long_note_covered_by_adjacent_current_cautions_is_omitted_from_earlier_notes():
+    data = review()
+    current = data["records"][0]
+    key = current["target"]["datasetId"]
+    previous = {r["target"]["datasetId"]: deepcopy(r) for r in data["records"]}
+    previous[key]["cautions"] = [
+        {
+            "summary": LONG_NOTE,
+            "details": "First sentence of the old note. Second sentence of the old note.",
+        }
+    ]
+    current["cautions"] = [
+        {"summary": "First sentence of the old note."},
+        {"summary": "Second sentence of the old note."},
+    ]
+    result = apply_review(data, review(), previous)
+    cautions = next(r for r in result["records"] if r["target"]["datasetId"] == key)["cautions"]
+    assert cautions == current["cautions"]
+    assert not any(c["summary"] == EARLIER_NOTES for c in cautions)
+
+
+def test_multi_item_earlier_notes_is_idempotent_across_two_passes():
+    data = review()
+    current = data["records"][0]
+    key = current["target"]["datasetId"]
+    previous = {r["target"]["datasetId"]: deepcopy(r) for r in data["records"]}
+    previous[key]["cautions"] = [
+        {"summary": "First replaced note."},
+        {"summary": "Second replaced note."},
+        {"summary": EARLIER_NOTES, "details": "Third older note.\nFourth older note."},
+    ]
+    current["cautions"] = [{"summary": "Current note."}]
+
+    first = apply_review(data, review(), previous)
+    first_record = next(r for r in first["records"] if r["target"]["datasetId"] == key)
+    expected_earlier = (
+        "First replaced note.\nSecond replaced note.\nThird older note.\nFourth older note."
+    )
+    assert first_record["cautions"] == [
+        {"summary": "Current note."},
+        {"summary": EARLIER_NOTES, "details": expected_earlier},
+    ]
+
+    # Pass 2a: next refresh with fresh current cautions against Pass 1's output.
+    second_data = review()
+    second_current = next(r for r in second_data["records"] if r["target"]["datasetId"] == key)
+    second_current["cautions"] = [{"summary": "Current note."}]
+    first_prev = {r["target"]["datasetId"]: deepcopy(r) for r in first["records"]}
+    second = apply_review(second_data, review(), first_prev)
+    second_record = next(r for r in second["records"] if r["target"]["datasetId"] == key)
+    assert second_record == first_record
+
+    # Pass 2b: re-applying review to Pass 1's already-published record is also identical.
+    assert stage(deepcopy(first)) == first
+
+
+def test_catalog_shows_our_notes_in_full():
+    """A longer note moves into the details, under "Read the full publisher warning"."""
+    words = json.loads((ROOT / "wording.json").read_text(encoding="utf-8"))
+    assert not [
+        note
+        for table in words.values()
+        if isinstance(table, dict)
+        for note in table.get("limitations", [])
+        if len(note) > 256
+    ]

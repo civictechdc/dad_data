@@ -203,8 +203,10 @@
     "limitations": [
       "Ballot records from 35 states do not represent the whole country. Voters may choose to skip a race farther down the ballot. Mail voters may get no scanner warning about too many marks.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots.",
-      "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked. When the voting-method table hides a total for privacy, we also hide related counts, rates, benchmarks and agreement grades here.",
-      "Check for incomplete records and differences from official vote totals. Unlabeled files that add ranks together are excluded when their ballot counts run more than 10% above official totals (or 15% above the common contest count without one). We flag rates or leave them blank when the counts disagree. For hidden totals, a false agreement flag protects privacy and does not indicate a mismatch."
+      "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked.",
+      "When the voting-method table hides a total for privacy, we also hide related counts, rates, benchmarks and agreement grades here.",
+      "Check for incomplete records and differences from official vote totals. Unlabeled files that add ranks together are excluded when their ballot counts run more than 10% above official totals (or 15% above the common contest count without one).",
+      "We flag rates or leave them blank when the counts disagree. For hidden totals, a false agreement flag protects privacy and does not indicate a mismatch."
     ],
     "publishers": ["state_county_cvrs", "third_party_cvr_mirrors", "eavs", "mit_county"]
   },
@@ -411,7 +413,8 @@
     "description": "The Agriculture Department's 2020 rural-urban commuting codes by ZIP code. They sort ZIP codes from 1 for a major metro core to 10 for a rural area, using population density and daily commuting flows.",
     "row_meaning": "One ZIP code.",
     "limitations": [
-      "This list includes post office points. Area-only matches omit point-only PO Box and General Delivery ZIPs and can miss voters in Indian Country and frontier communities. A post office location does not locate a voter’s home. Neither ZIP nor census tract commuting codes establish rural eligibility under the Health Resources and Services Administration’s Federal Office of Rural Health Policy (HRSA FORHP) or Medicare.",
+      "This list includes post office points. Area-only matches omit point-only PO Box and General Delivery ZIPs and can miss voters in Indian Country and frontier communities. A post office location does not locate a voter’s home.",
+      "Neither ZIP nor census tract commuting codes establish rural eligibility under the Health Resources and Services Administration’s Federal Office of Rural Health Policy (HRSA FORHP) or Medicare.",
       "Commercial ZIP code areas do not match Census ZIP code areas one-to-one and include synthetic 000xx placeholder codes for forests, wildlife refuges and unpopulated land that are not Postal Service delivery ZIP codes.",
       "The 2020 edition uses 2017–21 commuting patterns and June 2024 ZIP codes. In the territories, it uses urbanization alone."
     ],
@@ -666,7 +669,8 @@
       "In years without a race for president, the comparison uses votes for Congress, which can be lower than the ballots cast.",
       "In some early years, a zero from a state means the number is missing. Those rows are marked.",
       "Rates are left out where the reported numbers conflict with other records. For same-day registration, a share above 100% leaves a warning and an empty share. The counts stay visible.",
-      "The state's rates for military and overseas ballots, for registration on the day of voting and for turnout of registered voters are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ.",
+      "The state's rates for military and overseas ballots, for registration on the day of voting and for turnout of registered voters are worked out without offices whose numbers we mark as wrong.",
+      "The counts in the same row still include the numbers that we mark as wrong, so a rate and its counts can differ.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
     "publishers": [
@@ -1001,7 +1005,8 @@
     "description": "Mail ballots that arrived or were rejected in each North Carolina county, by the race and ethnicity voters reported. Groups under 11 people are hidden.",
     "row_meaning": "One group of voters and way of returning ballots, in one county and year.",
     "limitations": [
-      "Groups under 11 people are hidden, so the visible groups may not add up to the total. The k_suppressed flag marks rows whose whole count is hidden; visible rows can still leave individual sub-counts or shares empty when showing them could reveal a group of 1 to 10.",
+      "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
+      "The k_suppressed flag marks rows whose whole count is hidden; visible rows can still leave individual sub-counts or shares empty when showing them could reveal a group of 1 to 10.",
       "Arrival shares are measured among returned ballots with a recorded return date, which can be slightly fewer than all returned ballots.",
       "The time from sending to return includes the days the ballot lay at the voter's home. It doesn't measure the mail.",
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected."
@@ -1346,7 +1351,8 @@
       "A number here isn't a mistake that we found. It can be real, for example after a new law or a one-time cleanup of the voter list. We didn't ask the offices.",
       "The list isn't complete. Most comparisons leave out offices with fewer than five other surveys, small numbers, and questions about \"other\" kinds.",
       "Where several offices of a state are far from their other surveys in the same year, none of them is here for that question, because the state probably did something else that year.",
-      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here. Some numbers here don't fit another answer of the same office, or its list of voters doesn't add up. Then one of its answers is off, but we can't prove which one. Each has what we compared.",
+      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here.",
+      "Some numbers here don't fit another answer of the same office, or its list of voters doesn't add up. Then one of its answers is off, but we can't prove which one. Each has what we compared.",
       "The signal, comparison, and evidence-grade columns show what each row was compared against; one-by-one review entries do not separate human from automated checks."
     ],
     "publishers": [
@@ -1385,7 +1391,9 @@
   "timeseries": {
     "limitations": [
       "Local offices reported these numbers themselves, and some conflict with other records. We leave those as the offices reported them. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
-      "We changed only numbers that went wrong in the government's file: those on the wrong office's row, the totals that add them up, and the zeros and missing answers that it mixes up in 2006. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and the table of moved words (survey_changed_words) lists those.",
+      "We changed only numbers that went wrong in the government's file: those on the wrong office's row, the totals that add them up, and the zeros and missing answers that it mixes up in 2006.",
+      "The table of changed numbers (survey_changed_values) lists each number that we changed, with the number as the government has it.",
+      "A few answers in words were on the wrong row too, and the table of moved words (survey_changed_words) lists those.",
       "An empty cell means the office gave no number. It doesn't mean zero.",
       "In some early years, a zero can also mean that the number is missing.",
       "Questions and definitions change over time, so check a jump before you call it a trend.",

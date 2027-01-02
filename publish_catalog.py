@@ -21,6 +21,7 @@ from publisher_discovery import (
     ASSEMBLY,
     DISCOVERY,
     EARLIER_TECHNICAL,
+    LONG_NOTE,
     TECHNICAL,
     apply_review,
     reviewed_discovery,
@@ -146,9 +147,7 @@ def _looks_like_plain_limitations(limitations: str, plain_limits: str, record: d
     if not limitations or limitations == plain_limits:
         return True
     prior_plain = {
-        c.get("details", "")
-        if c.get("summary") == "Read the full publisher warning about these figures."
-        else c.get("summary", "")
+        c.get("details", "") if c.get("summary") == LONG_NOTE else c.get("summary", "")
         for c in record.get("cautions", [])
         if not c.get("summary", "").startswith((TECHNICAL, EARLIER_TECHNICAL))
     }
