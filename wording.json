@@ -1596,7 +1596,8 @@
   },
   "ut_nvra_panel_cohorts": {
     "limitations": [
-      "Covers Utah only, split by snapshot date and voter-removal reason. A blank date marks a group whose dates we withheld for privacy.",
+      "Covers Utah only. A blank date marks a group whose dates we withheld for privacy.",
+      "The column removal_reason names a kind of voter record, not a reason. Fewer people could see private and withheld records than public ones. A 2026 Utah law (SB 153) ended these two kinds and added at-risk records, which aren't given out at all. So don't compare the kinds before and after the change.",
       "Never add these counts to Utah's official monthly voter-removal totals, because both track the same removals.",
       "Groups under 11 removals are hidden, along with other cells that could reveal them by subtraction. Visible counts may not add up to a county total."
     ],

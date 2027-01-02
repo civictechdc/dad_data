@@ -97,8 +97,9 @@ const HIGHLIGHTED_DATASETS = [
 ] as const;
 
 // Use the publisher's real aliases and subject tags, independently of the site's curated lists.
+// Of the added tables, only these have a title of their own in `wording.json`.
 const electionRecords = Object.entries(catalogSettings.added)
-  .filter(([, spec]) => 'coverage' in spec)
+  .filter(([key]) => 'title' in wording[key as keyof typeof wording])
   .map(([key, spec]) => {
     const words = wording[key as keyof typeof wording];
     return makeDataset({

@@ -498,7 +498,6 @@ LEGACY_LONG_ANSWER_TITLES: dict[str, int] = {
     "survey_unusual_numbers": 52,
     "transparency_scorecard_jurisdiction": 52,
     "transparency_trend_state": 53,
-    "ut_nvra_panel_cohorts": 60,
     "values_by_place": 50,
     "verified_voting_dre_audit_2024_jurisdiction": 54,
 }

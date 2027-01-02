@@ -24,6 +24,14 @@ import answers
 import publish
 from read import survey_inputs_digest
 
+ARCHIVES = (
+    "cvr_county_forensics_summary",
+    "cvr_county_ballot_method_summary",
+    "enr_ballot_mode_county_summary",
+    "silver_election_data_coverage",
+    "stage_reconciliation_county",
+)
+
 
 @pytest.fixture
 def rehearsal(tmp_path):
@@ -359,8 +367,8 @@ def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
     added = json.loads((publish.ROOT / "catalog.json").read_text())["added"]
     published = publish.CONTRACTS.keys() | added.keys() | set(publish.SURVEY_TABLES)
     assert published <= words.keys()
-    # The new election archives have their own coverage and reader copy in the catalog.
-    archives = {name for name, spec in added.items() if "coverage" in spec}
+    # The new election archives have their own reader copy in the catalog.
+    archives = set(ARCHIVES)
     copy_fields = {"title", "description", "row_meaning"}
     for name, entry in words.items():
         if name in published and name not in archives:
@@ -384,9 +392,7 @@ def test_election_archive_copy_reaches_the_catalog_without_changing_table_keys()
     sources = json.loads((publish.ROOT / "publishers.json").read_text())
     plain = json.loads((publish.ROOT / "plain_words.json").read_text())
     internal = re.compile(r"forensics|\w+_\w+", re.IGNORECASE)
-    archives = [name for name, spec in publish.SETTINGS["added"].items() if "coverage" in spec]
-    assert len(archives) == 5
-    for name in archives:
+    for name in ARCHIVES:
         contract = publish.public_contract(name)
         table = {"contract_object": name, "catalog_id": name, **publish.described_by(contract)}
         record = {"target": {"datasetId": name}}
@@ -437,6 +443,7 @@ def test_a_new_table_gets_a_place_in_the_catalog():
     old |= {
         "catalog_id": "urn:x:dataset:old-table",
         "layer": "linked",
+        "origin": "model",
         "members": [{"sha256": "0"}],
     }
     waits, turnout = {"id": "waits", "label": "Waits"}, {"id": "turnout", "label": "Turnout"}
@@ -464,7 +471,6 @@ def test_a_new_table_gets_a_place_in_the_catalog():
     assert table["contract"]["tags"] == ["waits"]
     assert descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"][1] == {
         "target": {"datasetId": "urn:x:dataset:new-table", "kind": "dataset"},
-        "coverage": {"geography": "Ohio"},
         "updateFrequency": "Yearly",
         "topics": [waits],
     }
@@ -477,30 +483,11 @@ def test_a_new_table_gets_a_place_in_the_catalog():
     # The next release finds it in the catalog and leaves it there.
     add(descriptor, concepts, added)
     assert (len(descriptor["tables"]), len(descriptor["identities"])) == (2, 3)
-    # An explicit coverage override wins on initial add and updates idempotently on re-add,
-    # even when non-dataset discovery records (without target.datasetId) are present.
-    records = descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"]
-    records.append({"target": {"kind": "project"}, "topics": []})
-    cov_v1 = {
-        "geography": "38 U.S. states and D.C.",
-        "period": {"start": "2004-01-01", "end": "2026-12-31"},
-    }
-    cov_v2 = {
-        "geography": "42 U.S. states and D.C.",
-        "period": {"start": "2000-01-01", "end": "2030-12-31"},
-    }
-    cov_added = {"cov_table": place | {"made_from": ["old_table"], "coverage": cov_v1}}
-    add(descriptor, concepts, cov_added)
-    assert records[-1]["coverage"] == cov_v1
-    n_tables, n_records = len(descriptor["tables"]), len(records)
-    add(
-        descriptor,
-        concepts,
-        {"cov_table": place | {"made_from": ["old_table"], "coverage": cov_v2}},
-    )
-    assert len(descriptor["tables"]) == n_tables
-    assert len(records) == n_records
-    assert records[-1]["coverage"] == cov_v2
+    assert table["origin"] == "model"
+    # `catalog.json` can say that a table is made in another way, also once the catalog has it.
+    added["new_table"]["origin"] = "rule"
+    add(descriptor, concepts, added)
+    assert (table["origin"], old["origin"]) == ("rule", "model")
 
 
 def test_each_new_table_is_built_here_and_links_by_a_column_that_it_has():

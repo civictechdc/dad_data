@@ -1408,7 +1408,6 @@
     "Count of distinct voters in the cell, left empty when k_suppressed is true.": "Voters in the group. Empty where the group is hidden.",
     "True when counts are hidden under k >= 11 disclosure control.": "Whether the group is hidden, because it has fewer than 11 or would reveal another group that does.",
     "Panel snapshot date (YYYY-MM-DD or ALL_SUPPRESSED).": "The date of the state's file. ALL_SUPPRESSED puts together small groups that are hidden.",
-    "NVRA voter-removal reason category (or ALL_SUPPRESSED).": "Why the voters were taken off the list. ALL_SUPPRESSED puts together small groups that are hidden.",
     "Count of voter-removal panel records in this cohort cell, left empty when k_suppressed is true.": "Voters taken off the list in the group. Empty where the group is hidden.",
     "Guard marking this table as strictly separate from ut_nvra_monthly.": "A reminder not to add this table to Utah's monthly removal totals, because both count the same voters.",
     "Two-letter jurisdiction code: state/D.C. postal code or 'US' for federal Congress.": "The state as a two-letter code, or US for Congress.",
