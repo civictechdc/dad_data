@@ -302,6 +302,8 @@ export function TopicPage({
             </section>
           )}
 
+          {data.history && data.history.length > 0 && <DataPanels panels={data.history} showNumbers={showNumbers} />}
+
           {topic && <PanelQuestions groups={topic.mailEssay ? [topic.panels.filter(isReasons), topic.panels.filter((p) => !isReasons(p))] : [topic.panels]} />}
           {topic?.mailEssay && <>
             <DataPanels panels={topic.panels.filter(isReasons)} showNumbers={showNumbers} />

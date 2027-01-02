@@ -1308,6 +1308,19 @@
       "street"
     ]
   },
+  "overseas_ballots_state": {
+    "limitations": [
+      "Before 2018 the survey's own file with all years has no total of counted and of rejected ballots. Those years come from the survey's yearly files, as filed. From 2018 on, numbers that our checks found to be wrong are left out.",
+      "Federal write-in ballots, the backup these voters can send in, are included in every year. From 2018 on the survey counts them apart, so we add them. That makes the numbers differ from those in our other tables.",
+      "Some rejected write-in ballots were not needed, because the voter's regular ballot came and was counted. The survey asks for these only from 2018 on, and not every office answers.",
+      "There is no rejection rate where offices with less than 80% of the ballots sent gave both the counted and the rejected ballots. In 2008 that was so in 14 states.",
+      "In some states the counted and rejected ballots don't add up to those that came back. Where they are off by more than a quarter, the row is marked as unclear.",
+      "A small state has only a few hundred of these ballots, so a small change there may not mean anything."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
   "state_turnout": {
     "limitations": [
       "The number of eligible citizens is an estimate: people aged 18 and over, without noncitizens and people who can't vote because of a felony. It leaves out citizens who live abroad, and doesn't take off people barred after their sentence.",

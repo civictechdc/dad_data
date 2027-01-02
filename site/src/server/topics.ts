@@ -305,8 +305,9 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'mail-and-usps',
     name: 'Mail ballots and the Postal Service',
-    description: 'How much of the mail arrives on time in each county, which counties sit far from a mail plant where pickup can be later, and what happened to mail ballots in states that publish their own records: returned, late, rejected or fixed.',
+    description: 'How much of the mail arrives on time in each county, which counties sit far from a mail plant where pickup can be later, and what happened to mail ballots in states that publish their own records: returned, late, rejected or fixed. Also how many ballots from the military and abroad were rejected since 2008.',
     aliases: [
+      'overseas-ballots-state',
       'usps-rto-county-exposure-2026',
       'usps-spm-county-rollup',
       'usps-district-tail-variance-fy21-fy26',
@@ -431,6 +432,7 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
   votes: [
     'mart-1-turnout-residual-votes',
     'state-turnout',
+    'overseas-ballots-state',
     ELECTION_RECORD_TABLES.marks,
     ELECTION_RECORD_TABLES.methods,
     ELECTION_RECORD_TABLES.results,
@@ -539,6 +541,7 @@ const STATE_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'disability-turnout-state', excludeStates: TERRITORIES },
   { alias: 'state-turnout', excludeStates: TERRITORIES },
   { alias: 'voting-methods-state' },
+  { alias: 'overseas-ballots-state' },
   { alias: 'federal-voting-judges-summary', excludeStates: NON_PR_TERRITORIES },
   { alias: 'federated-openstates-summary', excludeStates: NON_PR_TERRITORIES },
   { alias: 'cd-zcta-manski-bounds', excludeStates: NON_PR_TERRITORIES },
