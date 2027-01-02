@@ -9,7 +9,7 @@ import duckdb
 import pyarrow as pa
 import pytest
 from test_answer_guards import _run_docspec
-from test_answer_tables import add_functions
+from test_answer_tables import add_functions, answer_sql
 
 import answers
 
@@ -71,6 +71,33 @@ def test_cps_voting_state_kish_effective_sample_size():
     ).fetchone()
     assert n_dis == 3 and neff_dis == pytest.approx((1 + 1 + 4) ** 2 / (1 + 1 + 16))
     assert n_non == 2 and neff_non == pytest.approx(2.0)
+
+
+def test_the_state_table_has_every_state_of_the_survey():
+    """Alaska answers the election survey as one office, so the county table has no row for it."""
+    kept = [
+        "raked_turnout_rate",
+        "raked_disability_turnout_rate",
+        "raked_nondisability_turnout_rate",
+    ]
+    kept += [
+        "raked_disability_turnout_gap",
+        "raked_disability_turnout_gap_margin",
+        "disability_people",
+    ]
+    con = duckdb.connect()
+    con.execute(f"""CREATE TABLE cps_disability_state AS SELECT * FROM (VALUES
+        (2024, 'AK', 0.64, 0.52, 0.65, -0.13, 0.12, 92), (2024, 'CT', 0.67, 0.61, 0.68, -0.07, 0.13, 178)
+        ) v("Year", "State_Abbr", {", ".join(kept)})""")
+    table = con.execute(answer_sql("disability_turnout_state")).df()
+    contract = json.loads(
+        (answers.ROOT / "answers/contracts/disability_turnout_state.json").read_text()
+    )
+    assert list(table) == [column["name"] for column in contract["schema"][0]["properties"]]
+    assert list(table["State_Abbr"]) == ["AK", "CT"]
+    assert list(table.iloc[0])[2:] == [0.64, 0.52, 0.65, -0.13, 0.12, 92], (
+        "each number in its own column"
+    )
 
 
 def test_cps_disability_gap_margin_boundaries_avoid_inf_and_nan(tmp_path: Path):

@@ -11,7 +11,7 @@ export { FEW_WAIT_ANSWERS_LABEL, isRoughMeasure, ROUGH_STATUS_LABEL };
 
 const GAP = 'disability_turnout_gap';
 
-/** Beside the gap in `mart_7`: its 95% margin, and how many people with a disability the survey has answers about. */
+/** Beside the gap: its 95% margin, and how many people with a disability the survey has answers about. */
 export const GAP_MARGIN_COLUMNS = ['cps_raked_disability_turnout_gap_margin', 'cps_disability_people'];
 export interface GapMargin {
   margin: number | null;
@@ -33,6 +33,24 @@ export const gapMargin = (row: Record<string, unknown>): GapMargin => ({
   margin: positive(row.cps_raked_disability_turnout_gap_margin),
   people: positive(row.cps_disability_people),
 });
+
+export type TurnoutGap = { withDisability: number; without: number; gap: number } & GapMargin;
+export const TURNOUT_GAP_COLUMNS = ['Year', 'State_Abbr', 'cps_raked_disability_turnout_rate', 'cps_raked_nondisability_turnout_rate', ...GAP_MARGIN_COLUMNS];
+
+/**
+ * Each state's gap by election, as "2024:OH". The table by state has them all. The county table repeats them on each
+ * county's row and lacks Alaska, which has no county rows, so it only stands in until a data release has the other.
+ */
+export function turnoutGaps(byCounty: readonly Record<string, unknown>[], byState: readonly Record<string, unknown>[] = []): Map<string, TurnoutGap> {
+  const gaps = new Map<string, TurnoutGap>();
+  for (const r of byState.length > 0 ? byState : byCounty) {
+    const withDisability = cleanNumeric(r.cps_raked_disability_turnout_rate, { maxRate: 1 });
+    const without = cleanNumeric(r.cps_raked_nondisability_turnout_rate, { maxRate: 1 });
+    if (withDisability === null || without === null || !r.Year || !r.State_Abbr) continue;
+    gaps.set(`${Number(r.Year)}:${String(r.State_Abbr).toUpperCase()}`, { withDisability, without, gap: without - withDisability, ...gapMargin(r) });
+  }
+  return gaps;
+}
 
 /** Below this many in-person survey answers in a state, the average wait's margin of error is too wide to rank states. */
 export const MIN_WAIT_COMPARE_ANSWERS = 100;
