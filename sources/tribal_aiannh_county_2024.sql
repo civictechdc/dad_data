@@ -1,11 +1,20 @@
-WITH overlaps AS (
+WITH regions AS (
+  -- Connecticut's planning regions are newer than the land file. Its tracts kept their last six digits.
+  SELECT DISTINCT right(tract_geoid, 6) AS tract, left(tract_geoid, 5) AS county
+  FROM cvap_2020_2024_tract
+  WHERE left(tract_geoid, 2) = '09'
+),
+overlaps AS (
   -- The Census also draws statistical areas for tribes without a reservation (SDTSA and TDSA). They show
   -- where members live, and can cover whole counties. They are not tribal land.
-  SELECT * REPLACE (
-    CASE WHEN regexp_like(aiannh_name, '(SDTSA|TDSA)$') THEN 'none' ELSE aiannh_code END AS aiannh_code,
-    CASE WHEN regexp_like(aiannh_name, '(SDTSA|TDSA)$') THEN 0 ELSE overlap_land_sqm END AS overlap_land_sqm
-  )
-  FROM aiannh_tract_2020
+  SELECT
+    coalesce(regions.county, left(areas.tract_geoid, 5)) || right(areas.tract_geoid, 6) AS tract_geoid,
+    areas.tract_land_sqm,
+    areas.aiannh_name,
+    CASE WHEN regexp_like(areas.aiannh_name, '(SDTSA|TDSA)$') THEN 'none' ELSE areas.aiannh_code END AS aiannh_code,
+    CASE WHEN regexp_like(areas.aiannh_name, '(SDTSA|TDSA)$') THEN 0 ELSE areas.overlap_land_sqm END AS overlap_land_sqm
+  FROM aiannh_tract_2020 areas
+  LEFT JOIN regions ON left(areas.tract_geoid, 2) = '09' AND regions.tract = right(areas.tract_geoid, 6)
 ),
 tracts AS (
   -- Areas can share land, so a tract's tribal land is never more than its land.

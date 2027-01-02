@@ -265,6 +265,22 @@ test('only a real license column is called one', async () => {
   assert.equal((await getTableDetail('timeseries'))?.hasLicenseColumn, false);
 });
 
+test('the tribal land list says how small the land can be and which states have no number', async () => {
+  const page = (await getTopicDetail('equal-access'))!;
+  const panel = page.panels.find((p) => p.id === 'tribal-land')!;
+  const counts = panel.table!.rows.map((r) => r.slice(1).map((cell) => Number(cell.sort)));
+  const total = counts.reduce((sum, [any]) => sum + any!, 0);
+  for (const [any, percent, half] of counts) assert.ok(any! >= percent! && percent! >= half!);
+  const tile = page.kpis.find((k) => k.label === 'Counties with tribal land')!;
+  assert.equal(tile.value, String(total));
+  assert.match(panel.text!, new RegExp(`In ${total - counts.reduce((sum, [, percent]) => sum + percent!, 0)} of the ${total} counties`));
+  // Alaska is one office in the survey, so none of its boroughs is in the county records.
+  assert.match(panel.note!, /Alaska isn't listed/);
+
+  const county = (await getCountyDetail('06073', 2024))!;
+  assert.match(county.localContext.find((f) => f.label === 'Tribal land')!.value, /^\d+% of the land$/);
+});
+
 test('the voter list headline does not suggest that leaving ERIC came first', async () => {
   const eric = (await getFindingsList()).find((f) => f.id.startsWith('pattern-eric'));
   if (eric) assert.match(eric.title, /already taking more|about as many|fewer/);

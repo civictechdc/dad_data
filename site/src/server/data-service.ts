@@ -47,6 +47,7 @@ import {
   toCsv,
   toTitleCaseCounty,
 } from './analytics.js';
+import { percent } from '../percent.js';
 import { countyPath, statePath, townPath } from '../places.js';
 import { CATALOG_LAYERS, type DdkCatalogState } from './catalog.js';
 import {
@@ -1095,6 +1096,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.limitedEnglishRate = cleanNumeric(r.acs_adult_18plus_lep_share, { maxRate: 1 });
     rec.noInternetRate = cleanNumeric(r.acs_no_internet_share, { maxRate: 1 });
     rec.hasTribalLand = boolVal(r.has_aiannh_overlap);
+    rec.tribalLandShare = cleanNumeric(r.aiannh_land_area_share, { maxRate: 1 });
     // A state figure, repeated on each of the state's counties.
     const withDisability = cleanNumeric(r.cps_raked_disability_turnout_rate, { maxRate: 1 });
     const without = cleanNumeric(r.cps_raked_nondisability_turnout_rate, { maxRate: 1 });
@@ -2091,8 +2093,8 @@ function localContextFor(store: CoreStore, rec: CountyYearRecord): CountyDetailR
     },
     {
       label: 'Tribal land',
-      value: rec.hasTribalLand === null ? null : rec.hasTribalLand ? 'Yes' : 'No',
-      detail: 'Any part of the county, from Census maps',
+      value: rec.hasTribalLand ? (rec.tribalLandShare ? `${percent(rec.tribalLandShare)} of the land` : 'Yes') : rec.hasTribalLand === null ? null : 'None',
+      detail: 'From Census maps',
     },
     {
       label: 'Major disasters before the election',

@@ -362,12 +362,15 @@ export async function waysPeopleVoted(
   };
 }
 
+/** One entry of the Census list that stands for several languages. */
+const OTHER_TRIBES = /^All other American Indian tribes/i;
+
 /** The Census names language groups in legal terms. This keeps the name a reader would use. */
 export function plainLanguage(label: string): string {
   return label
     .replace(/ alone or in combination/gi, '')
     .replace(/^Hispanic$/i, 'Spanish')
-    .replace(/^All other American Indian tribes$/i, 'Other American Indian languages');
+    .replace(OTHER_TRIBES, 'Other American Indian languages');
 }
 
 const loadSupremeCourt = () => loadParquetTable<Row>('scotus-shadow-docket-elections');
@@ -550,7 +553,7 @@ async function newTopicSpec(
       const lower = gaps.filter((s) => s.value > 0).length;
       const help = store.languageHelp;
       const places = new Set(help.map((r) => `${r.LEVEL}|${r.ST}|${r.NAMELSAD}`)).size;
-      const tribal = t.counties.filter((c) => c.hasTribalLand).length;
+      const mapped = t.counties.filter((c) => c.hasTribalLand !== null);
       return {
         ...base,
         intro:
@@ -572,14 +575,14 @@ async function newTopicSpec(
           },
           {
             label: 'Languages covered',
-            value: n(new Set(help.map((r) => str(r.LANGUAGE))).size),
-            detail: 'On the same Census list',
-            technical: 'Distinct LANGUAGE values',
+            value: n(new Set(help.map((r) => str(r.LANGUAGE)).filter((l) => !OTHER_TRIBES.test(l))).size),
+            detail: 'Named on the same Census list. Some places must also help in other American Indian languages',
+            technical: 'Distinct LANGUAGE values, without "All other American Indian tribes"',
           },
           {
             label: 'Counties with tribal land',
-            value: n(tribal),
-            detail: `Of the ${n(t.counties.length)} counties in the ${t.yr} records`,
+            value: n(mapped.filter((c) => c.hasTribalLand).length),
+            detail: `Of the ${n(mapped.length)} we have a number for. Any part of a county counts, however small`,
             technical: 'has_aiannh_overlap = true',
           },
         ],
@@ -843,8 +846,14 @@ async function panelsFor(
     case 'equal-access': {
       const gaps = stateValues(store, 'disability_turnout_gap').sort((a, b) => a.name.localeCompare(b.name));
       const priorYear = earlierGapYears(store, t.yr).at(-1);
-      const languages = groupSum(store.languageHelp, (r) => str(r.LANGUAGE), () => 1).slice(0, MAX_ROWS);
-      const tribal = groupSum(t.counties.filter((c) => c.hasTribalLand), (c) => c.stateAbbr, () => 1).slice(0, MAX_ROWS);
+      const languages = groupSum(store.languageHelp, (r) => str(r.LANGUAGE), () => 1);
+      const [shown, rest] = [languages.slice(0, MAX_ROWS), languages.slice(MAX_ROWS)];
+      const tribal = t.counties.filter((c) => c.hasTribalLand);
+      const withShare = (counties: CountyYearRecord[], least: number) => counties.filter((c) => (c.tribalLandShare ?? 0) >= least).length;
+      const known = new Set(t.counties.filter((c) => c.hasTribalLand !== null).map((c) => c.stateAbbr));
+      const unknown = [...store.statesByAbbr.values()].filter((s) => !s.isTerritory && !known.has(s.abbr));
+      const unknownNames = (asOne: boolean) => unknown.filter((s) => (s.eavsReportingGrain === 'statewide') === asOne).map((s) => s.name);
+      const [asOne, others] = [unknownNames(true), unknownNames(false)];
       return [
         {
           id: 'disability-gap',
@@ -865,21 +874,34 @@ async function panelsFor(
               ];
             }),
           },
-          note: 'These are rough survey estimates from a small sample in each state, so a state’s gap often swings several points from one election to the next.',
+          note: 'A minus sign means that people with a disability voted more often. These are rough survey estimates from a small sample in each state, so a state’s gap often swings several points from one election to the next.',
         },
         {
           id: 'languages',
           eyebrow: `Census list, ${yearSpan(store.languageHelp.map((r) => Number(r.determination_year)))}`,
-          heading: 'Where must voters get help in another language?',
-          text: 'Federal law makes some places offer ballots and help in a second language. This is how many places must do so for each one.',
-          bars: languages.map((l) => ({ label: plainLanguage(l.key), value: l.sum, formatted: countOf(l.sum, 'place') })),
+          heading: 'Which languages must places offer help in?',
+          text:
+            'Federal law makes some places offer ballots and help in a second language. This is how many places must do so for each one.' +
+            (rest[0] ? ` The other ${n(rest.length)} languages are on the list for ${countOf(rest[0].sum, 'place')} or fewer.` : ''),
+          bars: shown.map((l) => ({ label: plainLanguage(l.key), value: l.sum, formatted: countOf(l.sum, 'place') })),
         },
         {
           id: 'tribal-land',
           eyebrow: 'Census maps',
           heading: 'Which states have the most counties with tribal land?',
-          text: 'Voters on tribal land can face long drives and homes without a street address.',
-          bars: tribal.map((s) => ({ label: nameOf(store, s.key), value: s.sum, formatted: countOf(s.sum, 'county', 'counties'), to: statePath(s.key) })),
+          text: `Voters on tribal land can face long drives and homes without a street address. We count a county when any part of it is tribal land. In ${n(tribal.length - withShare(tribal, 0.01))} of the ${n(tribal.length)} counties, that part is less than 1% of the land.`,
+          table: {
+            columns: ['State', 'Any tribal land', 'At least 1% of the land', 'At least half of the land'],
+            rows: groupSum(tribal, (c) => c.stateAbbr, () => 1).map((s) => [
+              { text: nameOf(store, s.key), to: statePath(s.key) },
+              { text: countOf(s.sum, 'county', 'counties'), sort: s.sum },
+              ...[0.01, 0.5].map((least) => ({ text: n(withShare(s.rows, least)), sort: withShare(s.rows, least) })),
+            ]),
+          },
+          note:
+            'The maps also show Hawaiian home lands and, in Oklahoma, the areas where tribes had reservations before statehood.' +
+            (asOne.length > 0 ? ` ${joinWords(asOne)} isn't listed, because it reports as one office for the whole state.` : '') +
+            (others.length > 0 ? ` We have no number for ${joinWords(others)}.` : ''),
         },
       ];
     }
