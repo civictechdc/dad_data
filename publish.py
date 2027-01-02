@@ -618,8 +618,9 @@ def publish_copies(
     if inputs.verify_tombstones is not None:
         tombstone_errors = inputs.verify_tombstones(tombstones)
     elif isinstance(storage, R2S3StorageAdapter):
+        dest_props = (settings.get("destination") or {}).get("properties") or {}
         tombstone_errors = verify_tombstones_absent(
-            tombstones, base_url=SITE, transport=whole_answer
+            tombstones, base_url=dest_props.get("public_base_url", SITE), transport=whole_answer
         )
     else:
         tombstone_errors = []
@@ -722,7 +723,7 @@ def rehearse(
     )
     before = publish(storage, folder, output, carried, inputs=inputs)
     new = storage.get_bytes(POINTER)
-    restore(storage, before)
+    restore(storage, before, tombstones_path=inputs.tombstones_path)
     storage._resolve(POINTER).write_bytes(new)
     note = {
         "release_id": json.loads(new)["release_id"],

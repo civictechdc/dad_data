@@ -10,13 +10,14 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlparse
 
 from ddk.catalog_access import CatalogError
 from ddk.platform import R2S3StorageAdapter
@@ -28,6 +29,8 @@ SCHEMA_VERSION = "dad_data_privacy_tombstones.v1"
 TOMBSTONES_PATH = Path(__file__).resolve().parent / "privacy_tombstones.json"
 _CATALOG_PATH = Path(__file__).resolve().parent / "catalog.json"
 _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_SAFE_KEY_RE = re.compile(r"\Adata/[A-Za-z0-9._/-]+\Z")
+_SAFE_REL_RE = re.compile(r"\A[A-Za-z0-9._/-]+\Z")
 _REGISTRY_KEYS = frozenset({"schema_version", "bucket", "public_base_url", "tombstones"})
 _ENTRY_KEYS = frozenset(
     {"remote_key", "sha256", "table", "issue_ref", "reason", "superseded_by_release"}
@@ -54,14 +57,33 @@ def _require_text(value: Any, label: str) -> str:
     return value.strip()
 
 
+def _norm_sha(raw: str) -> str:
+    return raw.strip().lower()
+
+
+def _norm_key(raw: str) -> str:
+    cur = raw.strip()
+    for _ in range(4):
+        if (decoded := unquote(cur)) == cur:
+            break
+        cur = decoded
+    else:
+        raise ValueError(f"Excessive percent-encoding in key: {raw!r}")
+    cur = re.sub(r"/+", "/", cur.replace("\\", "/")).lstrip("/")
+    parts = cur.split("/")
+    if any(part == ".." for part in parts):
+        raise ValueError(f"Path traversal in key: {raw!r}")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in cur):
+        raise ValueError(f"Control/whitespace character in key: {raw!r}")
+    return "/".join(part for part in parts if part != ".")
+
+
 def _validate_remote_key(value: Any, label: str) -> str:
     key = _require_text(value, label)
-    if key != value or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in key):
-        raise ValueError(f"{label} contains whitespace or control characters: {value!r}")
-    if key.startswith("/") or key.endswith("/") or "\\" in key or "//" in key:
+    if key != value or not _SAFE_KEY_RE.fullmatch(key):
+        raise ValueError(f"{label} must be a safe 'data/...' key: {value!r}")
+    if key.endswith("/") or "//" in key or any(p in ("", ".", "..") for p in key.split("/")):
         raise ValueError(f"{label} must be a canonical relative key: {key!r}")
-    if not key.startswith("data/") or any(part in ("", ".", "..") for part in key.split("/")):
-        raise ValueError(f"{label} must be a safe 'data/...' key: {key!r}")
     return key
 
 
@@ -71,11 +93,19 @@ def _validate_hex64(value: Any, label: str) -> str:
     return value
 
 
-def _validate_header_token(token: str, env_name: str) -> str:
+def _validate_token(token: str, env_name: str) -> str:
     cleaned = token.strip()
     if not cleaned or not all(33 <= ord(ch) <= 126 for ch in cleaned):
         raise ValueError(f"{env_name} is missing or contains invalid header characters")
     return cleaned
+
+
+def _resolve_bucket(default: str, env: Mapping[str, str] = os.environ) -> str:
+    override = env.get("R2_BUCKET_NAME", "").strip()
+    val, label = (override, "R2_BUCKET_NAME override") if override else (default, "bucket name")
+    if "/" in val or any(ch.isspace() for ch in val):
+        raise ValueError(f"Invalid {label}: {val!r}")
+    return val
 
 
 def _parse_registry(path: Path) -> tuple[dict[str, str], tuple[PrivacyTombstone, ...]]:
@@ -83,24 +113,21 @@ def _parse_registry(path: Path) -> tuple[dict[str, str], tuple[PrivacyTombstone,
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Unreadable tombstone registry {path}: {exc}") from exc
-    if not isinstance(raw, dict) or set(raw.keys()) != _REGISTRY_KEYS:
-        raise ValueError(f"Tombstone registry {path} must have exact keys {sorted(_REGISTRY_KEYS)}")
+    if not isinstance(raw, dict) or set(raw) != _REGISTRY_KEYS:
+        raise ValueError(f"Registry {path} must have exact keys {sorted(_REGISTRY_KEYS)}")
     if raw["schema_version"] != SCHEMA_VERSION:
         raise ValueError(f"Unsupported tombstone schema_version: {raw['schema_version']!r}")
-    bucket = _require_text(raw["bucket"], "bucket")
-    if "/" in bucket or any(ch.isspace() for ch in bucket):
-        raise ValueError(f"Invalid bucket name: {bucket!r}")
+    bucket = _resolve_bucket(_require_text(raw["bucket"], "bucket"), env={})
     base_url = _require_text(raw["public_base_url"], "public_base_url").rstrip("/")
     if not base_url.startswith(("https://", "http://")) or any(ch.isspace() for ch in base_url):
         raise ValueError(f"Invalid public_base_url: {base_url!r}")
     if not isinstance(raw["tombstones"], list):
         raise TypeError("tombstones must be a JSON list")
-
     seen_keys: set[str] = set()
     parsed: list[PrivacyTombstone] = []
     for idx, entry in enumerate(raw["tombstones"]):
         p = f"tombstones[{idx}]"
-        if not isinstance(entry, dict) or set(entry.keys()) != _ENTRY_KEYS:
+        if not isinstance(entry, dict) or set(entry) != _ENTRY_KEYS:
             raise ValueError(f"{p} must have exact keys {sorted(_ENTRY_KEYS)}")
         key = _validate_remote_key(entry["remote_key"], f"{p}.remote_key")
         if key in seen_keys:
@@ -108,10 +135,8 @@ def _parse_registry(path: Path) -> tuple[dict[str, str], tuple[PrivacyTombstone,
         seen_keys.add(key)
         sha = _validate_hex64(entry["sha256"], f"{p}.sha256")
         sup = _validate_hex64(entry["superseded_by_release"], f"{p}.superseded_by_release")
-        table = _require_text(entry["table"], f"{p}.table")
-        ref = _require_text(entry["issue_ref"], f"{p}.issue_ref")
-        reason = _require_text(entry["reason"], f"{p}.reason")
-        parsed.append(PrivacyTombstone(key, sha, table, ref, reason, sup))
+        vals = (_require_text(entry[k], f"{p}.{k}") for k in ("table", "issue_ref", "reason"))
+        parsed.append(PrivacyTombstone(key, sha, *vals, sup))
     return {"bucket": bucket, "public_base_url": base_url}, tuple(parsed)
 
 
@@ -123,11 +148,9 @@ def load_tombstones(path: Path = TOMBSTONES_PATH) -> tuple[PrivacyTombstone, ...
 def check_no_tombstoned_members(
     tables: Iterable[Mapping[str, Any]], tombstones: Sequence[PrivacyTombstone]
 ) -> list[str]:
-    """Return errors for any table member matching a tombstoned remote_key or sha256."""
-    by_key = {item.remote_key: item for item in tombstones}
-    by_sha: dict[str, PrivacyTombstone] = {}
-    for item in tombstones:
-        by_sha.setdefault(item.sha256, item)
+    """Return errors for any member matching a tombstoned remote_key, url path, or sha256."""
+    by_key = {_norm_key(item.remote_key): item for item in tombstones}
+    by_sha = {_norm_sha(item.sha256): item for item in reversed(tombstones)}
     errors: list[str] = []
     for table in tables:
         name = table.get("contract_object") or table.get("table_name") or "<unknown>"
@@ -135,21 +158,31 @@ def check_no_tombstoned_members(
             if not isinstance(member, Mapping):
                 errors.append(f"{name}: invalid non-mapping member entry")
                 continue
-            key, sha = member.get("remote_key"), member.get("sha256")
-            if isinstance(key, str) and (hit := by_key.get(key)) is not None:
-                errors.append(f"{name}: member remote_key {key} is tombstoned ({hit.issue_ref})")
-            elif isinstance(sha, str) and (hit := by_sha.get(sha)) is not None:
-                errors.append(f"{name}: member sha256 {sha} is tombstoned ({hit.issue_ref})")
+            for field in ("remote_key", "url"):
+                raw_val = member.get(field)
+                if not isinstance(raw_val, str) or not raw_val.strip():
+                    continue
+                target = urlparse(raw_val).path if field == "url" else raw_val
+                try:
+                    norm_k = _norm_key(target)
+                except ValueError as exc:
+                    errors.append(f"{name}: invalid member {field} {raw_val!r}: {exc}")
+                else:
+                    if (hit := by_key.get(norm_k)) is not None:
+                        errors.append(f"{name}: {field} {norm_k} is tombstoned ({hit.issue_ref})")
+            sha = member.get("sha256")
+            if isinstance(sha, str) and sha.strip() and (hit := by_sha.get(_norm_sha(sha))):
+                errors.append(f"{name}: sha256 {_norm_sha(sha)} is tombstoned ({hit.issue_ref})")
     return errors
 
 
 def _default_transport(
     method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float
 ) -> tuple[int, dict[str, str], bytes]:
-    req_headers = {**headers, "Accept-Encoding": "identity"}
-    req_headers.setdefault("User-Agent", USER_AGENT)
+    hdrs = {**headers, "Accept-Encoding": "identity"}
+    hdrs.setdefault("User-Agent", USER_AGENT)
     with httpx.Client(follow_redirects=False, timeout=timeout) as client:
-        resp = client.request(method, url, headers=req_headers, content=body)
+        resp = client.request(method, url, headers=hdrs, content=body)
         return resp.status_code, dict(resp.headers), resp.content
 
 
@@ -162,24 +195,17 @@ def verify_tombstones_absent(
 ) -> list[str]:
     """Fail closed unless both HEAD and GET return HTTP 404 for every tombstoned object."""
     send, root = transport or _default_transport, base_url.rstrip("/")
-    headers = {"Cache-Control": "no-cache", "User-Agent": USER_AGENT}
-    errors: list[str] = []
+    hdrs, errors = {"Cache-Control": "no-cache", "User-Agent": USER_AGENT}, []
     for item in tombstones:
         url = f"{root}/{quote(item.remote_key, safe='/')}"
         for method in ("HEAD", "GET"):
             try:
-                status, _, _ = send(method, url, dict(headers), None, timeout)
+                status, _, _ = send(method, url, dict(hdrs), None, timeout)
             except (httpx.HTTPError, OSError, RuntimeError, TimeoutError) as exc:
-                errors.append(
-                    f"{item.table} ({item.issue_ref}): {method} {item.remote_key} "
-                    f"failed: {type(exc).__name__}"
-                )
-                continue
-            if status != 404:
-                errors.append(
-                    f"{item.table} ({item.issue_ref}): {method} {item.remote_key} "
-                    f"returned HTTP {status} (expected 404)"
-                )
+                errors.append(f"{item.table}: {method} {item.remote_key} ({type(exc).__name__})")
+            else:
+                if status != 404:
+                    errors.append(f"{item.table}: {method} {item.remote_key} HTTP {status} != 404")
     return errors
 
 
@@ -194,30 +220,29 @@ def purge_tombstones(
     dry_run: bool = True,
 ) -> dict[str, Any]:
     """Refuse live overlap, optionally delete tombstoned objects and purge CDN, then verify 404."""
+    if not live_member_keys or not live_member_sha256s:
+        raise ValueError("Refusing tombstone purge; live member safety sets must be non-empty.")
+    live_keys = {_norm_key(k) for k in live_member_keys}
+    live_shas = {_norm_sha(s) for s in live_member_sha256s}
     conflicts = [
-        f"{t.table} ({t.issue_ref}): {t.remote_key} (sha256={t.sha256})"
+        f"{t.table}: {t.remote_key}"
         for t in tombstones
-        if t.remote_key in live_member_keys or t.sha256 in live_member_sha256s
+        if _norm_key(t.remote_key) in live_keys or _norm_sha(t.sha256) in live_shas
     ]
     if conflicts:
-        msg = "Refusing tombstone purge; live release still references tombstoned objects:\n"
-        raise ValueError(msg + "\n".join(conflicts))
-    keys = [item.remote_key for item in tombstones]
-    base = {"would_delete": [], "deleted": [], "cdn_purged": False, "verification_errors": []}
+        raise ValueError("Refusing purge; live release still references:\n" + "\n".join(conflicts))
+    keys = [t.remote_key for t in tombstones]
+    res: dict[str, Any] = {"dry_run": dry_run, "would_delete": [], "deleted": []}
+    res |= {"cdn_purged": False, "verification_errors": []}
     if dry_run:
-        return base | {"dry_run": True, "would_delete": keys}
-    deleted: list[str] = []
-    for key in keys:
-        delete_object(key)
-        deleted.append(key)
+        return res | {"would_delete": keys}
+    deleted = [k for k in keys if (delete_object(k) is None or True)]
     cdn_purged = bool(keys and cdn_purge is not None)
     if cdn_purged and cdn_purge is not None:
         cdn_purge(keys)
     if errors := list(public_verify(tombstones)):
-        raise RuntimeError(
-            "Tombstone purge finished but public verification failed:\n" + "\n".join(errors)
-        )
-    return base | {"dry_run": False, "deleted": deleted, "cdn_purged": cdn_purged}
+        raise RuntimeError("Tombstone purge public verification failed:\n" + "\n".join(errors))
+    return res | {"deleted": deleted, "cdn_purged": cdn_purged}
 
 
 def fetch_live_member_sets(
@@ -229,40 +254,63 @@ def fetch_live_member_sets(
     timeout: float = 30.0,
 ) -> tuple[str, set[str], set[str]]:
     """Re-read live current.json and release.manifest.json read-only to build safety sets."""
-    root = base_url.rstrip("/")
-    headers = {"Cache-Control": "no-cache", "User-Agent": USER_AGENT}
+    root, hdrs = base_url.rstrip("/"), {"Cache-Control": "no-cache", "User-Agent": USER_AGENT}
 
-    def get_json(key: str) -> Any:
+    def get_bytes(key: str) -> bytes:
         url = f"{root}/{quote(key, safe='/')}"
-        status, _, body = transport("GET", url, headers, None, timeout)
+        status, _, body = transport("GET", url, dict(hdrs), None, timeout)
         if status != 200:
             raise RuntimeError(f"Failed to read live {key}: HTTP {status}")
-        return json.loads(body)
+        return body
 
-    release_id = get_json(pointer_key)["release_id"]
-    manifest = get_json(f"{release_prefix.rstrip('/')}/{release_id}/catalog/release.manifest.json")
-    members = [m for t in manifest["logical_tables"] for m in t["members"]]
-    return release_id, {m["remote_key"] for m in members}, {m["sha256"] for m in members}
+    ptr = json.loads(get_bytes(pointer_key))
+    if not isinstance(ptr, dict):
+        raise TypeError("Live pointer payload must be a JSON object")
+    rid = _validate_hex64(ptr.get("release_id"), "pointer.release_id")
+    rm = ptr.get("release_manifest")
+    if rm is not None and not isinstance(rm, dict):
+        raise RuntimeError("Live pointer release_manifest must be a JSON object")
+    raw_mk = rm.get("remote_key") if isinstance(rm, dict) else None
+    fallback = f"{release_prefix.rstrip('/')}/{rid}/catalog/release.manifest.json"
+    man_key = _norm_key(raw_mk) if isinstance(raw_mk, str) and raw_mk.strip() else fallback
+    if not _SAFE_REL_RE.fullmatch(man_key) or man_key.endswith("/"):
+        raise RuntimeError(f"Invalid live manifest key: {man_key!r}")
+    man_raw = get_bytes(man_key)
+    if isinstance(rm, dict) and rm.get("sha256") is not None:
+        exp = _norm_sha(rm["sha256"]) if isinstance(rm["sha256"], str) else ""
+        if not _HEX64_RE.fullmatch(exp) or hashlib.sha256(man_raw).hexdigest() != exp:
+            raise RuntimeError(f"Live manifest SHA-256 mismatch for {man_key}")
+    manifest = json.loads(man_raw)
+    if not isinstance(manifest, dict) or manifest.get("release_id") != rid:
+        raise RuntimeError("Live manifest release_id does not match pointer release_id")
+    if not isinstance(tables := manifest.get("logical_tables"), list):
+        raise TypeError("Live manifest logical_tables must be a JSON list")
+    members = [m for t in tables if isinstance(t, dict) for m in t.get("members", ())]
+    live_keys = {_norm_key(v) for m in members if isinstance(v := m.get("remote_key"), str)}
+    live_shas = {_norm_sha(v) for m in members if isinstance(v := m.get("sha256"), str)}
+    if not live_keys or not live_shas:
+        raise RuntimeError("Live manifest produced empty member safety sets")
+    return rid, live_keys, live_shas
 
 
 def _build_r2_deleter(bucket: str, env: Mapping[str, str] = os.environ) -> Callable[[str], None]:
-    admin_raw, acct_id = env.get("R2_ADMIN_TOKEN", ""), env.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    if admin_raw.strip() and acct_id:
-        token = _validate_header_token(admin_raw, "R2_ADMIN_TOKEN")
+    admin, acct_id = env.get("R2_ADMIN_TOKEN", ""), env.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    if admin.strip() and acct_id:
+        tok = _validate_token(admin, "R2_ADMIN_TOKEN")
         acct, bkt = quote(acct_id, safe=""), quote(bucket, safe="")
         base = f"https://api.cloudflare.com/client/v4/accounts/{acct}/r2/buckets/{bkt}/objects"
-        headers = {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}
+        hdrs = {"Authorization": f"Bearer {tok}", "User-Agent": USER_AGENT}
 
         def delete_rest(key: str) -> None:
             with httpx.Client(follow_redirects=False, timeout=30.0) as client:
-                resp = client.delete(f"{base}/{quote(key, safe='/')}", headers=headers)
+                resp = client.delete(f"{base}/{quote(key, safe='/')}", headers=hdrs)
             if resp.status_code not in (200, 204, 404):
                 raise RuntimeError(f"R2 REST DELETE failed for {key}: HTTP {resp.status_code}")
 
         return delete_rest
     s3_vars = ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
-    if all(env.get(name, "").strip() for name in s3_vars):
-        ep, ak, sk = (env[name].strip() for name in s3_vars)
+    if all(env.get(n, "").strip() for n in s3_vars):
+        ep, ak, sk = (env[n].strip() for n in s3_vars)
         adapter = R2S3StorageAdapter(
             bucket=bucket,
             endpoint_url=ep,
@@ -279,36 +327,33 @@ def _build_r2_deleter(bucket: str, env: Mapping[str, str] = os.environ) -> Calla
                     raise
 
         return delete_s3
-    raise RuntimeError(
-        "Missing R2 delete credentials: set R2_ADMIN_TOKEN+CLOUDFLARE_ACCOUNT_ID "
-        "or R2_ENDPOINT+R2_ACCESS_KEY_ID+R2_SECRET_ACCESS_KEY."
-    )
+    raise RuntimeError("Missing R2 delete credentials for tombstone purge.")
 
 
 def _build_cdn_purger(
     public_base_url: str, env: Mapping[str, str] = os.environ
 ) -> Callable[[list[str]], None] | None:
-    zone_id, token_raw = (
-        env.get("CLOUDFLARE_ZONE_ID", "").strip(),
-        env.get("CLOUDFLARE_API_TOKEN", ""),
-    )
-    if not (zone_id and token_raw.strip()):
+    zone, tok_raw = env.get("CLOUDFLARE_ZONE_ID", "").strip(), env.get("CLOUDFLARE_API_TOKEN", "")
+    if not (zone and tok_raw.strip()):
         return None
-    token = _validate_header_token(token_raw, "CLOUDFLARE_API_TOKEN")
-    endpoint = f"https://api.cloudflare.com/client/v4/zones/{quote(zone_id, safe='')}/purge_cache"
-    headers = {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}
+    tok = _validate_token(tok_raw, "CLOUDFLARE_API_TOKEN")
+    url = f"https://api.cloudflare.com/client/v4/zones/{quote(zone, safe='')}/purge_cache"
+    hdrs = {"Authorization": f"Bearer {tok}", "User-Agent": USER_AGENT}
     root = public_base_url.rstrip("/")
 
     def purge(keys: list[str]) -> None:
-        urls = [f"{root}/{quote(key, safe='/')}" for key in keys]
+        urls = [f"{root}/{quote(k, safe='/')}" for k in keys]
         with httpx.Client(follow_redirects=False, timeout=30.0) as client:
             for idx in range(0, len(urls), _CF_PURGE_BATCH_SIZE):
-                resp = client.post(
-                    endpoint,
-                    headers=headers,
-                    json={"files": urls[idx : idx + _CF_PURGE_BATCH_SIZE]},
-                )
-                if resp.status_code != 200 or not resp.json().get("success", False):
+                body = {"files": urls[idx : idx + _CF_PURGE_BATCH_SIZE]}
+                resp = client.post(url, headers=hdrs, json=body)
+                if resp.status_code != 200:
+                    raise RuntimeError(f"Cloudflare purge_cache failed: HTTP {resp.status_code}")
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    raise RuntimeError(f"purge_cache non-JSON: HTTP {resp.status_code}") from exc
+                if not isinstance(data, dict) or data.get("success") is not True:
                     raise RuntimeError(f"Cloudflare purge_cache failed: HTTP {resp.status_code}")
 
     return purge
@@ -332,22 +377,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Verified {len(tombstones)} tombstoned object(s) return HTTP 404 on HEAD and GET.")
         return 0
     dest = json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))["destination"]
-    release_id, live_keys, live_shas = fetch_live_member_sets(
-        base_url=base_url,
-        pointer_key=dest["pointer_key"],
-        release_prefix=dest["release_prefix"],
+    rid, live_keys, live_shas = fetch_live_member_sets(
+        base_url=base_url, pointer_key=dest["pointer_key"], release_prefix=dest["release_prefix"]
     )
-    bucket = os.environ.get("R2_BUCKET_NAME", "").strip() or meta["bucket"]
+    deleter = _build_r2_deleter(_resolve_bucket(meta["bucket"])) if args.purge else lambda _k: None
     result = purge_tombstones(
         tombstones,
         live_member_keys=live_keys,
         live_member_sha256s=live_shas,
-        delete_object=_build_r2_deleter(bucket) if args.purge else (lambda _key: None),
+        delete_object=deleter,
         public_verify=lambda items: verify_tombstones_absent(items, base_url=base_url),
         cdn_purge=_build_cdn_purger(base_url) if args.purge else None,
         dry_run=not args.purge,
     )
-    print(json.dumps({"live_release_id": release_id, **result}, indent=2))
+    print(json.dumps({"live_release_id": rid, **result}, indent=2))
     return 0
 
 
