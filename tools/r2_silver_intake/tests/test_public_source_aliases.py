@@ -72,7 +72,10 @@ def _row(key: str, flag: Any = False) -> dict[str, Any]:
 def test_raw_taxonomy_and_ocr_deny_aliases_before_resume(key: str) -> None:
     assert classify_raw_object_disposition(key).disposition == RING1
     candidates, skipped = select_ocr_candidates(
-        pd.DataFrame([_row(key)]), source_catalog={}, already_processed_keys={key}
+        pd.DataFrame([_row(key)]),
+        source_catalog={},
+        allow_empty_catalog=True,
+        already_processed_keys={key},
     )
     assert not candidates
     assert skipped == [{"r2_key": key, "reason": RING1}]

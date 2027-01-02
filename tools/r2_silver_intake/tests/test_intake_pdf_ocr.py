@@ -633,7 +633,9 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
     ).to_parquet(sum_pq_2, index=False)
 
     combined_df = load_pdf_summary_frames([sum_pq_1, sum_pq_2])
-    cands, pre_skipped = select_ocr_candidates(combined_df, source_catalog={})
+    cands, pre_skipped = select_ocr_candidates(
+        combined_df, source_catalog={}, allow_empty_catalog=True
+    )
     assert [c["source_r2_key"] for c in cands] == [
         "raw/co/appendix.pdf",
         "raw/co/audit_b.pdf",
@@ -658,6 +660,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
         client=fake_client,  # type: ignore[arg-type]
         stage_dir=stage_dir,
         source_catalog={},
+        allow_empty_catalog=True,
         engine=engine,
         fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
         fast_ocr_backend="apple-vision",
@@ -681,6 +684,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
         client=fake_client,  # type: ignore[arg-type]
         stage_dir=stage_dir,
         source_catalog={},
+        allow_empty_catalog=True,
         engine=engine,
         fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
         fast_ocr_backend="apple-vision",
@@ -750,7 +754,15 @@ def test_normalize_r2_pdf_ocr_cli_main_repeatable_summary_and_flags(tmp_path: Pa
     sum_pq_2 = tmp_path / "s2.parquet"
     schema_pq = tmp_path / "schema_catalog.parquet"
     pd.DataFrame(
-        [{"r2_key": "raw/tier-bc-harvests/tier4_co/audit_2024.pdf", "allow_public_silver": True}]
+        [
+            {
+                "r2_key": "raw/tier-bc-harvests/tier4_co/audit_2024.pdf",
+                "license_class": "public_domain_state",
+                "route": "pdf_needs_ocr",
+                "quarantine_reason": "ocr_required",
+                "pii_columns_json": "[]",
+            }
+        ]
     ).to_parquet(schema_pq, index=False)
     pd.DataFrame(
         [_make_summary_row("raw/tier-bc-harvests/tier4_co/audit_2024.pdf", sha256="e" * 64)],
@@ -955,6 +967,7 @@ def test_normalize_r2_pdf_ocr_s1_remap_and_empty_derived_from_provenance(
     cands, pre_skipped = select_ocr_candidates(
         rows_df,
         source_catalog={},
+        allow_empty_catalog=True,
         extra_quarantine={fl_remap_pdf: "MISLABELED_STATE"},
     )
     assert [c["source_r2_key"] for c in cands] == sorted([fl_remap_pdf, in_remap_pdf])
@@ -969,6 +982,7 @@ def test_normalize_r2_pdf_ocr_s1_remap_and_empty_derived_from_provenance(
         client=_FakeR2Client({}),  # type: ignore[arg-type]
         stage_dir=stage_empty,
         source_catalog={},
+        allow_empty_catalog=True,
         engine=engine,
         fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
         fast_ocr_backend="apple-vision",
@@ -1013,6 +1027,7 @@ def test_normalize_r2_pdf_ocr_s1_remap_and_empty_derived_from_provenance(
         client=_FakeR2Client({fl_remap_pdf: scan_pdf.read_bytes()}),  # type: ignore[arg-type]
         stage_dir=stage_remap,
         source_catalog={},
+        allow_empty_catalog=True,
         engine=engine,
         fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
         fast_ocr_backend="apple-vision",

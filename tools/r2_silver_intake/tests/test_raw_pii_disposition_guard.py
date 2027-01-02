@@ -145,7 +145,7 @@ def test_multipart_pdf_parts_explicitly_skipped_and_marker_classifications() -> 
         ],
         columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS),
     )
-    cands, pre_skipped = select_ocr_candidates(df, source_catalog={})
+    cands, pre_skipped = select_ocr_candidates(df, source_catalog={}, allow_empty_catalog=True)
     assert [c["source_r2_key"] for c in cands] == [normal_key]
     assert pre_skipped == [{"r2_key": part_key, "reason": "multipart_pdf_unsupported"}]
 
@@ -402,6 +402,7 @@ sys.exit(0)
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
         source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim_clean,
         fast_ocr_backend="apple-vision",
@@ -421,6 +422,7 @@ sys.exit(0)
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
         source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim_zero,
         fast_ocr_backend="apple-vision",
@@ -447,6 +449,7 @@ sys.exit(0)
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
         source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim_pii,
         fast_ocr_backend="apple-vision",
@@ -471,6 +474,7 @@ sys.exit(0)
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
         source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim_clean,
         fast_ocr_backend="apple-vision",
@@ -493,6 +497,7 @@ sys.exit(0)
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
         source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim_clean,
         fast_ocr_backend="apple-vision",

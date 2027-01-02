@@ -221,6 +221,7 @@ def run_pdf_ocr_batch(
     keep_local: bool = True,
     schema_catalog_path: Path | None = None,
     source_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    allow_empty_catalog: bool = False,
     extra_quarantine: dict[str, str] | None = None,
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
@@ -233,6 +234,11 @@ def run_pdf_ocr_batch(
         if source_catalog is not None
         else load_source_catalog(schema_catalog_path, client=client)
     )
+    if not eff_catalog and not allow_empty_catalog:
+        raise ValueError(
+            "source_catalog must be non-empty for public OCR candidate selection "
+            "(pass a populated schema_catalog.parquet or allow_empty_catalog=True in tests)."
+        )
 
     stage_dir.mkdir(parents=True, exist_ok=True)
     assert_disk_headroom(stage_dir, min_free_gib=min_free_gib)
@@ -264,6 +270,7 @@ def run_pdf_ocr_batch(
     candidates, pre_skipped = select_ocr_candidates(
         summary_df,
         source_catalog=eff_catalog,
+        allow_empty_catalog=allow_empty_catalog,
         extra_quarantine=extra_quarantine,
         completed_resume_keys=completed_resume_keys,
         ocr_engine=extractor_tool,

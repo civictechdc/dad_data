@@ -30,6 +30,7 @@ def test_selector_denies_restricted_keys_before_resume_and_limit(resume: bool) -
     candidates, skipped = select_ocr_candidates(
         pd.DataFrame(rows),
         source_catalog={},
+        allow_empty_catalog=True,
         already_processed_keys=set(RESTRICTED) if resume else set(),
         limit=1,
     )
@@ -86,7 +87,9 @@ def test_resume_evicts_held_sources_from_ocr_output_and_receipts(
                 tables_filename="pdf_ocr_tables.parquet",
                 **opts,
             )
-        return run_pdf_ocr_batch(frame, stage_dir=tmp_path, source_catalog={}, **opts)
+        return run_pdf_ocr_batch(
+            frame, stage_dir=tmp_path, source_catalog={}, allow_empty_catalog=True, **opts
+        )
 
     assert run(pd.DataFrame([row]), False)["summary"]["total_silver_documents"] == 1
     assert len(pd.read_parquet(out / "pdf_ocr_tables.parquet")) == 2
@@ -118,7 +121,10 @@ def test_reviewed_pdf_remap_cannot_override_nested_license_denial() -> None:
     row = _make_summary_row(key, sha256="a" * 64)
     row["raw_sources"] = [{"license_class": PRIVATE_RESTRICTED_LICENSE}]
     candidates, skips = select_ocr_candidates(
-        pd.DataFrame([row]), source_catalog={}, include_all_pdfs=True
+        pd.DataFrame([row]),
+        source_catalog={},
+        allow_empty_catalog=True,
+        include_all_pdfs=True,
     )
     assert not candidates
     assert skips == [{"r2_key": key, "reason": "restricted_license"}]

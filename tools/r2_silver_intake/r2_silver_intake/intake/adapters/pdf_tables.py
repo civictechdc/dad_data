@@ -20,6 +20,7 @@ import subprocess
 import time
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 
@@ -499,6 +500,14 @@ _SUMMARY_INT_LIST_COLUMNS: tuple[str, ...] = (
 )
 
 
+def _normalize_int_list_cell(val: Any) -> list[int] | None:
+    if isinstance(val, (list, tuple)):
+        return [int(x) for x in val]
+    if isinstance(val, np.ndarray) and val.ndim > 0:
+        return [int(x) for x in val.tolist()]
+    return None
+
+
 def build_pdf_summary_frame(summaries: Sequence[dict[str, Any]]) -> pd.DataFrame:
     """Build a canonical 22-column PDF summary frame without float64-NaN list crashes."""
     cols = list(PDF_DOCUMENT_SUMMARY_COLUMNS)
@@ -507,10 +516,7 @@ def build_pdf_summary_frame(summaries: Sequence[dict[str, Any]]) -> pd.DataFrame
     df = pd.DataFrame(summaries, columns=cols)
     for col in _SUMMARY_INT_LIST_COLUMNS:
         df[col] = pd.Series(
-            [
-                [int(x) for x in v] if isinstance(v, (list, tuple)) else None
-                for v in df[col].tolist()
-            ],
+            [_normalize_int_list_cell(v) for v in df[col].tolist()],
             index=df.index,
             dtype=object,
         )
