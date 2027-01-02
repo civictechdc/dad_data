@@ -149,7 +149,8 @@ function makeBaseIndex(overrides: Partial<SearchIndex> = {}): SearchIndex {
     ],
     vcus: [
       {
-        name: 'Hartford Town',
+        name: 'Hartford',
+        surveyName: 'Hartford Town',
         base: 'hartford',
         stateAbbr: 'CT',
         geoId: 'CT_37000',

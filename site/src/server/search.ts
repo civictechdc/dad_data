@@ -15,6 +15,7 @@ export interface SearchIndex {
   vcus?: Array<{
     name: string;
     base: string;
+    surveyName?: string;
     stateAbbr: string;
     geoId: string;
     grain: string | null;
@@ -290,7 +291,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       const vcuSt = v.stateAbbr.toLowerCase();
       const vcuStateName = STATE_NAME_BY_ABBR.get(v.stateAbbr.toUpperCase()) ?? '';
       const vcuStateNameNorm = normalizeExact(vcuStateName);
-      const vcuNameNorm = normalizeExact(v.name);
+      const vcuNameNorm = normalizeExact(v.surveyName ?? v.name);
       const vcuBaseNorm = normalizeExact(v.base);
       const qualified =
         (vcuBaseNorm.length > 0 &&
@@ -302,7 +303,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
         vcuNameNorm === qNorm ||
         (vcuBaseNorm.length > 0 && vcuBaseNorm === qNorm) ||
         qualified;
-      const matched = exact || matchesText(`${v.name} ${v.base} ${vcuStateName} ${v.stateAbbr} ${v.geoId}`);
+      const matched = exact || matchesText(`${v.surveyName ?? v.name} ${v.base} ${vcuStateName} ${v.stateAbbr} ${v.geoId}`);
       if (!matched) return null;
       const grainLabel = v.grain
         ? v.grain.replace(/_/g, ' ').replace(/^\w/, (ch) => ch.toUpperCase())

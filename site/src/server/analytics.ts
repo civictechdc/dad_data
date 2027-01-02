@@ -605,6 +605,15 @@ export function formatVcuDisplayName(
   return toTitleCaseCounty(s);
 }
 
+/** These states add the kind of place to every name in the survey. */
+const NAMES_WITH_KIND = new Set(['CT', 'IL', 'MA', 'RI']);
+
+/** "Boston City" is Boston, and "Hartford Town" is Hartford. The page says what kind of place it is. */
+export const shortPlaceName = (displayName: string, stateAbbr: string): string =>
+  NAMES_WITH_KIND.has(stateAbbr) ? displayName.replace(/ (City|Town)$/, '') : displayName;
+
+export const officeName = (office: { name: string; stateAbbr: string }): string => shortPlaceName(office.name, office.stateAbbr);
+
 /**
  * Extracts a normalized municipal base name for exact-match VCU search ranking
  * (e.g., "Boston City" -> "boston", "City of Milwaukee" -> "milwaukee",

@@ -17,7 +17,7 @@ const all = new Map([
   ['a', [everyone, removals, mail]],
   ['b', [everyone]],
 ]);
-const asked = (row: string, name: string, columns: string[]): Asked => ({ office: { surveyRow: row, name }, columns });
+const asked = (row: string, name: string, columns: string[]): Asked => ({ office: { surveyRow: row, name, stateAbbr: 'FL' }, columns });
 
 test('a page gets the comments on the questions behind its marked numbers, the office’s own words first', () => {
   const found = commentsOn(all, [asked('a', 'Flagler County', columnsBehind(['removed']))], true);

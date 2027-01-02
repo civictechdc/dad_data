@@ -252,7 +252,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
     for (const v of vcus) {
       if (
         qFilter &&
-        !`${v.jurisdictionName} ${normalizeVcuSearchBaseName(v.jurisdictionName)} ${v.stateAbbr} ${v.canonicalGeoId}`
+        !`${v.surveyName ?? v.jurisdictionName} ${normalizeVcuSearchBaseName(v.jurisdictionName)} ${v.stateAbbr} ${v.canonicalGeoId}`
           .toLowerCase()
           .includes(qFilter)
       ) {

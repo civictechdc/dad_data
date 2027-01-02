@@ -711,6 +711,8 @@ export interface VcuJurisdictionRow {
   stateAbbr: string;
   canonicalGeoId: string;
   jurisdictionName: string;
+  /** The name in the survey, where it says more: "Boston City" for Boston. */
+  surveyName?: string;
   countyFips: string | null;
   primaryCountyFips?: string | null;
   vcuAdminGrain: string | null;

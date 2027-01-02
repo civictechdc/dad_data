@@ -2,7 +2,7 @@
 // comments under each group of questions. A page quotes them, because an office can be wrong about its number too.
 // The comments are the public table survey_office_comments, which also says which numbers each one is about.
 
-import { cleanNumeric, str } from './analytics.js';
+import { cleanNumeric, officeName, str } from './analytics.js';
 import { doubtfulForYear } from './doubtful-numbers.js';
 import { covers } from './errata-match.js';
 import { columnsBehind, type HeldCount } from './held-back.js';
@@ -81,7 +81,7 @@ export async function commentsOfStates(
 
 /** An office and the survey columns of its marked numbers. */
 export interface Asked {
-  office: Pick<Office, 'surveyRow' | 'name'>;
+  office: Pick<Office, 'name' | 'stateAbbr' | 'surveyRow'>;
   columns: readonly string[];
 }
 
@@ -93,7 +93,7 @@ export function commentsOn(all: Map<string, Comment[]>, asked: readonly Asked[],
       if (!isAbout(numbers, columns)) continue;
       const key = `${comment.questions}|${comment.words}`;
       const same = found.get(key) ?? { ...comment, offices: [] };
-      if (!isOneOffice && !same.offices.includes(office.name)) same.offices.push(office.name);
+      if (!isOneOffice && !same.offices.includes(officeName(office))) same.offices.push(officeName(office));
       found.set(key, same);
     }
   }
