@@ -6,6 +6,7 @@ import { BEHIND_WORKER_RATE, computeStateMetric, getMetricFromCounty, getMetricF
 import { exportExploreCsv, getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getFindingById, getFindingsList, getQuestionDetail, getStateDetail, getTopicDetail } from './data-service.js';
 import { loadParquetTable } from './ddk-client.js';
 import { isChecked, isRateKey, isStatewideForRate, partOf, RATES, whyUnusable, type Metric, type RateKey } from './offices.js';
+import { rejectedForReasons } from './provisional-reasons.js';
 import { coverageOf, MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_STATE_COVERAGE } from './state-rate-math.js';
 
 const RATE_KEYS = Object.keys(RATES) as RateKey[];
@@ -304,6 +305,22 @@ test('the provisional ballot counts say what they count, and agree with each oth
   assert.match(votes.detail, /^Of 1\.7M provisional ballots that offices decided on/);
   const question = (await getQuestionDetail('provisional'))!.kpis.find((k) => k.label === votes.label)!;
   assert.deepEqual([question.value, question.detail], [votes.value, votes.detail]);
+});
+
+test('the reasons for rejected provisional ballots are shown for the country and on a county\'s finding', async () => {
+  const panel = (await getTopicDetail('votes'))!.panels.find((p) => p.id === 'provisional-reasons')!;
+  // The survey's own report for 2024 says 52.2%, of the offices that gave reasons.
+  assert.deepEqual([panel.bars![0]!.label, Math.round(panel.bars![0]!.value * 20) / 20], ['Not registered in the state', 0.5]);
+  assert.ok(panel.bars!.reduce((sum, b) => sum + b.value, 0) > 0.97, 'the bars add up to all ballots but the rarest reasons');
+  assert.match(panel.note!, /^Covers 9\d% of the rejected ballots, .* It leaves out most or all of .*Mississippi/);
+  const { places, rejected } = rejectedForReasons(store, 2024);
+  assert.ok(places.every((p) => p.reasons.reduce((sum, r) => sum + r.count, 0) === p.rejected));
+  assert.ok(Math.abs(rejected / nationalRate(store, 2024, 'provisional_share_rejected').numerator! - 1) < 0.01);
+
+  const finding = (await getFindingById('provisional-04001-2024'))!;
+  assert.match(finding.subtitle, /The most common reason the county gave: about 34 in every 100 rejected ballots were cast in the wrong precinct\.$/);
+  assert.match(finding.context.find((n) => n.id === 'reasons')!.technicalDetail!, /^E3d wrong-precinct 443, .* of 1,287 rejected \(E3a\)/);
+  assert.ok(finding.unknowns.includes('Why each ballot was rejected, beyond the reasons the county reported.'));
 });
 
 test('Election Day registration counts D.C. by name and leaves out early voting only', async () => {

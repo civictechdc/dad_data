@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { mailReasonsByCounty, withUnusual } from './mail-reasons.js';
+import { provisionalReasonsByPlace } from './provisional-reasons.js';
 import { mailReasonShares } from './topic-pages.js';
 
 const office = <Counts extends Record<string, number>>(FIPSCode: string, Jurisdiction_Name: string, counts: Counts) =>
@@ -65,9 +66,27 @@ test('an unusual reason keeps its count and its mark, without a range once offic
   }
 });
 
+test('a place has reasons for its rejected provisional ballots only if they add up and none is on the list of corrections', () => {
+  const towns = [
+    office('5500100001', 'TOWN OF A', { prov_rej: 6, prov_rej_notreginstate: 6 }),
+    { ...office('5500100002', 'TOWN OF B', { prov_rej: 4, prov_rej_wrongprecinct: 1, prov_rej_oth1: 2, prov_rej_oth2: 1 }), prov_rej_oth1_str: 'REGISTERED LATE', prov_rej_oth2_str: '0' },
+  ];
+  const reasons = (rows: Array<Record<string, unknown>>, corrections: Array<Record<string, string>> = [], place = '55001') =>
+    provisionalReasonsByPlace(rows, corrections).get(place)?.reasons.map((r) => [r.key, r.count]) ?? null;
+  assert.deepEqual(reasons(towns), [['not-registered', 6], ['own:registered late', 2], ['wrong-precinct', 1], ['other', 1]], 'a 0 as the reason says nothing');
+  for (const wrong of [{ prov_rej: 5 }, { prov_rej_id: 1 }, { prov_rej_oth1: null }]) assert.equal(reasons([towns[0]!, { ...towns[1]!, ...wrong }]), null, JSON.stringify(wrong));
+  assert.equal(reasons([office('5500100001', 'TOWN OF A', { prov_rej: 0, prov_rej_notreginstate: 0 })]), null, 'nothing was rejected');
+  const line = { Year: '2024', State_Abbr: 'IL', FIPSCode: '5500100002', Jurisdiction_Name: 'TOWN OF B', canonical_geo_id: '5500100002', level: 'row', action: 'blank' };
+  assert.equal(reasons(towns, [{ ...line, columns: 'prov_rej_wrongprecinct' }]), null);
+  assert.equal(reasons(towns, [{ ...line, columns: 'mail_rej_late' }])!.length, 4);
+  // Alaska reports as one office, without a county.
+  const alaska = { ...office('0200000000', 'STATE OF ALASKA', { prov_rej: 3, prov_rej_id: 3 }), State_Abbr: 'AK', county_fips: null };
+  assert.deepEqual(reasons([alaska], [], 'AK'), [['no-id', 3]]);
+});
+
 test('each module that goes by the list of corrections can be the first to load', async () => {
   // The tests load the data service first. That hid that `blanked-numbers.ts` and `held-back.ts` each waited for the other.
   const load = (module: string) =>
     promisify(execFile)(process.execPath, ['--import', 'tsx', fileURLToPath(new URL(module, import.meta.url))], { cwd: new URL('../..', import.meta.url) });
-  await Promise.all(['./blanked-numbers.ts', './held-back.ts', './mail-reasons.ts', './topic-essays.ts'].map(load));
+  await Promise.all(['./blanked-numbers.ts', './held-back.ts', './mail-reasons.ts', './provisional-reasons.ts', './topic-essays.ts'].map(load));
 });

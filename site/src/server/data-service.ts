@@ -29,6 +29,7 @@ import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { loadMailReasonRows, partitionMailReasonsByCounty } from './mail-reasons.js';
+import { loadProvisionalReasonRows, provisionalReasonsByPlace } from './provisional-reasons.js';
 import { amongStates, tellRepeats } from './repeat-ballots.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
@@ -475,6 +476,7 @@ export interface CoreStoreTableInputs {
   languageHelp?: Array<Record<string, any>>;
   /** Rows of the survey table with every rejection reason, for the newest year. */
   mailReasonRows?: Array<Record<string, any>>;
+  provisionalReasonRows?: Array<Record<string, any>>;
   unusual?: UnusualByOffice;
   /** Survey numbers that the answer tables read as no answer. */
   unanswered?: Array<Record<string, any>>;
@@ -1349,6 +1351,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     countyYearMap,
     countiesByYear,
     countyHistoryByFips,
+    provisionalReasons: provisionalReasonsByPlace(inputs.provisionalReasonRows ?? []),
     vcuRows,
     vcuByStateYear,
     vcuByCountyYear,
@@ -1461,7 +1464,7 @@ export async function getCoreStore(): Promise<CoreStore> {
     ]);
 
     const newest = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
-    const [mailReasonRows, unusual] = await Promise.all([loadMailReasonRows(newest), loadUnusual(newest)]);
+    const [mailReasonRows, provisionalReasonRows, unusual] = await Promise.all([loadMailReasonRows(newest), loadProvisionalReasonRows(newest), loadUnusual(newest)]);
 
     const store = buildCoreStoreFromTables({
       catalog,
@@ -1495,6 +1498,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       turnoutGapRows,
       reportingTrend,
       mailReasonRows,
+      provisionalReasonRows,
       unusual,
     });
     if (store.availableYears.length === 0) throw new Error('No election years found in the county tables');
