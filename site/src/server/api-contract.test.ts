@@ -278,7 +278,7 @@ test('Presidential results list every state, and a state\'s counties, in alphabe
 test('Questions, Places, State, and County HTTP routes validate params and return 404 for invalid places', async () => {
   const equip = await getJson('/api/questions/equipment');
   assert.equal(equip.status, 200);
-  assert.equal(equip.body.kpis[0].value, '81');
+  assert.equal(equip.body.kpis[0].value, '67');
   assert.ok(equip.body.equipmentBreakdown.paperlessDiscrepancies.some((r: any) => r.stateAbbr === 'OK' && r.verifiedStandalone === 0 && r.verifiedHybrid === 77));
 
   const badQ = await getJson('/api/questions/nonexistent-topic');

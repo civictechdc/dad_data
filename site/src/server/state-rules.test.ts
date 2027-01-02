@@ -301,7 +301,7 @@ test('paperless machines are compared over time only where two years have a shar
     ({ statesByAbbr: states, mart5ByStateYear: new Map(rows), availableYears: [2024, 2022, 2020, 2018, 2016], equipmentYear: 2024 }) as unknown as Parameters<typeof paperlessThenAndNow>[0];
   // Texas left 2024 blank, so it is in neither count that year. A territory never counts.
   const both = store([['2016:LA', row(64, 64)], ['2016:TX', row(0, 254)], ['2024:LA', row(16, 64)], ['2024:TX', row(null, 254)], ['2024:PR', row(1, 1)]]);
-  assert.equal(paperlessThenAndNow(both), 'Of the offices that answered the federal survey, 20 in 100 had such machines in 2016 and 25 in 100 in 2024.');
+  assert.equal(paperlessThenAndNow(both), 'Of the offices that answered the federal survey, 20 in 100 had at least one machine without paper in 2016 and 25 in 100 in 2024.');
   assert.equal(paperlessThenAndNow(store([['2024:LA', row(16, 64)]])), '');
   assert.equal(paperlessThenAndNow(store([])), '');
 });

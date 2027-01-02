@@ -151,6 +151,20 @@ test('execution panel separates standalone vs hybrid paperless machines and keep
       { Year: 2024, State_Abbr: 'AR', verifier_standalone_paperless_dre_count: 0, verifier_hybrid_paperless_dre_count: 0, eavs_only_paperless_dre: 2, comparable_jurisdictions: 75, overall_agreement_rate: 0.97 },
       { Year: 2024, State_Abbr: 'OK', verifier_standalone_paperless_dre_count: 0, verifier_hybrid_paperless_dre_count: 77, eavs_only_paperless_dre: 0, comparable_jurisdictions: 77, overall_agreement_rate: 1 },
     ],
+    vvInventory: [
+      ...Array.from({ length: 64 }, (_, i) => ({
+        State_Abbr: 'LA', fips_10_digit: `22${String(i * 2 + 1).padStart(3, '0')}00000`,
+        verifier_ed_marking_method: 'DREs without VVPAT for all voters', verifier_has_paperless_dre: true,
+      })),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        State_Abbr: 'TX', fips_10_digit: `48${String(i * 2 + 1).padStart(3, '0')}00000`,
+        verifier_ed_marking_method: 'DREs without VVPAT for all voters', verifier_has_paperless_dre: true,
+      })),
+      ...Array.from({ length: 14 }, (_, i) => ({
+        State_Abbr: 'TX', fips_10_digit: `48${String((i + 10) * 2 + 1).padStart(3, '0')}00000`,
+        verifier_ed_marking_method: 'Ballot Marking Devices for all voters', verifier_has_paperless_dre: true,
+      })),
+    ],
   });
   const panel = (await auditabilityPanels(store, makeLoader({}))).find((p) => p.id === 'audit-checks-and-paperless');
   assert.ok(panel?.table);
@@ -160,7 +174,11 @@ test('execution panel separates standalone vs hybrid paperless machines and keep
   assert.deepEqual([...byState.keys()], ['Louisiana', 'Texas', 'Arkansas', 'North Carolina', 'Rhode Island', 'Nevada', 'Colorado']);
   assert.equal(byState.get('Oklahoma'), undefined);
   assert.equal(byState.get('Louisiana')?.[1]?.text, 'No law about a check');
+  assert.equal(byState.get('Louisiana')?.[2]?.text, '64');
+  assert.equal(byState.get('Louisiana')?.[2]?.sort, 64);
   assert.equal(byState.get('Louisiana')?.[3]?.missing, true);
+  assert.equal(byState.get('Texas')?.[2]?.text, '3, and 14 only for voters with a disability (1 more only in the federal survey)');
+  assert.equal(byState.get('Texas')?.[2]?.sort, 3);
   assert.equal(byState.get('Arkansas')?.[2]?.text, '0 in Verified Voting (2 only in the federal survey)');
   assert.equal(byState.get('North Carolina')?.[4]?.text, '75 votes');
   assert.equal(byState.get('North Carolina')?.[4]?.sort, undefined);
@@ -168,9 +186,34 @@ test('execution panel separates standalone vs hybrid paperless machines and keep
   assert.equal(byState.get('Nevada')?.[4]?.text, 'None');
   assert.equal(byState.get('Colorado')?.[3]?.text, '63 official reports in our archive');
   assert.equal(byState.get('Colorado')?.[4]?.missing, true);
+  assert.match(panel.text, /In 2024, voting in person left no paper record in 67 election offices of Louisiana and Texas\./);
   assert.match(panel.text, /whose checks of the 2024 count are in our data: Colorado, Nevada, North Carolina and Rhode Island\./);
   assert.match(panel.note ?? '', /doesn’t mean that nobody checked/);
   assert.match(panel.note ?? '', /Not counted here: Oklahoma \(77 offices\)/);
+
+  // Ordering must rank higher forAll above higher standalone-only counts (5 forAll/5 standalone ranks above 3 forAll/17 standalone).
+  const orderStore = makeStore({
+    vvDreAudit: [
+      { Year: 2024, State_Abbr: 'AR', verifier_standalone_paperless_dre_count: 5, verifier_hybrid_paperless_dre_count: 0, eavs_only_paperless_dre: 0, comparable_jurisdictions: 75, overall_agreement_rate: 1 },
+      { Year: 2024, State_Abbr: 'TX', verifier_standalone_paperless_dre_count: 17, verifier_hybrid_paperless_dre_count: 0, eavs_only_paperless_dre: 0, comparable_jurisdictions: 254, overall_agreement_rate: 1 },
+    ],
+    vvInventory: [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        State_Abbr: 'AR', fips_10_digit: `05${String(i * 2 + 1).padStart(3, '0')}00000`,
+        verifier_ed_marking_method: 'DREs without VVPAT for all voters',
+      })),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        State_Abbr: 'TX', fips_10_digit: `48${String(i * 2 + 1).padStart(3, '0')}00000`,
+        verifier_ed_marking_method: 'DREs without VVPAT for all voters',
+      })),
+      ...Array.from({ length: 14 }, (_, i) => ({
+        State_Abbr: 'TX', fips_10_digit: `48${String((i + 10) * 2 + 1).padStart(3, '0')}00000`,
+        verifier_ed_marking_method: 'Ballot Marking Devices for all voters', verifier_has_paperless_dre: true,
+      })),
+    ],
+  });
+  const orderPanel = (await auditabilityPanels(orderStore, makeLoader({}))).find((p) => p.id === 'audit-checks-and-paperless');
+  assert.deepEqual(orderPanel?.table?.rows.map((r) => [r[0]!.text, r[2]!.sort]), [['Arkansas', 5], ['Texas', 3]]);
 });
 
 test('Georgia panel prefers complete statewide over partial counties, keeps county-only rows, and guards partial net_diff (V5-11-M4)', async () => {

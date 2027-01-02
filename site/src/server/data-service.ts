@@ -1,5 +1,6 @@
 import { UNUSUAL } from '../inconsistent.js';
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
+import { paperlessAuditCsv } from './paperless.js';
 import { MART7_BASE_COLUMNS, MART7_FJC_OPTIONAL_COLUMNS } from './bench-context.js';
 import { CENSUS_MARGIN_COLUMNS, censusFacts, censusShares } from './census-shares.js';
 import { buildStateReportingSummary } from './reporting.js';
@@ -2472,37 +2473,7 @@ export async function exportFindingCsv(id: string): Promise<{ filename: string; 
   if (!finding) return null;
 
   if (id.startsWith('pattern-paperless-dre-audit-')) {
-    const headers = [
-      'state_abbr',
-      'state_name',
-      'comparable_jurisdictions',
-      'eavs_paperless_dre_count',
-      'verifier_standalone_paperless_dre_count',
-      'verifier_hybrid_paperless_dre_count',
-      'agree_paperless_dre',
-      'eavs_only_paperless_dre',
-      'verifier_only_paperless_dre',
-      'eavs_missing',
-      'discrepancy_count',
-      'overall_agreement_pct',
-    ];
-    const rows = buildDreAuditSummary(store).allRows
-      .map((r) => [
-        r.stateAbbr,
-        r.stateName,
-        r.comparableJurisdictions,
-        r.eavsPaperless,
-        r.verifiedStandalone,
-        r.verifiedHybrid,
-        r.agreePaperless,
-        r.eavsOnly,
-        r.verifierOnly,
-        r.eavsMissing,
-        r.discrepancyCount,
-        r.agreementPct,
-      ])
-      .sort((a, b) => Number(b[10] ?? 0) - Number(a[10] ?? 0));
-    return { filename: `data-and-democracy_${id}.csv`, csv: toCsv(headers, rows) };
+    return { filename: `data-and-democracy_${id}.csv`, csv: paperlessAuditCsv(buildDreAuditSummary(store)) };
   }
 
   if (finding.groupComparison) {

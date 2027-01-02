@@ -388,8 +388,9 @@ export function TopicPage({
                   </h3>
                   <p className="text-[14px] text-[var(--ink-soft)] m-0 mb-4">
                     We compare what offices told the federal survey with Verified Voting's own list. A
-                    machine without a paper record leaves nothing to check by hand. Machines used
-                    mainly by voters with disabilities, next to paper ballots, are counted separately.
+                    machine without a paper record leaves nothing to check by hand. An office counts
+                    even if only a few voters used one. Ballot scanners with a part that takes votes
+                    without paper, mainly for voters with disabilities, are counted separately.
                   </p>
                   <div className="table-scroll" tabIndex={0} role="region" aria-label="Machines without paper, by source">
                     <SortableTable
@@ -397,7 +398,7 @@ export function TopicPage({
                         { label: 'State', value: (d) => d.stateName },
                         { label: 'Federal survey', value: (d) => d.eavsPaperless },
                         { label: 'Verified Voting', value: (d) => d.verifiedStandalone },
-                        { label: 'Next to paper ballots', value: (d) => d.verifiedHybrid },
+                        { label: 'Part of a scanner', value: (d) => d.verifiedHybrid },
                         { label: "Don't match", value: (d) => (d.comparableJurisdictions === 0 && d.eavsMissing > 0 ? null : d.discrepancyCount) },
                         { label: 'Match', value: (d) => d.agreementPct },
                       ]}

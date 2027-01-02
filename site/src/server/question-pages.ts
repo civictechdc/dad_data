@@ -379,7 +379,7 @@ export function paperlessThenAndNow(store: Pick<CoreStore, 'statesByAbbr' | 'mar
   const known = paperlessSeries(store, years).filter((s) => s.value !== null);
   const [first, last] = [known[0], known.at(-1)];
   if (!first || !last || first === last) return '';
-  return `Of the offices that answered the federal survey, ${perHundredShort(first.value!)} had such machines in ${first.year} and ${perHundredShort(last.value!)} in ${last.year}.`;
+  return `Of the offices that answered the federal survey, ${perHundredShort(first.value!)} had at least one machine without paper in ${first.year} and ${perHundredShort(last.value!)} in ${last.year}.`;
 }
 
 /** Formats national county coverage while explicitly naming statewide-reporting states like Alaska (N4). */
@@ -419,11 +419,11 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
               : '');
     case 'equipment': {
       const load = computeQuantiles(t.counties.map((c) => c.votersPerPollworker))?.median ?? null;
-      const names = t.dre.standaloneStates.map((s) => s.stateName);
+      const names = t.dre.forAllStates.map((s) => s.stateName);
       return [
         load !== null ? `In ${t.yr}, the typical county had one poll worker for every ${Math.round(load)} people who voted in person.` : '',
-        t.dre.standaloneTotal > 0
-          ? `${load !== null && store.equipmentYear === t.yr ? 'That year' : `In ${store.equipmentYear}`}, ${countOf(t.dre.standaloneTotal, 'election office')} in ${joinWithLimit(names, 3)} still used machines that keep no paper record.`
+        t.dre.forAllTotal > 0
+          ? `${load !== null && store.equipmentYear === t.yr ? 'That year' : `In ${store.equipmentYear}`}, voting in person left no paper record in ${countOf(t.dre.forAllTotal, 'election office')} in ${joinWithLimit(names, 3)}.`
           : `In ${store.equipmentYear}, no place relied on machines that keep no paper record.`,
         paperlessThenAndNow(store),
       ]
@@ -451,7 +451,7 @@ function headlineFor(slug: string, t: Totals): string {
     case 'uocava':
       return t.abroadRejected.rate !== null ? `${formatMeasureValue(t.abroadRejected.rate, 'percent')} rejected in ${t.yr}` : none;
     case 'equipment':
-      return `${countOf(t.dre.standaloneTotal, 'election office')} without a paper record`;
+      return `${countOf(t.dre.forAllTotal, 'election office')} without a paper record`;
     default:
       return t.reporting.median !== null ? `Typical state answered ${percent(t.reporting.median)}` : none;
   }
@@ -609,10 +609,10 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     const list = (rows: Array<{ stateAbbr: string }>) => rows.map((s) => s.stateAbbr).join(', ');
     return [
       {
-        label: 'Offices with paperless machines',
-        value: String(t.dre.standaloneTotal),
-        detail: `In ${joinWithLimit(t.dre.standaloneStates.map((s) => s.stateName), 3)}, ${store.equipmentYear}`,
-        technical: `Verified Voting ${store.equipmentYear}: ${t.dre.standaloneTotal} standalone paperless DRE (${list(t.dre.standaloneStates)}); ${t.dre.hybridTotal} hybrid assistive counted separately (${list(t.dre.hybridStates)})`,
+        label: 'Offices where voting in person leaves no paper',
+        value: String(t.dre.forAllTotal),
+        detail: `In ${joinWithLimit(t.dre.forAllStates.map((s) => s.stateName), 3)}, ${store.equipmentYear}`,
+        technical: `Verified Voting ${store.equipmentYear}: ${t.dre.forAllTotal} paperless DRE for all voters (${list(t.dre.forAllStates)}) of ${t.dre.standaloneTotal} with any standalone paperless DRE (${list(t.dre.standaloneStates)}); ${t.dre.hybridTotal} hybrid assistive counted separately (${list(t.dre.hybridStates)})`,
       },
       {
         label: 'States that require an audit',

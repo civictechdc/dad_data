@@ -904,7 +904,7 @@ export async function darkGoldDreOfficePanel(store: CoreStore): Promise<DataPane
   if (bars.length === 0) return [];
   const paperless = groupSum(scoped.filter((r) => str(r.dre_agreement_status) === 'agree_paperless_dre'), (r) => str(r.State_Abbr), () => 1);
   const inBoth = paperless.length > 0
-    ? ` Both say that voters in ${countOf(paperless.reduce((sum, s) => sum + s.sum, 0), 'office')} use machines without a paper record: ${joinWords(paperless.map((s) => `${n(s.sum)} in ${nameOf(store, s.key)}`))}.`
+    ? ` Both say that ${countOf(paperless.reduce((sum, s) => sum + s.sum, 0), 'office')} had a machine without a paper record: ${joinWords(paperless.map((s) => `${n(s.sum)} in ${nameOf(store, s.key)}`))}.`
     : '';
   return [
     {
@@ -913,7 +913,7 @@ export async function darkGoldDreOfficePanel(store: CoreStore): Promise<DataPane
       heading: 'Do two lists agree on where voting machines leave no paper record?',
       text: `We compare what ${n(scoped.length)} election offices told the federal survey with the list of Verified Voting, a nonprofit that keeps track of voting machines.${inBoth}`,
       bars,
-      note: 'Where the two disagree, we can’t tell which one is right. Some scanners for paper ballots also have a part that takes votes without paper, mainly for voters with disabilities. We don’t count those.',
+      note: 'Where the two disagree, we can’t tell which one is right. An office counts here even if only a few voters used such a machine. Some scanners for paper ballots also have a part that takes votes without paper, mainly for voters with disabilities. We don’t count those.',
       link: { label: 'Open office-by-office equipment checks', to: '/data/verified-voting-dre-audit-2024-jurisdiction' },
     },
   ];

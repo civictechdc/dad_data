@@ -367,7 +367,7 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
   const year = store.equipmentYear;
   const question = pageOf('equipment');
   const dre = buildDreAuditSummary(store);
-  if (dre.standaloneTotal === 0) return null;
+  if (dre.forAllTotal === 0) return null;
 
   const years = store.availableYears
     .filter((y) => y <= year)
@@ -376,15 +376,19 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
   const series = paperlessSeries(store, years);
   const last = series[series.length - 1];
   const first = series.find((s) => s.value !== null);
-  const states = [...dre.standaloneStates].sort((a, b) => b.verifiedStandalone - a.verifiedStandalone);
+  const states = [...dre.forAllStates].sort((a, b) => b.forAllVoters - a.forAllVoters);
   const names = states.map((s) => s.stateName);
-  const named = states.map((s) => `${s.verifiedStandalone} in ${s.stateName}`);
+  const named = states.map((s) => `${s.forAllVoters} in ${s.stateName}`);
   const partOf = (s: (typeof states)[number]) => {
     const all = cleanNumeric(store.mart5ByStateYear.get(`${year}:${s.stateAbbr}`)?.eavs_jurisdiction_count);
-    if (all === null || all < s.verifiedStandalone) return `${s.verifiedStandalone} in ${s.stateName}`;
-    return all === s.verifiedStandalone ? `all ${all} election offices in ${s.stateName}` : `${s.verifiedStandalone} of ${all} in ${s.stateName}`;
+    if (all === null || all < s.forAllVoters) return `${s.forAllVoters} in ${s.stateName}`;
+    return all === s.forAllVoters ? `all ${all} election offices in ${s.stateName}` : `${s.forAllVoters} of ${all} in ${s.stateName}`;
   };
   const shares = joinWords(states.map(partOf));
+  // Offices where only voters with a disability use one: a machine of its own, or a part of the ballot scanner.
+  const someOnly = dre.allRows
+    .map((s) => [s.stateName, s.verifiedStandalone - s.forAllVoters + s.verifiedHybrid] as const)
+    .filter(([, offices]) => offices > 0);
 
   const both = dre.allRows.reduce((s, r) => s + r.agreePaperless, 0);
   const either = both + dre.totalDiscrepancies;
@@ -402,8 +406,8 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
     {
       id: 'inventory',
       source: `Verified Voting machine inventory, ${year}`,
-      plainSummary: `An independent Verified Voting equipment inventory (covering all U.S. local election offices, separate from federal survey response rates) lists ${countOf(dre.standaloneTotal, 'local election office')} where voters used these machines: ${joinWords(named)}.`,
-      technicalDetail: `verifier_standalone_paperless_dre_count: ${states.map((s) => `${s.stateAbbr} ${s.verifiedStandalone}`).join(', ')}.`,
+      plainSummary: `An independent Verified Voting equipment inventory (covering all U.S. local election offices, separate from federal survey response rates) lists ${countOf(dre.forAllTotal, 'local election office')} where everyone who voted in person used these machines: ${joinWords(named)}.`,
+      technicalDetail: `verifier_ed_marking_method = DREs without VVPAT for all voters: ${states.map((s) => `${s.stateAbbr} ${s.forAllVoters}`).join(', ')}.`,
     },
   ];
 
@@ -412,7 +416,7 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
       'survey',
       `Federal election survey, ${year}`,
       overlap === null ? null : overlap >= FINDING_RULES.inventoryOverlap,
-      `The survey and the inventory name ${either} offices between them; ${both} are in both.`,
+      `Counting every office with such a machine, even for a few voters, the survey and the inventory name ${either} offices between them; ${both} are in both.`,
       dre.discrepancyStates.map((d) => `${d.stateAbbr}: ${d.eavsOnly} survey only, ${d.verifierOnly} inventory only`).join('; ') || 'No differences.',
     ),
     makeCheck(
@@ -444,9 +448,9 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
     questionTitle: question.title,
     topicSlug: question.topic.slug,
     topicName: question.topic.name,
-    title: `${states.length <= 3 ? capitalize(shares) : `${countOf(dre.standaloneTotal, 'election office')} in ${joinWithLimit(names, 3)}`} used voting machines that keep no paper record`,
-    subtitle: `In ${year}, these local offices had machines that store votes without printing them: ${shares}. If a count is questioned, there is no paper to check it against.`,
-    plainSentence: `In ${year}, these local offices had machines that store votes without printing them: ${shares}.`,
+    title: `Voting in person left no paper record in ${states.length <= 3 ? shares : `${countOf(dre.forAllTotal, 'election office')} in ${joinWithLimit(names, 3)}`}`,
+    subtitle: `In ${year}, people who voted in person in ${shares} used machines that store votes without printing them. If a count is questioned, there is no paper to check it against.`,
+    plainSentence: `In ${year}, people who voted in person in ${shares} used machines that store votes without printing them.`,
     placeName: countOf(states.length, 'state'),
     statesNamed: states.map((s) => s.stateAbbr),
     stateAbbr: null,
@@ -455,8 +459,8 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
     ...counts,
     status: 'higher',
     statusLabel: KIND_LABEL.pattern,
-    headlineNumber: countOf(dre.standaloneTotal, 'election office'),
-    technicalStat: `${dre.standaloneTotal} Verified Voting standalone paperless DRE jurisdictions in ${countOf(states.length, 'state')}; ${dre.totalDiscrepancies} differ from EAVS; ${dre.hybridTotal} hybrid assistive in ${dre.hybridStates.map((s) => s.stateAbbr).join(', ') || 'no state'}`,
+    headlineNumber: countOf(dre.forAllTotal, 'election office'),
+    technicalStat: `${dre.forAllTotal} Verified Voting jurisdictions with paperless DREs for all voters in ${countOf(states.length, 'state')} (${dre.standaloneTotal} with any standalone one); ${dre.totalDiscrepancies} differ from EAVS; ${dre.hybridTotal} hybrid assistive in ${dre.hybridStates.map((s) => s.stateAbbr).join(', ') || 'no state'}`,
     measureKey: 'paperless_dre_share',
     measureLabel: 'Places reporting machines with no paper record',
     measureUnit: 'percent',
@@ -474,7 +478,7 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
     reportingScore: null,
     series,
     seriesLabel: 'Surveyed election offices reporting machines with no paper record',
-    seriesDescription: `Among election offices that answered the federal survey (a separate source from Verified Voting's full equipment inventory), the share reporting these machines, ${yearSpan(years)}.`,
+    seriesDescription: `Among election offices that answered the federal survey (a separate source from Verified Voting's full equipment inventory), the share reporting at least one machine without paper, ${yearSpan(years)}.`,
     csvExportUrl: `/api/findings/${id}/export.csv`,
     basis,
     checks,
@@ -485,7 +489,7 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
             {
               id: 'trend',
               source: `Federal election survey, ${yearSpan(years)}`,
-              plainSummary: `Among offices that answered the federal survey (separate from Verified Voting's equipment inventory), these machines are ${trend === 'fell' ? 'less common than they were' : trend === 'rose' ? 'more common than they were' : 'about as common as before'}: ${perHundredShort(first.value)} reported them in ${first.year}, and ${perHundredShort(last.value)} in ${last.year}.`,
+              plainSummary: `Among offices that answered the federal survey (separate from Verified Voting's equipment inventory), places with at least one machine without paper are ${trend === 'fell' ? 'less common than they were' : trend === 'rose' ? 'more common than they were' : 'about as common as before'}: ${perHundredShort(first.value)} reported one in ${first.year}, and ${perHundredShort(last.value)} in ${last.year}.`,
               technicalDetail: 'eavs_paperless_dre_jurisdictions ÷ eavs_jurisdiction_count, 50 states and D.C. (surveyed denominator, distinct from Verified Voting inventory count).',
             },
           ]
@@ -499,19 +503,19 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
             : `We found no law in ${joinWords(names)} that requires a check of results by hand after elections.`,
         technicalDetail: 'vv_audit_statute_required_flag in the state law panel.',
       },
-      ...(dre.hybridTotal > 0
+      ...(someOnly.length > 0
         ? [
             {
               id: 'hybrid',
-              source: 'Counted separately',
-              plainSummary: `${countOf(dre.hybridTotal, 'election office')} in ${joinWords(dre.hybridStates.map((s) => s.stateName))} used a machine that scans paper ballots and also has a paperless option for voters with disabilities. They are not in this count.`,
-              technicalDetail: 'verifier_hybrid_paperless_dre_count.',
+              source: 'Not in this count',
+              plainSummary: `In ${joinWords(someOnly.map(([name, offices], i) => `${i === 0 ? countOf(offices, 'other election office') : offices} in ${name}`))}, most votes were on paper, and only the machine for voters with a disability kept none.`,
+              technicalDetail: 'verifier_standalone_paperless_dre_count without the offices above, and verifier_hybrid_paperless_dre_count.',
             },
           ]
         : []),
     ],
     unknowns: [
-      'How many people voted on these machines. Some offices keep one for voters with disabilities while most people use paper.',
+      'How many people voted on these machines. Votes by mail are on paper.',
       'Whether any count was wrong. Having no paper record means it is harder to check, not that something went wrong.',
       ...(missingNames.length > 0 ? [`What offices in ${joinWithLimit(missingNames, 3)} use, according to the federal survey. They left the question blank.`] : []),
     ],

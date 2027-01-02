@@ -1,4 +1,5 @@
 import type { CatalogPublisher } from './catalog.js';
+import type { DreAuditRow } from './core-store.js';
 import type { HeldBack, HeldCount } from './held-back.js';
 import type { KnownError } from './known-errors.js';
 import type { DataLine } from './show-data.js';
@@ -529,20 +530,7 @@ export interface QuestionDetailResponse {
     manufacturers: Array<{ label: string; count: number; sharePct: number }>;
     auditStatesCount: number;
     rlaStatesCount: number;
-    paperlessDiscrepancies: Array<{
-      stateAbbr: string;
-      stateName: string;
-      eavsPaperless: number | null;
-      verifiedStandalone: number;
-      verifiedHybrid: number;
-      agreePaperless: number;
-      eavsOnly: number;
-      verifierOnly: number;
-      eavsMissing: number;
-      comparableJurisdictions: number;
-      discrepancyCount: number;
-      agreementPct: number | null;
-    }>;
+    paperlessDiscrepancies: DreAuditRow[];
   };
   about: {
     sources: string[];
