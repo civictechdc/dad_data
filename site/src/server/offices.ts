@@ -155,6 +155,8 @@ export const officeRow = (r: Record<string, unknown>) => String(r.eavs_row_id);
 export interface Office extends OfficeCounts {
   /** Inactive voters. Only for telling whether the registered voters leave them out, so no page shows or marks this number. */
   inactive?: number | null;
+  /** Its precincts. Only for telling whether its polling places are a count of their own, so no page marks this number. */
+  precincts?: number | null;
   /** True when `regist_inctv` is blanked in `corrections.csv`, so `inactive` must not be trusted for active-only checks. */
   inactiveHeld?: boolean;
   year: number;
@@ -198,7 +200,7 @@ export interface Office extends OfficeCounts {
  * Valid reported 0 counts (such as unorganized NH/ME towns with 0 registered voters or 0 ballots)
  * are preserved as 0; rate denominators require > 0 in `whyUnusable` and `addUp`.
  */
-export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'inactive' | 'notApplicable' | 'notAvailable' | 'notAsked'> {
+export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'inactive' | 'precincts' | 'notApplicable' | 'notAvailable' | 'notAsked'> {
   const counts: OfficeCounts = {};
   const notApplicable = new Set<Count>();
   const notAvailable = new Set<Count>();
@@ -223,7 +225,7 @@ export function readCounts(row: Record<string, unknown>, codes?: Record<string, 
       if (said.has('dropBoxesEarly') || said.has('dropBoxes')) said.add('dropBoxesCompared');
     }
   }
-  return { ...counts, inactive: cleanNumeric(row.regist_inctv), notApplicable, notAvailable, notAsked };
+  return { ...counts, inactive: cleanNumeric(row.regist_inctv), precincts: cleanNumeric(row.precinct_tot), notApplicable, notAvailable, notAsked };
 }
 
 /** True when an office row covers the whole state for this rate (including Maine's UOCAVA-only office 23). */

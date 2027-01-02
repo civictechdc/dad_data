@@ -29,7 +29,8 @@ import {
   usableIn,
 } from './core-store.js';
 import { isEligibleMailReasonCounty, isEligibleRemovalReasonCounty } from './site-integrity.js';
-import { officeRow, POLLING_PLACE_YEARS } from './offices.js';
+import { officeRow } from './offices.js';
+import { pollingPlacePanels } from './polling-places.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { statesHighByRepeats } from './repeat-ballots.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
@@ -216,23 +217,6 @@ const CONFIGS: Record<string, PageConfig> = {
   },
 };
 
-/** A county where almost nobody on the voter list voted has a mistake in its row, so its counts can't be trusted. */
-const MIN_BELIEVABLE_TURNOUT = 0.1;
-function believable(c: CountyYearRecord): boolean {
-  return !c.registTot || c.turnoutTot === null || c.turnoutTot / c.registTot >= MIN_BELIEVABLE_TURNOUT;
-}
-
-/** Counties that opened a different number of polling places than the election before. */
-function pollingChanges(store: CoreStore) {
-  const [before, after] = [POLLING_PLACE_YEARS[0]!, POLLING_PLACE_YEARS.at(-1)!];
-  return (store.countiesByYear.get(after) ?? []).flatMap((now) => {
-    const then = store.countyYearMap.get(`${before}:${now.fips}`);
-    if (!is50StateOrDc(store, now.stateAbbr) || !then?.pollingPlaces || !now.pollingPlaces) return [];
-    if (!believable(then) || !believable(now)) return [];
-    return [{ c: now, before: then.pollingPlaces, after: now.pollingPlaces, change: now.pollingPlaces - then.pollingPlaces }];
-  });
-}
-
 function stateRules(t: Totals) {
   const having = (f: (r: Row) => boolean) => t.laws.filter(f).map((r) => str(r.State_Abbr));
   return {
@@ -397,10 +381,6 @@ async function newTopicSpec(
 
   switch (slug) {
     case 'polling-places': {
-      const [y0, y1] = POLLING_PLACE_YEARS;
-      const changes = pollingChanges(store);
-      const fewer = changes.filter((x) => x.change < 0).length;
-      const more = changes.filter((x) => x.change > 0).length;
       const total = t.counties.reduce((sum, c) => sum + (c.pollingPlaces ?? 0), 0);
       const reported = t.counties.filter((c) => c.pollingPlaces !== null).length;
       const load = computeQuantiles(t.counties.map((c) => getMetricFromCounty(c, 'voters_per_polling_place').value))?.median ?? null;
@@ -437,9 +417,9 @@ async function newTopicSpec(
         ...base,
         kpis,
         intro:
-          load !== null && changes.length > 0
-            ? `${wait !== null ? `In the typical state, voters waited about ${Math.round(wait)} minutes on average in ${store.waitYear}, according to a national voter survey. ` : ''}On Election Day ${t.yr}, the typical county had one polling place for every ${n(load)} people who voted in person. Since ${y0}, ${countOf(fewer, 'county', 'counties')} opened fewer polling places and ${n(more)} opened more.`
-            : `See how many polling places each county opened in ${y1}.`,
+          load !== null
+            ? `${wait !== null ? `In the typical state, voters waited about ${Math.round(wait)} minutes on average in ${store.waitYear}, according to a national voter survey. ` : ''}On Election Day ${t.yr}, the typical county had one polling place for every ${n(load)} people who voted in person.`
+            : `See how many polling places each county opened in ${t.yr}.`,
       };
     }
 
@@ -681,35 +661,11 @@ async function panelsFor(
         ...(await motorVehiclePanels(store)),
       ];
 
-    case 'polling-places': {
-      const [y0, y1] = POLLING_PLACE_YEARS;
-      const drops = pollingChanges(store).filter((x) => x.change < 0).sort((a, b) => a.change - b.change).slice(0, MAX_ROWS);
-      return [
-        {
-          id: 'fewer-places',
-          eyebrow: `Federal election survey, ${y0} and ${y1}`,
-          heading: 'Where did the number of polling places drop most?',
-          text: `Counties with the biggest drop in Election Day polling places from ${y0} to ${y1}.`,
-          table: {
-            columns: ['County', String(y0), String(y1), 'Change', 'Vote centers'],
-            rows: drops.map((x) => [
-              { text: `${x.c.countyName}, ${x.c.stateAbbr}`, to: countyPath(x.c) },
-              { text: n(x.before), sort: x.before },
-              { text: n(x.after), sort: x.after },
-              { text: `−${n(-x.change)}`, sort: x.change },
-              { text: x.c.voteCenters ? 'Likely' : 'Not known' },
-            ]),
-          },
-          note: `Many places opened extra sites or moved voters to mail in ${y0}, because of COVID-19. At a vote center, any voter in the county can vote, so a county may need fewer sites.`,
-          link: {
-            label: SHOW_LIVE_WAIT_TIMES
-              ? 'How long are the lines right now?'
-              : 'See past Election Day busy hours and county portals',
-            to: '/wait-times',
-          },
-        },
-      ];
-    }
+    case 'polling-places':
+      return pollingPlacePanels(store, {
+        label: SHOW_LIVE_WAIT_TIMES ? 'How long are the lines right now?' : 'See past Election Day busy hours and county portals',
+        to: '/wait-times',
+      });
 
     case 'votes': {
       const ways = await waysPeopleVoted(store, t.yr);
