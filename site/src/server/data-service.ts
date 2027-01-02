@@ -25,6 +25,7 @@ import { mailReasonsContradict } from './site-integrity.js';
 import { surveyToCome, yearToCome } from './survey-to-come.js';
 import { officialCountExample } from './official-count-example.js';
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
+import { giveBackMailRates } from './mail-gap.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
 import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
@@ -805,6 +806,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   /** The rates in the answer tables, by county and year, and the ones that a state has in any county. */
   const tableRates = new Map<string, TableRates>();
   const stateHasRate = new Set<string>();
+  /** Counties and years with more reasons for a rejected mail ballot than rejected mail ballots. */
+  const tooManyReasons = new Set<string>();
   const fromTables = (year: number, fips: string, rates: TableRates) => {
     const key = `${year}:${fips}`;
     tableRates.set(key, { ...tableRates.get(key), ...rates });
@@ -931,6 +934,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.mailRejMismatch = cleanNumeric(r.eavs_mail_rej_nomatchsign);
     rec.mailCureTot = cleanNumeric(r.eavs_mail_cure_tot);
     rec.mailCureCount = cleanNumeric(r.eavs_mail_cure_count);
+    if ((rec.mailRejLate ?? 0) + (rec.mailRejNoSig ?? 0) + (rec.mailRejMismatch ?? 0) > (rec.mailRej ?? Infinity)) tooManyReasons.add(`${yr}:${fips}`);
     fromTables(yr, fips, {
       mail_return_rate: cleanNumeric(r.eavs_mail_return_rate),
       mail_rejection_rate: cleanNumeric(r.eavs_mail_rejection_rate),
@@ -1225,7 +1229,10 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const byCode = officeByCode.get(`${row.year}:${row.stateAbbr}:${code}`);
     // The survey gives some offices no code, so those go by name. Their rates stay as the town table has them.
     const office = byCode ?? officeByName.get(`${row.year}:${row.stateAbbr}:${(row.surveyName ?? row.jurisdictionName).toUpperCase()}`);
-    if (office) giveBackUnmarked(row, rates, office);
+    if (office) {
+      giveBackUnmarked(row, rates, office);
+      giveBackMailRates(rates, [office]);
+    }
     finishTown(row, rates, office?.rejected);
     if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, withArticle(row.jurisdictionName), (kinds) => (office ? filedCounts([office], kinds) : {}));
     if (!office) return;
@@ -1262,6 +1269,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   for (const [key, inCounty] of officesByCounty) {
     // A rate that the tables leave out for a county is left out for its offices. Where several towns report, each has its own row.
     const { year, stateAbbr, countyFips } = inCounty[0]!;
+    giveBackMailRates(tableRates.get(key), inCounty, tooManyReasons.has(key));
     if (inCounty.length === 1 || !MUNICIPALITY_EAVS_STATES.has(stateAbbr)) rejectWithTables(inCounty, tableRates.get(key), (rate) => stateHasRate.has(`${year}:${countyFips!.slice(0, 2)}:${rate}`));
     const rec = countyYearMap.get(key);
     if (rec) {

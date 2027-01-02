@@ -261,18 +261,17 @@ test('Invariant 5: County areas added up from town reports are isolated from sin
   assert.match(mke.crossingCity!.name, /Milwaukee/i);
 });
 
-test('Invariant 6: Vermont 2024 withholds contradictory statewide mail rate under strict A3 and keeps purge rate & county counts', async () => {
+test('Invariant 6: Vermont 2024 has a mail rate that says how far its counts are off, a purge rate and county counts', async () => {
   const [vt, chittenden] = await Promise.all([
     getStateDetail('VT', 2024),
     getCountyDetail('50007', 2024),
   ]);
   assert.ok(vt && chittenden);
   const rejection = vt.measures.find((m) => m.key === 'mail_rejection_rate')!;
-  // Under Decision A3 (strict counted + rejected <= returned), 68.1% of VT 2024 voters are in towns with counted == returned && rejected > 0,
-  // so VT 2024 statewide mail rejection is honestly withheld rather than computed from <32% of voters.
-  assert.equal(rejection.value, null);
-  assert.equal(rejection.missing, 'mismatch');
-  assert.doesNotMatch(rejection.plainSentence, /492 returned mail ballots/, 'statewide sentence must not quote a single small town');
+  // Towns with 68% of the voters counted every ballot that came back, and rejected a few more.
+  assert.ok(rejection.value! > 0.001 && rejection.value! < 0.005);
+  assert.match(rejection.plainSentence, /In \d+ of the \d+ election offices behind this number, the counted and rejected ballots add up to more than came back, by \d+ ballots in all\./);
+  assert.match(rejection.plainSentence, /the true share could be up to 0\.\d\d percentage points lower\./);
   const purge = vt.measures.find((m) => m.key === 'purge_rate');
   assert.ok(purge && purge.value !== null && purge.value > 0, 'VT 2024 statewide purge_rate must be populated');
 

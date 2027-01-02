@@ -701,7 +701,7 @@
   "mart_2_mail_rejection_lost_votes": {
     "limitations": [
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
-      "Some counties' mail numbers contradict each other, such as more ballots accepted than returned. Rates are left out there.",
+      "Some counties' mail numbers contradict each other, such as more ballots counted than returned. Rates are left out there. Where the counted and rejected ballots are less than 1% more than came back, the rates stay.",
       "Where one of a county's offices gave such numbers, or a number that we mark as wrong, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
       "In some counties, the counts from the state's own files are empty because they could reveal a group of 1 to 10 ballots.",
       "The late mail risk and the county mail scores are estimates.",
@@ -923,7 +923,7 @@
   "mart_9_vcu_jurisdictions": {
     "limitations": [
       "Only states where cities or towns run elections, or report them, appear in full. Elsewhere, use the county tables.",
-      "Rates are left out for offices with fewer than 30 voters or ballots. Mail rates are also left out where an office's mail numbers contradict each other.",
+      "Rates are left out for offices with fewer than 30 voters or ballots. Mail rates are also left out where an office's mail numbers contradict each other, unless they are off by less than 1%.",
       "Votes for president by precinct come from two sources. A column says which one each row uses.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],

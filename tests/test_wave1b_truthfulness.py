@@ -72,17 +72,21 @@ def _base_survey_con() -> duckdb.DuckDBPyConnection:
     return con
 
 
-def test_a3_strict_mail_conservation_duckdb_and_docspec(tmp_path: Path) -> None:
-    """Decision A3: counted + rejected > returned ALWAYS withholds derived mail rates (zero <1% tolerance)."""
+def test_a3_mail_conservation_duckdb_and_docspec(tmp_path: Path) -> None:
+    """Counted and rejected ballots may be less than 1% more than came back. From 1% on there is no mail rate."""
     cases = [
         ("12049", 2024, 1200, 979, 979, 7),  # Hardee FL: counted == returned and rejected > 0
-        ("41051", 2022, 1200, 1000, 990, 19),  # OR 2022: <1% excess
-        ("50007", 2024, 23774, 11858, 11858, 27),  # VT 2024: <1% excess
+        ("41051", 2022, 1200, 1000, 990, 19),  # OR 2022: 0.9% too many
+        ("50007", 2024, 23774, 11858, 11858, 27),  # VT 2024: 0.2% too many
         ("01001", 2024, 1200, 1000, 980, 20),  # Exact boundary: counted + rejected == returned
+        ("01003", 2024, 1200, 1000, 990, 20),  # 1% too many
     ]
     rates = mail_rates(cases)
-    for bad in ("12049", "41051", "50007"):
-        assert set(rates[bad].values()) == {None}, bad
+    assert set(rates["01003"].values()) == {None}
+    for place, returned, rejected in (("12049", 979, 7), ("41051", 1000, 19), ("50007", 11858, 27)):
+        assert rates[place]["eavs_mail_rejection_rate"] == pytest.approx(rejected / returned), place
+        # The ballots that were lost are a count, so one that is off by a few isn't given.
+        assert rates[place]["estimated_unreturned_plus_rejected_mail"] is None, place
     assert rates["01001"]["eavs_mail_rejection_rate"] == pytest.approx(0.02)
     assert rates["01001"]["eavs_mail_return_rate"] == pytest.approx(1000 / 1200)
     assert rates["01001"]["estimated_unreturned_plus_rejected_mail"] == pytest.approx(220.0)
@@ -90,12 +94,12 @@ def test_a3_strict_mail_conservation_duckdb_and_docspec(tmp_path: Path) -> None:
     if _has_docspec():
         tbl = pa.table(
             {
-                "id": ["hardee", "oregon", "vermont", "exact"],
-                "sent": [1200.0, 1200.0, 23774.0, 1200.0],
-                "ret": [979.0, 1000.0, 11858.0, 1000.0],
-                "cnt": [979.0, 990.0, 11858.0, 980.0],
-                "rej": [7.0, 19.0, 27.0, 20.0],
-                "tm": [979.0, 990.0, 11791.0, 980.0],
+                "id": ["hardee", "oregon", "vermont", "exact", "one_percent"],
+                "sent": [1200.0, 1200.0, 23774.0, 1200.0, 1200.0],
+                "ret": [979.0, 1000.0, 11858.0, 1000.0, 1000.0],
+                "cnt": [979.0, 990.0, 11858.0, 980.0, 990.0],
+                "rej": [7.0, 19.0, 27.0, 20.0, 20.0],
+                "tm": [979.0, 990.0, 11791.0, 980.0, 990.0],
             }
         )
         step = {
@@ -104,10 +108,11 @@ def test_a3_strict_mail_conservation_duckdb_and_docspec(tmp_path: Path) -> None:
         }
         out = _run_docspec(tmp_path, {"mail_in": tbl}, [step], [("checked", ["id", "bad"], ["id"])])
         assert {r["id"]: r["bad"] for r in out["checked"]} == {
-            "hardee": True,
-            "oregon": True,
-            "vermont": True,
+            "hardee": False,
+            "oregon": False,
+            "vermont": False,
             "exact": False,
+            "one_percent": True,
         }
 
 

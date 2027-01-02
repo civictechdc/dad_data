@@ -17,6 +17,7 @@ import {
   type MeasureSpec,
 } from './core-store.js';
 import { COUNT_WORDS, listOf, type OfficialCounts } from './held-back.js';
+import { mailGapNote } from './mail-gap.js';
 import { activeOnlyNote, partialNote, whyMissing } from './missing.js';
 import { capitalize, countOf, joinWithLimit, perHundredNextTo, perHundredShort, shareOf } from './narrative.js';
 import { addUp, isRateKey, RATES, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
@@ -149,7 +150,7 @@ export function measureLine(
                 mismatchDetail ?? (metric.missing === 'incomplete' ? metric.filed?.toLocaleString('en-US') : filedBehind(key, held)),
               ).sentence,
             )
-        : [describeMeasure(spec, metric.value, cmp, level), coverageNote, more].filter(Boolean).join(' '),
+        : [describeMeasure(spec, metric.value, cmp, level), coverageNote, mailGapNote(key, metric, offices, area), more].filter(Boolean).join(' '),
     wilsonCI: isGenuineSubsetMeasure(key) ? wilsonInterval(metric.numerator, metric.denominator) : null,
     partialCoverage: partialShare(metric, area),
     coverageNote,

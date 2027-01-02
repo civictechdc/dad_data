@@ -32,6 +32,7 @@ import {
   type CoreStore,
 } from './core-store.js';
 import { erratumAppliesTo } from './held-back.js';
+import { isMailRate, mailGap } from './mail-gap.js';
 import { partialNote, showMetric } from './missing.js';
 import type { Metric, Office } from './offices.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates } from './peers.js';
@@ -78,6 +79,8 @@ export interface ExploreRow extends WithBasis {
   repeatBallots?: number | null;
   /** That rate without them, where they are many. */
   repeatNote?: string | null;
+  /** How many more mail ballots were counted and rejected than came back. Only under a mail rate. */
+  mailGap?: number | null;
   /** Share of the place's voters covered when some offices are missing (< 95%). */
   partialCoverage?: number | null;
   coverageNote?: string | null;
@@ -208,6 +211,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
       ...base,
       ...qualified,
       ...(repeatBallots !== undefined ? { repeatBallots, repeatNote: noteRepeats(mv, repeatBallots, compare) } : {}),
+      ...(isMailRate(measureKey) && { mailGap: mailGap(measureKey, mv, offices, area) }),
       ...(usesUnusual ? { usesUnusual: true } : {}),
       // At most one of the two columns is turnout.
       denominatorBasis: mv.denominatorBasis ?? cv?.denominatorBasis,
@@ -572,6 +576,7 @@ export function exploreCsv(
     'measure_coverage',
     'has_known_errata',
     'uses_unusual_number',
+    ...(isMailRate(measureKey) ? ['counted_and_rejected_above_returned'] : []),
     ...(repeats ? ['rejected_because_another_ballot_was_accepted'] : []),
   ];
   const comparisonGroup = comparisonGroupFor(measureKey, level);
@@ -598,6 +603,7 @@ export function exploreCsv(
     r.measureCoverage !== null ? Number(r.measureCoverage.toFixed(4)) : null,
     r.hasErrata,
     r.value !== null && unusual.has(r.id),
+    ...(isMailRate(measureKey) ? [r.mailGap ?? null] : []),
     ...(repeats ? [r.repeatBallots ?? null] : []),
   ]);
   const filename = `data-and-democracy_${measureKey}_${level}_${year}.csv`;

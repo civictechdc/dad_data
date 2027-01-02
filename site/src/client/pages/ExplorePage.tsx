@@ -619,6 +619,9 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                                 {r.repeatNote && (
                                   <span className="block mt-1 font-sans text-[12px] font-normal text-[var(--ink-soft)] max-w-[210px] sm:max-w-[240px]">{r.repeatNote}</span>
                                 )}
+                                {Boolean(r.mailGap) && (
+                                  <span className="block mt-1 font-sans text-[12px] font-normal text-[var(--ink-soft)] max-w-[210px] sm:max-w-[240px]">Its counted and rejected ballots add up to {r.mailGap!.toLocaleString('en-US')} more than came back.</span>
+                                )}
                                 {r.partialCoverage !== null && r.partialCoverage !== undefined && (
                                   <span
                                     title={r.coverageNote ?? undefined}

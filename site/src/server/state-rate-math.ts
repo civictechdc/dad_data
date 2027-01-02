@@ -252,12 +252,16 @@ export function officeCoverageSize(o: {
   return reg ?? bal ?? 0;
 }
 
-/** Whether mail ballot counts contradict each other. Mirrors Wave 1B strict `functions/impossible_mail` (zero tolerance). */
+/** How many more mail ballots were counted and rejected than came back. 0 where they fit, or where a count is missing. */
+export const mailOverlap = ({ returned, counted, rejected }: Pick<MailCounts, 'returned' | 'counted' | 'rejected'>): number =>
+  returned === null || counted === null || rejected === null ? 0 : Math.max(0, counted + rejected - returned);
+
+/** Whether mail ballot counts contradict each other. `functions/impossible_mail` in SQL. Under 1% too many is said next to the rate (`mail-gap.ts`). */
 export function impossibleMail({ sent, returned, counted, rejected, voters }: MailCounts): boolean {
   if (returned === null) return false;
   if (Math.max(counted ?? 0, rejected ?? 0) > returned || (sent === 0 && returned === 0 && (voters ?? 0) > 0)) return true;
   if (counted === null || rejected === null) return false;
-  return counted + rejected > returned;
+  return counted + rejected > returned && counted + rejected >= 1.01 * returned;
 }
 
 /** Whether an office gave its counted ballots as its sent ones, as Rhode Island did in 2020. `functions/counted_as_sent` in SQL. */
