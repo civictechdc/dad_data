@@ -68,10 +68,12 @@ const DEATHS = "Why the number of voters taken off the list after they died does
 const TURNOUT = "Why people did or didn't vote. These numbers count ballots. Nobody asked the voters.";
 
 /** Add an open question only where the page is already discussing the corresponding measure. */
-export function possibleExplanations(measure: string, anchor?: CorroborationAnchor): string[] {
+export function possibleExplanations(measure: string, anchor?: CorroborationAnchor, value?: number | null): string[] {
   if (measure === 'remov_death' && anchor === 'census_deaths') return [DEATHS];
-  if (['mail_rejection_rate', 'mailRejected', 'mailCounted'].includes(measure)) return [REJECTED];
-  if (['mail_return_rate', 'mailReturned', 'mailSent'].includes(measure)) return [NOT_BACK];
+  if (['mail_rejection_rate', 'mailRejected'].includes(measure)) return value === 0 ? [] : [REJECTED];
+  if (['mail_return_rate', 'mailReturned', 'mailSent'].includes(measure)) {
+    return measure === 'mail_return_rate' && value !== null && value !== undefined && value >= 1 ? [] : [NOT_BACK];
+  }
   if (['turnout_rate', 'turnout_of_registered', 'ballots'].includes(measure)) return [TURNOUT];
   return [];
 }
@@ -79,5 +81,6 @@ export function possibleExplanations(measure: string, anchor?: CorroborationAnch
 export function voteCountExplanation(auditability?: AuditabilityDetails): string[] {
   const difference = auditability?.voteCountDifference;
   if (!difference) return [];
-  return [`Why people and machines counted ${difference.toLocaleString('en-US')} ${difference === 1 ? 'vote' : 'votes'} differently in the state's check after the election. A person and a scanner can read a faint mark differently, for example.`];
+  const where = auditability?.county ? 'across the state in the check after the election' : "in the state's check after the election";
+  return [`Why people and machines counted ${difference.toLocaleString('en-US')} ${difference === 1 ? 'vote' : 'votes'} differently ${where}. A person and a scanner can read a faint mark differently, for example.`];
 }
