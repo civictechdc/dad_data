@@ -15,12 +15,12 @@ import pandas as pd
 
 
 def needs_margin_slack(residual: float, n_hidden: int, k_min: int) -> bool:
-    """Return True when a positive state/county residual violates k>=11 or slack."""
-    if residual <= 0.0:
+    """Return True when a positive state/county residual violates k>=11 or exact-pin slack."""
+    if residual <= 1e-9:
         return False
-    if residual < float(k_min):
+    if residual < float(k_min) - 1e-9:
         return True
-    if n_hidden >= 2 and (residual - float(n_hidden - 1)) < float(k_min):
+    if n_hidden >= 2 and (residual - float(n_hidden - 1)) <= float(k_min) + 1e-9:
         return True
     return False
 
@@ -308,7 +308,7 @@ def _diff_leaks(total: float, vis_sub: float, n_hid: int, k_min: int) -> bool:
         return True
     if n_hid == 1:
         return True
-    return n_hid >= 2 and (rem - float(n_hid - 1)) < float(k_min) - 1e-9
+    return n_hid >= 2 and (rem - float(n_hid - 1)) <= float(k_min) + 1e-9
 
 
 def _three_way_residual_leaks(
@@ -331,9 +331,9 @@ def _three_way_residual_leaks(
         return True
     if s_out_hid == 1:
         return True
-    if s_out_hid >= 2 and (rem - float(s_out_hid - 1)) < float(k_min) - 1e-9:
+    if s_out_hid >= 2 and (rem - float(s_out_hid - 1)) <= float(k_min) + 1e-9:
         return True
-    return n_hid_birdie >= 2 and (rem - float(n_hid_birdie - 1)) < float(k_min) - 1e-9
+    return n_hid_birdie >= 2 and (rem - float(n_hid_birdie - 1)) <= float(k_min) + 1e-9
 
 
 def county_three_way_outside_totals(
@@ -585,7 +585,7 @@ def sibling_bucket_leaks(
         sup_count = sum(bool(x) for x in (late_suppressed, sig_suppressed, env_suppressed))
         if vis_parts and hid_rej == 0 and sup_count >= 1 and vis_rej >= sum(vis_parts) - 1e-9:
             rem_rej = vis_rej - sum(vis_parts)
-            if sup_count == 1 or rem_rej <= 1e-9 or rem_rej < float(k_min) - 1e-9:
+            if sup_count == 1 or rem_rej <= 1e-9 or needs_margin_slack(rem_rej, sup_count, k_min):
                 leaks.add("rej_part")
 
     return leaks

@@ -148,7 +148,7 @@ def assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> Non
                 JOIN read_parquet('{race_pq}') r USING (Year, county_fips_2022, mail_channel)
                 GROUP BY r.Year, r.county_fips_2022, r.mail_channel, a.ballots_sent
                 HAVING n_eff_null > 0 AND n_rollover = 0 AND sent_res > 0
-                   AND (sent_res - (n_eff_null - 1)) < 11
+                   AND (sent_res - (n_eff_null - 1)) <= 11
             )
         """,
         "visible_small_cell_1_to_10": f"""
@@ -275,7 +275,7 @@ def assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> Non
                 HAVING n_eff_null > 0 AND n_eff_null < n_rows AND residual > 0
                    AND (
                      residual < 11
-                     OR (residual - GREATEST(0, n_eff_null_non_row_supp - 1)) < 11
+                     OR (residual - GREATEST(0, n_eff_null_non_row_supp - 1)) <= 11
                    )
             )
         """

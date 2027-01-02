@@ -197,7 +197,7 @@ def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Pat
         _make_race_row(
             fips="37007", county="ANSON", race="WHITE", sent=100, returned=80, accepted=80
         ),
-        # 37015: one more BLACK ballot unreturned gives 4 + 5 + 4 - 2 = 11, so WHITE can stay.
+        # 37015: two more BLACK ballots unreturned gives 4 + 5 + 5 - 2 = 12 > 11, so WHITE stays.
         _make_race_row(
             fips="37015", county="BERTIE", race="INDIGENOUS", sent=4, returned=0, accepted=0
         ),
@@ -205,7 +205,7 @@ def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Pat
             fips="37015", county="BERTIE", race="TWO_OR_MORE", sent=5, returned=0, accepted=0
         ),
         _make_race_row(
-            fips="37015", county="BERTIE", race="BLACK", sent=16, returned=12, accepted=12
+            fips="37015", county="BERTIE", race="BLACK", sent=17, returned=12, accepted=12
         ),
         _make_race_row(
             fips="37015", county="BERTIE", race="WHITE", sent=100, returned=80, accepted=80
