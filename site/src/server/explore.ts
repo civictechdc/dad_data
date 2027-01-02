@@ -32,6 +32,7 @@ import {
   type CoreStore,
 } from './core-store.js';
 import { erratumAppliesTo } from './held-back.js';
+import { exploreMailGapNote, isMailRate, mailGapSummary } from './mail-gap.js';
 import { partialNote, showMetric } from './missing.js';
 import type { Metric, Office } from './offices.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates } from './peers.js';
@@ -78,6 +79,10 @@ export interface ExploreRow extends WithBasis {
   repeatBallots?: number | null;
   /** That rate without them, where they are many. */
   repeatNote?: string | null;
+  /** Sum of counted+rejected overages across offices with <1% mail mismatch behind a mail rate. */
+  mailGap?: number | null;
+  /** Plain-English disclosure for `mailGap` (distinguishes single-office vs multi-office areas). */
+  mailGapNote?: string | null;
   /** Share of the place's voters covered when some offices are missing (< 95%). */
   partialCoverage?: number | null;
   coverageNote?: string | null;
@@ -204,10 +209,12 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
         ? { status: 'no_comparison' as const, statusLabel: UNUSUAL }
         : {};
     const repeatBallots = repeats && !usesUnusual ? repeatsIn(offices(), area, mv.numerator, repeats, areaId, year) : undefined;
+    const gap = isMailRate(measureKey) ? mailGapSummary(measureKey, mv, offices, area) : null;
     return {
       ...base,
       ...qualified,
       ...(repeatBallots !== undefined ? { repeatBallots, repeatNote: noteRepeats(mv, repeatBallots, compare) } : {}),
+      ...(isMailRate(measureKey) && { mailGap: gap?.ballots ?? null, mailGapNote: exploreMailGapNote(gap) }),
       ...(usesUnusual ? { usesUnusual: true } : {}),
       // At most one of the two columns is turnout.
       denominatorBasis: mv.denominatorBasis ?? cv?.denominatorBasis,
@@ -572,6 +579,7 @@ export function exploreCsv(
     'measure_coverage',
     'has_known_errata',
     'uses_unusual_number',
+    ...(isMailRate(measureKey) ? ['mail_overage_ballots_in_affected_offices', 'mail_overage_note'] : []),
     ...(repeats ? ['rejected_because_another_ballot_was_accepted'] : []),
   ];
   const comparisonGroup = comparisonGroupFor(measureKey, level);
@@ -598,6 +606,7 @@ export function exploreCsv(
     r.measureCoverage !== null ? Number(r.measureCoverage.toFixed(4)) : null,
     r.hasErrata,
     r.value !== null && unusual.has(r.id),
+    ...(isMailRate(measureKey) ? [r.mailGap ?? null, r.mailGapNote ?? ''] : []),
     ...(repeats ? [r.repeatBallots ?? null] : []),
   ]);
   const filename = `data-and-democracy_${measureKey}_${level}_${year}.csv`;

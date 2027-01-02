@@ -663,6 +663,8 @@ export interface StateMeasureCompare extends WithBasis {
   /** Share of the place's voters covered when some offices are missing (< 95%). */
   partialCoverage?: number | null;
   coverageNote?: string | null;
+  mailGap?: number | null;
+  mailGapNote?: string | null;
   /** For a state's ratio: the range that the middle half of its counties or towns are in. */
   spread?: DataLine | null;
   /** What "Show the numbers" lists behind the number. */

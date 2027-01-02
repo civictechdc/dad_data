@@ -274,7 +274,7 @@ export interface PressKitMeasureSource {
   readonly activeOnly?: boolean;
 }
 
-export interface PressKitMeasureInput extends PressKitMeasureSource, Pick<StateMeasureCompare, 'partialCoverage' | 'coverageNote'> {
+export interface PressKitMeasureInput extends PressKitMeasureSource, Pick<StateMeasureCompare, 'partialCoverage' | 'coverageNote' | 'mailGap' | 'mailGapNote'> {
   readonly key: string;
   readonly label: string;
   readonly unit: MeasureUnit;
@@ -322,6 +322,8 @@ export interface PressKitMeasureReceipt {
   readonly sourceTableSha256: string | null;
   readonly partialCoverage: number | null;
   readonly coverageNote: string | null;
+  readonly mailGap: number | null;
+  readonly mailGapNote: string | null;
   readonly filingStatus: string;
   readonly publishableAsFact: boolean;
   readonly key: string;
@@ -360,6 +362,7 @@ export interface CountyPressKitPacket {
 }
 
 const PARTIAL_COVERAGE = 'Partial coverage';
+const SMALL_MAIL_GAP = 'Counts off by <1%';
 const PROPORTION_UNITS = new Set<MeasureUnit>(['percent', 'per1k']);
 const finiteCount = (v: number | null): number | null =>
   v !== null && Number.isFinite(v) && v >= 0 ? v : null;
@@ -405,6 +408,9 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
     const partialCoverage = m.partialCoverage ?? null;
     const coverageNote = publicEvidence(m.coverageNote?.trim() ?? '') ||
       (partialCoverage === null ? null : `This covers about ${Math.round(partialCoverage * 100)}% of voters in ${input.countyName}.`);
+    const mailGap = m.mailGap !== null && m.mailGap !== undefined && m.mailGap > 0 ? m.mailGap : null;
+    const mailGapNote = publicEvidence(m.mailGapNote?.trim() ?? '') ||
+      (mailGap === null ? null : `Counted and rejected mail ballots add up to ${mailGap.toLocaleString('en-US')} more than came back.`);
     const flags = [
       (inconsistent || m.usesHeldCount) && INCONSISTENT,
       m.usesUnusual && UNUSUAL,
@@ -412,6 +418,7 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
       m.activeOnly && 'Active voters only',
       hasErratum && 'Reporting error',
       coverageNote && PARTIAL_COVERAGE,
+      (mailGap !== null || mailGapNote !== null) && SMALL_MAIL_GAP,
     ].filter(Boolean);
     const formattedValue = sentinel ? EAVS_SENTINEL_LABELS[sentinel] : inconsistent ? INCONSISTENT :
       m.formattedValue || formatMeasureValue(m.value, m.unit);
@@ -419,6 +426,8 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
       ...source,
       partialCoverage,
       coverageNote,
+      mailGap,
+      mailGapNote,
       filingStatus: flags.join(' | ') || (missing ? formattedValue : 'No notice'),
       publishableAsFact: !missing && flags.length === 0 && source.sourceTableSha256 !== null,
       key: m.key,
@@ -440,6 +449,8 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
 
   const partialMeasures = measures.filter((m) => m.coverageNote).map((m) => m.label);
   if (partialMeasures.length) notices.push({ label: PARTIAL_COVERAGE, details: partialMeasures, path: '/how-we-know#measures' });
+  const mailGapMeasures = measures.filter((m) => m.mailGapNote).map((m) => `${m.label}: ${m.mailGapNote}`);
+  if (mailGapMeasures.length) notices.push({ label: SMALL_MAIL_GAP, details: mailGapMeasures, path: '/how-we-know#measures' });
 
   const hasSpendingComparison = input.measures.some(
     (m) => isWithinState(m.key) && m.value !== null && m.peerMedian !== null,
@@ -514,7 +525,7 @@ export function formatPressKitMarkdown(packet: CountyPressKitPacket): string {
         : m.formattedPeerMedian;
     const cells = [
       m.label, m.formattedValue, m.exactFraction, m.formattedWilsonCI ?? '—', typicalCell,
-      m.statusLabel, [m.filingStatus, m.coverageNote].filter(Boolean).join(' — '),
+      m.statusLabel, [m.filingStatus, m.coverageNote, m.mailGapNote].filter(Boolean).join(' — '),
       m.source, m.sourceTableAlias ?? 'Unavailable', m.sourceTableSha256 ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE,
     ];
     lines.push(`| ${cells.map(mdCell).join(' | ')} |`);
@@ -532,7 +543,7 @@ export function formatPressKitCsv(packet: CountyPressKitPacket): string {
     'numerator_k', 'denominator_n', 'wilson_ci_95', 'peer_median', 'comparison_group', 'standing', 'source', 'errata_count',
     'errata_summary', 'wording_limitations', 'source_table_alias', 'source_table_sha256', 'active_release_id',
     'filing_status', 'publishable_as_fact', 'errata_basis', 'errata_url', 'data_integrity_notices',
-    'partial_coverage', 'coverage_note',
+    'partial_coverage', 'coverage_note', 'mail_gap_ballots', 'mail_gap_note',
   ];
   const errata = packet.errata.map((e) => `${e.year} (${e.item}): ${e.issue} [${e.basis || 'Basis unavailable'} · ${e.source}]`).join(' | ');
   const basis = [...new Set(packet.errata.map((e) => e.basis).filter(Boolean))].join(' | ');
@@ -543,7 +554,7 @@ export function formatPressKitCsv(packet: CountyPressKitPacket): string {
     m?.numerator, m?.denominator, m?.formattedWilsonCI, m?.formattedPeerMedian, m?.comparisonGroup, m?.statusLabel, m?.source,
     packet.errata.length, errata, packet.wordingLimitations.join(' | '), m?.sourceTableAlias, m?.sourceTableSha256,
     packet.activeReleaseId, m?.filingStatus ?? 'No measures', m?.publishableAsFact ?? false, basis,
-    packet.errata.length ? packet.siteUrl + ERRATA_PATH : '', notices, m?.partialCoverage, m?.coverageNote,
+    packet.errata.length ? packet.siteUrl + ERRATA_PATH : '', notices, m?.partialCoverage, m?.coverageNote, m?.mailGap, m?.mailGapNote,
   ]));
 }
 

@@ -11,12 +11,11 @@ import shutil
 
 from conftest import source
 import duckdb
-import pyarrow as pa
 import pytest
 from test_answer_guards import _run_docspec
 from test_answer_tables import _duck_answer_sql, add_functions, answer_sql, duck_sql
 from test_lists_not_adding_up import _run_lists_docspec, _run_lists_duckdb, _usable_table
-from test_rates import NO_ERRORS, add_list_maintenance_tables, mail_rates, sql_of, with_counties
+from test_rates import NO_ERRORS, add_list_maintenance_tables, sql_of, with_counties
 
 import answers
 
@@ -70,45 +69,6 @@ def _base_survey_con() -> duckdb.DuckDBPyConnection:
           turnout_rate_cvap DOUBLE, turnout_rate_cvap_coverage_share DOUBLE, active_registration_rate DOUBLE);
     """)
     return con
-
-
-def test_a3_strict_mail_conservation_duckdb_and_docspec(tmp_path: Path) -> None:
-    """Decision A3: counted + rejected > returned ALWAYS withholds derived mail rates (zero <1% tolerance)."""
-    cases = [
-        ("12049", 2024, 1200, 979, 979, 7),  # Hardee FL: counted == returned and rejected > 0
-        ("41051", 2022, 1200, 1000, 990, 19),  # OR 2022: <1% excess
-        ("50007", 2024, 23774, 11858, 11858, 27),  # VT 2024: <1% excess
-        ("01001", 2024, 1200, 1000, 980, 20),  # Exact boundary: counted + rejected == returned
-    ]
-    rates = mail_rates(cases)
-    for bad in ("12049", "41051", "50007"):
-        assert set(rates[bad].values()) == {None}, bad
-    assert rates["01001"]["eavs_mail_rejection_rate"] == pytest.approx(0.02)
-    assert rates["01001"]["eavs_mail_return_rate"] == pytest.approx(1000 / 1200)
-    assert rates["01001"]["estimated_unreturned_plus_rejected_mail"] == pytest.approx(220.0)
-
-    if _has_docspec():
-        tbl = pa.table(
-            {
-                "id": ["hardee", "oregon", "vermont", "exact"],
-                "sent": [1200.0, 1200.0, 23774.0, 1200.0],
-                "ret": [979.0, 1000.0, 11858.0, 1000.0],
-                "cnt": [979.0, 990.0, 11858.0, 980.0],
-                "rej": [7.0, 19.0, 27.0, 20.0],
-                "tm": [979.0, 990.0, 11791.0, 980.0],
-            }
-        )
-        step = {
-            "name": "checked",
-            "sql": "SELECT id, impossible_mail(sent, ret, cnt, rej, tm) AS bad FROM mail_in",
-        }
-        out = _run_docspec(tmp_path, {"mail_in": tbl}, [step], [("checked", ["id", "bad"], ["id"])])
-        assert {r["id"]: r["bad"] for r in out["checked"]} == {
-            "hardee": True,
-            "oregon": True,
-            "vermont": True,
-            "exact": False,
-        }
 
 
 def test_a4_b6_materiality_gated_state_and_county_totals(tmp_path: Path) -> None:

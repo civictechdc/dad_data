@@ -209,6 +209,7 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
             reported both counts ({count(national.withoutFix.numerator)} rejected out of {count(national.withoutFix.denominator)} returned).
             {' '}With that option, {count(national.withFix.matchedCount)} of {count(national.withFix.totalCount)} reported both
             ({count(national.withFix.numerator)} out of {count(national.withFix.denominator)}).
+            {national.smallMailGapNote && <> {national.smallMailGapNote}</>}
           </p>
           {model.showsAdjustedRejectionRates && <p className={detail}>
             The adjusted rates remove only second ballots that offices reported:

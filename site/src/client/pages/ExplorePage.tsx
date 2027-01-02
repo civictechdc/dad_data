@@ -619,6 +619,9 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                                 {r.repeatNote && (
                                   <span className="block mt-1 font-sans text-[12px] font-normal text-[var(--ink-soft)] max-w-[210px] sm:max-w-[240px]">{r.repeatNote}</span>
                                 )}
+                                {r.mailGapNote && (
+                                  <span className="block mt-1 font-sans text-[12px] font-normal text-[var(--ink-soft)] max-w-[210px] sm:max-w-[240px]">{r.mailGapNote}</span>
+                                )}
                                 {r.partialCoverage !== null && r.partialCoverage !== undefined && (
                                   <span
                                     title={r.coverageNote ?? undefined}

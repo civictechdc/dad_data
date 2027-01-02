@@ -5,6 +5,7 @@
  * impossible-filing separation), `law-in-force-elections` deadline alignment, and validated outbound links.
  */
 import { cleanNumeric, hasBallotCuring } from './analytics.js';
+import { hasMailOverlap } from './mail-gap.js';
 import { isEligibleMailReasonRow } from './site-integrity.js';
 import { blankedNumbers } from './blanked-numbers.js';
 import { boolVal, is50StateOrDc, normalizeFips, str, type CoreStore } from './core-store.js';
@@ -147,6 +148,11 @@ export async function buildTopicMailEssayInput(
   const contradicted = new Set(
     latestOffices
       .filter((o) => o.countyFips !== null && (o.rejected.has('mail_return_rate') || o.rejected.has('mail_rejection_rate')))
+      .map((o) => o.countyFips!),
+  );
+  const smallGapCounties = new Set(
+    latestOffices
+      .filter((o) => o.countyFips !== null && !contradicted.has(o.countyFips) && hasMailOverlap(o))
       .map((o) => o.countyFips!),
   );
   // Counted mail ballots by county (`mail_count`, M9): used for "Share voting by mail" so rejected mail ballots are not counted as votes cast.
@@ -309,10 +315,17 @@ export async function buildTopicMailEssayInput(
     if (inCounty) inCounty.push(o);
     else officesByCounty.set(o.countyFips, [o]);
   }
-  const nationalNoCureSummary = nationalMailComparison(store.latestYear, reports, fixes, contradicted, (c) =>
-    !repeats || repeats.isBlankedInTotal(store.latestYear, c.stateAbbr)
-      ? null
-      : repeatsIn(officesByCounty.get(c.fips) ?? [], 'county', c.rates.mail_rejection_rate?.numerator ?? null, repeats, c.fips, store.latestYear));
+  const nationalNoCureSummary = nationalMailComparison(
+    store.latestYear,
+    reports,
+    fixes,
+    contradicted,
+    (c) =>
+      !repeats || repeats.isBlankedInTotal(store.latestYear, c.stateAbbr)
+        ? null
+        : repeatsIn(officesByCounty.get(c.fips) ?? [], 'county', c.rates.mail_rejection_rate?.numerator ?? null, repeats, c.fips, store.latestYear),
+    smallGapCounties,
+  );
   if (!counties.length && !ncRaceRows.length && !nationalNoCureSummary && !upstreamSuppressedGroupCount) return null;
   return {
     counties,

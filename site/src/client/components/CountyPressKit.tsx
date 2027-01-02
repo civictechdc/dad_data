@@ -311,6 +311,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
                       <td>
                         {m.filingStatus}
                         {m.coverageNote && <p className="m-0 mt-1 whitespace-normal">{m.coverageNote}</p>}
+                        {m.mailGapNote && <p className="m-0 mt-1 whitespace-normal">{m.mailGapNote}</p>}
                       </td>
                       <td className="font-mono-data text-[12px]">
                         {m.sourceTableAlias ?? 'Unavailable'}

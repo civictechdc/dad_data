@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -15,7 +13,7 @@ import { addUp, whyUnusable, type Office } from './offices.js';
 import { nationalTotals, provisionalKpi, questionPageSpec } from './question-pages.js';
 import { QUESTIONS } from './questions.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
-import { countedAsSent, coverageOf, impossibleMail, mailRejectionsUnsure, partialShare, provisionalOutcomes, purgeRates, ratioOf, weightedRatio, workersWithVoters, type MailCounts } from './state-rate-math.js';
+import { countedAsSent, coverageOf, impossibleMail, mailOverlap, mailRejectionsUnsure, partialShare, provisionalOutcomes, purgeRates, ratioOf, weightedRatio, workersWithVoters, type MailCounts } from './state-rate-math.js';
 import { newTopicSpec } from './topic-pages.js';
 import type { StateMeasureCompare } from './types.js';
 
@@ -480,40 +478,19 @@ test('the answer tables work out the provisional ballots decided on in the same 
   assert.ok(cases >= 15, String(cases));
 });
 
-test('the answer tables tell in the same way whether mail ballot counts contradict each other (Decision A3 strict zero-tolerance)', () => {
+test('the answer tables tell in the same way whether mail ballot counts contradict each other', () => {
   type Row = [...Array<number | null>];
   const counts = ([sent, returned, counted, rejected, voters = null]: Row) => ({ sent, returned, counted, rejected, voters }) as MailCounts;
   const names = ['sent', 'returned', 'counted', 'rejected'];
-  const fnFile = path.resolve(import.meta.dirname, '../../../functions/impossible_mail/function.json');
-  const fnJson = JSON.parse(fs.readFileSync(fnFile, 'utf8')) as {
-    expression: string;
-    arguments: Array<{ name: string }>;
-    tests: Array<{ name: string; arguments: Row[]; expected: boolean[] }>;
-  };
-  let contradictions = 0;
-  if (fnJson.expression.includes('1.01')) {
-    // Pre-Wave-1B functions/impossible_mail still had a <1% overage tolerance; verify every other SQL case plus strict A3 rejections.
-    assert.deepEqual(fnJson.arguments.map((a) => a.name), [...names, 'voted']);
-    for (const group of fnJson.tests) {
-      group.arguments.forEach((row, i) => {
-        const [, returned, counted, rejected] = row;
-        const isSmallOverage =
-          returned != null && counted != null && rejected != null &&
-          Math.max(counted, rejected) <= returned && counted + rejected > returned && counted + rejected < 1.01 * returned;
-        const expected = isSmallOverage ? true : group.expected[i]!;
-        assert.equal(impossibleMail(counts(row)), expected, `${group.name}: ${JSON.stringify(row)}`);
-        contradictions += 1;
-      });
-    }
-  } else {
-    contradictions = sameAsSql('impossible_mail', [...names, 'voted'], (row) => impossibleMail(counts(row)));
-  }
-  // Decision A3: strict parity on Hardee County FL (979/979/7), Broward FL, Clark OH, and clean counties.
-  assert.equal(impossibleMail(counts([1200, 979, 979, 7, 979])), true, 'Hardee County FL 979/979/7');
-  assert.equal(impossibleMail(counts([300_000, 240_000, 239_500, 1_200, 239_500])), true, 'Broward FL counted + rejected > returned');
-  assert.equal(impossibleMail(counts([23_774, 11_858, 11_858, 27, 11_791])), true, 'Clark OH 11858/11858/27');
-  assert.equal(impossibleMail(counts([1200, 1000, 950, 50, 950])), false, 'clean county exact balance');
-  assert.equal(impossibleMail(counts([1200, 1000, 940, 50, 940])), false, 'clean county counted + rejected < returned');
+  const contradictions = sameAsSql('impossible_mail', [...names, 'voted'], (row) => impossibleMail(counts(row)));
+  // Under 1% too many leaves the rates, and the page says by how many ballots the counts are off.
+  assert.equal(impossibleMail(counts([1200, 979, 979, 7, 979])), false, 'Hardee County FL 2024');
+  assert.equal(impossibleMail(counts([300_000, 240_000, 239_500, 1_200, 239_500])), false, 'Broward County FL');
+  assert.equal(impossibleMail(counts([1200, 1000, 990, 20, 990])), true, '1% too many');
+  assert.deepEqual(
+    ([[1200, 979, 979, 7], [1200, 1000, 950, 50], [1200, 1000, 940, 50], [1200, 1000, null, 50]] as Row[]).map((row) => mailOverlap(counts(row))),
+    [7, 0, 0, 0],
+  );
 
   const asSent = sameAsSql<[number, string, ...Row]>('counted_as_sent', ['year', 'state', ...names], ([year, state, ...row]) => countedAsSent(year, state, counts(row)));
   const unsure = sameAsSql<[number, string, ...Row]>('mail_rejections_unsure', ['year', 'state', ...names, 'voted'], ([year, state, ...row]) => mailRejectionsUnsure(year, state, counts(row)));
@@ -545,8 +522,8 @@ test('an office whose mail counts contradict each other is in no rate of its cou
   // With a fifth of the county's voters in that office there is no rate. Just under that there is.
   assert.deepEqual([read(sound!, [120, 100, 100, 20, 2250]).county.value, read(sound!, [120, 100, 100, 20, 2249]).county.value], [null, 0.05]);
   assert.equal(read(sound!, [120, 100, 100, 20, 2250]).county.missing, 'few_offices');
-  // Decision A3 (zero tolerance): even 1 rejected ballot on top of counted === returned is rejected.
-  assert.deepEqual([0, 1, 9, 10].map((rejected) => read(sound!, [1200, 1000, 1000, rejected, 900]).county.denominator), [2000, 1000, 1000, 1000]);
+  // An office whose returned ballots leave out the 9 that it rejected stays in. One more would be 1% too many.
+  assert.deepEqual([0, 1, 9, 10].map((rejected) => read(sound!, [1200, 1000, 1000, rejected, 900]).county.denominator), [2000, 2000, 2000, 1000]);
 });
 
 test('an office that says 400 people voted by mail and nobody was sent a ballot contradicts itself, and is not one with nothing to count', () => {

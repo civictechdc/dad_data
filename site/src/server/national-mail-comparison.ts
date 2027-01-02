@@ -24,11 +24,17 @@ export interface NationalNoCureSummary {
   readonly offeredCures: number | null;
   readonly uncuredShare: number | null;
   readonly witnessNotaryCaveat: string;
+  readonly smallMailGapNote?: string | null;
   readonly withFix: ReturnType<typeof rejectionTotals>;
   readonly withoutFix: ReturnType<typeof rejectionTotals>;
 }
 
-function rejectionTotals(rows: CountyYearRecord[], contradicted: ReadonlySet<string>, repeatsOf: RepeatsOf) {
+function rejectionTotals(
+  rows: CountyYearRecord[],
+  contradicted: ReadonlySet<string>,
+  repeatsOf: RepeatsOf,
+  smallGapCounties: ReadonlySet<string> = new Set(),
+) {
   // Match county pages: drop any county with a contradicted office or no usable rejection rate,
   // and sum paired office numerator/denominator counts for multi-town counties.
   const usable = rows.filter((r) => !contradicted.has(r.fips) && r.rates.mail_rejection_rate?.value != null);
@@ -61,8 +67,10 @@ function rejectionTotals(rows: CountyYearRecord[], contradicted: ReadonlySet<str
       ? (paired.numerator - repeats) / remaining
       : null;
   const stateAbbrs = [...new Set(counted.map((r) => r.stateAbbr))].sort();
+  const smallGapCount = counted.filter((r) => smallGapCounties.has(r.fips)).length;
   return {
     ...paired,
+    smallGapCount,
     repeats,
     missingRepeats,
     missingRepeatReturned,
@@ -86,11 +94,16 @@ export function nationalMailComparison(
   rules: ReadonlyMap<string, boolean>,
   contradicted: ReadonlySet<string> = new Set(),
   repeatsOf: RepeatsOf = () => null,
+  smallGapCounties: ReadonlySet<string> = new Set(),
 ): NationalNoCureSummary | null {
-  const withoutFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === false), contradicted, repeatsOf);
-  const withFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === true), contradicted, repeatsOf);
+  const withoutFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === false), contradicted, repeatsOf, smallGapCounties);
+  const withFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === true), contradicted, repeatsOf, smallGapCounties);
   if (withoutFix.rate === null || withFix.rate === null) return null;
   const fixed = sumPairedRatio(rows, (r) => cleanNumeric(r.mailCureCount), (r) => cleanNumeric(r.mailCureTot));
+  const smallMailGapNote =
+    withoutFix.smallGapCount + withFix.smallGapCount > 0
+      ? 'Includes counties whose counted and rejected mail ballots are off by less than 1%.'
+      : null;
   return {
     year, withoutFix, withFix,
     noCureStateCount: withoutFix.stateCount,
@@ -104,5 +117,6 @@ export function nationalMailComparison(
     offeredCures: fixed.denominator,
     uncuredShare: fixed.rate === null ? null : 1 - fixed.rate,
     witnessNotaryCaveat: WITNESS_NOTARY_CAVEAT,
+    smallMailGapNote,
   };
 }

@@ -26,7 +26,8 @@ import { surveyToCome, yearToCome } from './survey-to-come.js';
 import { officialCountExample } from './official-count-example.js';
 import { loadAllReasonRows, provisionalReasonsByPlace } from './provisional-reasons.js';
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
-import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
+import { giveBackMailRates, mailRejectionBlockedKeys } from './mail-gap.js';
+import { finishTown, giveBackUnmarked, matchCode, rejectWithTables, type TableRates } from './town-corrections.js';
 import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
@@ -586,28 +587,6 @@ function nearest(byYear: Array<[year: number, value: number]>, year: number): nu
   return closest?.[1] ?? null;
 }
 
-type TableRates = Partial<Record<RateKey, number | null>>;
-
-/**
- * The answer tables leave out rates that these counts alone don't show to be wrong, such as a state whose offices all
- * wrote zero. Marks those offices, so that no page counts them. In a county with several offices, the tables also leave
- * a rate out where one with a tenth of the voters has no usable number, which says nothing about the others. `isElsewhere`
- * tells whether they have the rate for any county of the state. Where they don't, the gap is about all of its offices.
- */
-function rejectWithTables(offices: readonly Office[], rates: TableRates | undefined, isElsewhere: (key: RateKey) => boolean = () => false): void {
-  // The town table has no rate for people removed for not voting. A wrong count of all removals spoils it too.
-  if (rates && !('nonvoting_removal_rate' in rates) && rates.purge_rate === null && offices.every((o) => whyUnusable(o, 'purge_rate', o.held) === null)) {
-    rates.nonvoting_removal_rate = null;
-  }
-  for (const [key, rate] of Object.entries(rates ?? {}) as Array<[RateKey, number | null]>) {
-    if (rate !== null || (isElsewhere(key) && addUp(offices, key).coverage < 0.9)) continue;
-    for (const o of offices) {
-      // The tables may not have the state's own count yet.
-      if (!RATES[key].uses.some((count) => o.official.has(count)) && whyUnusable(o, key, o.held) === null) o.rejected.add(key);
-    }
-  }
-}
-
 /** Takes the wrong numbers off a county, with every rate worked out from them. */
 function holdBackCounty(c: CountyYearRecord, offices: readonly Office[]): void {
   c.heldBack = heldBackForCounty(c.year, c.stateAbbr, c.fips, c.countyName, (kinds) => filedCounts(offices, kinds));
@@ -794,6 +773,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   /** The rates in the answer tables, by county and year, and the ones that a state has in any county. */
   const tableRates = new Map<string, TableRates>();
   const stateHasRate = new Set<string>();
+  const blockedMailRejection = mailRejectionBlockedKeys(mart2);
   const fromTables = (year: number, fips: string, rates: TableRates) => {
     const key = `${year}:${fips}`;
     tableRates.set(key, { ...tableRates.get(key), ...rates });
@@ -1205,7 +1185,10 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const byCode = officeByCode.get(`${row.year}:${row.stateAbbr}:${code}`);
     // The survey gives some offices no code, so those go by name. Their rates stay as the town table has them.
     const office = byCode ?? officeByName.get(`${row.year}:${row.stateAbbr}:${(row.surveyName ?? row.jurisdictionName).toUpperCase()}`);
-    if (office) giveBackUnmarked(row, rates, office);
+    if (office) {
+      giveBackUnmarked(row, rates, office);
+      giveBackMailRates(rates, [office]);
+    }
     finishTown(row, rates, office?.rejected);
     if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, withArticle(row.jurisdictionName), (kinds) => (office ? filedCounts([office], kinds) : {}));
     if (!office) return;
@@ -1242,6 +1225,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   for (const [key, inCounty] of officesByCounty) {
     // A rate that the tables leave out for a county is left out for its offices. Where several towns report, each has its own row.
     const { year, stateAbbr, countyFips } = inCounty[0]!;
+    giveBackMailRates(tableRates.get(key), inCounty, blockedMailRejection.has(key));
     if (inCounty.length === 1 || !MUNICIPALITY_EAVS_STATES.has(stateAbbr)) rejectWithTables(inCounty, tableRates.get(key), (rate) => stateHasRate.has(`${year}:${countyFips!.slice(0, 2)}:${rate}`));
     const rec = countyYearMap.get(key);
     if (rec) {

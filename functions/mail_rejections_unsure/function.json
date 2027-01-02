@@ -22,7 +22,7 @@
         [2024, "FL", 1200, 979, 979, 7, 979], [2022, "OR", 1200, 1000, 990, 19, 990],
         [2024, "OH", null, 100, 90, 10, null], [2024, "OH", null, null, null, null, null]
       ],
-      "expected": [false, true, true, false, true, true, false, false]
+      "expected": [false, true, true, false, false, false, false, false]
     }
   ]
 }

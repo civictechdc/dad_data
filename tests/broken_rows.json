@@ -256,7 +256,8 @@
     {"row": {"is_partial_county_reporting": false, "mail_funnel_sent_count": 35.0, "mail_funnel_returned_count": 17.0, "mail_funnel_unreturned_rate": 0.5142857142857142}, "wrong": {"mail_funnel_sent_count": 1.0, "mail_funnel_returned_count": 0.0, "mail_funnel_unreturned_rate": 0.0}}
   ],
   "mart_2_mail_rejection_lost_votes.mail_rates_need_counts_that_agree": [
-    {"row": {"eavs_mail_ret": 1000.0, "eavs_mail_count": 980.0, "eavs_mail_rej_tot": 20, "eavs_mail_return_rate": 0.8, "eavs_mail_rejection_rate": 0.02}, "wrong": {"eavs_mail_ret": 999.0, "eavs_mail_count": 981.0, "eavs_mail_rej_tot": 21}},
+    {"row": {"eavs_mail_ret": 1000.0, "eavs_mail_count": 980.0, "eavs_mail_rej_tot": 20, "eavs_mail_return_rate": 0.8, "eavs_mail_rejection_rate": 0.02}, "wrong": {"eavs_mail_ret": 980.0, "eavs_mail_count": 1000.0, "eavs_mail_rej_tot": 40}},
+    {"row": {"eavs_mail_ret": 1000.0, "eavs_mail_count": 985.0, "eavs_mail_rej_tot": 20, "eavs_mail_return_rate": 0.8, "eavs_mail_rejection_rate": 0.02}, "wrong": {"eavs_mail_ret": 990.0, "eavs_mail_count": 1001.0, "eavs_mail_rej_tot": 1001}},
     {"row": {"eavs_mail_ret": 100.0, "eavs_mail_count": 100.0, "eavs_mail_rej_tot": 20, "eavs_mail_return_rate": null, "eavs_mail_rejection_rate": null}, "wrong": {"eavs_mail_return_rate": 0.8, "eavs_mail_rejection_rate": 0.2}}
   ],
   "mart_2_mail_rejection_lost_votes.mart2-est-lost-votes-conservation": [
