@@ -59,6 +59,7 @@ test('questions asked in every survey stay apart from newer ones', () => {
   assert.equal(all!.reference!.value, 0.8);
   assert.match(panel!.text, /typical state answered 80 in every 100 in 2020 and 70 in 2024\. Of the ones added in 2024, it answered 40\./);
   assert.match(panel!.note!, /all 268 questions .* 85 newer ones in 2024\. The reporting score counts only the 38 main ones/);
+  assert.match(panel!.note!, /An empty row for “other” kinds isn't missing here or in the score, because most offices have nothing to put in it\./);
 
   // The other way to count sees only answers that were numbers before, so the first survey has nothing to show.
   assert.deepEqual(lost!.lines, [{ label: 'Questions in every survey', points: [{ year: 2024, value: 0.9, detail: '400 numbers stopped' }] }]);

@@ -165,7 +165,7 @@ const CONFIGS: Record<string, PageConfig> = {
       formatCheckTestLimitation(loadCheckTests().at(-1)),
     ],
     methodNote:
-      'We count the survey\'s main questions that apply to an office, then the share it answered with a number. Blanks and "not available" lower the score. Questions that don\'t apply are left out.',
+      'We count the survey\'s main questions that apply to an office, then the share it answered with a number. Blanks and "not available" lower the score. An empty row for “other” kinds doesn’t, because most offices have nothing to put in it. Questions that don\'t apply are left out.',
   },
 };
 

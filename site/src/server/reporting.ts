@@ -232,7 +232,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
         id: 'blank-not-zero',
         source: 'How we handle blanks',
         plainSummary: 'We never count a blank as zero. “Not available” and blank answers lower the reporting score. An empty row for “other” kinds doesn’t, because most offices have nothing to put in it. Questions that do not apply are left out of both the score and every rate.',
-        technicalDetail: 'EAVS codes -99 (not available), -88 (does not apply), and genuine 0 are kept strictly apart. Only -99 and blank/anomaly cells lower the reporting score; -88 and blank_other cells are excluded from applicable_cells.',
+        technicalDetail: 'EAVS codes -99 (not available), -88 (does not apply), and genuine 0 are kept strictly apart. Only -99 and non-other blank/anomaly cells lower the reporting score; -88, -77 (valid skip), and blank_other cells are excluded from applicable_cells.',
       },
     ],
     unknowns: [
