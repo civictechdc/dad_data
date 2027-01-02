@@ -20,8 +20,8 @@ export const QUESTIONS: QuestionMeta[] = [
     topic: 'Mail ballots',
     shortDesc: 'How many were rejected, why, and whether voters could fix a problem in time.',
     whyItMatters: [
-      'A rejected mail ballot is a vote that was cast and not counted. Rejection rates depend on state rules, how strictly signatures are checked, postal timing, and whether voters are told in time to fix a problem.',
-      "Use this page to see where rates are unusual for places like them, and which explanations the data can and can't rule out.",
+      'Most rejected mail ballots are votes that were cast and not counted. Others came from voters who already had another ballot accepted. Rejection rates depend on state rules, how strictly signatures are checked, postal timing, and whether voters are told in time to fix a problem.',
+      "Use this page to see where rates are higher or lower than in similar places, and which explanations the data can and can't rule out.",
     ],
   },
   {
