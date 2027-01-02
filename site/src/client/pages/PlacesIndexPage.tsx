@@ -159,7 +159,7 @@ export function PlacesIndexPage({ initialData = null }: { initialData?: AllState
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 id="places-map-heading" className="font-serif text-[24px] font-semibold m-0">
               {isWithinState(data.measureKey)
-                ? `Which states publish election budgets in ${data.year}?`
+                ? `Which states have election budgets we can compare in ${data.year}?`
                 : `How do states compare in ${data.year}?`}
             </h2>
             <div className="flex flex-wrap items-center gap-2">

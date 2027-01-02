@@ -45,6 +45,7 @@ function makeStore(counties: CountyYearRecord[], contradictedFips: string[] = []
     ['11001', { fips: '11001', name: 'District of Columbia', stateAbbr: 'DC' }],
     ['12001', { fips: '12001', name: 'Alachua County', stateAbbr: 'FL' }],
     ['32031', { fips: '32031', name: 'Washoe County', stateAbbr: 'NV' }],
+    ['42003', { fips: '42003', name: 'Allegheny County', stateAbbr: 'PA' }],
     ['42049', { fips: '42049', name: 'Erie County', stateAbbr: 'PA' }],
     ['55063', { fips: '55063', name: 'La Crosse County', stateAbbr: 'WI' }],
     ['56039', { fips: '56039', name: 'Teton County', stateAbbr: 'WY' }],
@@ -82,18 +83,21 @@ const spm = (fips: string, days: number | null, onTime: number | null, year = 20
 
 const loaderFor = (tables: Partial<Record<string, Row[]>>): OptionalPanelLoader => async (alias) => tables[alias] ?? [];
 
-test('identifies strict triple-squeeze counties and excludes postmark-grace, cure, and <=50mi counties', async () => {
+test('identifies strict triple-squeeze counties, excludes postmark-grace/cure/<=50mi, and scopes near comparison to tripleStates', async () => {
   const store = makeStore([
     countyRec('42049', 'PA', { ret: 10000, rej: 120, late: 50 }),
+    countyRec('42003', 'PA', { ret: 4000, rej: 90, late: 40 }),
     countyRec('56039', 'WY', { ret: 2000, rej: 20, late: 16 }),
     countyRec('01071', 'AL', { ret: null, rej: null, late: null, rate: null }),
     countyRec('06001', 'CA', { ret: 5000, rej: 100, late: 40 }),
     countyRec('12001', 'FL', { ret: 5000, rej: 100, late: 40 }),
-    countyRec('55063', 'WI', { ret: 4000, rej: 90, late: 40 }),
+    // WI has 0 far counties in tripleStates, so its closer county MUST be excluded from `near`.
+    countyRec('55063', 'WI', { ret: 5000, rej: 250, late: 200 }),
   ]);
   const panels = await mailSqueezePanel(store, loaderFor({
     'usps-rto-county-exposure-2026': [
       rto('42049', 'PA', 'ERIE COUNTY', { rto_gt50mi_res_share: 1, res_weighted_dist_to_hub_miles: 111.3 }),
+      rto('42003', 'PA', 'ALLEGHENY COUNTY', { rto_gt50mi_res_share: 0.2, res_weighted_dist_to_hub_miles: 20, is_rto_gt50mi_majority_county: false }),
       rto('56039', 'WY', 'TETON COUNTY', {
         rto_gt50mi_res_share: 1, res_weighted_dist_to_hub_miles: 192.3,
         cross_state_processing_res_share: 0.98, primary_processing_facility_state: 'UT',
@@ -118,13 +122,13 @@ test('identifies strict triple-squeeze counties and excludes postmark-grace, cur
   const [panel] = panels;
   assert.ok(panel);
   assert.equal(panel.id, 'mail-squeeze-2026');
-  assert.match(panel.text, /3 of 6 counties, in 3 states, had all three on Election Day 2026/);
+  assert.match(panel.text, /3 of 7 counties, in 3 states, had all three on Election Day 2026/);
   assert.match(panel.text, /In 1 of these counties, letters from the same state should take three days or more/);
-  // La Crosse County has the same rules, but its plant is near. California and Florida have other rules, so they aren't compared.
+  // Allegheny County (PA) is in tripleStates; La Crosse County (WI) has 0 far counties and is excluded from `near`.
   assert.match(panel.text, /But in 2024, a smaller share of mail ballots came too late there \(0\.55%\) than in the same states’ counties closer to a plant \(1\.0%\)\./);
   assert.match(panel.note!, /66 of 12,000 returned ballots in 2 counties with usable numbers, and 40 of 4,000 in 1 county closer to a plant\./);
   assert.match(panel.note!, /Alabama has no usable number of late ballots for 2024\./);
-  assert.match(panel.note!, /Of the 6 counties compared, 1 is in states that also count ballots mailed in time that come later, and 1 in states that let voters fix a mistake\./);
+  assert.match(panel.note!, /Of the 7 counties compared, 1 is in states that also count ballots mailed in time that come later, and 1 in states that let voters fix a mistake\./);
   assert.match(panel.note!, /around Election Day 2026, by the first three digits of the ZIP code, so neighboring counties can show the same\./);
   assert.match(panel.note!, /This isn’t legal advice\./);
   assert.doesNotMatch(`${panel.text} ${panel.note}`, /\bcaused\b|\brisk score\b/i);
@@ -230,11 +234,57 @@ test('guards against Washoe 32031 all-NULL funnel rows with funnel_identity_ok =
   const [panel] = await mailSqueezePanel(store, loaderFor({
     'usps-rto-county-exposure-2026': [rto('32031', 'NV', 'WASHOE COUNTY')],
     'law-in-force-master-panel': [law('NV', 'election_day', 'no_notice')],
-    'mail-lifecycle-funnel-7state': [washoeNull],
+    'mail-lifecycle-funnel-7state': [
+      washoeNull,
+      { ...washoeNull, Year: 2024, election_id: '2024_general', funnel_identity_ok: null },
+    ],
   }));
   assert.ok(panel);
   assert.equal(panel.table!.rows[0]![5]!.text, 'No usable number');
   assert.equal(panel.table!.rows[0]![5]!.missing, true);
+});
+
+test('matches funnel fallback year to displayed histYear (2024), populates finite sort without missing: true, and orders rows by fallback late count (V5-11-M1)', async () => {
+  const store = makeStore([
+    countyRec('01071', 'AL', { ret: 1000, rej: 15, late: 5 }),
+    countyRec('42049', 'PA', { ret: null, rej: null, late: null, rate: null }),
+    countyRec('55063', 'WI', { ret: null, rej: null, late: null, rate: null }),
+  ]);
+  const [panel] = await mailSqueezePanel(store, loaderFor({
+    'usps-rto-county-exposure-2026': [
+      rto('01071', 'AL', 'JACKSON COUNTY'),
+      rto('42049', 'PA', 'ERIE COUNTY'),
+      rto('55063', 'WI', 'LA CROSSE COUNTY'),
+    ],
+    'law-in-force-master-panel': [
+      law('AL', 'election_day', 'no_notice'),
+      law('PA', 'election_day', 'notice_only'),
+      law('WI', 'election_day', 'no_notice'),
+    ],
+    'mail-lifecycle-funnel-7state': [
+      // Higher-FIPS PA county with 2024_general fallback (12 late) must sort ABOVE lower-FIPS AL county (5 hist late).
+      {
+        Year: 2024, election_id: '2024_general', State_Abbr: 'PA', county_fips_2022: '42049',
+        mail_channel: 'domestic_mail', stage_4_returned: 2000, stage_7_counted: 1960,
+        stage_8_rejected_total: 40, rej_postal_late: 12, funnel_identity_ok: true,
+      },
+      // 2026 general row MUST NOT leak into the 2024 column.
+      {
+        Year: 2026, election_id: '2026_general', State_Abbr: 'WI', county_fips_2022: '55063',
+        mail_channel: 'domestic_mail', stage_4_returned: 3000, stage_7_counted: 2950,
+        stage_8_rejected_total: 50, rej_postal_late: 25, funnel_identity_ok: true,
+      },
+    ],
+  }));
+  assert.ok(panel?.table);
+  assert.equal(panel.table.columns[5], 'Rejected as late, 2024');
+  // Row ordering: Erie County PA (12 fallback late) > Jackson County AL (5 hist late) > La Crosse County WI (no usable 2024 count).
+  assert.deepEqual(panel.table.rows.map((r) => r[0]!.text), ['Erie County, PA', 'Jackson County, AL', 'La Crosse County, WI']);
+  assert.equal(panel.table.rows[0]![5]!.text, '12 of 2,000 (0.60%, 2024 state file)');
+  assert.equal(panel.table.rows[0]![5]!.sort, 12);
+  assert.equal(panel.table.rows[0]![5]!.missing, undefined);
+  assert.equal(panel.table.rows[2]![5]!.text, 'No usable number');
+  assert.equal(panel.table.rows[2]![5]!.missing, true);
 });
 
 test('returns empty array gracefully when tables are empty, no county qualifies, or offline catalog omits aliases', async () => {

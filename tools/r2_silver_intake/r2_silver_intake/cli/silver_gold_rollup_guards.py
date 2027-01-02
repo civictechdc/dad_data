@@ -413,6 +413,8 @@ def _forensics_privacy_errors(
     if "all_contests_overvotes" in table.column_names and "all_contests_overvotes" not in columns:
         columns.extend(["all_contests_overvotes", "all_contests_undervotes"])
         columns.extend(name for pair in CVR_RESIDUAL_PAIRS for name in pair)
+    if "residual_reporting_mode" in table.column_names and "residual_reporting_mode" not in columns:
+        columns.append("residual_reporting_mode")
     if hidden_totals:
         columns.extend(group_cols)
     missing = [c for c in columns if c not in table.column_names]
@@ -441,7 +443,16 @@ def _forensics_privacy_errors(
                 if votes is None:
                     if row[rate] is not None:
                         return [f"forensics row {idx} exposes {rate} without {count}"]
-                elif not math.isfinite(votes) or (votes != 0 and votes < min_k):
+                elif (
+                    not math.isfinite(votes)
+                    or votes < 0
+                    or (votes != 0 and votes <= min_k + 1)
+                    or (
+                        votes == 0
+                        and count == "all_contests_residual_votes"
+                        and row.get("residual_reporting_mode") == "separable_explicit"
+                    )
+                ):
                     return [f"forensics row {idx} has unmasked {count}"]
         wi = row["writein_votes"]
         if wi is not None and mask_writein_votes_k11(wi, row[top], min_k=min_k) is None:

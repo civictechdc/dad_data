@@ -156,7 +156,7 @@ NC_MAIL_COUNTY_RACE_SPEC = DatasetSpec(
     caveats=(
         "Rows where 1 to 10 ballots were sent, returned, or never returned undergo primary k>=11 "
         "suppression plus unconditional within-stratum complementary suppression enforcing "
-        "residual - (lb_count - 1) >= 11 across all three totals (collapsing unresolvable or "
+        "residual - (lb_count - 1) > 11 across all three totals (collapsing unresolvable or "
         "single-row leaky strata to ALL_SUPPRESSED). A sub-count or arrival share is hidden when "
         "it stands for 1 to 10 ballots or leaves 1 to 10 of the count it is part of, with 2D "
         "paired within-row and residual-slack closure, so that subtracting row totals, "

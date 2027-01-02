@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How many votes each state counted for president and U.S. senator, how many ballots had no valid vote, and how close the race was.",
-    "limitations": "Ballots with no valid vote are known only where the state reports them. The margin compares the two candidates with the most votes, after adding up each one's party lines."
+    "limitations": "Ballots with no valid vote are known only where MEDSL's statewide returns list them. Its 2024 precinct returns list them for more states, such as Florida and Illinois. The margin compares the two candidates with the most votes, after adding up each one's party lines."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/42MVDX"}],
   "servers": [
@@ -31,7 +31,7 @@
         {"name": "stage", "logicalType": "string", "physicalType": "Utf8", "description": "GEN for the general election, PRE for the first round, and RUNOFF or GEN RUNOFF for a runoff.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "upper(raw.stage)"},
         {"name": "special", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the election filled a seat before its term ended.", "required": true, "primaryKey": true, "primaryKeyPosition": 5, "transformLogic": "yes(raw.special)"},
         {"name": "total_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes counted, as the state reports them. Some states include ballots with no valid vote.", "required": true, "transformLogic": "max(whole(raw.totalvotes))"},
-        {"name": "residual_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots with no vote, or too many, for this office. Empty where the state doesn't report them.", "transformLogic": "sum(raw.votes) FILTER (WHERE raw.is_blank)"},
+        {"name": "residual_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots with no vote, or too many, for this office. Empty where MEDSL's statewide returns don't list them.", "transformLogic": "sum(raw.votes) FILTER (WHERE raw.is_blank)"},
         {"name": "residual_vote_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of ballots with no valid vote for this office, from 0 to 1.", "transformLogic": "sum(raw.votes) FILTER (WHERE raw.is_blank) / nullif(greatest(max(number(raw.totalvotes)), sum(raw.votes)), 0)"},
         {"name": "margin_pct", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "The winner's lead over second place, as a share of the votes for candidates, from 0 to 1. Empty when only one candidate is named.", "transformLogic": "(array_agg(raw.candidate_total ORDER BY raw.candidate_total DESC) FILTER (WHERE raw.is_named AND raw.candidate_line = 1)[1] - array_agg(raw.candidate_total ORDER BY raw.candidate_total DESC) FILTER (WHERE raw.is_named AND raw.candidate_line = 1)[2]) / sum(raw.votes) FILTER (WHERE NOT raw.is_blank)"}
       ]

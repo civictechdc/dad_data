@@ -81,8 +81,8 @@ def _audit_no_marginal_recovery(
                 f"Single-cell subtraction leak in Table 1 ({county}, {cohort}): residual={residual}"
             )
             max_possible = residual - (len(supp_keys) - 1)
-            assert max_possible >= min_k, (
-                f"Tight algebraic upper bound < {min_k} in Table 1 ({county}, {cohort}): "
+            assert max_possible > min_k, (
+                f"Tight algebraic upper bound <= {min_k} in Table 1 ({county}, {cohort}): "
                 f"R={residual}, |S|={len(supp_keys)}, U={max_possible}"
             )
         elif cohort == "t1_entrants":
@@ -150,8 +150,8 @@ def _audit_no_marginal_recovery(
                         f"2D single-cell subtraction leak in {fname} slice {t1_key}: R={residual}"
                     )
                     max_possible = residual - (len(supp_rows) - 1)
-                    assert max_possible >= min_k, (
-                        f"2D tight bound < {min_k} in {fname} slice {t1_key}: "
+                    assert max_possible > min_k, (
+                        f"2D tight bound <= {min_k} in {fname} slice {t1_key}: "
                         f"R={residual}, |S|={len(supp_rows)}, U={max_possible}"
                     )
 
@@ -166,14 +166,14 @@ def _audit_no_marginal_recovery(
                 residual = pub_tot - pub_sum
                 assert len(supp_rows) >= 2
                 max_possible = residual - (len(supp_rows) - 1)
-                assert max_possible >= min_k, (
-                    f"County-wide 2D differencing bound < {min_k} in {fname} county {county}: "
+                assert max_possible > min_k, (
+                    f"County-wide 2D differencing bound <= {min_k} in {fname} county {county}: "
                     f"R={residual}, |S|={len(supp_rows)}, U={max_possible}"
                 )
 
     # Check Attack B (joint multi-dimension hidden-transition slack invariant):
     # Combining the tightest dimension's suppressed row count LB(tk) per hidden t0_panel
-    # transition tk in H MUST satisfy |H| >= 2 AND R_H - sum(LB(tk)) >= min_k - 1!
+    # transition tk in H MUST satisfy |H| >= 2 AND R_H - sum(LB(tk)) >= min_k!
     dim_supp_counts: dict[tuple[str, str, str], int] = {}
     for _dim_key, fname, _dim_col in dim_files:
         fpath = out_dir / fname
@@ -204,9 +204,9 @@ def _audit_no_marginal_recovery(
         r_h = pub_tot - pub_sum
         sum_lb = sum(max(1, dim_supp_counts.get(tk, 1)) for tk in hidden_keys)
         assert len(hidden_keys) >= 2, f"Joint audit: |H| < 2 in {county}"
-        assert (r_h - sum_lb) >= (min_k - 1), (
+        assert (r_h - sum_lb) >= min_k, (
             f"Joint cross-table bound leak in county {county}: "
-            f"R_H={r_h}, sum_LB={sum_lb}, slack={r_h - sum_lb} < {min_k - 1}"
+            f"R_H={r_h}, sum_LB={sum_lb}, slack={r_h - sum_lb} < {min_k}"
         )
 
 

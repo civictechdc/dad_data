@@ -21,7 +21,8 @@ const PHONE = 480;
 const MONO = 'IBM Plex Mono, monospace';
 const FENCE = { stroke: 'var(--ink-muted)', strokeWidth: 1.5, strokeDasharray: '6 4' };
 
-const shown = (value: number | null) => (value === null ? 'No usable number' : formatMeasureValue(value, 'percent'));
+const finiteVal = (v: number | null | undefined): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const shown = (value: number | null) => (finiteVal(value) === null ? 'No usable number' : formatMeasureValue(value, 'percent'));
 const colorOf = (i: number) => (i === 0 ? 'var(--blue)' : 'var(--orange)');
 
 function Dot({ line, color, x, y }: { line: TrendLine; color: string; x: number; y: number }) {
@@ -48,8 +49,9 @@ function Key({ mark, children }: { mark: React.ReactNode; children: React.ReactN
 function pieces(line: TrendLine): Array<Array<{ year: number; value: number }>> {
   const found: Array<Array<{ year: number; value: number }>> = [[]];
   for (const { year, value } of line.points) {
-    if (value === null) found.push([]);
-    else found.at(-1)!.push({ year, value });
+    const num = finiteVal(value);
+    if (num === null) found.push([]);
+    else found.at(-1)!.push({ year, value: num });
   }
   return found.filter((piece) => piece.length > 1);
 }
@@ -66,10 +68,23 @@ export function TrendChart({
   const [picked, setPicked] = useState(lastYear);
   const arrowKeys = useArrowKeys(years.length, (i) => setPicked(years[i]!));
   const H = chartHeight(W);
-  const highest = Math.max(reference?.value ?? 0, ...lines.flatMap((l) => l.points.map((p) => p.value ?? 0)), 0.001);
+  const refVal = finiteVal(reference?.value);
+  const highest = Math.max(
+    refVal ?? 0,
+    ...lines.flatMap((l) => l.points.map((p) => (p.value !== null && Number.isFinite(p.value) ? p.value : 0))),
+    0.001,
+  );
   const { max, ticks } = zeroAxis(highest, 'percent');
   const digits = digitsFor(highest);
-  const labelWidth = percent(highest, digits).length * CHARACTER + GAP;
+  const maxChars = Math.max(
+    percent(highest, digits).length,
+    ...lines.flatMap((l) =>
+      l.points
+        .filter((p): p is typeof p & { value: number } => p.value !== null && Number.isFinite(p.value))
+        .map((p) => percent(p.value, digits).length),
+    ),
+  );
+  const labelWidth = maxChars * CHARACTER + GAP;
   const plotWidth = W - PAD.left - PAD.right;
   // An axis has four years at most on a phone. The buttons name them all.
   const yearWidth = W < PHONE ? plotWidth / 4 : undefined;
@@ -118,7 +133,7 @@ export function TrendChart({
             </Key>
           );
         })}
-        {reference && <Key mark={<line x1={0} x2={24} y1={6} y2={6} {...FENCE} />}>{reference.label}</Key>}
+        {reference && refVal !== null && <Key mark={<line x1={0} x2={24} y1={6} y2={6} {...FENCE} />}>{reference.label}</Key>}
       </ul>
 
       <div ref={box}>
@@ -143,8 +158,8 @@ export function TrendChart({
               {labelFits(i, years.length, plotWidth, yearWidth) ? year : ''}
             </text>
           ))}
-          {reference && (
-            <line x1={PAD.left} x2={W - PAD.right} y1={y(reference.value)} y2={y(reference.value)} {...FENCE} />
+          {reference && refVal !== null && (
+            <line x1={PAD.left} x2={W - PAD.right} y1={y(refVal)} y2={y(refVal)} {...FENCE} />
           )}
           <line x1={x(picked)} x2={x(picked)} y1={PAD.top} y2={H - PAD.bottom} stroke="var(--line-strong)" />
           {lines.map((line, i) =>
@@ -162,10 +177,10 @@ export function TrendChart({
                 )),
           )}
           {lines.map((line, i) => {
-            const points = line.points.filter((p): p is typeof p & { value: number } => p.value !== null);
+            const points = line.points.filter((p): p is typeof p & { value: number } => p.value !== null && Number.isFinite(p.value));
             return points.map((p) => {
               // The lower of two numbers goes under its dot, clear of the other line.
-              const under = lines.some((other) => other !== line && (pointIn(other, p.year)?.value ?? 0) > p.value);
+              const under = lines.some((other) => other !== line && (finiteVal(pointIn(other, p.year)?.value) ?? 0) > p.value);
               const number = percent(p.value, digits);
               // "under 1%" at the right edge ends at its dot, or the edge would cut it off.
               const wide = (number.length * CHARACTER) / 2 > PAD.right;
@@ -202,7 +217,7 @@ export function TrendChart({
             caption={`${label}, by year`}
             columns={[
               { label: 'Year', value: (year: number) => year },
-              ...lines.map((line) => ({ label: line.label, value: (year: number) => pointIn(line, year)?.value ?? null })),
+              ...lines.map((line) => ({ label: line.label, value: (year: number) => finiteVal(pointIn(line, year)?.value) })),
             ]}
             rows={years}
             initialSort={{ key: 'Year', dir: 'asc' }}

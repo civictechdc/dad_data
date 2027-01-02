@@ -162,3 +162,33 @@ test('USPS tail variance excludes legacy fy2021-q1, expands agency name, derives
   assert.match(panels[0]!.note!, /inspector general found that these scores leave out 40\.1% of the mail/);
   assertCleanSerialization(panels);
 });
+
+test('negative sentinel in_person_absentee never adds to sent/returned, dropped places omit in-person notes, and multi-state notes join cleanly (#350)', async () => {
+  const sentinelPanels = await mailRejectionsDeepPanels(
+    fakeStore(),
+    loaderOf({
+      'wi-md-or-az-mail-returns-2024-2026': [
+        { State_Abbr: 'WI', Year: 2026, election_label: '2026 General', geo_level: 'county', county_fips_2022: '55001', report_date: '2026-11-04', party_group: 'ALL', ballots_sent: 700, ballots_returned: 650, ballots_accepted: null, in_person_absentee: -99 },
+        { State_Abbr: 'MD', Year: 2026, election_label: '2026 General', geo_level: 'county', county_fips_2022: '24001', report_date: '2026-11-22', party_group: 'ALL', ballots_sent: 200, ballots_returned: 200, ballots_accepted: null, in_person_absentee: 200 },
+      ],
+    }),
+  );
+  assert.equal(sentinelPanels.length, 1);
+  const wiCells = sentinelPanels[0]!.table!.rows[0]!.map((c) => c.text);
+  // -99 sentinel must NOT inflate 700/650 to 799/749; MD (returned=0 after subtracting 200) must be dropped with no orphaned note.
+  assert.deepEqual(wiCells, ['Wisconsin', '2026 general', 'November 4, 2026', '700', '650 (92.9% of those sent)', 'Not in the file']);
+  assert.doesNotMatch(sentinelPanels[0]!.note!, /cast in person/);
+  assertCleanSerialization(sentinelPanels);
+
+  const multiPanels = await mailRejectionsDeepPanels(
+    fakeStore(),
+    loaderOf({
+      'wi-md-or-az-mail-returns-2024-2026': [
+        { State_Abbr: 'MD', Year: 2026, election_label: '2026 General', geo_level: 'county', county_fips_2022: '24001', report_date: '2026-11-22', party_group: 'ALL', ballots_sent: 1000, ballots_returned: 900, ballots_accepted: null, in_person_absentee: 100 },
+        { State_Abbr: 'WI', Year: 2026, election_label: '2026 General', geo_level: 'county', county_fips_2022: '55001', report_date: '2026-11-04', party_group: 'ALL', ballots_sent: 700, ballots_returned: 650, ballots_accepted: null, in_person_absentee: 200 },
+      ],
+    }),
+  );
+  assert.match(multiPanels[0]!.note!, /Maryland’s file also has 100 absentee ballots.*Wisconsin’s file also has 200 absentee ballots/);
+  assertCleanSerialization(multiPanels);
+});

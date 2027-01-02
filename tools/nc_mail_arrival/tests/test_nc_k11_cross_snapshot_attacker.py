@@ -408,7 +408,7 @@ def _find_leaks_exact_rational(
         unsure = [i for i in range(n_rows) if lo[(i, name)] < hi[(i, name)]]
         if 0 < len(unsure) <= n_rows and (len(unsure) < n_rows or name in ("sent", "ret", "unret")):
             pos = [_eval_expr(specs[i], atoms) for i in unsure if _eval_expr(specs[i], atoms) > 0]
-            if pos and (sum(pos) - (len(pos) - 1)) <= k - 1:
+            if pos and (sum(pos) - (len(pos) - 1)) <= k:
                 leaks.append(f"residual_slack:{name}:rows={unsure}:vals={pos}")
     # De-nested RREF scan: detect exact linear sums of hidden cells pinned in [1, k - 1].
     for coeffs, rhs in rref:

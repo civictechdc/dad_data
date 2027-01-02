@@ -355,9 +355,9 @@ def solve_adversary_bounds(
                         exact_recoveries.append(
                             f"2D slice {dim_key} {tk}: exact recovery R={r_slice}, |S|={n_s}"
                         )
-                    if ub_cell < min_k:
+                    if ub_cell <= min_k:
                         tight_upper_bounds.append(
-                            f"2D slice {dim_key} {tk}: UB={ub_cell} < {min_k} "
+                            f"2D slice {dim_key} {tk}: UB={ub_cell} <= {min_k} "
                             f"(R={r_slice}, |S|={n_s})"
                         )
 
@@ -463,9 +463,9 @@ def solve_adversary_bounds(
                     exact_recoveries.append(
                         f"Cross-2D union county {county} {tk}: exact recovery LB==UB=={lb_tk}"
                     )
-                if ub_tk < min_k:
+                if ub_tk <= min_k:
                     tight_upper_bounds.append(
-                        f"Cross-2D union county {county} {tk}: UB={ub_tk} < {min_k} "
+                        f"Cross-2D union county {county} {tk}: UB={ub_tk} <= {min_k} "
                         f"(R_1d={r_1d}, sum_LB={sum_lb})"
                     )
                 # Also propagate UB(tk) down to individual 2D cells inside hidden tk.
@@ -477,9 +477,9 @@ def solve_adversary_bounds(
                             exact_recoveries.append(
                                 f"Hidden 2D cell {dim_key} {tk}: exact recovery UB=1"
                             )
-                        if ub_2d_cell < min_k:
+                        if ub_2d_cell <= min_k:
                             tight_upper_bounds.append(
-                                f"Hidden 2D cell {dim_key} {tk}: UB={ub_2d_cell} < {min_k} "
+                                f"Hidden 2D cell {dim_key} {tk}: UB={ub_2d_cell} <= {min_k} "
                                 f"(UB_tk={ub_tk}, m_d={m_d})"
                             )
 
@@ -710,7 +710,7 @@ def test_f1_attack_a_slack_stealing_5_variants(tmp_path: Path) -> None:
     assert plan_a4.t1_roles[("37004", "t0_panel", "active_to_inactive")] == "secondary_county"
 
     t1_a4_supp = [r for r in disk_t1 if r["is_suppressed"]]
-    assert len(t1_a4_supp) == 2
+    assert len(t1_a4_supp) == 3  # 11+1=12 exact-pin (UB=11 <= 11) pulls in 88 too.
     assert {r["suppression_role"] for r in t1_a4_supp} == {"suppressed"}
     for dim_name, drows in disk_td.items():
         assert {r["suppression_role"] for r in drows}.issubset({"none", "suppressed"}), dim_name

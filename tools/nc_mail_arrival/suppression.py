@@ -236,7 +236,7 @@ def _column_stratum_needs_suppression(
     require_all_rows_min_one: bool,
     min_lb_count: int = 0,
 ) -> bool:
-    """Return True when effective hidden cells leak a value in [1, threshold - 1] via slack."""
+    """Return True when effective hidden cells leak a value in [1, threshold] via slack."""
     n_eff = len(eff_vals)
     if n_eff == 0:
         return False
@@ -250,7 +250,7 @@ def _column_stratum_needs_suppression(
     else:
         n_pos = sum(1 for v in eff_vals if v > 0)
         lb_count = max(n_pos, min_lb_count)
-    return (residual - max(0, lb_count - 1)) < threshold
+    return (residual - max(0, lb_count - 1)) <= threshold
 
 
 def _apply_row_pair_closure(

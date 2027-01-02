@@ -1,6 +1,7 @@
 -- Mail ballots that were sent, returned, rejected, fixed or never came back.
 WITH rates AS (
   SELECT "Year", "State_Abbr", county_fips_2022, bool_or(is_partial) AS rate_is_partial, bool_or(has_unsure_office) AS has_unsure_office,
+         bool_or(has_any_mail_overage) IS TRUE AS has_any_mail_overage,
          bool_or(is_partial) FILTER (WHERE rate IN ('returned', 'rejected')) IS TRUE AS ret_or_rej_partial,
          max(value) FILTER (WHERE rate = 'returned') AS return_rate,
          max(whole - part) FILTER (WHERE rate = 'returned') AS unreturned,
@@ -67,7 +68,8 @@ WITH rates AS (
                 OR mail_rejections_unsure("Year", "State_Abbr", eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail), rejection_rate) AS eavs_mail_rejection_rate,
          -- The rejected ballots are the whole county's, so the ones that didn't come back have to be too. An office that gave
          -- only one of the two would add to one and not to the other, so every office has to have given all three counts cleanly.
-         unless(is_impossible OR is_over_sent OR counted_as_sent OR has_unsure_office OR cure_rej_bad OR rej_reasons_bad
+         unless(is_impossible OR is_over_sent OR counted_as_sent OR has_unsure_office OR has_any_mail_overage IS TRUE
+                OR cure_rej_bad OR rej_reasons_bad
                 OR ret_or_rej_partial OR unreturned IS DISTINCT FROM eavs_mail_trans_tot - eavs_mail_ret
                 OR (eavs_mail_ret > 0 AND rejected_part IS DISTINCT FROM eavs_mail_rej_tot)
                 OR array_has_any(partly, make_array('mail_trans_tot', 'mail_ret', 'mail_rej_tot'))
@@ -91,7 +93,7 @@ SELECT * EXCEPT (state_admin_mail_source, state_admin_mail_channel),
        unless(eavs_mail_rejection_rate IS NULL, wilson_bound(rejected_part, rejected_whole, -1.0)) AS eavs_mail_rejection_rate_low,
        unless(eavs_mail_rejection_rate IS NULL, wilson_bound(rejected_part, rejected_whole, 1.0)) AS eavs_mail_rejection_rate_high,
        unless(eavs_mail_rejection_rate IS NULL, adjusted_rate(rejected_part, rejected_whole, typical_rate, typical_weight)) AS eavs_mail_rejection_rate_adjusted,
-       unless(hide_return OR (eavs_mail_count + eavs_mail_rej_tot > eavs_mail_ret) IS TRUE, unreturned) AS eavs_unreturned_mail_count,
+       unless(hide_return OR has_any_mail_overage IS TRUE OR (eavs_mail_count + eavs_mail_rej_tot > eavs_mail_ret) IS TRUE, unreturned) AS eavs_unreturned_mail_count,
        unless(hide_return, 1.0 - return_rate) AS eavs_unreturned_mail_rate,
        CASE WHEN has_state_admin_mail_detail THEN state_admin_mail_source END AS state_admin_mail_source,
        CASE WHEN has_state_admin_mail_detail THEN state_admin_mail_channel END AS state_admin_mail_channel,

@@ -13,6 +13,7 @@ WITH checked AS (
          sum(part) FILTER (WHERE usable) AS part, sum(whole) FILTER (WHERE usable) AS whole,
          bool_or(usable) AS any_usable, bool_or(impossible) AS any_impossible, bool_or(left_out) AS any_left_out,
          bool_or(is_unsure) AS has_unsure_office,
+         bool_or(has_mail_overage AND usable) AS has_any_mail_overage,
          CASE WHEN sum(weight(voters)) > 0 THEN sum(weight(voters)) FILTER (WHERE impossible) / sum(weight(voters))
               ELSE CAST(sum(unit_offices) FILTER (WHERE impossible) AS DOUBLE) / sum(unit_offices) END AS impossible_share,
          few_answered(sum(weight(voters)) FILTER (WHERE part IS NOT NULL AND whole IS NOT NULL), sum(weight(voters))) AS too_few
@@ -23,5 +24,6 @@ WITH checked AS (
 )
 SELECT "Year", "State_Abbr", county_fips_2022, topic, rate,
        unless(hidden, part) AS part, unless(hidden, whole) AS whole, unless(hidden, part / whole) AS value,
-       offices > 1 AND (any_impossible AND (any_usable OR NOT is_ratio) OR any_left_out AND any_usable) AS is_partial, has_unsure_office
+       offices > 1 AND (any_impossible AND (any_usable OR NOT is_ratio) OR any_left_out AND any_usable) AS is_partial,
+       has_unsure_office, has_any_mail_overage
 FROM kept

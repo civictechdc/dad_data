@@ -28,8 +28,8 @@ import { loadAllReasonRows, provisionalReasonsByPlace } from './provisional-reas
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { giveBackMailRates, mailRejectionBlockedKeys } from './mail-gap.js';
 import { finishTown, giveBackUnmarked, matchCode, rejectWithTables, type TableRates } from './town-corrections.js';
-import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
-import { rulesOfState } from './state-rules.js';
+import { isRuleChange, lawEventSource, rulesNoLongerInForce } from './law-status.js';
+import { loadLastDaysToFix, readLastDaysToFix, rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { applyMailReasonsToCounties } from './mail-reasons.js';
 import { indexLaws } from './law-in-force.js';
@@ -110,7 +110,7 @@ import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState,
 import { buildZipArea } from './zip-codes.js';
 import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, reportingBars } from './topic-pages.js';
-import { RULE_COLUMNS } from './rule-changes.js';
+import { RULE_COLUMNS, whatLawDid } from './rule-changes.js';
 import { countyLanguageHelp, formatTribalLandValue, LANGUAGE_HELP_COLUMNS, languageTowns } from './equal-access-panels.js';
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
@@ -160,13 +160,7 @@ let storeCache: CoreStore | null = null;
 let storePromise: Promise<CoreStore> | null = null;
 let testStoreOverride: CoreStore | null = null;
 
-/**
- * The law table opens with the rules each state already had in 2016. Those rows are a starting
- * point, not changes, so counting them would nearly double the number of rule changes.
- */
-export function isRuleChange(e: Record<string, unknown>): boolean {
-  return !str(e.event_id).includes('-baseline') && str(e.effective_precision) !== 'on_or_before';
-}
+export { isRuleChange } from './law-status.js';
 
 /**
  * Runs a test callback against an injected CoreStore without touching live DDK
@@ -487,6 +481,7 @@ export interface CoreStoreTableInputs {
   turnoutGapRows?: Array<Record<string, any>>;
   errataRows?: ReadonlyArray<Readonly<Record<string, string>>>;
   ericTimeline?: Array<Record<string, string>>;
+  policySurvey?: Array<Record<string, any>>;
 }
 
 export { isOfficeStatewide } from './offices.js';
@@ -1346,6 +1341,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     errataRows,
     errataByState,
     ericTimeline,
+    lastDaysToFix: readLastDaysToFix(inputs.policySurvey ?? []),
     findings: [],
     findingsById: new Map(),
     latestYear,
@@ -1397,6 +1393,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       reportingTrend,
       companionCoverage,
       auditabilityInputs,
+      policySurvey,
     ] = await Promise.all([
       loadParquetTable('dim-state', [...PARQUET_TABLE_COLUMNS['dim-state']]),
       loadParquetTable('dim-county-2022', [...PARQUET_TABLE_COLUMNS['dim-county-2022']]),
@@ -1411,7 +1408,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('mart-9-vcu-jurisdictions', [...PARQUET_TABLE_COLUMNS['mart-9-vcu-jurisdictions']]),
       loadParquetTable('transparency-scorecard-state', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-state']]),
       loadParquetTable('transparency-scorecard-jurisdiction', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-jurisdiction']]),
-      loadParquetTable('law-in-force-events', [...PARQUET_TABLE_COLUMNS['law-in-force-events']]),
+      loadParquetTable('law-in-force-events', [...PARQUET_TABLE_COLUMNS['law-in-force-events'], 'source_summary'], { optionalColumns: ['source_summary'] }),
       loadParquetTable('law-in-force-master-panel', [...PARQUET_TABLE_COLUMNS['law-in-force-master-panel']]),
       loadParquetTable('purcell-litigation-cases', [...PARQUET_TABLE_COLUMNS['purcell-litigation-cases']]),
       loadParquetTable(`verified-voting-${equipmentYear}`, [...PARQUET_TABLE_COLUMNS['verified-voting-2024']]),
@@ -1426,6 +1423,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadReportingTrend(),
       loadCompanionCoverage(catalog, loadOptionalParquetTable),
       loadAuditabilityInputs(equipmentYear),
+      loadLastDaysToFix(),
     ]);
 
     const newest = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
@@ -1464,6 +1462,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       reportingTrend,
       ...reasonRows,
       unusual,
+      policySurvey,
     });
     if (store.availableYears.length === 0) throw new Error('No election years found in the county tables');
     storeCache = store;
@@ -1919,7 +1918,7 @@ export async function getStateDetail(
       title: `${formatPolicyName(pKey)}: ${formatPolicyRuleValue(e.value, undefined, pKey)}`,
       byCourt: Boolean(e.is_judicial_override),
       ended: store.endedRules.get(str(e.event_id)),
-      detail: str(e.notes),
+      detail: whatLawDid(e),
       ...(source ? { source } : {}),
     });
   }

@@ -64,15 +64,17 @@ type Marking = { offices: number; methods: Map<Method, number> };
 function methodsOf(row: Row): Method[] {
   const method = str(row.verifier_ed_marking_method);
   const methods: Method[] = [];
-  if (method.startsWith('Hand marked paper ballots')) methods.push('hand');
-  if (/Ballot Marking Devices|\bBMDs\b/.test(method)) methods.push('machine');
-  if (/^Ballot Marking Devices for all voters$/i.test(method)) methods.push('universalMachine');
   // In Oklahoma, voters fill in paper ballots, and the ballot scanner also lets voters with a disability vote without paper.
   const paperlessHelp = /Direct recording assistive interface without VVPAT/.test(method);
-  if (paperlessHelp) methods.push('paperlessHelp');
   // The equipment flag can cover machines omitted from the office's marking description,
   // while explicit DREs-without-VVPAT text still marks general-use paperless machines alongside an assistive interface.
-  if (/DREs without VVPAT/.test(method) || (!paperlessHelp && boolVal(row.verifier_has_paperless_dre))) methods.push('paperless');
+  const paperless = /DREs without VVPAT/.test(method) || (!paperlessHelp && boolVal(row.verifier_has_paperless_dre) === true);
+  if (method.startsWith('Hand marked paper ballots')) methods.push('hand');
+  if (/Ballot Marking Devices|\bBMDs\b/.test(method)) methods.push('machine');
+  // Never claim paper-marking machines are "for all voters" when standalone paperless machines are also used here (e.g., 9 TX counties).
+  if (/^Ballot Marking Devices for all voters$/i.test(method) && !paperless) methods.push('universalMachine');
+  if (paperlessHelp) methods.push('paperlessHelp');
+  if (paperless) methods.push('paperless');
   if (/DREs with VVPAT/.test(method)) methods.push('paperRecord');
   if (!methods.length) methods.push('unknown');
   if (boolVal(row.verifier_all_mail_ballot) || /^yes$/i.test(str(row.verifier_all_mail_ballot))) methods.push('mail');
@@ -114,6 +116,7 @@ export function indexAuditability(store: EquipmentStore, inputs?: Awaited<Return
     inventory.set(id, methods);
   }
   for (const [id, methods] of inventory) {
+    if (methods.has('paperless')) methods.delete('universalMachine');
     const state = id.split(':')[0]!;
     const county = counties.get(id);
     for (const key of county ? [state, `${state}:${county}`] : [state]) {

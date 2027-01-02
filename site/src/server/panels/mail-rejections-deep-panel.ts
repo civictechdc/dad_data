@@ -186,20 +186,20 @@ function buildNewestReturns(rows: readonly Row[], store: CoreStore): { rows: Non
   const azYear = az ? cleanNumeric(az.Year) : null;
   if (az && azYear !== null) out.push({ place: 'Maricopa County, Arizona', to: countyPath('AZ', '04013'), election: `${azYear} ${/primary/i.test(str(az.election_label)) ? 'primary' : 'election'}`, year: azYear, list: [az] });
 
-  let inPerson = '';
+  const inPersonNotes: string[] = [];
   const table = out.flatMap((o) => {
     // Wisconsin counts absentee ballots that were cast in person among those sent and returned. They never were in the mail.
-    const person = (r: Row) => rawNum(r.in_person_absentee) ?? 0;
+    const person = (r: Row) => cleanNumeric(r.in_person_absentee) ?? 0;
     const list: Row[] = o.list.map((r) => {
       const [sent, returned] = [rawNum(r.ballots_sent), rawNum(r.ballots_returned)];
       return { ...r, ballots_sent: sent === null ? null : sent - person(r), ballots_returned: returned === null ? null : returned - person(r) };
     });
     const cast = o.list.reduce((s, r) => s + person(r), 0);
-    if (cast > 0) inPerson = ` ${o.place}’s file also has ${n(cast)} absentee ballots that voters cast in person. They aren’t counted here.`;
     const sent = sumValidPair(list, 'ballots_returned', 'ballots_sent');
     const accepted = sumValidPair(list, 'ballots_accepted', 'ballots_returned');
     const returned = sent?.num ?? accepted?.den ?? list.reduce((s, r) => s + Math.max(rawNum(r.ballots_returned) ?? 0, 0), 0);
     if (returned <= 0) return [];
+    if (cast > 0) inPersonNotes.push(`${o.place}’s file also has ${n(cast)} absentee ballots that voters cast in person. They aren’t counted here.`);
     const date = str(o.list[0]!.report_date);
     return [{
       year: o.year,
@@ -211,6 +211,7 @@ function buildNewestReturns(rows: readonly Row[], store: CoreStore): { rows: Non
       ],
     }];
   });
+  const inPerson = inPersonNotes.length > 0 ? ` ${inPersonNotes.join(' ')}` : '';
   return { rows: table.map((r) => r.cells), years: table.map((r) => r.year), inPerson };
 }
 

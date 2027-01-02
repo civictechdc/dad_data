@@ -251,7 +251,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     unit: 'percent',
     topicSlug: 'votes',
     description:
-      'Of all ballots, the share with no vote for president that could be counted. The voter skipped it, or marked too many choices. Few states publish this.',
+      'Of all ballots, the share with no vote for president that could be counted. The voter skipped it, or marked too many choices. We have this from only some states.',
     formula: 'Ballots with no countable vote for president ÷ All ballots in the presidential returns',
     eavsItems: 'MIT Election Data and Science Lab returns',
     source: 'Certified results, from MIT Election Lab',
@@ -442,6 +442,8 @@ export interface CoreStore {
   errataRows: ReadonlyArray<Readonly<Record<string, string>>>;
   errataByState: Map<string, Array<Readonly<Record<string, string>>>>;
   ericTimeline: Array<Record<string, string>>;
+  /** By "2024:AZ". See `readLastDaysToFix`. */
+  lastDaysToFix: ReadonlyMap<string, string>;
   /** The findings that are listed: most of their checks agree. */
   findings: FindingDetail[];
   /** Also holds those whose checks disagree. They have a page but are never listed. */

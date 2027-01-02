@@ -425,7 +425,7 @@ def suppress_partner_snapshot_series(
 
         def _needs_sec(vals: Sequence[int]) -> bool:
             n = len(vals)
-            return n > 0 and (n < 2 or (sum(vals) - (n - 1)) < min_k)
+            return n > 0 and (n < 2 or (sum(vals) - (n - 1)) <= min_k)
 
         def _mark_t1(k: T0Key, role: str) -> bool:
             nonlocal changed_local
@@ -503,7 +503,7 @@ def suppress_partner_snapshot_series(
                     continue
                 r_h = sum(snap.t1_counts[tk] for tk in hidden)
                 sum_lb = sum(_lb(tk) for tk in hidden)
-                while len(hidden) < 2 or (r_h - sum_lb) < (min_k - 1):
+                while len(hidden) < 2 or (r_h - sum_lb) < min_k:
                     cands = sorted(
                         (
                             tk

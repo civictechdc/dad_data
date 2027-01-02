@@ -51,6 +51,7 @@ import { isWithinState } from '../within-state.js';
 import { checkTestWords, type CheckTest } from '../check-test.js';
 import { percent } from '../percent.js';
 import { lawEventSource } from '../safe-url.js';
+import { whatLawDid } from './rule-changes.js';
 
 export type Kpis = QuestionDetailResponse['kpis'];
 
@@ -80,7 +81,7 @@ const CONFIGS: Record<string, PageConfig> = {
     sources: (years) => [
       `Federal election survey (EAVS), Section C, ${years}`,
       'U.S. Postal Service delivery times',
-      'State voting rules, year by year',
+      'Times, Places and Manner, a list of state voting laws',
       'Voting lawsuits',
     ],
     limitations: [
@@ -99,7 +100,7 @@ const CONFIGS: Record<string, PageConfig> = {
       `Federal election survey (EAVS), Section A, ${years}`,
       'ERIC membership records',
       'Moves from tax returns (IRS) and deaths (Census Bureau)',
-      'State voting rules, year by year',
+      'Times, Places and Manner, a list of state voting laws',
     ],
     limitations: [
       'In most states, federal law makes offices wait two federal general elections before removing someone who did not answer an address check. That makes removals come in waves.',
@@ -113,7 +114,7 @@ const CONFIGS: Record<string, PageConfig> = {
     measureKeys: ['provisional_rejection_per_1k'],
     lawPattern: /^(voter_id|student_id|same_day_registration|automatic_registration|provisional)/i,
     courtPattern: /provisional|voter id|precinct|same.?day/i,
-    sources: (years) => [`Federal election survey (EAVS), Sections E and F, ${years}`, 'State voting rules, year by year'],
+    sources: (years) => [`Federal election survey (EAVS), Sections E and F, ${years}`, 'Times, Places and Manner, a list of state voting laws'],
     limitations: [
       'Where people can register and vote on the same day, fewer voters need a provisional ballot.',
       'If you vote in the wrong precinct, some states count part of your ballot. Others reject all of it.',
@@ -126,7 +127,7 @@ const CONFIGS: Record<string, PageConfig> = {
     measureKeys: ['uocava_rejection_rate'],
     lawPattern: /^(mail_receipt_deadline|mail_eligibility|uocava)/i,
     courtPattern: /uocava|overseas|military|absentee|deadline/i,
-    sources: (years) => [`Federal election survey (EAVS), Section B, ${years}`, 'State voting rules, year by year'],
+    sources: (years) => [`Federal election survey (EAVS), Section B, ${years}`, 'Times, Places and Manner, a list of state voting laws'],
     limitations: [
       'Many counties get only a few of these ballots, so one or two can change the rate a lot. We show states only.',
       'The survey does not say why a ballot sent out never came back.',
@@ -757,7 +758,7 @@ export function buildPage(
         isJudicialOverride: Boolean(e.is_judicial_override),
         ended: store.endedRules.get(str(e.event_id)) ?? '',
         ...(source ? { source } : {}),
-        notes: str(e.notes),
+        notes: whatLawDid(e),
       };
     });
 

@@ -51,7 +51,7 @@ test('question-pages buildPage validates lawEvent source URLs and omits empty so
     statesByAbbr: new Map([['OH', { abbr: 'OH', name: 'Ohio', isTerritory: false }]]),
     countiesByYear: new Map(),
     lawEvents: [
-      { event_id: 'e1', State_Abbr: 'OH', policy: 'drop_boxes', value: 'permitted', direction: 'expands', effective_date: '2024-04-01', is_judicial_override: false, source_name: 'HB 100', source_url: 'https://example.org/hb100', notes: '' },
+      { event_id: 'e1', State_Abbr: 'OH', policy: 'drop_boxes', value: 'permitted', direction: 'expands', effective_date: '2024-04-01', is_judicial_override: false, source_name: 'HB 100', source_url: 'https://example.org/hb100', source_summary: 'Lets counties set up drop boxes.', notes: 'Since 2024.' },
       { event_id: 'e2', State_Abbr: 'OH', policy: 'drop_boxes', value: 'limited', direction: 'restricts', effective_date: '2024-03-01', is_judicial_override: false, source_name: 'HB 200', source_url: 'javascript:alert(1)', notes: '' },
       { event_id: 'e3', State_Abbr: 'OH', policy: 'drop_boxes', value: 'updated', direction: 'neutral', effective_date: '2024-02-01', is_judicial_override: false, source_name: 'HB 300', source_url: '', notes: '' },
       { event_id: 'e4', State_Abbr: 'OH', policy: 'drop_boxes', value: 'baseline', direction: 'neutral', effective_date: '2024-01-01', is_judicial_override: false, source_name: '', source_url: 'https://user:pass@example.org/secret', notes: '' },
@@ -82,6 +82,7 @@ test('question-pages buildPage validates lawEvent source URLs and omits empty so
   });
 
   assert.deepEqual(detail.lawsAndCourts.lawEvents[0]!.source, { name: 'HB 100', url: 'https://example.org/hb100' });
+  assert.deepEqual(detail.lawsAndCourts.lawEvents.slice(0, 2).map((e) => e.notes), ['Lets counties set up drop boxes. Since 2024.', '']);
   assert.deepEqual(detail.lawsAndCourts.lawEvents[1]!.source, { name: 'HB 200', url: '' });
   assert.deepEqual(detail.lawsAndCourts.lawEvents[2]!.source, { name: 'HB 300', url: '' });
   assert.equal(detail.lawsAndCourts.lawEvents[3]!.source, undefined);
@@ -108,8 +109,11 @@ test('ChangesCard renders safe source links and falls back to plain text or omit
   assert.match(html, />Act 3<\/div>/);
   assert.doesNotMatch(html, /javascript:/i);
   assert.doesNotMatch(html, /href=""/);
-  // Only the single valid https:// source renders the external-link arrow.
-  assert.equal((html.match(/↗/g) ?? []).length, 1);
+  // Only the single valid https:// source renders the external-link arrow, next to the one for the list's authors.
+  assert.equal((html.match(/↗/g) ?? []).length, 2);
+  assert.match(html, /href="https:\/\/timesplacesandmanner\.org\/about".*with the help of AI tools/);
+  const courtsOnly = renderAt(<ChangesCard stateName="Ohio" courtCaseTotal={1} changes={[{ date: '2024-04-01', category: 'court', title: 'A v. B', detail: '' }]} />);
+  assert.doesNotMatch(courtsOnly, /AI tools/);
 });
 
 test('TopicPage law table rejects javascript: URLs, falls back to plain name, and renders em-dash when both are empty', () => {
@@ -193,7 +197,7 @@ test('TopicPage law table rejects javascript: URLs, falls back to plain name, an
   assert.match(html, />—<\/td>/);
   assert.doesNotMatch(html, /javascript:/i);
   assert.doesNotMatch(html, /href=""/);
-  assert.equal((html.match(/↗/g) ?? []).length, 1);
+  assert.equal((html.match(/↗/g) ?? []).length, 2, 'one for the law, one for the authors of the list');
 
   // A filter that would find nothing isn't there.
   const filters = (data: QuestionDetailResponse) =>

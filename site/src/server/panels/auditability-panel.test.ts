@@ -173,7 +173,7 @@ test('execution panel separates standalone vs hybrid paperless machines and keep
   assert.match(panel.note ?? '', /Not counted here: Oklahoma \(77 offices\)/);
 });
 
-test('Georgia panel uses 6 plain columns, caps at 10 rows, avoids double counting, and guards partial net_diff', async () => {
+test('Georgia panel prefers complete statewide over partial counties, keeps county-only rows, and guards partial net_diff (V5-11-M4)', async () => {
   const store = makeStore({ mart5: [] });
   const extraContests = Array.from({ length: 10 }, (_, i) => ({
     Year: 2024, State_Abbr: 'GA', geo_code: 'STATE:GA', county_fips_2022: null, report_scope: 'statewide',
@@ -181,9 +181,13 @@ test('Georgia panel uses 6 plain columns, caps at 10 rows, avoids double countin
   }));
   const loader = makeLoader({
     'silver-ga-rla-audit-summary': [
+      // Partial county rows (2 counties, 800 votes) alongside complete statewide (9,999 votes) MUST prefer statewide.
       { Year: 2024, State_Abbr: 'GA', geo_code: 'STATE:GA', county_fips_2022: null, report_scope: 'statewide', contest_name: 'President', n_batches: 159, sum_original: 9999, sum_audit: 9999, abs_diff: 0, net_diff: 0, ballots_cast_original: 10000, ballots_cast_audit: 10000 },
       { Year: 2024, State_Abbr: 'GA', geo_code: '13121', county_fips_2022: '13121', report_scope: 'county', contest_name: 'President', n_batches: 3, sum_original: 500, sum_audit: 500, abs_diff: 0, net_diff: 0, ballots_cast_original: 505, ballots_cast_audit: 505 },
       { Year: 2024, State_Abbr: 'GA', geo_code: '13089', county_fips_2022: '13089', report_scope: 'county', contest_name: 'President', n_batches: 2, sum_original: 300, sum_audit: 300, abs_diff: 0, net_diff: null },
+      // County-only contest (no statewide row) aggregates county rows and flags missing net_diff honestly.
+      { Year: 2024, State_Abbr: 'GA', geo_code: '13121', county_fips_2022: '13121', report_scope: 'county', contest_name: 'District Attorney', n_batches: 3, sum_original: 500, sum_audit: 500, abs_diff: 0, net_diff: 0 },
+      { Year: 2024, State_Abbr: 'GA', geo_code: '13089', county_fips_2022: '13089', report_scope: 'county', contest_name: 'District Attorney', n_batches: 2, sum_original: 300, sum_audit: 300, abs_diff: 0, net_diff: null },
       { Year: 2024, State_Abbr: 'GA', geo_code: 'STATE:GA', county_fips_2022: null, report_scope: 'statewide', contest_name: 'Senate', n_batches: 1, sum_original: 200, sum_audit: 198, abs_diff: 2, net_diff: -2 },
       { Year: 2024, State_Abbr: 'GA', geo_code: '13001', county_fips_2022: '13001', report_scope: 'county', contest_name: 'NullContest', n_batches: 1, sum_original: null, sum_audit: 10, abs_diff: 0, net_diff: 0 },
       ...extraContests,
@@ -195,17 +199,57 @@ test('Georgia panel uses 6 plain columns, caps at 10 rows, avoids double countin
   assert.equal(ga.heading, 'What did Georgia’s post-election audit comparisons find?');
   assert.deepEqual(ga.table.columns, ['Contest', 'Reports checked', 'Original votes', 'Audit votes', 'Total difference', 'Net change']);
   assert.equal(ga.table.rows.length, 10);
-  assert.match(ga.note ?? '', /Showing the 10 largest contests by original votes\. Open the full table for all 12\./);
+  assert.match(ga.note ?? '', /Showing the 10 largest contests by original votes\. Open the full table for all 13\./);
   assert.match(ga.note ?? '', /Ballots-cast counts are kept separate/);
   assert.equal(ga.table.rows[0]?.[0]?.text, 'President');
-  assert.equal(ga.table.rows[0]?.[1]?.text, '2 counties');
-  assert.equal(ga.table.rows[0]?.[2]?.text, '800');
+  assert.equal(ga.table.rows[0]?.[1]?.text, 'Statewide');
+  assert.equal(ga.table.rows[0]?.[2]?.text, '9,999');
   assert.equal(ga.table.rows[0]?.[4]?.text, '0 — Checks agree');
-  assert.equal(ga.table.rows[0]?.[5]?.missing, true);
-  assert.equal(ga.table.rows[1]?.[0]?.text, 'Senate');
-  assert.equal(ga.table.rows[1]?.[1]?.text, 'Statewide');
-  assert.equal(ga.table.rows[1]?.[4]?.text, '2');
-  assert.equal(ga.table.rows[1]?.[5]?.text, '\u22122');
+  assert.equal(ga.table.rows[0]?.[5]?.text, '0');
+  assert.equal(ga.table.rows[1]?.[0]?.text, 'District Attorney');
+  assert.equal(ga.table.rows[1]?.[1]?.text, '2 counties');
+  assert.equal(ga.table.rows[1]?.[2]?.text, '800');
+  assert.equal(ga.table.rows[1]?.[5]?.missing, true);
+  assert.equal(ga.table.rows[2]?.[0]?.text, 'Senate');
+  assert.equal(ga.table.rows[2]?.[1]?.text, 'Statewide');
+  assert.equal(ga.table.rows[2]?.[4]?.text, '2');
+  assert.equal(ga.table.rows[2]?.[5]?.text, '\u22122');
+});
+
+test('Georgia panel prefers complete 159-county coverage over statewide, rejects partial 159-county ballots, and drops impossible abs_diff < |net_diff| (V5-11-M4)', async () => {
+  const store = makeStore({ mart5: [] });
+  const complete159 = Array.from({ length: 159 }, (_, i) => ({
+    Year: 2024, State_Abbr: 'GA', geo_code: `13${String(i * 2 + 1).padStart(3, '0')}`,
+    county_fips_2022: `13${String(i * 2 + 1).padStart(3, '0')}`, report_scope: 'county',
+    contest_name: 'Governor', n_batches: 1, sum_original: 100, sum_audit: 100, abs_diff: 0, net_diff: 0,
+    ballots_cast_original: 105, ballots_cast_audit: 105,
+  }));
+  const partialBallots159 = Array.from({ length: 159 }, (_, i) => ({
+    Year: 2024, State_Abbr: 'GA', geo_code: `13${String(i * 2 + 1).padStart(3, '0')}`,
+    county_fips_2022: `13${String(i * 2 + 1).padStart(3, '0')}`, report_scope: 'county',
+    contest_name: 'Secretary of State', n_batches: 1, sum_original: 10, sum_audit: 10, abs_diff: 0, net_diff: 0,
+  }));
+  const loader = makeLoader({
+    'silver-ga-rla-audit-summary': [
+      { Year: 2024, State_Abbr: 'GA', geo_code: 'STATE:GA', county_fips_2022: null, report_scope: 'statewide', contest_name: 'Governor', n_batches: 159, sum_original: 15900, sum_audit: 15900, abs_diff: 0, net_diff: 0, ballots_cast_original: 16695, ballots_cast_audit: 16695 },
+      ...complete159,
+      { Year: 2024, State_Abbr: 'GA', geo_code: 'STATE:GA', county_fips_2022: null, report_scope: 'statewide', contest_name: 'Secretary of State', n_batches: 159, sum_original: 50000, sum_audit: 50000, abs_diff: 0, net_diff: 0 },
+      ...partialBallots159,
+      // Mathematically impossible rows: abs_diff < |net_diff| or abs_diff < |audit - orig|.
+      { Year: 2024, State_Abbr: 'GA', geo_code: 'STATE:GA', county_fips_2022: null, report_scope: 'statewide', contest_name: 'ImpossibleNegativeNet', n_batches: 1, sum_original: 500, sum_audit: 495, abs_diff: 2, net_diff: -5 },
+      { Year: 2024, State_Abbr: 'GA', geo_code: 'STATE:GA', county_fips_2022: null, report_scope: 'statewide', contest_name: 'ImpossiblePositiveNet', n_batches: 1, sum_original: 500, sum_audit: 504, abs_diff: 1, net_diff: 4 },
+      { Year: 2024, State_Abbr: 'GA', geo_code: 'STATE:GA', county_fips_2022: null, report_scope: 'statewide', contest_name: 'ImpossibleNullNet', n_batches: 1, sum_original: 500, sum_audit: 510, abs_diff: 2, net_diff: null },
+    ],
+  });
+  const ga = (await auditabilityPanels(store, loader)).find((p) => p.id === 'ga-rla-audit-summary');
+  assert.ok(ga?.table);
+  assertPlainPanel(ga);
+  const byContest = new Map(ga.table.rows.map((r) => [r[0]!.text, r]));
+  assert.deepEqual([...byContest.keys()], ['Secretary of State', 'Governor']);
+  assert.equal(byContest.get('Governor')?.[1]?.text, '159 counties');
+  assert.equal(byContest.get('Governor')?.[2]?.text, '15,900');
+  assert.equal(byContest.get('Secretary of State')?.[1]?.text, 'Statewide');
+  assert.equal(byContest.get('Secretary of State')?.[2]?.text, '50,000');
 });
 
 test('empty tables return no panels cleanly and default loader performs zero HTTP fetches offline', async () => {

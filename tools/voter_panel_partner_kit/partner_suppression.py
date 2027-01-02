@@ -23,13 +23,14 @@ def _stratum_needs_secondary(
     *,
     min_k: int,
 ) -> bool:
-    """Return True if a suppressed set can be recovered or tightly bounded (< min_k).
+    """Return True if a suppressed set can be recovered or tightly bounded (<= min_k).
 
     Given residual sum ``R = sum(c_i for i in S)`` and ``|S|`` positive suppressed cells
     (each ``c_i >= 1`` because 0 is kept distinct from suppressed), the tightest upper bound
     deducible for any cell in ``S`` is ``R - (|S| - 1)``. We require BOTH ``|S| >= 2``
-    (preventing exact subtraction recovery) AND ``R - (|S| - 1) >= min_k`` (preventing
-    algebraic proof that every suppressed cell is strictly below ``min_k``).
+    (preventing exact subtraction recovery) AND ``R - (|S| - 1) > min_k`` (preventing
+    exact-pin algebraic proof that every suppressed cell is at most ``min_k``, matching
+    ``k11_strata``).
     """
     n_supp = len(suppressed_counts)
     if n_supp == 0:
@@ -37,7 +38,7 @@ def _stratum_needs_secondary(
     if n_supp < 2:
         return True
     residual = sum(suppressed_counts)
-    return (residual - (n_supp - 1)) < min_k
+    return (residual - (n_supp - 1)) <= min_k
 
 
 @dataclass
@@ -76,14 +77,14 @@ def compute_leak_proof_suppression(
     2. Zero cells (``count == 0``) are NEVER suppressed (cleanly distinct from ``< min_k``).
     3. For every published Table 1 ``(county, cohort_group, transition)`` total, every 2D table
        slice has either 0 suppressed cells or ``>= 2`` suppressed cells with
-       ``R - (|S| - 1) >= min_k``.
+       ``R - (|S| - 1) > min_k``.
     4. For every suppressed Table 1 ``(county, cohort_group, transition)``, ALL non-zero cells in
        that slice across every 2D table are also suppressed so no 2D table can leak the hidden
        Table 1 total.
     5. For every county with published ``county_t0_total`` and non-empty hidden ``t0_panel``
        Table 1 transition set ``H``, letting
        ``LB(tk) = max(1, max_{dim} |S_dim(tk)|)`` and ``R_H = sum_{tk in H} count(tk)``,
-       enforces ``|H| >= 2`` AND ``R_H - sum_{tk in H} LB(tk) >= min_k - 1``. If unsatisfied,
+       enforces ``|H| >= 2`` AND ``R_H - sum_{tk in H} LB(tk) >= min_k``. If unsatisfied,
        suppresses the smallest unsuppressed ``t0_panel`` transition with ``count(tk) - LB(tk) > 0``
        (or suppresses ``county_t0_total`` if none exists), closing both single-dimension and
        multi-dimension cross-table lower-bound differencing attacks.
@@ -221,7 +222,7 @@ def compute_leak_proof_suppression(
 
         # Step 4: Exact hidden-transition joint slack invariant across ALL 2D dimensions.
         # For every county with published county_t0_total and hidden t0_panel transitions H,
-        # enforce |H| >= 2 AND R_H - sum(LB(tk) for tk in H) >= min_k - 1, where
+        # enforce |H| >= 2 AND R_H - sum(LB(tk) for tk in H) >= min_k, where
         # LB(tk) = max(1, max_{dim} len(td_by_slice[dim].get(tk, []))).
         for county in sorted(county_t0_totals.keys()):
             if county in suppressed_t0_totals:
@@ -232,7 +233,7 @@ def compute_leak_proof_suppression(
                 continue
             r_h = sum(t1_counts[tk] for tk in hidden)
             sum_lb = sum(_transition_lb(tk) for tk in hidden)
-            while len(hidden) < 2 or (r_h - sum_lb) < (min_k - 1):
+            while len(hidden) < 2 or (r_h - sum_lb) < min_k:
                 cands = sorted(
                     (
                         tk

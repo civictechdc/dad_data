@@ -167,6 +167,50 @@ test('universal ballot-marking machine jurisdictions stay distinct from accessib
   assertPlain(text);
 });
 
+test('Texas county with both universal BMD label and standalone paperless DRE never renders contradictory "for all voters" (V5-11c-M1)', () => {
+  const place = { Year: 2024, State_Abbr: 'TX' };
+  const store = buildCoreStoreFromTables({
+    timeseries: [
+      { ...place, eavs_row_id: 'tx-fort-bend', FIPSCode: '4815700000', county_fips: '48157' },
+      { ...place, eavs_row_id: 'tx-travis', FIPSCode: '4845300000', county_fips: '48453' },
+    ],
+    vvInventory: [
+      {
+        State_Abbr: 'TX',
+        fips_10_digit: '4815700000',
+        verifier_ed_marking_method: 'Ballot Marking Devices for all voters',
+        verifier_has_paperless_dre: true,
+      },
+      {
+        State_Abbr: 'TX',
+        fips_10_digit: '4845300000',
+        verifier_ed_marking_method: 'Ballot Marking Devices for all voters',
+        verifier_has_paperless_dre: false,
+      },
+    ],
+    auditabilityInputs: {
+      crosswalk: [
+        { ...place, fips_10_digit: '4815700000', eavs_row_id: 'tx-fort-bend' },
+        { ...place, fips_10_digit: '4845300000', eavs_row_id: 'tx-travis' },
+      ],
+      coverage: [],
+    },
+    mart5: [{ ...place }],
+  });
+
+  const fortBend = render(auditabilityFor(store, 2024, 'TX', '48157'));
+  assert.match(fortBend, /Not for every vote\. Some voting machines here keep no paper record\./);
+  assert.match(fortBend, /Machines that mark a paper ballot for the voter/);
+  assert.match(fortBend, /Touch-screen machines that keep no paper record/);
+  assert.doesNotMatch(fortBend, /for all voters/);
+  assertPlain(fortBend);
+
+  const travis = render(auditabilityFor(store, 2024, 'TX', '48453'));
+  assert.match(travis, /Yes\. Verified Voting, a nonprofit, lists no voting machines without a paper record here\./);
+  assert.match(travis, /Machines that mark a paper ballot, for all voters/);
+  assertPlain(travis);
+});
+
 test('a machine without paper that is there for voters with a disability is told apart from those that everyone uses', () => {
   const paper = (...methods: string[]) =>
     auditabilityFor(buildCoreStoreFromTables({
