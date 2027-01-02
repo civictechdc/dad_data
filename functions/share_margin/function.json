@@ -1,0 +1,31 @@
+{
+  "name": "share_margin",
+  "version": "1",
+  "description": "Margin of error of a share of two American Community Survey numbers, where the part belongs to the whole. From the Census Bureau's handbook (Understanding and Using American Community Survey Data, 2018, chapter 8, formula 6). It is at the Census Bureau's 90% level, like the margins it is made from.",
+  "kind": "scalar",
+  "expression": "CASE WHEN whole > 0 THEN sqrt(power(part_margin, 2) + CASE WHEN part_margin < part / whole * whole_margin THEN 1 ELSE -1 END * power(part / whole * whole_margin, 2)) / whole END",
+  "arguments": [
+    {"name": "part", "type": "Float64"},
+    {"name": "part_margin", "type": "Float64"},
+    {"name": "whole", "type": "Float64"},
+    {"name": "whole_margin", "type": "Float64"}
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "the handbook's example: 203,119 (±5,070) of 630,498 (±831) is 32.2%, ±0.8",
+      "arguments": [[203119, 5070, 630498, 831]],
+      "expected": [0.008030031988]
+    },
+    {
+      "name": "adds where the difference would be below zero, as the handbook says",
+      "arguments": [[50, 3, 100, 8]],
+      "expected": [0.05]
+    },
+    {
+      "name": "no whole or no margin gives nothing",
+      "arguments": [[0, 3, 0, 5], [1, null, 4, 5], [1, 2, 4, null]],
+      "expected": [null, null, null]
+    }
+  ]
+}

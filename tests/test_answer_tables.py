@@ -757,15 +757,15 @@ def test_state_survey_ratios_zero_voters_fails_closed(monkeypatch) -> None:
 
 def one_county_of_mart_7() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
-    add_functions(con, "county_completeness", "shared_race_list")
+    add_functions(con, "county_completeness", "shared_race_list", "share_margin")
     con.execute("""
         CREATE TABLE county_totals AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022,
           0.0::DOUBLE AS dropped_muni_voter_share, 0.08::DOUBLE AS excluded_share, []::VARCHAR[] AS partly;
         CREATE TABLE voters_by_race AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, NULL::DOUBLE AS svra_black_share;
         CREATE TABLE cdc_svi AS SELECT '09120' AS county_fips_2022, 0.5::DOUBLE AS rpl_themes, 0.5::DOUBLE AS rpl_theme1, 0.5::DOUBLE AS rpl_theme3, 10.0::DOUBLE AS ep_disabl, 5.0::DOUBLE AS ep_limeng, 5.0::DOUBLE AS ep_noint, 2022 AS svi_year;
-        CREATE TABLE acs_b18101 AS SELECT '09120' AS county_fips_2022, 0.1::DOUBLE AS adult_disability_rate, 0.2::DOUBLE AS senior_65plus_disability_rate;
+        CREATE TABLE acs_b18101 AS SELECT '09120' AS county_fips_2022, 50.0::DOUBLE AS adult_disability_est, 5.0::DOUBLE AS adult_disability_moe, 500.0::DOUBLE AS adult_pop_est, 30.0::DOUBLE AS adult_pop_moe, 0.1::DOUBLE AS adult_disability_rate, 0.2::DOUBLE AS senior_65plus_disability_rate;
         CREATE TABLE census_s1810 AS SELECT '09120' AS county_fips_2022, 0.05::DOUBLE AS ambulatory_difficulty_18plus_share, 0.02::DOUBLE AS vision_difficulty_18plus_share;
-        CREATE TABLE census_mobility_bb AS SELECT '09120' AS county_fips_2022, 0.1::DOUBLE AS mobility_rate_1yr, 0.9::DOUBLE AS broadband_any_share, 0.1::DOUBLE AS no_internet_share, 0.05::DOUBLE AS adult_18plus_lep_share;
+        CREATE TABLE census_mobility_bb AS SELECT '09120' AS county_fips_2022, 0.1::DOUBLE AS mobility_rate_1yr, 0.9::DOUBLE AS broadband_any_share, 20.0::DOUBLE AS hh_no_internet, 8.0::DOUBLE AS hh_no_internet_moe, 200.0::DOUBLE AS households, 0.0::DOUBLE AS households_moe, 0.1::DOUBLE AS no_internet_share, 25.0::DOUBLE AS adult_18plus_lep_pop, NULL::DOUBLE AS adult_18plus_lep_pop_moe, 500.0::DOUBLE AS adult_18plus_lang_pop, 30.0::DOUBLE AS adult_18plus_lang_pop_moe, 0.05::DOUBLE AS adult_18plus_lep_share;
         CREATE TABLE cps_disability_state AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0.6::DOUBLE AS raked_turnout_rate, 0.55::DOUBLE AS raked_disability_turnout_rate, 0.62::DOUBLE AS raked_nondisability_turnout_rate, -0.07::DOUBLE AS raked_disability_turnout_gap, 0.09::DOUBLE AS raked_disability_turnout_gap_margin, 178 AS disability_people;
         CREATE TABLE tribal_aiannh AS SELECT '09120' AS county_fips_2022, false AS has_aiannh_overlap, 0.0::DOUBLE AS aiannh_land_area_share, 0.0::DOUBLE AS aian_cvap_share, 0.0::DOUBLE AS aiannh_tract_cvap_share, 1000 AS total_cvap_est, 'spd15_1997' AS race_schema_vintage;
         CREATE TABLE pdb_county AS SELECT '09120' AS county_fips_2022, 20.0::DOUBLE AS low_response_score_pop_wtd, 70.0::DOUBLE AS self_response_rate_cen_2020, 10.0::DOUBLE AS pct_rural_pop_cen_2020, 80000.0::DOUBLE AS med_hhd_inc_acs_20_24;
@@ -803,12 +803,14 @@ def test_mart_7_duckdb_alias_and_excluded_share_wired() -> None:
         .execute(f"""
         SELECT is_partial_county_reporting, excluded_errata_voter_share,
                cps_raked_turnout_rate, urban_ed_saipe_child_poverty_rate,
-               cps_raked_disability_turnout_gap_margin, cps_disability_people
+               cps_raked_disability_turnout_gap_margin, cps_disability_people,
+               round(acs_b18101_adult_disability_rate_moe, 9), acs_no_internet_share_moe,
+               acs_adult_18plus_lep_share_moe
         FROM ({m7_sql})
     """)
         .fetchone()
     )
-    assert row == (True, 0.08, 0.6, 0.12, 0.09, 178)
+    assert row == (True, 0.08, 0.6, 0.12, 0.09, 178, 0.008, 0.04, None)
 
 
 def _duck_answer_sql(name: str) -> str:

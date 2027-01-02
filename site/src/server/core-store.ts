@@ -12,6 +12,7 @@ import {
   type SurveyWait,
 } from './analytics.js';
 import type { DdkCatalogState } from './catalog.js';
+import type { CensusShare } from './census-shares.js';
 import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
@@ -319,7 +320,6 @@ export interface CountyYearRecord extends RegistryMetrics {
   provRej: number | null;
   ruralPct: number | null;
   sviThemes: number | null;
-  disabilityRate: number | null;
   vraCaseCount: number | null;
   // Scorecard
   reportingPct: number | null;
@@ -336,8 +336,7 @@ export interface CountyYearRecord extends RegistryMetrics {
   dropboxes: number | null;
   /** Only where the budget covers elections alone and can be compared with other counties. */
   spendingPerVoter: number | null;
-  limitedEnglishRate: number | null;
-  noInternetRate: number | null;
+  censusShares: CensusShare[];
   hasTribalLand: boolean | null;
   /** Tribal land as a share of the county's land, from 0 to 1. */
   tribalLandShare: number | null;
@@ -355,8 +354,7 @@ export const NO_LOCAL_DETAIL = {
   pollingPlaces: null,
   dropboxes: null,
   spendingPerVoter: null,
-  limitedEnglishRate: null,
-  noInternetRate: null,
+  censusShares: [],
   hasTribalLand: null,
   tribalLandShare: null,
   disasterCount: null,
@@ -902,7 +900,6 @@ export function buildSyntheticCountyRecord(
     provRej: null,
     ruralPct: null,
     sviThemes: null,
-    disabilityRate: null,
     vraCaseCount: null,
     reportingPct: null,
     reportingTier: null,
