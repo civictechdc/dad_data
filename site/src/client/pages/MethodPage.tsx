@@ -460,7 +460,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             Documented issues in the records
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4">
-            {n(data.errata.length)} active documented issues so far (superseded notes are excluded). You can hide these places in{' '}
+            {n(data.errata.length)} documented issues so far, without the ones that a newer entry replaced. You can hide these places in{' '}
             <Link to="/explore?hideErrata=1" className="text-[var(--blue)] underline">
               Chart and compare
             </Link>

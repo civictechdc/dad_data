@@ -533,7 +533,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     {
       label: 'Documented issues',
       value: n(activeErrata(store.errataRows).length),
-      detail: 'Active documented issues in the survey, all years',
+      detail: 'Problems with the survey’s numbers on our list, all years',
       technical: 'answers/assets/upstream_errata.csv (active entries; superseded entries excluded)',
     },
   ];

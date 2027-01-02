@@ -17,7 +17,7 @@ import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
 import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type OtherYears } from './compared.js';
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, peerWords, similarCounties } from './peers.js';
-import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
+import { applyUnanswered, boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredByReason } from './changed-numbers.js';
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
 import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
 import { mailReasonsContradict } from './site-integrity.js';
@@ -516,7 +516,7 @@ export function readOffices(
   lawPanelByStateYear?: Map<string, Record<string, any>>,
   answerCodes: Array<Record<string, any>> = [],
 ): Office[] {
-  const noAnswer = unansweredCounts(unanswered);
+  const noAnswer = unansweredByReason(unanswered);
   const codes = new Map(answerCodes.map((r) => [officeRow(r), r]));
   const earliestRegRule = earliestSameDayRegistrationRule(lawPanelByStateYear);
   const sameOffice = new Map<string, Office[]>();
@@ -535,16 +535,13 @@ export function readOffices(
     const notAvailable = new Set<Count>(survey.notAvailable ?? []);
     const law = lawPanelByStateYear?.get(`${year}:${stateAbbr}`);
     if (isNoRegistrationRule(law, earliestRegRule.get(stateAbbr), year)) {
-      notApplicable.add('registered');
-      notApplicable.add('active');
-      notApplicable.add('removed');
-      notApplicable.add('removedNotVoting');
+      notApplicable.add('registered').add('active').add('removed').add('removedNotVoting');
     }
     if (law?.tpm_drop_boxes === 'prohibited') {
       notApplicable.add('dropBoxes').add('dropBoxesCompared');
     }
     // A number that is also listed as inconsistent keeps its own box, which shows it as filed.
-    for (const count of noAnswer.get(surveyRow) ?? []) if (!wrong.held.has(kindOf(count))) survey[count] = null;
+    const readAsNone = applyUnanswered(survey, noAnswer.get(surveyRow), wrong.held);
     const counts = { ...survey, ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
     const sound = (count: Count) => (wrong.held.has(kindOf(count)) ? null : (counts[count] ?? null));
     const office: Office = {
@@ -567,6 +564,7 @@ export function readOffices(
       rejected: new Set(unsureMailRates(year, stateAbbr, { sent: sound('mailSent'), returned: sound('mailReturned'), counted: sound('mailCounted'), rejected: sound('mailRejected'), voters: sound('mailVoters') })),
       notApplicable,
       notAvailable,
+      readAsNone,
       size: officeCoverageSize({ registered: counts.registered, ballots: counts.ballots, held: wrong.held }),
     };
     // Offices without a code of their own have their county's in `code`, so those go by name.
@@ -1466,7 +1464,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('mart-6-governance-finance-shocks', [...PARQUET_TABLE_COLUMNS['mart-6-governance-finance-shocks']]),
       loadParquetTable('county-polling-shock-features', [...PARQUET_TABLE_COLUMNS['county-polling-shock-features']]),
       loadParquetTable('vra-sec203', [...PARQUET_TABLE_COLUMNS['vra-sec203']]),
-      loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], { questions: [...COUNT_OF.keys()] }),
+      loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question', 'reason'], { questions: [...COUNT_OF.keys()] }),
       loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS), 'dropbox_ev_tot'], { optionalColumns: ['dropbox_ev_tot'] }),
       loadReportingTrend(),
       loadCompanionCoverage(catalog, loadOptionalParquetTable),
