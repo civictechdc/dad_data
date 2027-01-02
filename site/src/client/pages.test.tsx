@@ -14,7 +14,7 @@ import { DistrictPage } from './pages/DistrictPage';
 import { DataTablePage } from './pages/DataTablePage';
 import { StateTileMap } from './components/Charts';
 import { CompareTable } from './components/CompareTable';
-import { TableCards } from './components/DataPanels';
+import { DataPanels, PanelQuestions, TableCards } from './components/DataPanels';
 import { ChangesCard, MeasureList } from './components/PlaceSections';
 import { buildCoreStoreFromTables } from '../server/data-service';
 import { MEASURE_SPECS } from '../server/core-store';
@@ -994,4 +994,18 @@ test('CountyPage formats vcuAdminGrain cleanly without raw underscores', () => {
   assert.match(html, />voting district</);
   assert.match(html, />city election board</);
   assert.doesNotMatch(html, /unincorporated_place|voting_district|municipal_board/);
+});
+
+test('a topic page with many panels lists their questions first, in the order of the page', () => {
+  const bars = [{ label: 'One', value: 1, formatted: '1' }];
+  const table = { columns: ['State'], rows: [[{ text: 'Ohio' }]] };
+  const panel = (id: string, wide: boolean) => ({ id, eyebrow: 'Survey', heading: `Question ${id}?`, text: 'Text.', ...(wide ? { table } : { bars }) });
+  const groups = [[panel('a', false)], [panel('b', true), panel('c', false), panel('d', true), panel('e', false)]];
+  const list = renderToStaticMarkup(<PanelQuestions groups={groups} />);
+  const links = [...list.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+  // Panels with bars come before the wide ones, so the list has them first too.
+  const page = renderToStaticMarkup(<MemoryRouter>{groups.map((g, i) => <DataPanels key={i} panels={g} />)}</MemoryRouter>);
+  assert.deepEqual(links, [...page.matchAll(/<h2 id="([^"]+)"/g)].map((m) => m[1]));
+  assert.deepEqual(links, ['a', 'c', 'e', 'b', 'd'].map((id) => `panel-${id}-heading`));
+  assert.equal(renderToStaticMarkup(<PanelQuestions groups={[groups[1]!]} />), '');
 });
