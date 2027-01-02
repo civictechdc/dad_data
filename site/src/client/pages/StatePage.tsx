@@ -18,6 +18,7 @@ import {
 } from '../components/UiPrimitives';
 import { CompanionDatasets } from '../components/DataPanels';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks, YearNotice } from '../components/PlaceSections';
+import { YearOptions } from '../components/YearOptions';
 import { EAVS_SENTINEL_LABELS } from '../../server/analytics';
 import { UNUSUAL } from '../../inconsistent';
 import { SHOW_LIVE_WAIT_TIMES, TERRITORIES, TOPIC_BY_SLUG } from '../../server/topics';
@@ -111,11 +112,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                   onChange={(e) => updateQuery({ year: Number(e.target.value) })}
                   className="dd-select font-mono-data"
                 >
-                  {data.availableYears.map((yr) => (
-                    <option key={yr} value={yr}>
-                      {yr} election
-                    </option>
-                  ))}
+                  <YearOptions years={data.availableYears} toCome={data.yearToCome} />
                 </select>
               </div>
               <ShowNumbersToggle open={showNumbers} onToggle={() => setShowNumbers((v) => !v)} />

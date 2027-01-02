@@ -58,6 +58,7 @@ const baseTown: TownDetailResponse = {
   county: { fips: '55079', name: 'Milwaukee County', crossesCountyLines: true },
   year: 2024,
   availableYears: [2024, 2020],
+  yearToCome: 2026,
   missingYear: 2022,
   officeCount: 1850,
   canCompare: true,
@@ -118,6 +119,7 @@ test('TownPage uses withArticle in sentences and headings while keeping the H1 b
   assert.match(wiHtml, /<h1[^>]*>City of Milwaukee, WI<\/h1>/);
   assert.match(wiHtml, /We have no record for the City of Milwaukee in 2022\. This is 2024\./);
   assert.match(wiHtml, /How does the City of Milwaukee compare in 2024\?/);
+  assert.match(wiHtml, /<option disabled="">2026: not out yet<\/option><option value="2024"[^>]*>2024 election<\/option>/);
   assert.match(wiHtml, /How has the City of Milwaukee changed over time\?/);
 
   const maHtml = renderAt(

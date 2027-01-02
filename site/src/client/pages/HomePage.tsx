@@ -130,6 +130,9 @@ export function HomePage() {
                   How this works
                 </Link>
               </p>
+              {data.surveyToCome && (
+                <p className="text-[16px] text-[var(--on-night-muted)] mt-2 mb-0 max-w-[66ch]">{data.surveyToCome.text}</p>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <ShowNumbersToggle open={showNumbers} onToggle={() => setShowNumbers((v) => !v)} dark />

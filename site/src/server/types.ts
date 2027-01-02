@@ -243,11 +243,19 @@ export interface QuestionOverview {
   sourceLabel: string;
 }
 
+/** A federal election that has been held, whose numbers aren't out yet. */
+export interface SurveyToCome {
+  year: number;
+  text: string;
+  sources: Array<{ label: string; href: string }>;
+}
+
 export interface HomeSummaryResponse {
   catalogVersion: string;
   activeReleaseId: string;
   datasetCount: number;
   latestYear: number;
+  surveyToCome: SurveyToCome | null;
   yearSpan: string;
   jurisdictionCount: number;
   stateCount: number;
@@ -758,6 +766,8 @@ export interface TownDetailResponse {
   county: { fips: string; name: string; crossesCountyLines: boolean } | null;
   year: number;
   availableYears: number[];
+  /** The newest election, while its numbers aren't out yet. */
+  yearToCome: number | null;
   /** Set when the reader asked for a year this place has no record for. */
   missingYear: number | null;
   /** Offices in the state with a record that year, this one included. */
@@ -812,6 +822,8 @@ export interface StateDetailResponse {
   stateFips: string;
   year: number;
   availableYears: number[];
+  /** The newest election, while its numbers aren't out yet. */
+  yearToCome: number | null;
   measureKey: string;
   measureLabel: string;
   measureOptions: MeasureOption[];
@@ -886,6 +898,8 @@ export interface CountyDetailResponse extends RegistryMetrics {
   stateName: string;
   year: number;
   availableYears: number[];
+  /** The newest election, while its numbers aren't out yet. */
+  yearToCome: number | null;
   /** Null when we don't know the county's size, so there is nothing to compare it with. */
   peerGroupLabel: string | null;
   /** What the label means in numbers, such as "75,000 to 250,000 voters, and under 25% of people in rural areas". */

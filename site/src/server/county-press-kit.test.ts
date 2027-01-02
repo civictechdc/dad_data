@@ -522,6 +522,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
     stateName: 'Ohio',
     year: 2024,
     availableYears: [2024],
+    yearToCome: null,
     peerGroupLabel: 'large counties',
     peerCount: 100,
     similarCounties: [],

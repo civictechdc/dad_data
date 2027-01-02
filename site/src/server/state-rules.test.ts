@@ -6,6 +6,7 @@ import { isSameKindOfElection, kindOfElection } from './election-kind.js';
 import { byChecks } from './finding-rules.js';
 import { paperlessThenAndNow } from './question-pages.js';
 import { rulesOfState, type RuleHistory } from './state-rules.js';
+import { surveyToCome } from './survey-to-come.js';
 import type { FindingDetail } from './types.js';
 
 const law = { tpm_voter_identification: 'non_strict_photo', tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 3, tpm_mail_eligibility: 'no_excuse' };
@@ -67,4 +68,19 @@ test('paperless machines are compared over time only where two years have a shar
   assert.equal(paperlessThenAndNow(both), 'Of the offices that answered the federal survey, 20 in 100 had such machines in 2016 and 25 in 100 in 2024.');
   assert.equal(paperlessThenAndNow(store([['2024:LA', row(16, 64)]])), '');
   assert.equal(paperlessThenAndNow(store([])), '');
+});
+
+test('an election is named as not out yet from the day after it until its numbers are here', () => {
+  assert.equal(surveyToCome(2024, '2026-11-03'), null);
+  const winter = surveyToCome(2024, '2026-11-04')!;
+  assert.equal(winter.year, 2026);
+  assert.equal(winter.text, 'Looking for the 2026 election? The federal survey’s numbers aren’t out yet. Its report is due by June 30, 2027.');
+  assert.deepEqual(winter.sources.map((s) => s.label), ['The law that sets the date', 'The survey’s schedule for 2026']);
+  assert.equal(
+    surveyToCome(2024, '2027-07-01')!.text,
+    'Looking for the 2026 election? The federal survey’s report was due by June 30, 2027. Its numbers aren’t in our tables yet.',
+  );
+  // With the numbers of 2026 in our tables, the next election is 2028. We have no schedule for it.
+  assert.equal(surveyToCome(2026, '2027-07-01'), null);
+  assert.deepEqual(surveyToCome(2026, '2028-11-08')!.sources.map((s) => s.label), ['The law that sets the date']);
 });

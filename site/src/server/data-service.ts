@@ -22,6 +22,7 @@ import { applyUnanswered, boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, la
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
 import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
 import { mailReasonsContradict } from './site-integrity.js';
+import { surveyToCome, yearToCome } from './survey-to-come.js';
 import { officialCountExample } from './official-count-example.js';
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
@@ -1546,6 +1547,7 @@ export async function getHomeSummary(): Promise<HomeSummaryResponse> {
     activeReleaseId: store.catalog.activeReleaseId,
     datasetCount: store.catalog.datasets.length,
     latestYear: yr,
+    surveyToCome: surveyToCome(yr),
     yearSpan: yearSpan(store.availableYears),
     jurisdictionCount: getNonTerritoryCountyCount(store),
     stateCount: bars.length,
@@ -1672,6 +1674,7 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
   return {
     year,
     availableYears: store.availableYears,
+    yearToCome: yearToCome(store.latestYear),
     measureKey,
     measureOptions: buildMeasureOptions(store),
     yearSpan: yearSpan(store.availableYears),
@@ -2023,6 +2026,7 @@ export async function getStateDetail(
     stateFips: st.fips,
     year,
     availableYears: store.availableYears,
+    yearToCome: yearToCome(store.latestYear),
     measureKey,
     measureLabel: spec.label,
     measureOptions: buildMeasureOptions(
@@ -2286,6 +2290,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     stateName: st?.name ?? rec.stateAbbr,
     year: rec.year,
     availableYears,
+    yearToCome: yearToCome(store.latestYear),
     missingYear,
     waitYear: store.waitYear,
     ...peerGroupFields(rec),
@@ -2457,6 +2462,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
       : null,
     year,
     availableYears,
+    yearToCome: yearToCome(store.latestYear),
     missingYear: yearParam && yearParam !== year ? yearParam : null,
     officeCount: offices.length,
     canCompare,
@@ -2662,6 +2668,7 @@ export async function getMethodPayload() {
     measures: Object.values(MEASURE_SPECS),
     yearSpan: yearSpan(store.availableYears),
     latestYear: store.latestYear,
+    surveyToCome: surveyToCome(store.latestYear),
     equipmentYear: store.equipmentYear,
     waitYear: store.waitYear,
     rules: {

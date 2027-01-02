@@ -31,6 +31,8 @@ export type { WaitTimesPayload };
 export interface AllStatesSummaryResponse {
   year: number;
   availableYears: number[];
+  /** The newest election, while its numbers aren't out yet. */
+  yearToCome: number | null;
   measureKey: string;
   measureOptions: MeasureOption[];
   yearSpan: string;
@@ -57,6 +59,8 @@ export interface AllStatesSummaryResponse {
 }
 
 export interface MethodPayload {
+  /** The newest election, while its numbers aren't out yet. Older saved answers don't have it. */
+  surveyToCome?: import('../server/types').SurveyToCome | null;
   /** The newest test of the survey checks. */
   checkTest: CheckTest | null;
   /** A county whose count in the survey the state's own file contradicts. Older saved answers don't have it. */

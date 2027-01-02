@@ -272,7 +272,7 @@ test('HomeMap never headlines Highest: Utah on wait_minutes and skips level-0 st
         initialMeasure="wait_minutes"
         initialData={{
           year: 2024,
-          availableYears: [2024],
+          availableYears: [2024], yearToCome: null,
           measureKey: 'wait_minutes',
           measureOptions: [
             { key: 'wait_minutes', label: 'Average wait to vote in person', description: '', unit: 'minutes', topicSlug: 'polling-places', levelSupport: 'both', years: [2024] },

@@ -4,7 +4,7 @@ import { api } from '../api';
 import { ApiLink } from '../components/ApiLink';
 import { newerExplanations } from '../components/Inconsistent';
 import { IS_STATIC } from '../transport';
-import { ErrorState, LoadingState, UnknownsBox } from '../components/UiPrimitives';
+import { ErrorState, LoadingState, NewTabLink, UnknownsBox } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
 import { MIN_PEERS, PEER_SETTING_WORDS, PEER_SIZE_WORDS, UNUSUAL_SPREAD } from '../../server/analytics';
 import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
@@ -655,6 +655,17 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             From {data.datasetCount} tables, all free to download. The data library lists every one, says what it holds and
             what to watch for, and lets you download it.
           </p>
+          {data.surveyToCome && (
+            <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4 max-w-[70ch]">
+              {data.surveyToCome.text}
+              {data.surveyToCome.sources.map((s) => (
+                <React.Fragment key={s.href}>
+                  {' '}
+                  <NewTabLink href={s.href} className="text-[var(--blue)] underline underline-offset-2">{s.label}</NewTabLink>
+                </React.Fragment>
+              ))}
+            </p>
+          )}
           <div className="flex flex-wrap gap-3">
             <Link to="/data" className="dd-btn dd-btn-secondary">
               Open the data library
