@@ -6,35 +6,45 @@ import { MemoryRouter } from 'react-router-dom';
 import { MeasureRangeBar } from '../client/components/Charts.js';
 import { HomeMap, homeMapHeadline } from '../client/components/HomeMap.js';
 import { ExplorePage } from '../client/pages/ExplorePage.js';
-import { buildCoreStoreFromTables } from './data-service.js';
+import { buildCoreStoreFromTables, getStateDetail, withCoreStoreForTest } from './data-service.js';
 import { exploreData } from './explore.js';
 import {
   behindEstimate,
   earlierGapYears,
   FEW_WAIT_ANSWERS_LABEL,
   formatEarlierGap,
+  gapMargin,
   howRoughTheGapIs,
   isRoughMeasure,
+  mayHaveNoGap,
   ROUGH_STATUS_LABEL,
 } from './survey-estimates.js';
 import { buildTopicDetail } from './topic-pages.js';
 import { buildStateTileMap } from './views.js';
 
 /** `margins`: the 95% margin and the number of people for some states in 2024, as the tables have them since January 2027. */
-function makeSurveyStore(margins: Record<string, [number, number]> = {}) {
-  const abbrs = ['AL', 'AZ', 'CA', 'CO', 'DC', 'FL', 'GA', 'ID', 'IL', 'MA', 'MI', 'NE', 'OH', 'TX', 'UT', 'VT', 'WA'];
+function makeSurveyStore(
+  margins: Record<string, [number | null | undefined, number | null | undefined]> = {},
+  opts: { gaps2024?: Record<string, number>; includeAlaskaStatewide?: boolean } = {},
+) {
+  const abbrs = ['AL', 'AZ', 'CA', 'CO', 'DC', 'FL', 'GA', 'ID', 'IL', 'MA', 'MI', 'ND', 'NE', 'OH', 'TX', 'UT', 'VT', 'WA'];
   const names: Record<string, string> = {
     AL: 'Alabama', AZ: 'Arizona', CA: 'California', CO: 'Colorado', DC: 'District of Columbia',
     FL: 'Florida', GA: 'Georgia', ID: 'Idaho', IL: 'Illinois', MA: 'Massachusetts',
-    MI: 'Michigan', NE: 'Nebraska', OH: 'Ohio', TX: 'Texas', UT: 'Utah', VT: 'Vermont', WA: 'Washington',
+    MI: 'Michigan', ND: 'North Dakota', NE: 'Nebraska', OH: 'Ohio', TX: 'Texas', UT: 'Utah', VT: 'Vermont', WA: 'Washington',
   };
   const fipsOf = (i: number) => `${String(i + 1).padStart(2, '0')}001`;
-  const dimStates = abbrs.map((abbr, i) => ({
-    State_Abbr: abbr,
-    state_fips: String(i + 1).padStart(2, '0'),
-    state_full: names[abbr],
-    is_territory: false,
-  }));
+  const dimStates = [
+    ...abbrs.map((abbr, i) => ({
+      State_Abbr: abbr,
+      state_fips: String(i + 1).padStart(2, '0'),
+      state_full: names[abbr],
+      is_territory: false,
+    })),
+    ...(opts.includeAlaskaStatewide
+      ? [{ State_Abbr: 'AK', state_fips: '02', state_full: 'Alaska', is_territory: false, eavs_reporting_grain: 'statewide' }]
+      : []),
+  ];
   const dimCounties = abbrs.map((abbr, i) => ({
     county_fips_2022: fipsOf(i),
     State_Abbr: abbr,
@@ -46,11 +56,19 @@ function makeSurveyStore(margins: Record<string, [number, number]> = {}) {
     county_fips_2022: fipsOf(i),
     cps_raked_nondisability_turnout_rate: 0.65,
     cps_raked_disability_turnout_rate: 0.65 - gap,
-    ...(yr === 2024 && margins[abbr] ? { cps_raked_disability_turnout_gap_margin: margins[abbr][0], cps_disability_people: margins[abbr][1] } : {}),
+    ...(yr === 2024 && margins[abbr]
+      ? { cps_raked_disability_turnout_gap_margin: margins[abbr][0], cps_disability_people: margins[abbr][1] }
+      : {}),
   });
   const mart7 = [
     ...abbrs.map((abbr, i) =>
-      row7(2024, abbr, i, abbr === 'DC' ? 0.344 : abbr === 'VT' ? 0.305 : abbr === 'AZ' ? -0.049 : 0.04 + i * 0.005),
+      row7(
+        2024,
+        abbr,
+        i,
+        opts.gaps2024?.[abbr] ??
+          (abbr === 'DC' ? 0.344 : abbr === 'VT' ? 0.305 : abbr === 'GA' ? 0.14 : abbr === 'ND' ? 0.106451 : abbr === 'AZ' ? -0.049 : 0.04 + i * 0.005),
+      ),
     ),
     ...abbrs.map((abbr, i) =>
       row7(2020, abbr, i, abbr === 'VT' ? 0.0002 : abbr === 'DC' ? -0.072 : 0.02 + i * 0.004),
@@ -59,7 +77,7 @@ function makeSurveyStore(margins: Record<string, [number, number]> = {}) {
   ];
   const waitAnswers: Record<string, [number, number]> = {
     UT: [30, 24.1], WA: [33, 21.8], CO: [43, 17.0], AZ: [58, 14.0], VT: [72, 5.5], CA: [73, 16.7], DC: [82, 11.1],
-    MI: [100, 11.2], FL: [109, 13.5], MA: [116, 6.8], NE: [118, 9.4], ID: [121, 11.4],
+    MI: [100, 11.2], FL: [109, 13.5], MA: [116, 6.8], ND: [117, 9.2], NE: [118, 9.4], ID: [121, 11.4],
     IL: [130, 10.5], OH: [140, 12.1], GA: [150, 14.8], TX: [160, 13.9], AL: [177, 15.1],
   };
   const waits = abbrs.map((abbr, i) => ({
@@ -115,23 +133,109 @@ test('Equal Access topic page omits ranked choropleth and replaces widest-gap le
   assert.deepEqual(panel.table!.columns, ['State', 'With a disability', 'Without one', '2024 gap', '2020 gap']);
   const stateNames = panel.table!.rows.map((r) => r[0]!.text);
   assert.deepEqual(stateNames, [...stateNames].sort((a, b) => a.localeCompare(b)));
-  assert.equal(stateNames.length, 17, 'includes every state with a number, not top 10');
+  assert.equal(stateNames.length, 18, 'includes every state with a number, not top 10');
 });
 
 test('A state’s turnout gap comes with its margin, and says when there may be no gap', async () => {
-  const store = makeSurveyStore({ DC: [0.1047, 109], AZ: [0.0986, 1132] });
+  const store = makeSurveyStore(
+    { DC: [0.1047, 109], AZ: [0.0986, 1132], ND: [0.106266, 114] },
+    { includeAlaskaStatewide: true },
+  );
+  // Displayed-precision rounding tie: ND 2024 is 0.106451 vs 0.106266 (both 10.6 points).
+  assert.equal(mayHaveNoGap(0.106451, 0.106266), true);
+  assert.equal(mayHaveNoGap(-0.106451, 0.106266), true);
+  assert.equal(mayHaveNoGap(0.1066, 0.106266), false);
+
   assert.match(
     behindEstimate(store, 'DC', 2024, 'disability_turnout_gap'),
-    /^This rests on survey answers about 109 people with disabilities, so the real gap is likely within 10\.5 points of this number\. In earlier/,
+    /^This state's estimate rests on survey answers about 109 people with disabilities\. Our 95% margin is 10\.5 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so the real gap is likely between 23\.9 and 44\.9 points lower\. In earlier/,
   );
-  assert.match(behindEstimate(store, 'AZ', 2024, 'disability_turnout_gap'), /about 1,132 people .* within 9\.9 points of this number, and there may be none\./);
+  assert.match(
+    behindEstimate(store, 'AZ', 2024, 'disability_turnout_gap'),
+    /^This state's estimate rests on survey answers about 1,132 people with disabilities\. Our 95% margin is 9\.9 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so there may be no gap: turnout could be between 14\.8 points higher and 5\.0 points lower\./,
+  );
+  assert.match(
+    behindEstimate(store, 'ND', 2024, 'disability_turnout_gap'),
+    /^This state's estimate rests on survey answers about 114 people with disabilities\. Our 95% margin is 10\.6 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so there may be no gap: turnout could be up to 21\.2 points lower\./,
+  );
 
   const panel = (await buildTopicDetail(store, 'equal-access'))!.panels.find((p) => p.id === 'disability-gap')!;
   assert.deepEqual(panel.table!.columns, ['State', 'With a disability', 'Without one', '2024 gap', 'Give or take', '2020 gap']);
   const shown = (name: string) => panel.table!.rows.find((r) => r[0]!.text === name)!.map((c) => c.text);
   assert.deepEqual(shown('Arizona').slice(3, 5), ['-4.9 points', '9.9 points']);
+  assert.deepEqual(shown('North Dakota').slice(3, 5), ['10.6 points', '10.6 points']);
   assert.equal(shown('Vermont')[4], 'No number');
-  assert.match(panel.note!, /In 1 of 2 states the margin is as large as the gap or larger/);
+  assert.match(
+    panel.note!,
+    /“Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number\. In 2 of the 3 states with a margin, counting D\.C\., the margin is as large as the gap or larger, so there may be no gap\. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider\. Alaska isn't listed, because it reports as one office for the whole state\./,
+  );
+  assert.doesNotMatch(panel.note!, /the survey’s 95% margin/);
+});
+
+test('gapMargin rejects zero/non-positive values, accepts MOE > 1, and handles partial columns cleanly', async () => {
+  assert.deepEqual(gapMargin({ cps_raked_disability_turnout_gap_margin: 0, cps_disability_people: 200 }), { margin: null, people: 200 });
+  assert.deepEqual(gapMargin({ cps_raked_disability_turnout_gap_margin: 0.08, cps_disability_people: 0 }), { margin: 0.08, people: null });
+  assert.deepEqual(gapMargin({ cps_raked_disability_turnout_gap_margin: -0.05, cps_disability_people: -99 }), { margin: null, people: null });
+  assert.deepEqual(gapMargin({ cps_raked_disability_turnout_gap_margin: 1.05, cps_disability_people: 12 }), { margin: 1.05, people: 12 });
+
+  const store = makeSurveyStore({
+    AL: [0, 180], // margin = 0 -> rejected
+    CA: [0.09, 0], // people = 0 -> rejected
+    FL: [0.08, null], // margin without people
+    MI: [null, 220], // people without margin
+    GA: [0.084, 198], // valid, no DC among margined states
+  });
+  for (const abbr of ['AL', 'CA', 'FL', 'MI']) {
+    assert.match(
+      behindEstimate(store, abbr, 2024, 'disability_turnout_gap'),
+      /^This is a rough estimate, because the survey asks few people in each state\./,
+      `${abbr} must fall back to rough estimate when margin or people is missing/zero`,
+    );
+  }
+  const panel = (await buildTopicDetail(store, 'equal-access'))!.panels.find((p) => p.id === 'disability-gap')!;
+  const shown = (name: string) => panel.table!.rows.find((r) => r[0]!.text === name)!.map((c) => c.text);
+  assert.equal(shown('Alabama')[4], 'No number');
+  assert.equal(shown('Michigan')[4], 'No number');
+  assert.equal(shown('California')[4], '9.0 points');
+  assert.equal(shown('Florida')[4], '8.0 points');
+  assert.match(panel.note!, /In 2 of the 3 states with a margin, the margin is as large as the gap or larger/);
+  assert.doesNotMatch(panel.note!, /counting D\.C\./);
+});
+
+test('getStateDetail assembles full disability_turnout_gap plainSentence for clear gap, sign reversal, tie, and zero gap', async () => {
+  const store = makeSurveyStore(
+    { GA: [0.084, 198], AZ: [0.0986, 132], ND: [0.106266, 114], AL: [0.08, 200] },
+    { gaps2024: { GA: 0.14, AZ: -0.049, ND: 0.106451, AL: 0 } },
+  );
+  await withCoreStoreForTest(store, async () => {
+    const [ga, az, nd, al] = await Promise.all([
+      getStateDetail('GA', 2024),
+      getStateDetail('AZ', 2024),
+      getStateDetail('ND', 2024),
+      getStateDetail('AL', 2024),
+    ]);
+    const gapLine = (s: NonNullable<typeof ga>) => s.measures.find((m) => m.key === 'disability_turnout_gap')!.plainSentence;
+
+    assert.match(
+      gapLine(ga!),
+      /^Turnout was 14\.0 points lower for people with disabilities\. The typical state: [\d.]+ points, from 17 with a number\. This state's estimate rests on survey answers about 198 people with disabilities\. Our 95% margin is 8\.4 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so the real gap is likely between 5\.6 and 22\.4 points lower\. In earlier presidential elections,/,
+    );
+    assert.match(
+      gapLine(az!),
+      /^Turnout was 4\.9 points higher for people with disabilities\. The typical state: [\d.]+ points, from 17 with a number\. This state's estimate rests on survey answers about 132 people with disabilities\. Our 95% margin is 9\.9 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so there may be no gap: turnout could be between 14\.8 points higher and 5\.0 points lower\. In earlier presidential elections,/,
+    );
+    assert.match(
+      gapLine(nd!),
+      /^Turnout was 10\.6 points lower for people with disabilities\. The typical state: [\d.]+ points, from 17 with a number\. This state's estimate rests on survey answers about 114 people with disabilities\. Our 95% margin is 10\.6 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so there may be no gap: turnout could be up to 21\.2 points lower\. In earlier presidential elections,/,
+    );
+    assert.match(
+      gapLine(al!),
+      /^Turnout was 0\.0 points lower for people with disabilities\. The typical state: [\d.]+ points, from 17 with a number\. This state's estimate rests on survey answers about 200 people with disabilities\. Our 95% margin is 8\.0 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so there may be no gap: turnout could be between 8\.0 points lower and 8\.0 points higher\. In earlier presidential elections,/,
+    );
+    for (const s of [ga!, az!, nd!, al!]) {
+      assert.doesNotMatch(gapLine(s), /this number/);
+    }
+  });
 });
 
 test('Explore defaults to alphabetical sort and renders rough-estimate note for disability_turnout_gap', () => {

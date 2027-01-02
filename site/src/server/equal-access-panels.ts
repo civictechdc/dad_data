@@ -7,7 +7,7 @@ import { computeQuantiles, formatMeasureValue } from './analytics.js';
 import { metricsByState, str, type CoreStore, type CountyYearRecord } from './core-store.js';
 import { countOf, joinWords, yearSpan } from './narrative.js';
 import type { Kpis } from './question-pages.js';
-import { earlierGapYears, howRoughTheGapIs } from './survey-estimates.js';
+import { earlierGapYears, howRoughTheGapIs, mayHaveNoGap } from './survey-estimates.js';
 import { groupSum } from './topic-panels.js';
 import type { DataPanel } from './types.js';
 
@@ -166,8 +166,14 @@ export function equalAccessPanels(
   const gaps = disabilityGaps(store, yr).sort((a, b) => a.name.localeCompare(b.name));
   const priorYear = earlierGapYears(store, yr).at(-1);
   const gapOf = (abbr: string, year = yr) => store.disabilityByStateYear.get(`${year}:${abbr}`);
-  const withMargin = gaps.flatMap((s) => gapOf(s.abbr)?.margin ?? []).length;
-  const maybeNone = gaps.filter((s) => Math.abs(s.value) <= (gapOf(s.abbr)?.margin ?? -1)).length;
+  const margined = gaps.flatMap((s) => {
+    const margin = gapOf(s.abbr)?.margin;
+    return margin !== null && margin !== undefined && margin > 0 ? [{ ...s, margin }] : [];
+  });
+  const withMargin = margined.length;
+  const maybeNone = margined.filter((s) => mayHaveNoGap(s.value, s.margin)).length;
+  const hasDcMargin = margined.some((s) => s.abbr === 'DC');
+  const marginScope = `the ${countOf(withMargin, 'state')}${withMargin < gaps.length ? ' with a margin' : ''}${hasDcMargin ? ', counting D.C.' : ''}`;
   const languages = groupSum(store.languageHelp, (r) => str(r.LANGUAGE), () => 1);
   const [shown, rest] = [languages.slice(0, MAX_ROWS), languages.slice(MAX_ROWS)];
   const namedTotal = languages.filter((l) => !OTHER_TRIBES.test(l.key)).length;
@@ -190,13 +196,21 @@ export function equalAccessPanels(
   const withShare = (list: CountyYearRecord[], least: number) =>
     list.filter((c) => (c.tribalLandShare ?? 0) >= least).length;
   const known = new Set(counties.filter((c) => c.hasTribalLand !== null).map((c) => c.stateAbbr));
-  const unknown = [...store.statesByAbbr.values()].filter((s) => !s.isTerritory && !known.has(s.abbr));
-  const unknownNames = (asOne: boolean) =>
-    unknown
-      .filter((s) => (s.eavsReportingGrain === 'statewide') === asOne)
-      .map((s) => s.name)
-      .sort((a, b) => a.localeCompare(b));
-  const [asOne, others] = [unknownNames(true), unknownNames(false)];
+  const missingStatesNote = (present: ReadonlySet<string>): string => {
+    const unknown = [...store.statesByAbbr.values()].filter((s) => !s.isTerritory && !present.has(s.abbr));
+    const unknownNames = (asOne: boolean) =>
+      unknown
+        .filter((s) => (s.eavsReportingGrain === 'statewide') === asOne)
+        .map((s) => s.name)
+        .sort((a, b) => a.localeCompare(b));
+    const [asOne, others] = [unknownNames(true), unknownNames(false)];
+    return (
+      (asOne.length > 0
+        ? ` ${joinWords(asOne)} ${asOne.length === 1 ? "isn't listed, because it reports" : "aren't listed, because they report"} as one office for the whole state.`
+        : '') +
+      (others.length > 0 ? ` We have no number for ${joinWords(others)}.` : '')
+    );
+  };
 
   return [
     {
@@ -215,16 +229,16 @@ export function equalAccessPanels(
             { text: pct(d.withDisability), sort: d.withDisability },
             { text: pct(d.without), sort: d.without },
             { text: formatMeasureValue(s.value, 'points'), sort: s.value },
-            ...(withMargin ? [d.margin !== null ? { text: formatMeasureValue(d.margin, 'points'), sort: d.margin } : noNumber] : []),
+            ...(withMargin ? [d.margin !== null && d.margin > 0 ? { text: formatMeasureValue(d.margin, 'points'), sort: d.margin } : noNumber] : []),
             ...(priorYear ? [prev !== null ? { text: formatMeasureValue(prev, 'points'), sort: prev } : noNumber] : []),
           ];
         }),
       },
       note: `A minus sign means that people with a disability voted more often. These are rough survey estimates from a small sample in each state, so a state’s gap often swings several points from one election to the next.${
         withMargin
-          ? ` “Give or take” is the survey’s 95% margin: the real gap is likely that close to the number. In ${n(maybeNone)} of ${n(withMargin)} states the margin is as large as the gap or larger, so there may be no gap. The survey asks whole households, which makes the real margin a little wider.`
+          ? ` “Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number. In ${n(maybeNone)} of ${marginScope}, the margin is as large as the gap or larger, so there may be no gap. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider.`
           : ''
-      }`,
+      }${gaps.length > 0 ? missingStatesNote(new Set(gaps.map((s) => s.abbr))) : ''}`,
     },
     {
       id: 'languages',
@@ -248,11 +262,8 @@ export function equalAccessPanels(
         ]),
       },
       note:
-        'The maps also show Hawaiian home lands and, in Oklahoma, the areas where tribes had reservations before statehood. States with no tribal land aren\'t shown.' +
-        (asOne.length > 0
-          ? ` ${joinWords(asOne)} ${asOne.length === 1 ? "isn't listed, because it reports" : "aren't listed, because they report"} as one office for the whole state.`
-          : '') +
-        (others.length > 0 ? ` We have no number for ${joinWords(others)}.` : ''),
+        "The maps also show Hawaiian home lands and, in Oklahoma, the areas where tribes had reservations before statehood. States with no tribal land aren't shown." +
+        missingStatesNote(known),
     },
   ];
 }

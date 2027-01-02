@@ -17,9 +17,21 @@ export interface GapMargin {
   margin: number | null;
   people: number | null;
 }
+const positive = (v: unknown): number | null => {
+  const n = cleanNumeric(v);
+  return n !== null && n > 0 ? n : null;
+};
+
+const tenths = (v: number): number => Math.round(Math.abs(v) * 1000);
+const fmtTenths = (t: number): string => (t / 10).toFixed(1);
+
+/** True when the displayed margin (in tenths of a point) is at least as large as the displayed gap. */
+export const mayHaveNoGap = (gap: number, margin: number): boolean =>
+  tenths(gap) <= Math.round(margin * 1000);
+
 export const gapMargin = (row: Record<string, unknown>): GapMargin => ({
-  margin: cleanNumeric(row.cps_raked_disability_turnout_gap_margin, { maxRate: 1 }),
-  people: cleanNumeric(row.cps_disability_people),
+  margin: positive(row.cps_raked_disability_turnout_gap_margin),
+  people: positive(row.cps_disability_people),
 });
 
 /** Below this many in-person survey answers in a state, the average wait's margin of error is too wide to rank states. */
@@ -68,9 +80,27 @@ export const formatEarlierGap = (year: number, gap: number): string =>
 
 /** How close the real gap is likely to be, or only that the number is rough where the table gives no margin. */
 function howClose({ gap, margin, people }: GapMargin & { gap: number }): string {
-  if (margin === null || people === null) return 'This is a rough estimate, because the survey asks few people in each state.';
-  const maybeNone = Math.abs(gap) <= margin ? ', and there may be none' : '';
-  return `This rests on survey answers about ${people.toLocaleString('en-US')} people with disabilities, so the real gap is likely within ${formatMeasureValue(margin, 'points')} of this number${maybeNone}.`;
+  if (margin === null || margin <= 0 || people === null || people <= 0) {
+    return 'This is a rough estimate, because the survey asks few people in each state.';
+  }
+  const gapT = tenths(gap);
+  const marginT = Math.round(margin * 1000);
+  const sameDir = gap < 0 && gapT > 0 ? 'higher' : 'lower';
+  const otherDir = sameDir === 'lower' ? 'higher' : 'lower';
+  const hiT = Math.min(1000, gapT + marginT);
+  const lead = `This state's estimate rests on survey answers about ${people.toLocaleString('en-US')} people with disabilities. Our 95% margin is ${formatMeasureValue(margin, 'points')} (a little wider in practice because the survey picks whole households in sampled neighborhoods), `;
+  if (!mayHaveNoGap(gap, margin)) {
+    const loT = Math.max(0, gapT - marginT);
+    return `${lead}so the real gap is likely between ${fmtTenths(loT)} and ${fmtTenths(hiT)} points ${sameDir}.`;
+  }
+  const otherT = Math.min(1000, marginT - gapT);
+  const range =
+    otherT > 0
+      ? `: turnout could be between ${fmtTenths(hiT)} points ${sameDir} and ${fmtTenths(otherT)} points ${otherDir}`
+      : hiT > 0
+        ? `: turnout could be up to ${fmtTenths(hiT)} points ${sameDir}`
+        : '';
+  return `${lead}so there may be no gap${range}.`;
 }
 
 /** What a state's estimate rests on: how many in-person voters answered, or what it was in earlier elections of the same kind. */

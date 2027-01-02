@@ -354,9 +354,11 @@ test('Michigan in 2024: typical among states once such ballots are left out, and
 });
 
 test('a number from a survey of few people says so, and no state is ranked on rough or small-sample survey estimates', async () => {
-  const [vt, vt2020, ut, wa, al, access, expGap] = await Promise.all([
+  const [vt, vt2020, nd, az, ut, wa, al, access, expGap] = await Promise.all([
     getStateDetail('VT', 2024),
     getStateDetail('VT', 2020),
+    getStateDetail('ND', 2024),
+    getStateDetail('AZ', 2024),
     getStateDetail('UT', 2024),
     getStateDetail('WA', 2024),
     getStateDetail('AL', 2024),
@@ -371,7 +373,15 @@ test('a number from a survey of few people says so, and no state is ranked on ro
   assert.deepEqual([gap.status, gap.statusLabel, gap.peerP25, gap.peerP75], ['no_comparison', 'Too rough to compare', null, null]);
   assert.match(
     gap.plainSentence,
-    /^.*answers about 144 people with disabilities, so the real gap is likely within 9\.5 points of this number\. In earlier presidential elections, turnout for people with disabilities was [\d.]+ points (lower|higher) in 2008, .* in 2020\.$/,
+    /This state's estimate rests on survey answers about 144 people with disabilities\. Our 95% margin is 9\.5 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so the real gap is likely between 21\.0 and 40\.0 points lower\. In earlier presidential elections, turnout for people with disabilities was [\d.]+ points (lower|higher) in 2008, .* in 2020\.$/,
+  );
+  assert.match(
+    measure(nd!, 'disability_turnout_gap').plainSentence,
+    /Our 95% margin is 10\.6 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so there may be no gap: turnout could be up to 21\.2 points lower\./,
+  );
+  assert.match(
+    measure(az!, 'disability_turnout_gap').plainSentence,
+    /Our 95% margin is 9\.9 points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\), so there may be no gap: turnout could be between 14\.8 points higher and 5\.0 points lower\./,
   );
 
   // Equal Access topic page: no ranked choropleth, honest intro, alphabetical state-by-state panel with prior year
@@ -386,7 +396,10 @@ test('a number from a survey of few people says so, and no state is ranked on ro
   assert.ok(gapPanel.table!.rows.length >= 45, 'lists all states alphabetically rather than a top-10 leaderboard');
   assert.equal(gapPanel.table!.rows[0]![0]!.text, 'Alabama');
   assert.ok(gapPanel.table!.columns.includes('2020 gap'));
-  assert.match(gapPanel.note!, /In 24 of 50 states the margin is as large as the gap or larger, so there may be no gap\./);
+  assert.match(
+    gapPanel.note!,
+    /“Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number\. In 25 of the 50 states, counting D\.C\., the margin is as large as the gap or larger, so there may be no gap\. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider\. Alaska isn't listed, because it reports as one office for the whole state\./,
+  );
 
   // Explore defaults to alphabetical sort and neutral tiles for disability_turnout_gap
   assert.equal(expGap.sortBy, 'name');
