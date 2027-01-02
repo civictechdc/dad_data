@@ -913,6 +913,9 @@ const JARGON_MAP: Array<{ pattern: RegExp; match: JargonMatch }> = [
   },
 ];
 
+/** The words that the patterns look for, for telling a misspelled one. */
+export const JARGON_WORDS = JARGON_MAP.map(({ pattern }) => pattern.source.replace(/\\[bs]/g, ' ')).join(' ');
+
 export function expandSearchQuery(rawQuery: string): {
   tokens: string[];
   jargon: JargonMatch | null;

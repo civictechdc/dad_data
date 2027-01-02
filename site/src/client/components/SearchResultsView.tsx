@@ -58,6 +58,13 @@ export function SearchResultsView({
 
   return (
     <>
+      {data.spelling && (
+        <div role="status" className="text-[16px] text-[var(--ink-soft)]">
+          Showing results for <strong className="text-[var(--ink)]">{data.spelling.used}</strong>. Nothing here matched{' '}
+          {data.spelling.wrong.map((w) => `“${w}”`).join(' or ')}.
+        </div>
+      )}
+
       {data.jargonNote && (
         <div className="bg-[var(--blue-soft)] border border-[#93c5fd] rounded-[6px] p-4 text-[14px] text-[var(--blue-deep)]">
           {data.jargonNote}

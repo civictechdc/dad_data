@@ -1,11 +1,12 @@
 // Search over a small index: names of places, topics, findings, questions, measures and tables, and what the pages say.
 // The index is one small file, so the static site can search without the full data.
 
-import { expandSearchQuery } from './analytics.js';
+import { expandSearchQuery, JARGON_WORDS } from './analytics.js';
 import { checksWords } from '../checks-words.js';
 import { MEASURE_SPECS } from './measure-specs.js';
 import { formatVcuAdminGrain, STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR, townPath } from '../places.js';
-import { asksAboutOwnVote, matchWords, rankByWords, readWords, splitPlace, textOf, type Ranked } from './search-words.js';
+import { respell, spellingOf, type Spelling } from './search-spelling.js';
+import { asksAboutOwnVote, FILLER, LISTED_WORDS, matchWords, NO_MISTAKE, rankByWords, readWords, splitPlace, textOf, type Ranked } from './search-words.js';
 import { ELECTION_OFFICE_LINK, LAYER_LABELS, safeQuestionPath, safeTopicOfQuestion, type LayerKey } from './topics.js';
 import type { FindingCardSummary, QuestionOverview, SearchResponse } from './types.js';
 
@@ -171,7 +172,62 @@ function placeAndSubject(index: SearchIndex, query: string): { place: string; re
   });
 }
 
+const SPELLINGS = new WeakMap<SearchIndex, Spelling>();
+
+/** A wrong word is put right to one of the pages, the measures, the states, or the counties and cities that many know by name. */
+function spellingOfIndex(index: SearchIndex): Spelling {
+  const ready = SPELLINGS.get(index);
+  if (ready) return ready;
+  const vcus = index.vcus ?? [];
+  const known = [...index.counties.map((c) => ({ name: countyBaseName(c.name), voters: c.voters })), ...vcus.map((v) => ({ name: v.base, voters: v.voters }))].filter(
+    (p) => (p.voters ?? 0) >= MIN_KNOWN_VOTERS,
+  );
+  const spelling = spellingOf(
+    [
+      LISTED_WORDS,
+      JARGON_WORDS,
+      'county',
+      ...index.states.map((s) => s.name),
+      ...known.map((p) => p.name),
+      ...(index.topics ?? []).map((t) => `${t.name} ${t.title} ${t.shortDesc}`),
+      ...(index.answers ?? []).map((a) => `${a.title} ${(a.names ?? []).join(' ')} ${a.text} ${a.words ?? ''}`),
+      ...index.questions.map((q) => `${q.title} ${q.shortDesc}`),
+      ...Object.values(MEASURE_SPECS).map((m) => `${m.label} ${m.description}`),
+    ],
+    [
+      ...index.counties.map((c) => c.name),
+      ...vcus.map((v) => `${v.surveyName ?? v.name} ${v.base}`),
+      ...(index.topics ?? []).map((t) => t.sources),
+      ...index.findings.map((f) => f.text),
+      ...index.questions.map((q) => q.sourceLabel),
+      ...index.datasets.map((d) => `${d.alias} ${d.name} ${d.description}`),
+    ],
+    // In "Fulton conty", that word is part of the place's name.
+    new Set([...FILLER, ...NO_MISTAKE].filter((w) => w !== 'county')),
+  );
+  SPELLINGS.set(index, spelling);
+  return spelling;
+}
+
+/**
+ * A word that nothing here has is taken as the closest one that something has, and the answer says so. A search that finds nothing
+ * is read once more with the words that only a small place or a table has: "Los Angelos", where a town is called Angelo.
+ */
 export function searchIndex(index: SearchIndex, rawQuery: string): SearchResponse {
+  const typed = rawQuery.trim();
+  const { isKnown, isTelling, closest } = spellingOfIndex(index);
+  const answerTo = (isRight: (word: string) => boolean): SearchResponse | null => {
+    const spelling = respell(typed, isRight, closest);
+    const found = spelling && searchAsTyped(index, spelling.used);
+    return found && found.totalCount > 0 && !found.wordsNote ? { ...found, query: typed, spelling } : null;
+  };
+  const respelled = answerTo(isKnown);
+  if (respelled) return respelled;
+  const asTyped = searchAsTyped(index, rawQuery);
+  return asTyped.totalCount > 0 ? asTyped : (answerTo(isTelling) ?? asTyped);
+}
+
+function searchAsTyped(index: SearchIndex, rawQuery: string): SearchResponse {
   const query = rawQuery.trim();
   const parsedDistrict = parseDistrictQuery(query);
   const split = query && !parsedDistrict ? placeAndSubject(index, query) : null;
@@ -575,18 +631,19 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
   const isAlsoASubject = !split && namesakes.length > 0 && Math.max(...namesakes.map((p) => p.voters)) < MIN_KNOWN_VOTERS && matchWords(placeNamesOf(index).headings, words);
   let bestMatch: SearchResponse['bestMatch'] = null;
   const asBest = (a: (typeof answers)[number]): SearchResponse['bestMatch'] => ({ kind: a.from, title: a.title, subtitle: a.text, to: a.to, badge: '' });
+  const asState = ({ title, to }: { title: string; to: string }): SearchResponse['bestMatch'] => ({
+    kind: 'State overview',
+    title,
+    subtitle: `See ${index.yearSpan} election records, county comparisons, and rules for ${title}.`,
+    to,
+    badge: 'State',
+  });
   if (isShared) {
     // The list of places answers, largest first.
   } else if (topAnswer?.isOfState) {
     bestMatch = asBest(topAnswer);
   } else if (stateMatches[0]?.exact) {
-    bestMatch = {
-      kind: 'State overview',
-      title: stateMatches[0].title,
-      subtitle: `See ${index.yearSpan} election records, county comparisons, and rules for ${stateMatches[0].title}.`,
-      to: stateMatches[0].to,
-      badge: 'State',
-    };
+    bestMatch = asState(stateMatches[0]);
   } else if (ownVote && !isNamedFully) {
     // No page answers that, so the link to the election office comes first and nothing is called the best match.
   } else if (topAnswer && !isNamedFully && isAlsoASubject) {
@@ -642,6 +699,10 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       to: jargonTopic.to,
       badge: 'Topic',
     };
+  } else if (stateMatches[0] && !stateMatches[1]) {
+    bestMatch = asState(stateMatches[0]);
+  } else if (stateMatches[0]) {
+    // "Carolina" is two states, and the list of places has both.
   } else if (countyMatches[0] && !isByName) {
     bestMatch = {
       kind: 'County profile',
@@ -720,7 +781,9 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
 
   const subjectCount = topics.length + findings.length + questions.length + measures.length + datasets.length;
   // Entries with only some of the words are a fallback, so they step aside where a page has them all.
-  const shownAnswers = isPartOnly && findings.length + questions.length + topics.length + measures.length > 0 ? [] : answers;
+  // For a state's name alone, a chart with "North" in it is no answer to "North Dakota".
+  const isStateOnly = !split && isStateSearch;
+  const shownAnswers = isPartOnly && (isStateOnly || findings.length + questions.length + topics.length + measures.length > 0) ? [] : answers;
   const wordsNote =
     isPartOnly && shownAnswers.length > 0
       ? 'No page has all of these words. These have some of them. For a city, use its ZIP code.'
