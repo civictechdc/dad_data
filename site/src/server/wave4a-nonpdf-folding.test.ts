@@ -22,7 +22,7 @@ import { buildDataLibrary, buildTableDetail, loadCompanionCoverage } from './dat
 import { buildCoreStoreFromTables } from './data-service.js';
 import { validateParquetColumns } from './ddk-client.js';
 import { buildDistrictDetail, CD_ZCTA_MANSKI_COLUMNS, congressOrdinal, parseManskiBoundsRow } from './districts.js';
-import { darkGoldMailPanels, darkGoldVoterRollPanels } from './topic-panels.js';
+import { darkGoldMailPanels } from './topic-panels.js';
 import {
   companionAliasesForCounty,
   companionAliasesForDistrict,
@@ -356,7 +356,7 @@ test('Laws panels separate proposed vs enacted bills, frame FJC bench non-causal
   assert.doesNotMatch(`${benchPanel.heading} ${benchPanel.text} ${benchPanel.note}`, /\bcaused\b/i);
 });
 
-test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot ordering, general-election preference, and gold_overlap_guard', async () => {
+test('Mail cohort panels enforce k>=11 suppression, ISO snapshot ordering, general-election preference, and gold_overlap_guard', async () => {
   const store = makeMinimalStore();
 
   const mailPanels = await darkGoldMailPanels(store, async (alias) => {
@@ -719,41 +719,6 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
       : [],
   );
   assert.equal(washoePrimaryOnly[0]?.eyebrow, 'Washoe County, Nevada, 2024 primary');
-
-  const utPanels = await darkGoldVoterRollPanels(store, async (alias) => {
-    assert.equal(alias, 'ut-nvra-panel-cohorts');
-    return [
-      // Planted negative control: non-ISO ALL_SUPPRESSED snapshot_date sorts > '2024-10-01'
-      {
-        Year: 2024, State_Abbr: 'UT', county_fips_2022: '49035', snapshot_date: 'ALL_SUPPRESSED',
-        removal_reason: 'ALL_SUPPRESSED', panel_removal_records: null, k_suppressed: true,
-        gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-      },
-      {
-        Year: 2024, State_Abbr: 'UT', county_fips_2022: '49035', snapshot_date: '2024-10-01',
-        removal_reason: 'MOVED', panel_removal_records: 850, k_suppressed: false,
-        gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-      },
-      {
-        Year: 2024, State_Abbr: 'UT', county_fips_2022: '49035', snapshot_date: '2024-10-01',
-        removal_reason: 'OTHER_SMALL', panel_removal_records: 4, k_suppressed: true,
-        gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-      },
-      {
-        Year: 2024, State_Abbr: 'UT', county_fips_2022: '49035', snapshot_date: '2024-10-01',
-        removal_reason: 'ALL_SUPPRESSED', panel_removal_records: null, k_suppressed: true,
-        gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-      },
-    ];
-  });
-  assert.equal(utPanels.length, 1);
-  assert.match(utPanels[0]!.eyebrow, /2024-10-01/, 'ISO snapshot date wins over ALL_SUPPRESSED');
-  assert.doesNotMatch(JSON.stringify(utPanels[0]), /ALL_SUPPRESSED/, 'raw ALL_SUPPRESSED sentinel must never appear in UT panel text');
-  const smallRow = utPanels[0]!.table!.rows.find((r) => r[0]!.text === 'OTHER_SMALL')!;
-  assert.equal(smallRow[1]!.text, 'Hidden');
-  assert.equal(smallRow[1]!.missing, true);
-  assert.ok(utPanels[0]!.table!.rows.some((r) => r[0]!.text === 'Small groups, put together'));
-  assert.match(utPanels[0]!.note ?? '', /Never add.*official monthly voter-removal totals/i);
 });
 
 test('mart_7 FJC optional columns stay 100% backwards-compatible on pre-cutover and post-cutover schemas', () => {

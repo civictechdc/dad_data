@@ -47,7 +47,6 @@ import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
   darkGoldMoneyPanel,
-  darkGoldVoterRollPanels,
   groupSum,
   loadMoney,
   officesGranted,
@@ -680,7 +679,6 @@ async function panelsFor(
           note: 'Each share covers only counties that reported that reason. Other reasons, such as asking to be removed, are not shown.',
         },
         ...(await motorVehiclePanels(store)),
-        ...(await darkGoldVoterRollPanels(store)),
       ];
 
     case 'polling-places': {
