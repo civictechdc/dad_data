@@ -43,6 +43,7 @@ import { paperlessSeries } from './paperless.js';
 import { surveyNumber, type Count, type RateKey } from './offices.js';
 import { loadCheckTests } from './sources.js';
 import { buildStateReportingSummary } from './reporting.js';
+import { overseasBallotsPanels } from './panels/overseas-ballots-panel.js';
 import { answeredShare, capitalize, countOf, countStates, fractionWords, joinWithLimit, perHundred, perHundredShort, yearSpan } from './narrative.js';
 import { QUESTION_BY_SLUG, QUESTIONS } from './questions.js';
 import type { FindingDetail, QuestionDetailResponse, QuestionOverview } from './types.js';
@@ -862,4 +863,16 @@ export function buildPage(
       methodNote: cfg.methodNote,
     },
   };
+}
+
+/** Attaches optional multi-year history panels to a question page, omitting `history` when empty. */
+export async function attachQuestionHistory(
+  store: CoreStore,
+  slug: string,
+  page: QuestionDetailResponse | null,
+  loadHistory: (store: CoreStore) => Promise<QuestionDetailResponse['history']> = overseasBallotsPanels,
+): Promise<QuestionDetailResponse | null> {
+  if (!page || slug !== 'uocava') return page;
+  const history = await loadHistory(store);
+  return history && history.length > 0 ? { ...page, history } : page;
 }
