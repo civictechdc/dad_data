@@ -431,8 +431,9 @@ export function AccessibleTabs({
 }
 
 export function LoadingState({ message = 'Loading election records...' }: { message?: string }) {
+  // As tall as the screen, so that the footer doesn't show first and then jump away.
   return (
-    <div className="dd-container py-16" role="status" aria-live="polite">
+    <div className="dd-container py-16 min-h-screen" role="status" aria-live="polite">
       <div className="dd-card p-8 max-w-xl">
         <p className="eyebrow m-0 mb-2">Loading</p>
         <p className="font-serif text-[22px] text-[var(--ink)] m-0 mb-2">{message}</p>
