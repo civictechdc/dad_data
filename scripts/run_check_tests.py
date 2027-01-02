@@ -391,7 +391,7 @@ def _run_office_rules(con: duckdb.DuckDBPyConnection) -> set[tuple[str, str]]:
 
 
 def _run_unusual_states(con: duckdb.DuckDBPyConnection) -> list[tuple[str, int, str]]:
-    """Compile and execute the real `unusual_states.sql` against the synthetic panel."""
+    """Compile and execute the real `unusual_states.sql`, and the sums it reads, against the synthetic panel."""
     _prepare_tables(con)
     panel_cols = [
         "regist_tot",
@@ -412,21 +412,26 @@ def _run_unusual_states(con: duckdb.DuckDBPyConnection) -> list[tuple[str, int, 
         "sdr_tot",
     ]
     ts_expand = ", ".join(f"named_struct('question', '{c}', 'number', j.{c})" for c in panel_cols)
-    raw_sql = (TABLES / "unusual_states.sql").read_text(encoding="utf-8")
-    raw_sql = re.sub(r"\{each number in timeseries:[^}]+\}", ts_expand, raw_sql)
-    raw_sql = re.sub(
-        r"\{each number in timeseries_details:[^}]+\}",
-        "{'question': 'mail_unret', 'number': CAST(NULL AS DOUBLE)}",
-        raw_sql,
-    )
-    sql = raw_sql.replace("make_array(", "list_value(").replace("regexp_like(", "regexp_matches(")
-    sql = re.sub(
-        r"named_struct\(([^()]*)\)",
-        lambda m: "{" + re.sub(r"('\w+'), ([^,]+)", r"\1: \2", m[1]) + "}",
-        sql,
-    )
+
+    def compiled(name: str) -> str:
+        raw_sql = (TABLES / f"{name}.sql").read_text(encoding="utf-8")
+        raw_sql = re.sub(r"\{each number in timeseries:[^}]+\}", ts_expand, raw_sql)
+        raw_sql = re.sub(
+            r"\{each number in timeseries_details:[^}]+\}",
+            "{'question': 'mail_unret', 'number': CAST(NULL AS DOUBLE)}",
+            raw_sql,
+        )
+        sql = raw_sql.replace("make_array(", "list_value(")
+        sql = sql.replace("regexp_like(", "regexp_matches(")
+        return re.sub(
+            r"named_struct\(([^()]*)\)",
+            lambda m: "{" + re.sub(r"('\w+'), ([^,]+)", r"\1: \2", m[1]) + "}",
+            sql,
+        )
+
+    con.execute(f"CREATE OR REPLACE TABLE state_question_sums AS {compiled('state_question_sums')}")
     return con.execute(
-        f'SELECT "State_Abbr", CAST("Year" AS BIGINT), question FROM ({sql})'
+        f"""SELECT "State_Abbr", CAST("Year" AS BIGINT), question FROM ({compiled("unusual_states")})"""
     ).fetchall()
 
 
