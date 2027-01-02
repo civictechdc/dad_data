@@ -44,6 +44,7 @@ import { reconciliationPanels } from './panels/reconciliation-panel.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
 import { churnEricPanels } from './panels/churn-eric-panel.js';
+import { buildAccessGapsPanels } from './panels/access-gaps-panel.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { darkGoldLawsPanels } from './bench-context.js';
@@ -773,7 +774,10 @@ async function panelsFor(
     }
 
     case 'equal-access':
-      return equalAccessPanels(store, t.yr, t.counties);
+      return [
+        ...equalAccessPanels(store, t.yr, t.counties),
+        ...(await buildAccessGapsPanels(store, t.yr, t.counties)),
+      ];
 
     case 'laws': {
       const rules = stateRules(t);
