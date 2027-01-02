@@ -34,7 +34,7 @@ WITH worker_ratios AS (
   FROM worker_ratios
   GROUP BY "Year", "State_Abbr"
 ), placed AS (
-  SELECT t.*, m.workers_are_minimum IS TRUE AS workers_are_minimum, b.canonical_geo_id, b.geo_resolution, b.regist_tot_jump_flag,
+  SELECT t.*, m.workers_are_minimum IS TRUE AS workers_are_minimum, b.canonical_geo_id, b.geo_resolution,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE coalesce(b.county_fips_2022, c.county_fips_2022) END AS county_fips_2022,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE coalesce(b.county_fips_2020, c.county_fips_2022) END AS county_fips_2020,
          -- The corrections mark both answers as inconsistent. Keep them here so
