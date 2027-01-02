@@ -270,8 +270,8 @@ export const ELECTION_RECORD_TABLES = {
 export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'laws-and-courts',
-    name: 'Voting laws & court fights',
-    description: 'Rules in force on Election Day, state election bills, federal trial judges, court opinions citing Purcell, and urgent Supreme Court orders.',
+    name: 'Voting laws and court cases',
+    description: 'The voting rules in force on each Election Day, election bills in the states, voting-rights lawsuits in federal courts, and emergency orders of the Supreme Court.',
     aliases: [
       'law-in-force-elections',
       'state-election-legislation',
@@ -289,8 +289,8 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   },
   {
     slug: 'voter-rolls-eric',
-    name: 'Voter lists & ERIC departures',
-    description: 'Multistate roll changes after states left ERIC, outlier removal scores, self-reported race churn, removals in Utah by kind of voter record, and registration-mailer tests.',
+    name: 'Voter lists',
+    description: 'How many voters were taken off the lists, and why. What changed after states left ERIC, a group that shares voter list records. Places with unusually many changes, and a test of letters that invited people to register.',
     aliases: [
       'eric-exit-multistate-panel-2009-2026',
       'sentinel-churn-anomaly-scores',
@@ -303,8 +303,8 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   },
   {
     slug: 'mail-and-usps',
-    name: 'Mail ballots & Postal Service',
-    description: 'Distance from mail plants, county and district delivery scores, multi-state mail funnels, mail ballots in Maine and Washoe County, and signature-rejection records.',
+    name: 'Mail ballots and the Postal Service',
+    description: 'How much of the mail arrives on time in each county, where it is now picked up later, and what happened to mail ballots in states that publish their own records: returned, late, rejected or fixed.',
     aliases: [
       'usps-rto-county-exposure-2026',
       'usps-spm-county-rollup',
@@ -321,8 +321,8 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   },
   {
     slug: 'machines-and-audits',
-    name: 'Voting machines & paper-record checks',
-    description: 'Verified Voting inventories, office-by-office and state cross-checks of paperless machines, audit laws, EAC certification notices, and scanner jams.',
+    name: 'Voting machines and audits',
+    description: 'What people vote on in each place, where votes leave no paper record, each state’s laws on audits and recounts, and how often ballot scanners jammed in Rhode Island in 2018.',
     aliases: [
       'verified-voting-dre-audit-2024-jurisdiction',
       'verified-voting-dre-audit-2024-state',
@@ -339,8 +339,8 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   },
   {
     slug: 'funding-and-waits',
-    name: 'Budgets, grants & polling waits',
-    description: 'Harmonized county election budgets, private grant-maker and IRS election-finance filings, FEC summaries, vendor checkbooks, and wait-time records.',
+    name: 'Budgets, grants and waiting times',
+    description: 'What counties spend on elections, which private groups gave them grants, what governments pay election companies, and how long people waited to vote.',
     aliases: [
       'county-election-budgets-harmonized',
       'irs-990-funder-filings-summary',
@@ -357,8 +357,8 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   },
   {
     slug: 'reporting-and-core',
-    name: 'Reporting scores, errors & core survey',
-    description: 'State and local answer-rate scorecards, verified .gov domain counts, how well ZIP codes fit congressional districts, state turnout archives, the federal survey, and our error logs.',
+    name: 'The federal survey and its errors',
+    description: 'The federal election survey itself, how fully each state and local office answered it, which numbers conflict or look unusual, what we changed, and what offices wrote about their numbers.',
     aliases: [
       'transparency-scorecard-state',
       'transparency-scorecard-jurisdiction',

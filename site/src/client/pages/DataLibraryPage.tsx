@@ -125,7 +125,7 @@ export function DataLibraryPage({ initialData = null }: { initialData?: DataLibr
                 Start with a collection
               </h2>
               <p className="text-[14px] text-[var(--ink-soft)] m-0 mt-1">
-                Shortcuts to the most-asked-about court, postal, voter-list, machine, budget and reporting tables.
+                Tables on one subject, put together by us. Some tables are in no collection.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" role="group" aria-label="Filter by curated collection">
