@@ -11,8 +11,9 @@ HERE = Path(__file__).parent.parent / "sources"
 ASSETS = Path(__file__).parent.parent / "answers" / "assets"
 OFFICES = 20
 
-# Raw NC 2022 rows from EAVS_Time_Series_2004_2024.xlsx (Sheet1 lines 28816-28937):
-# (line, FIPSCode, Jurisdiction_Name, pollplace_tot, pollplace_ed_tot, pollplace_ev_tot).
+# Raw NC 2022 rows from EAVS_Time_Series_2004_2024.xlsx (survey_offices lines 28816-28937;
+# Excel Sheet1 rows 28817-28938 with header row 1):
+# (survey_offices line, FIPSCode, Jurisdiction_Name, pollplace_tot, pollplace_ed_tot, pollplace_ev_tot).
 NC_2022_SHIFTED_POLLPLACES = [
     (28816, "3717700000", "TYRRELL COUNTY", 14, 7, 7),
     (28827, "3717900000", "UNION COUNTY", 56, 54, 2),
