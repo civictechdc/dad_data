@@ -25,7 +25,7 @@ import { buildStateTileMap } from './views.js';
 /** `margins`: the 95% margin and the number of people for some states in 2024, as the tables have them since January 2027. */
 function makeSurveyStore(
   margins: Record<string, [number | null | undefined, number | null | undefined]> = {},
-  opts: { gaps2024?: Record<string, number>; includeAlaskaStatewide?: boolean } = {},
+  opts: { gaps2024?: Record<string, number>; includeAlaskaStatewide?: boolean; stateTable?: boolean } = {},
 ) {
   const abbrs = ['AL', 'AZ', 'CA', 'CO', 'DC', 'FL', 'GA', 'ID', 'IL', 'MA', 'MI', 'ND', 'NE', 'OH', 'TX', 'UT', 'VT', 'WA'];
   const names: Record<string, string> = {
@@ -91,8 +91,27 @@ function makeSurveyStore(
   const mart1 = [2016, 2020, 2024].flatMap((yr) =>
     abbrs.map((abbr) => ({ Year: yr, State_Abbr: abbr, uf_vep_turnout_rate: 0.65, uf_total_ballots_counted: 100_000, uf_vep: 150_000 })),
   );
-  return buildCoreStoreFromTables({ dimStates, dimCounties, mart7, waits, mart1, errataRows: [], ericTimeline: [] });
+  const turnoutGapRows = opts.stateTable
+    ? [...mart7, { Year: 2024, State_Abbr: 'AK', cps_raked_nondisability_turnout_rate: 0.654, cps_raked_disability_turnout_rate: 0.518, cps_raked_disability_turnout_gap_margin: 0.117, cps_disability_people: 92 }]
+    : [];
+  return buildCoreStoreFromTables({ dimStates, dimCounties, mart7, waits, mart1, turnoutGapRows, errataRows: [], ericTimeline: [] });
 }
+
+test('Alaska, which has no county rows, gets its turnout gap from the table by state', async () => {
+  const noteAndStates = async (stateTable: boolean) => {
+    const store = makeSurveyStore({ AL: [0.08, 300] }, { includeAlaskaStatewide: true, stateTable });
+    const panel = (await buildTopicDetail(store, 'equal-access'))!.panels.find((p) => p.id === 'disability-gap')!;
+    return { store, note: panel.note!, rows: panel.table!.rows.map((r) => r.map((c) => c.text)) };
+  };
+  const before = await noteAndStates(false);
+  assert.match(before.note, /Alaska isn't listed/);
+  assert.ok(!before.rows.some(([name]) => name === 'Alaska'));
+  const after = await noteAndStates(true);
+  assert.doesNotMatch(after.note, /Alaska/);
+  assert.deepEqual(after.rows.find(([name]) => name === 'Alaska')?.slice(1, 5), ['51.8%', '65.4%', '13.6 points', '11.7 points']);
+  assert.deepEqual(after.rows.filter(([name]) => name !== 'Alaska'), before.rows, 'the other states keep their numbers');
+  assert.match(behindEstimate(after.store, 'AK', 2024, 'disability_turnout_gap'), /about 92 people with disabilities/);
+});
 
 test('buildStateTileMap neutralizes rough measures and small-sample wait_minutes states', () => {
   const store = makeSurveyStore();

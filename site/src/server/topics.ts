@@ -144,6 +144,7 @@ export const TOPICS: TopicMeta[] = [
     narrower: [],
     tableTags: [],
     extraTables: [
+      'disability-turnout-state',
       'mart-7-equity-disability-tribal-litigation',
       'vra-sec203',
       'mail-lifecycle-birdie-disparities-k11',
@@ -452,6 +453,7 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
     'dataverse-ritter-tolbert-cea-index',
   ],
   'equal-access': [
+    'disability-turnout-state',
     'mail-lifecycle-birdie-disparities-k11',
     'vra-sec203',
     'mart-7-equity-disability-tribal-litigation',
@@ -531,6 +533,7 @@ const STATE_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'verified-voting-dre-audit-2024-state' },
   { alias: 'law-in-force-elections', excludeStates: TERRITORIES },
   { alias: 'state-election-legislation', excludeStates: TERRITORIES },
+  { alias: 'disability-turnout-state', excludeStates: TERRITORIES },
   { alias: 'federal-voting-judges-summary', excludeStates: NON_PR_TERRITORIES },
   { alias: 'federated-openstates-summary', excludeStates: NON_PR_TERRITORIES },
   { alias: 'cd-zcta-manski-bounds', excludeStates: NON_PR_TERRITORIES },

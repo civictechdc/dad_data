@@ -102,6 +102,9 @@
   "dim_state.dim-state-has-county-admin-consistency": [
     {"row": {"admin_authority_grain": "municipality", "has_county_election_admin": false}, "wrong": {"admin_authority_grain": "county", "has_county_election_admin": true}}
   ],
+  "disability_turnout_state.disability_gap_fits_rates": [
+    {"row": {"cps_raked_disability_turnout_gap": -0.1, "cps_raked_disability_turnout_rate": 0.5, "cps_raked_nondisability_turnout_rate": 0.6}, "wrong": {"cps_raked_disability_turnout_gap": 0.1}}
+  ],
   "dim_vcu_jurisdiction.valid_office_codes_and_years": [
     {"row": {"fips_10_digit": "0900100001", "reporting_years_csv": "2018", "first_eavs_year": 2018}, "wrong": {"fips_10_digit": "09175", "reporting_years_csv": "", "first_eavs_year": null}},
     {"row": {"fips_10_digit": null, "reporting_years_csv": null, "first_eavs_year": null}, "wrong": {"fips_10_digit": "", "reporting_years_csv": "2018"}}

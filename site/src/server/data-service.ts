@@ -111,7 +111,7 @@ import { countyLanguageHelp, formatTribalLandValue, LANGUAGE_HELP_COLUMNS, langu
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
 import { POLL_SHOCK_OPTIONAL_COLUMNS, pollingPlaceDropUnknown, precinctNote } from './polling-places.js';
-import { behindEstimate, GAP_MARGIN_COLUMNS, gapMargin } from './survey-estimates.js';
+import { behindEstimate, GAP_MARGIN_COLUMNS, TURNOUT_GAP_COLUMNS, turnoutGaps } from './survey-estimates.js';
 import { COUNTY_MEASURE_KEYS, countyMeasureSource, countyPressKitFields } from './county-press-kit.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
@@ -494,6 +494,8 @@ export interface CoreStoreTableInputs {
   unanswered?: Array<Record<string, any>>;
   /** What offices gave the survey instead of a number. */
   answerCodes?: Array<Record<string, any>>;
+  /** Turnout with and without a disability by state. Empty until a data release has the table. */
+  turnoutGapRows?: Array<Record<string, any>>;
   errataRows?: ReadonlyArray<Readonly<Record<string, string>>>;
   ericTimeline?: Array<Record<string, string>>;
 }
@@ -1081,7 +1083,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (unitScope) rec.alfinUnitScope = unitScope;
   }
 
-  const disabilityByStateYear: CoreStore['disabilityByStateYear'] = new Map();
+  const disabilityByStateYear = turnoutGaps(mart7, inputs.turnoutGapRows);
   for (const r of mart7) {
     const yr = cleanNumeric(r.Year);
     const fips = normalizeFips(r.county_fips_2022);
@@ -1098,12 +1100,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.languageTowns = languageTowns(r);
     rec.hasTribalLand = boolVal(r.has_aiannh_overlap);
     rec.tribalLandShare = cleanNumeric(r.aiannh_land_area_share, { maxRate: 1 });
-    // A state figure, repeated on each of the state's counties.
-    const withDisability = cleanNumeric(r.cps_raked_disability_turnout_rate, { maxRate: 1 });
-    const without = cleanNumeric(r.cps_raked_nondisability_turnout_rate, { maxRate: 1 });
-    if (withDisability !== null && without !== null) {
-      disabilityByStateYear.set(`${yr}:${abbr}`, { withDisability, without, gap: without - withDisability, ...gapMargin(r) });
-    }
   }
 
   // Carry forward the latest available Census of Governments ALFIN scope (e.g., 2022 -> 2024)
@@ -1443,6 +1439,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       languageHelp,
       unanswered,
       answerCodes,
+      turnoutGapRows,
       reportingTrend,
       companionCoverage,
       auditabilityInputs,
@@ -1471,6 +1468,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('vra-sec203', [...PARQUET_TABLE_COLUMNS['vra-sec203']]),
       loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question', 'reason'], { questions: [...COUNT_OF.keys()] }),
       loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS), 'dropbox_ev_tot'], { optionalColumns: ['dropbox_ev_tot'] }),
+      loadOptionalParquetTable('disability-turnout-state', TURNOUT_GAP_COLUMNS),
       loadReportingTrend(),
       loadCompanionCoverage(catalog, loadOptionalParquetTable),
       loadAuditabilityInputs(equipmentYear),
@@ -1508,6 +1506,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       languageHelp,
       unanswered,
       answerCodes,
+      turnoutGapRows,
       reportingTrend,
       mailReasonRows,
       unusual,
