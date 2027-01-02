@@ -19,14 +19,17 @@ import {
   hasBallotCuring,
   hasSameDayRegistration,
   MIN_PEERS,
-  surveyWait,
-  waitSource,
+  PEER_SETTING_WORDS,
+  PEER_SIZE_WORDS,
   sortEventsNewestFirst,
   sumPairedRatio,
+  surveyWait,
   toCsv,
   toTitleCaseCounty,
+  waitSource,
   wilsonInterval,
 } from './analytics.js';
+import { canCompare, similarWords } from '../peer-words.js';
 
 test('cleanNumeric treats EAVS sentinels (-99, -88, -77, -66) and blank/NaN as null, never zero', () => {
   assert.equal(cleanNumeric(-99), null);
@@ -91,7 +94,7 @@ test('computePeerBucket treats pdb_pct_rural_pop_cen_2020 strictly as 0-100 perc
   // Los Angeles County (0.88% rural) and Miami-Dade (0.77% rural) must stay urban, never rural!
   const laMetro = computePeerBucket(6_290_572, 0.88)!;
   assert.equal(laMetro.bucketKey, 'metro_urban');
-  assert.equal(laMetro.label, 'major metro urban counties');
+  assert.equal(laMetro.label, 'very large urban counties');
 
   const alamedaMetro = computePeerBucket(1_096_859, 0.48)!;
   assert.equal(alamedaMetro.bucketKey, 'metro_urban');
@@ -102,7 +105,7 @@ test('computePeerBucket treats pdb_pct_rural_pop_cen_2020 strictly as 0-100 perc
   const rollupMetro = computePeerBucket(900_000, 4.5, { isStatisticalCountyRollup: true })!;
   assert.equal(computePeerBucket(null, 40), null);
   assert.equal(rollupMetro.bucketKey, 'statistical_rollup_metro_urban');
-  assert.match(rollupMetro.label, /town-grouped county areas/i);
+  assert.match(rollupMetro.label, /county areas added up from town reports/);
 });
 
 test('hasBallotCuring and hasSameDayRegistration accurately parse Law-in-Force codes', () => {
@@ -337,6 +340,43 @@ test('classifyStateTrajectory surfaces counter-examples and non-changing states 
   );
 });
 
+const similarIs = (voters: number | null, rural: number, peerCount: number) => {
+  const group = computePeerBucket(voters, rural);
+  return similarWords({ name: 'Test County', year: 2024, peerGroupLabel: group?.label ?? null, peerGroupRange: group?.range, peerCount });
+};
 
+test('a page says in numbers which counties count as similar', () => {
+  assert.equal(
+    similarIs(171_401, 18, 185),
+    'The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means large urban counties: 75,000 to 250,000 voters, and under 25% of people in rural areas.',
+  );
+  // Each step starts at its first number, so a county on the line goes with the larger group.
+  assert.equal(computePeerBucket(75_000, 25)!.range, '75,000 to 250,000 voters, and 25% to 65% of people in rural areas');
+  assert.equal(computePeerBucket(74_999, 24.9)!.range, '15,000 to 75,000 voters, and under 25% of people in rural areas');
+  assert.equal(computePeerBucket(250_000, 65)!.range, '250,000 or more voters, and 65% or more of people in rural areas');
+  const noRural = computePeerBucket(300, null)!;
+  assert.equal(noRural.bucketKey, 'small_mixed');
+  assert.equal(noRural.label, 'small mixed urban-rural counties');
+  assert.equal(noRural.range, 'under 15,000 voters; no Census rural share here, so grouped with 25% to 65% rural counties');
+  assert.equal(computePeerBucket(Number.NaN, 40), null);
+  assert.equal(computePeerBucket(Infinity, 40), null);
+  assert.equal(computePeerBucket(-Infinity, 40), null);
+  assert.deepEqual(computePeerBucket(300, Number.NaN), noRural);
+  assert.deepEqual(computePeerBucket(300, Infinity), noRural);
+});
 
+test('a county with too few similar ones is not said to have an unknown size', () => {
+  assert.match(similarIs(420_000, 30, 5), /^Similar here means very large suburban and small-town counties: .* Only 5 others are like that, too few to compare with\. We can't say what is typical\.$/);
+  assert.match(similarIs(9_000, 3, 1), /Only 1 other one is like that/);
+  assert.match(similarIs(9_000, 3, 0), /No other one is like that, so we can't say what is typical\.$/);
+  assert.match(similarIs(null, 3, 0), /^We don't know how many voters Test County had in 2024/);
+  assert.equal(canCompare({ peerGroupLabel: 'large urban counties', peerCount: 9 }), false);
+  assert.equal(canCompare({ peerGroupLabel: '', peerCount: 25 }), false);
+  assert.equal(canCompare({ peerGroupLabel: 'large urban counties', peerCount: Infinity }), false);
+  assert.equal(canCompare({ peerGroupLabel: 'large urban counties', peerCount: Number.NaN }), false);
+});
 
+test('the page on how we work lists the same groups', () => {
+  assert.deepEqual(PEER_SIZE_WORDS, ['small (under 15,000)', 'mid-sized (15,000 to 75,000)', 'large (75,000 to 250,000)', 'very large (250,000 or more)']);
+  assert.deepEqual(PEER_SETTING_WORDS, ['urban (under 25%)', 'suburban and small-town (25% to 65%)', 'rural (65% or more)']);
+});

@@ -9,10 +9,16 @@ import type { Metric } from './offices.js';
 import { isSmallWaitState, withoutRoughLabel } from './survey-estimates.js';
 import type { PeerComparison, VcuJurisdictionRow } from './types.js';
 
-/** Counties in the same year, in any state, with about as many voters and about as rural or urban. */
+/** Counties in the same year, in any state, in the same group by voters and by how rural they are. */
 export function similarCounties(store: CoreStore, rec: CountyYearRecord): CountyYearRecord[] {
   const group = peerGroupOf(rec);
   return (group && similarGroups(store, rec.year).get(group.bucketKey)?.filter((p) => p.fips !== rec.fips)) || [];
+}
+
+/** Label and numeric range of a county's peer group, computed once for `CountyDetailResponse`. */
+export function peerGroupFields(rec: CountyYearRecord): { peerGroupLabel: string | null; peerGroupRange?: string } {
+  const group = peerGroupOf(rec);
+  return { peerGroupLabel: group?.label ?? null, peerGroupRange: group?.range };
 }
 
 const groupCache = new WeakMap<CoreStore, Map<number, Map<string, CountyYearRecord[]>>>();

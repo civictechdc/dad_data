@@ -921,4 +921,21 @@ test('County Press Kit labels spending_per_voter as within-state in modal, Markd
     dcZeroPeers.peerSummary,
     'No comparison with similar counties is available. Election spending is compared with the other counties in the District of Columbia.',
   );
+
+  // peerGroupRange renders when comparable; 1 <= peerCount < MIN_PEERS, peerCount=0 with label, empty label, and Infinity do not say "Compared with".
+  const range = '75,000 to 250,000 voters, and under 25% of people in rural areas';
+  const withRange = buildCountyPressKit({ ...SAMPLE_PRESS_KIT_INPUT, peerGroupLabel: 'large urban counties', peerGroupRange: range, peerCount: 24 });
+  assert.equal(withRange.peerSummary, `Compared with 24 large urban counties (${range})`);
+  assert.match(formatPressKitMarkdown(withRange), /Compared with 24 large urban counties \(75,000 to 250,000 voters, and under 25% of people in rural areas\)/);
+
+  for (const blocked of [
+    { peerCount: 5, peerGroupLabel: 'large urban counties', peerGroupRange: range },
+    { peerCount: 0, peerGroupLabel: 'large urban counties', peerGroupRange: range },
+    { peerCount: 24, peerGroupLabel: '', peerGroupRange: range },
+    { peerCount: Infinity, peerGroupLabel: 'large urban counties', peerGroupRange: range },
+  ]) {
+    const pkt = buildCountyPressKit({ ...SAMPLE_PRESS_KIT_INPUT, ...blocked });
+    assert.equal(pkt.peerSummary, 'No comparison with similar counties is available.');
+    assert.doesNotMatch(pkt.peerSummary, /Compared with/);
+  }
 });

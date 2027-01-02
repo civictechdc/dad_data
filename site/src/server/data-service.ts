@@ -17,7 +17,7 @@ import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
 import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type OtherYears } from './compared.js';
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
-import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, peerWords, similarCounties } from './peers.js';
+import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, peerGroupFields, peerWords, similarCounties } from './peers.js';
 import { applyUnanswered, boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredByReason } from './changed-numbers.js';
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
 import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
@@ -79,7 +79,6 @@ import {
   metricsByState,
   normalizeFips,
   ownStateMetric,
-  peerGroupOf,
   NO_LOCAL_DETAIL,
   ratioPlaces,
   stateHeldBack,
@@ -2187,8 +2186,8 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     const officeCount = constituentVcus.length > 0 ? constituentVcus.length : rec.eavsJurisdictionCount;
     unknowns.push(
       officeCount && officeCount > 1
-        ? `Cities and towns run elections in ${st?.name ?? rec.stateAbbr}, not a single county office. This page groups ${officeCount} local election offices inside ${rec.countyName} and compares it only with other town-grouped county areas.`
-        : `Cities and towns run elections in ${st?.name ?? rec.stateAbbr}, not a single county office. This page groups town reports inside ${rec.countyName} and compares it only with other town-grouped county areas.`,
+        ? `Cities and towns run elections in ${st?.name ?? rec.stateAbbr}, not a single county office. This page groups ${officeCount} local election offices inside ${rec.countyName} and compares it only with other county areas added up that way.`
+        : `Cities and towns run elections in ${st?.name ?? rec.stateAbbr}, not a single county office. This page groups town reports inside ${rec.countyName} and compares it only with other county areas added up that way.`,
     );
   } else if (MUNICIPALITY_AND_COUNTY_ADMIN_STATES.has(rec.stateAbbr)) {
     unknowns.push(
@@ -2291,7 +2290,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     availableYears,
     missingYear,
     waitYear: store.waitYear,
-    peerGroupLabel: peerGroupOf(rec)?.label ?? null,
+    ...peerGroupFields(rec),
     peerCount: peers.length,
     similarCounties: statewideEavsOnly || rec.groupVoters === null
       ? []

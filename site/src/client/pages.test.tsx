@@ -763,6 +763,48 @@ test('spending_per_voter within-state labels hold across StatePage, CountyPage, 
   );
   assert.match(countyZeroPeersHtml, /we can&#x27;t say which counties are similar\. Election spending is compared with the other counties in the District of Columbia\./);
 
+  const peerRange = '250,000 or more voters, and under 25% of people in rural areas';
+  const withRangeHtml = renderAt(
+    <CountyPage initialData={{ ...countyBase, peerGroupLabel: 'very large urban counties', peerGroupRange: peerRange, peerCount: 25 }} />,
+    '/places/dc/11001',
+    '/places/:state/:fips',
+  );
+  assert.match(withRangeHtml, /compared with 25 similar counties/);
+  assert.match(withRangeHtml, /Similar here means very large urban counties: 250,000 or more voters, and under 25% of people in rural areas\./);
+
+  const tooFewPeersHtml = renderAt(
+    <CountyPage initialData={{ ...countyBase, peerGroupLabel: 'very large urban counties', peerGroupRange: peerRange, peerCount: 5 }} />,
+    '/places/dc/11001',
+    '/places/:state/:fips',
+  );
+  assert.doesNotMatch(tooFewPeersHtml, /compared with 5/);
+  assert.match(tooFewPeersHtml, /Only 5 others are like that, too few to compare with\. We can&#x27;t say what is typical\./);
+  assert.match(tooFewPeersHtml, /250,000 or more voters, and under 25% of people in rural areas/);
+
+  const zeroLabeledPeersHtml = renderAt(
+    <CountyPage initialData={{ ...countyBase, peerGroupLabel: 'very large urban counties', peerGroupRange: peerRange, peerCount: 0 }} />,
+    '/places/dc/11001',
+    '/places/:state/:fips',
+  );
+  assert.doesNotMatch(zeroLabeledPeersHtml, /compared with 0/);
+  assert.match(zeroLabeledPeersHtml, /No other one is like that, so we can&#x27;t say what is typical\./);
+
+  const singleSimilarHtml = renderAt(
+    <CountyPage
+      initialData={{
+        ...countyBase,
+        peerGroupLabel: 'very large urban counties',
+        peerGroupRange: peerRange,
+        peerCount: 1,
+        similarCounties: [{ fips: '06075', name: 'San Francisco County', stateAbbr: 'CA' }],
+      }}
+    />,
+    '/places/dc/11001',
+    '/places/:state/:fips',
+  );
+  assert.match(singleSimilarHtml, /Closest in number of voters\./);
+  assert.match(singleSimilarHtml, /Compare it side by side/);
+
   const listHtml = renderAt(
     <MeasureList
       measures={[mailMeasure, spendingMeasure]}
