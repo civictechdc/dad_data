@@ -6,6 +6,7 @@ import { allDistricts } from './districts.js';
 import { yearSpan } from './narrative.js';
 import { districtPath } from '../places.js';
 import { buildQuestionOverviews } from './question-pages.js';
+import { loadSearchAnswers, type SearchAnswerEntry } from './search-answers.js';
 import type { SearchIndex } from './search.js';
 import { TOPICS } from './topics.js';
 import type { DistrictSummary, VcuJurisdictionRow } from './types.js';
@@ -14,6 +15,7 @@ import { toCardSummary } from './views.js';
 export async function buildSearchIndex(
   store: CoreStore,
   loadDistricts: (store: CoreStore) => Promise<DistrictSummary[]> = allDistricts,
+  loadAnswers: (store: CoreStore) => Promise<SearchAnswerEntry[]> = async () => [],
 ): Promise<SearchIndex> {
   const latestVcuByGeoId = new Map<string, VcuJurisdictionRow>();
   for (const v of store.vcuRows) {
@@ -72,6 +74,7 @@ export async function buildSearchIndex(
     vcus,
     districts,
     topics,
+    answers: await loadAnswers(store),
     findings: store.findings.map((f) => ({
       card: toCardSummary(f),
       text: `${f.title} ${f.subtitle} ${f.placeName} ${f.questionTitle}`,
@@ -85,4 +88,22 @@ export async function buildSearchIndex(
       description: d.description,
     })),
   };
+}
+
+/** Building it opens every topic page, so each store's index is built once. */
+const searchIndexes = new WeakMap<CoreStore, Promise<SearchIndex>>();
+
+export function getSearchIndex(
+  store: CoreStore,
+  loadDistricts: (store: CoreStore) => Promise<DistrictSummary[]> = allDistricts,
+  loadAnswers: (store: CoreStore) => Promise<SearchAnswerEntry[]> = loadSearchAnswers,
+): Promise<SearchIndex> {
+  const cached = searchIndexes.get(store);
+  if (cached) return cached;
+  const index = buildSearchIndex(store, loadDistricts, loadAnswers);
+  searchIndexes.set(store, index);
+  index.catch(() => {
+    if (searchIndexes.get(store) === index) searchIndexes.delete(store);
+  });
+  return index;
 }

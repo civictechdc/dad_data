@@ -119,7 +119,7 @@ import { POLL_SHOCK_OPTIONAL_COLUMNS, pollingPlaceDropUnknown, precinctNote } fr
 import { behindEstimate, GAP_MARGIN_COLUMNS, TURNOUT_GAP_COLUMNS, turnoutGaps } from './survey-estimates.js';
 import { COUNTY_MEASURE_KEYS, countyMeasureSource, countyPressKitFields } from './county-press-kit.js';
 import { searchIndex, type SearchIndex } from './search.js';
-import { buildSearchIndex } from './search-index.js';
+import { getSearchIndex as getSearchIndexForStore } from './search-index.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
 import type {
   CountyDetailResponse,
@@ -2589,7 +2589,7 @@ export async function getMethodPayload() {
 }
 
 export async function getSearchIndex(): Promise<SearchIndex> {
-  return buildSearchIndex(await getCoreStore());
+  return getSearchIndexForStore(await getCoreStore());
 }
 
 export async function searchAll(rawQuery: string): Promise<SearchResponse> {
