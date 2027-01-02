@@ -1,15 +1,19 @@
 """Status classification, suppression, source precedence and public mail totals."""
 
+import json
 from pathlib import Path
 import shutil
+import subprocess
 
 from ddk.contract_run import plan_tables, write_job
 from ddk.core import load_project
 import duckdb
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from test_answer_guards import _run_docspec
 from test_answer_tables import _duck_answer_sql, add_functions, answer_sql
+from test_survey_oom_parity import _find_docspec
 from test_tick11_sql_and_links import _sql_rule
 
 import answers
@@ -486,7 +490,7 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
     add_functions(con, "code")
     hardee = con.execute(f"""
         SELECT county_fips_2022, mail_funnel_unreturned_rate, mail_funnel_late_rejection_rate
-        FROM ({answer_sql("mail_ballot_tracking").replace("LIKE '%\\_general'", "LIKE '%\\_general' ESCAPE '\\'")})
+        FROM ({answer_sql("mail_ballot_tracking")})
         WHERE county_fips_2022 = '12049'
     """).fetchone()
     assert hardee == ("12049", None, None)
@@ -668,3 +672,146 @@ def test_b2b_bounded_disclosure_null_patterns_closed_and_enforced() -> None:
     ):
         bad = f"(SELECT * REPLACE ({mutation}) FROM {base_nc})"
         assert con.execute(rule.replace("${object}", bad)).fetchone() == (1,), mutation
+
+
+def _mail_ballot_tracking_fixture() -> pa.Table:
+    """Fixture with literal `_general` elections and a planted `2024Xgeneral` negative control."""
+    base = {
+        "Year": 2024,
+        "mail_channel": "domestic_mail",
+        "funnel_identity_ok": True,
+        "stage_1_requested": 100.0,
+        "stage_2_issued": 100.0,
+        "stage_3_mailed": 100.0,
+        "stage_4_returned": 80.0,
+        "stage_6a_cured_accepted": 2.0,
+        "stage_6_cured_or_substituted": 2.0,
+        "stage_7_counted": 76.0,
+        "rej_postal_late": 1.0,
+        "return_rate": 0.8,
+        "postal_late_share_of_returned": 0.0125,
+    }
+    return pa.Table.from_pylist(
+        [
+            base | {"election_id": "2024_general", "county_fips_2022": "06037"},
+            base | {"election_id": " 2024_GENERAL ", "county_fips_2022": "32031"},
+            # Planted negative control: unescaped LIKE '%_general' matches 'X' as wildcard.
+            base | {"election_id": "2024Xgeneral", "county_fips_2022": "12086"},
+            base | {"election_id": "2024_primary", "county_fips_2022": "42101"},
+        ]
+    )
+
+
+def test_mail_ballot_tracking_ends_with_general_rejects_wildcard_char() -> None:
+    """DuckDB runs raw `mail_ballot_tracking.sql` with no ESCAPE rewrite and rejects `2024Xgeneral`."""
+    con = duckdb.connect()
+    add_functions(con, "code", "unless", "share")
+    con.register("mail_lifecycle_funnel_7state", _mail_ballot_tracking_fixture())
+    rows = con.execute(
+        f'SELECT "Year", county_fips_2022, mail_funnel_channel, '
+        f"mail_funnel_unreturned_rate, mail_funnel_late_rejection_rate "
+        f"FROM ({answer_sql('mail_ballot_tracking')}) ORDER BY county_fips_2022"
+    ).fetchall()
+    assert rows == [
+        (2024, "06037", "domestic_mail", pytest.approx(0.2), pytest.approx(0.0125)),
+        (2024, "32031", "domestic_mail", pytest.approx(0.2), pytest.approx(0.0125)),
+    ]
+
+
+def test_mail_ballot_tracking_ends_with_general_docspec_parity(tmp_path: Path) -> None:
+    """DocSpec DataFusion matches DuckDB on `mail_ballot_tracking.sql`, rejecting `2024Xgeneral`."""
+    docspec = _find_docspec()
+    if docspec is None:
+        pytest.skip("docspec binary not available")
+    fixture = _mail_ballot_tracking_fixture()
+    cols = [
+        "Year",
+        "county_fips_2022",
+        "mail_funnel_channel",
+        "mail_funnel_unreturned_rate",
+        "mail_funnel_late_rejection_rate",
+    ]
+    in_path = tmp_path / "mail_lifecycle_funnel_7state.parquet"
+    out_path = tmp_path / "out_mail_ballot_tracking.parquet"
+    pq.write_table(fixture, in_path)
+    spec_path = tmp_path / "job.json"
+    spec_path.write_text(
+        json.dumps(
+            {
+                "id": "mail_ballot_tracking_parity",
+                "scratch": str(tmp_path.resolve()),
+                "functions": [{"path": str(answers.ROOT / "functions")}],
+                "inputs": [
+                    {
+                        "kind": "parquet",
+                        "name": "mail_lifecycle_funnel_7state",
+                        "path": str(in_path.resolve()),
+                    }
+                ],
+                "steps": [
+                    {
+                        "name": "mail_ballot_tracking",
+                        "sql": answer_sql("mail_ballot_tracking"),
+                        "materialize": True,
+                    }
+                ],
+                "outputs": [
+                    {
+                        "name": "mail_ballot_tracking",
+                        "path": str(out_path.resolve()),
+                        "sql": (
+                            f"SELECT {', '.join(f'{c!r}'.replace(chr(39), chr(34)) for c in cols)}, "
+                            '"Year" AS sort_0, "county_fips_2022" AS sort_1 '
+                            "FROM mail_ballot_tracking"
+                        ),
+                        "settings": {
+                            "profile": "whole",
+                            "row_group_rows": 65536,
+                            "order_by": ["sort_0", "sort_1"],
+                            "columns": cols,
+                            "dictionary_columns": [],
+                            "delta_columns": [],
+                            "key_column": None,
+                            "created_by": "dad_data",
+                            "footer_limit": 1 << 20,
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        [docspec, "--limits", str(answers.HERE / "limits.json"), "job", "--spec", str(spec_path)],
+        check=False,
+        cwd=answers.ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr + done.stdout
+    df_rows = pq.read_table(out_path).to_pylist()
+
+    con = duckdb.connect()
+    add_functions(con, "code", "unless", "share")
+    con.register("mail_lifecycle_funnel_7state", fixture)
+    duck_rows = (
+        con.sql(
+            f"SELECT {', '.join(f'{c!r}'.replace(chr(39), chr(34)) for c in cols)} "
+            f'FROM ({answer_sql("mail_ballot_tracking")}) ORDER BY "Year", "county_fips_2022"'
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+
+    assert [row["county_fips_2022"] for row in df_rows] == ["06037", "32031"]
+    assert len(df_rows) == len(duck_rows)
+    for got, exp in zip(df_rows, duck_rows, strict=True):
+        assert got["Year"] == exp["Year"]
+        assert got["county_fips_2022"] == exp["county_fips_2022"]
+        assert got["mail_funnel_channel"] == exp["mail_funnel_channel"]
+        assert got["mail_funnel_unreturned_rate"] == pytest.approx(
+            exp["mail_funnel_unreturned_rate"]
+        )
+        assert got["mail_funnel_late_rejection_rate"] == pytest.approx(
+            exp["mail_funnel_late_rejection_rate"]
+        )
