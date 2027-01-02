@@ -3,7 +3,7 @@
  * (`law-in-force-master-panel`, delegated to `rulesChangedBetween`), enacted vs. introduced state
  * election bills (`state-election-legislation`), 60-day pre-election Federal Judicial Center (FJC)
  * voting-rights filings (`federal-voting-judges-summary`), and separate litigation-tracker urgent
- * court filings / Purcell-mention counts (`purcell-litigation-cases`, excluding FJC dockets).
+ * court filings (`purcell-litigation-cases`, excluding FJC dockets).
  * Pure functional transforms with DI-injectable optional Parquet loader; zero global side effects.
  */
 import { cleanNumeric } from '../analytics.js';
@@ -31,7 +31,7 @@ export const LEGISLATION_COLUMNS = [
 ] as const;
 export const FJC_LATE_FILING_COLUMNS = ['Year', 'State_Abbr', 'purcell_fjc_case_count'] as const;
 export const PURCELL_LITIGATION_COLUMNS = [
-  'case_uid', 'source_feed', 'State_Abbr', 'Year', 'date_filed', 'purcell_mentioned_flag', 'emergency_relief_flag',
+  'case_uid', 'source_feed', 'State_Abbr', 'Year', 'date_filed', 'emergency_relief_flag',
 ] as const;
 
 interface CycleChoice {
@@ -151,15 +151,13 @@ function computeFjcLateFilings(store: CoreStore, fjcRows: Row[], currYear: numbe
 
 function computeLitigationCounts(store: CoreStore, purcellRows: Row[], cycle: CycleChoice, legYears: [number, number]) {
   const seen = new Set<string>();
-  const purcellByState = new Map<string, number>();
   const emergencyByState = new Map<string, number>();
   const useExactDates = Boolean(cycle.prevElectionDate && cycle.currElectionDate);
   let hasData = false;
-  let totalPurcell = 0;
   let totalEmergency = 0;
 
   for (const r of purcellRows) {
-    // Strictly exclude FJC filing-only dockets so they never blend with text-based Purcell / urgent records.
+    // Strictly exclude FJC filing-only dockets so they never blend with tracker urgent-filing records.
     if (str(r.source_feed).trim().toLowerCase() === FJC_SOURCE_FEED) continue;
     hasData = true;
     const uid = str(r.case_uid).trim();
@@ -174,22 +172,18 @@ function computeLitigationCounts(store: CoreStore, purcellRows: Row[], cycle: Cy
       : yr === legYears[0] || yr === legYears[1];
     const abbr = str(r.State_Abbr).toUpperCase();
     if (!inWindow || !is50StateOrDc(store, abbr)) continue;
-    if (boolVal(r.purcell_mentioned_flag) === true) {
-      purcellByState.set(abbr, (purcellByState.get(abbr) ?? 0) + 1);
-      totalPurcell += 1;
-    }
     if (boolVal(r.emergency_relief_flag) === true) {
       emergencyByState.set(abbr, (emergencyByState.get(abbr) ?? 0) + 1);
       totalEmergency += 1;
     }
   }
-  return { purcellByState, emergencyByState, hasData, totalPurcell, totalEmergency, useExactDates };
+  return { emergencyByState, hasData, totalEmergency, useExactDates };
 }
 
 /**
  * Builds the `/topics/laws` cross-cycle synthesis panel pairing Election Day voting-rule shifts
  * (via `rulesChangedBetween`), enacted vs. introduced state bills, 60-day pre-election federal
- * trial-court filings, and separate litigation-tracker urgent filings / Purcell-mention counts.
+ * trial-court filings, and separate litigation-tracker urgent filings.
  */
 export async function buildLawsCourtsPanel(
   store: CoreStore,
@@ -213,7 +207,7 @@ export async function buildLawsCourtsPanel(
   const bills = computeBillTotals(store, legRows, legYears);
   const fjc = computeFjcLateFilings(store, fjcRows, cycle.currYear);
   const lit = computeLitigationCounts(store, purcellRows, cycle, legYears);
-  const states = new Set([...comparedStates, ...bills.byState.keys(), ...fjc.byState.keys(), ...lit.purcellByState.keys(), ...lit.emergencyByState.keys()]);
+  const states = new Set([...comparedStates, ...bills.byState.keys(), ...fjc.byState.keys(), ...lit.emergencyByState.keys()]);
   if (states.size === 0) return null;
 
   const entries = [...states]
@@ -223,10 +217,9 @@ export async function buildLawsCourtsPanel(
       ncslEnacted: bills.byState.get(abbr)?.ncslEnacted ?? null,
       ncslIntroduced: bills.byState.get(abbr)?.ncslIntroduced ?? null,
       fjcLate: fjc.hasCycleRows ? (fjc.byState.get(abbr) ?? 0) : null,
-      purcellMentions: lit.hasData ? (lit.purcellByState.get(abbr) ?? 0) : null,
       emergencyFilings: lit.hasData ? (lit.emergencyByState.get(abbr) ?? 0) : null,
     }))
-    .filter((e) => (e.rulesChanged ?? 0) > 0 || (e.fjcLate ?? 0) > 0 || (e.ncslEnacted ?? 0) > 0 || (e.emergencyFilings ?? 0) > 0 || (e.purcellMentions ?? 0) > 0)
+    .filter((e) => (e.rulesChanged ?? 0) > 0 || (e.fjcLate ?? 0) > 0 || (e.ncslEnacted ?? 0) > 0 || (e.emergencyFilings ?? 0) > 0)
     .sort((a, b) =>
       (b.rulesChanged ?? -1) - (a.rulesChanged ?? -1) ||
       (b.fjcLate ?? -1) - (a.fjcLate ?? -1) ||
@@ -241,7 +234,6 @@ export async function buildLawsCourtsPanel(
   const shiftedAbbrs = [...changesByState.keys()];
   const totalRuleChanges = [...changesByState.values()].reduce((sum, c) => sum + c, 0);
   const fjcLeaders = [...fjc.byState.entries()].filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 2);
-  const purcellStates = [...lit.purcellByState.entries()].filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([a]) => nameOf(store, a));
   const cycleLabel = `${legYears[0]}–${legYears[1]}`;
   const litWindow = lit.useExactDates ? `before ${cycle.currYear} vote` : cycleLabel;
 
@@ -253,7 +245,7 @@ export async function buildLawsCourtsPanel(
       ? `In the final 60 days before Election Day ${cycle.currYear}, ${countOf(fjc.totalLate, 'federal voting-rights case')} ${fjc.totalLate === 1 ? 'was' : 'were'} filed in trial courts per the Federal Judicial Center (FJC)${fjcLeaders.length > 0 ? ` — led by ${joinWords(fjcLeaders.map(([a, c]) => `${nameOf(store, a)} (${n(c)})`))}` : ''}.`
       : '',
     lit.hasData
-      ? `Separate litigation trackers ${lit.useExactDates ? `before Election Day ${cycle.currYear}` : `in ${cycleLabel}`} list ${countOf(lit.totalEmergency, 'urgent court filing')} and ${countOf(lit.totalPurcell, 'case text')} mentioning the Purcell rule (avoiding court rule changes right before a vote)${purcellStates.length > 0 ? ` (${joinWords(purcellStates)})` : ''}.`
+      ? `Separate litigation trackers ${lit.useExactDates ? `before Election Day ${cycle.currYear}` : `in ${cycleLabel}`} list ${countOf(lit.totalEmergency, 'urgent court filing')}; federal court decisions citing the Purcell rule (warning against late rule changes before a vote) are counted separately in the federal-opinions panel on this page.`
       : '',
   ].filter(Boolean);
 
@@ -262,8 +254,8 @@ export async function buildLawsCourtsPanel(
     'Introduced bills are not enacted law. Bill counts come from the National Conference of State Legislatures (NCSL), which picks the bills it tracks; a few passed measures are resolutions that do not make law.',
     `Federal 60-day filings count lawsuits in the Federal Judicial Center's civil voting-rights docket code filed in the 60 days before Election Day ${cycle.currYear} (excluding state courts and other federal civil codes). Cases are assigned to where the court sits, so D.C. filings often name federal agencies rather than local elections. They are a filing-timing count, not Purcell orders: FJC dockets do not record whether a judge cited the Purcell rule or granted urgent relief.`,
     lit.useExactDates
-      ? `Urgent court filings and Purcell-mention counts come from curated litigation trackers (primarily Democracy Docket in ${cycle.prevYear}–${cycle.currYear}) scanned from publisher summaries, excluding FJC dockets, filed after ${cycle.prevElectionDate} through ${cycle.currElectionDate}.`
-      : `Urgent court filings and Purcell-mention counts come from curated litigation trackers (primarily Democracy Docket in ${cycle.prevYear}–${cycle.currYear}) scanned from publisher summaries, excluding FJC dockets.`,
+      ? `Urgent court filings come from curated litigation trackers (primarily Democracy Docket in ${cycle.prevYear}–${cycle.currYear}) scanned from publisher summaries, excluding FJC dockets, filed after ${cycle.prevElectionDate} through ${cycle.currElectionDate}. Federal court opinions citing Purcell v. Gonzalez are counted separately from CourtListener in the federal-opinions panel on this page.`
+      : `Urgent court filings come from curated litigation trackers (primarily Democracy Docket in ${cycle.prevYear}–${cycle.currYear}) scanned from publisher summaries, excluding FJC dockets. Federal court opinions citing Purcell v. Gonzalez are counted separately from CourtListener in the federal-opinions panel on this page.`,
     `Rule changes use the same Times, Places and Manner rule check shown above for ${cycle.prevYear}–${cycle.currYear}, including day limits for fixing a mail ballot or receiving one mailed on time. They omit Verified Voting audit laws and newer election changes shown above, do not label laws as easier or harder, and omit rules that started and ended in between.`,
     'Rule changes and lawsuits in the same cycle do not show that one caused the other.',
     ...(bills.congress && (bills.congress.legiscanIntroduced !== null || bills.congress.legiscanEnacted !== null)

@@ -177,3 +177,26 @@ test('stateRules and changedSinceLastElection exclude territories and fall back 
   const rlaKpi = equipSpec.kpis.find((k) => k.label === 'States that allow or require the strongest audits')!;
   assert.equal(rlaKpi.detail, 'In 2024. Officials call these “risk-limiting audits”');
 });
+
+test('rulesChangedBetween detects tightening a mail-cure deadline from positive days to 0 (by Election Day)', () => {
+  const rows = [
+    panelRow('CT', 2024, { tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 3 }),
+    panelRow('CT', 2026, { tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 0 }),
+    panelRow('DE', 2024, { tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: null }),
+    panelRow('DE', 2026, { tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 0 }),
+    panelRow('VT', 2024, { tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 2 }),
+    panelRow('VT', 2026, { tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 0 }),
+  ];
+  const events = [
+    { State_Abbr: 'CT', policy: 'mail_cure', value: 'notice_and_cure', effective_date: '2025-07-01', is_temporary: false },
+    { State_Abbr: 'DE', policy: 'mail_cure', value: 'notice_and_cure', effective_date: '2025-08-01', is_temporary: false },
+  ];
+  const changes = rulesChangedBetween(rows, events, 2024, 2026);
+  assert.deepEqual(
+    changes.map((c) => [c.abbr, c.before, c.after, c.since]),
+    [
+      ['CT', 'Voters are told and can fix it, until 3 days after Election Day', 'Voters are told and can fix it, by Election Day', '2025-07-01'],
+      ['DE', 'Voters are told and can fix it', 'Voters are told and can fix it, by Election Day', '2025-08-01'],
+    ],
+  );
+});

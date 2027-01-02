@@ -51,6 +51,7 @@ import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, prov
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { darkGoldLawsPanels } from './bench-context.js';
 import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
+import { isIsoDay } from './law-status.js';
 import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
 import { auditabilityPanels } from './panels/auditability-panel.js';
 import { residualCvrScannersPanels } from './panels/residual-cvr-scanners-panel.js';
@@ -93,7 +94,7 @@ function ruleChanges(store: CoreStore): { past: number; byCourt: number; byCourt
   const past = store.lawEvents.filter((e) => str(e.effective_date) && str(e.effective_date) <= today);
   const coming = store.lawEvents.filter((e) => str(e.effective_date) > today);
   const byCourt = past.filter((e) => boolVal(e.is_judicial_override) === true);
-  const stopped = byCourt.filter((e) => STOPPED_BY_A_COURT.has(str(e.ends_kind)) && str(e.end_date) <= today);
+  const stopped = byCourt.filter((e) => STOPPED_BY_A_COURT.has(str(e.ends_kind)) && isIsoDay(str(e.end_date)) && str(e.end_date) <= today);
   return { past: past.length, byCourt: byCourt.length, byCourtStopped: stopped.length, coming: coming.length, years: past.map((e) => Number(str(e.effective_date).slice(0, 4))) };
 }
 
@@ -578,7 +579,7 @@ async function newTopicSpec(
             label: 'Changes made by a court',
             value: n(changes.byCourt),
             detail: `Of the rule changes on record.${changes.byCourtStopped > 0 ? ` A court later stopped or paused ${n(changes.byCourtStopped)} of them.` : ''}`,
-            technical: 'is_judicial_override = true',
+            technical: 'is_judicial_override = true; stopped: ends_kind in (stayed, vacated, reversed, enjoined)',
           },
           {
             label: 'Court records on voting',
