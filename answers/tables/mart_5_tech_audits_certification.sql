@@ -86,7 +86,8 @@ SELECT s."Year", s."State_Abbr",
        a.audit_main_code AS vv_audit_main_code,
        r.manifest_abs_variance AS state_rla_manifest_abs_variance,
        r.tally_abs_variance AS state_rla_tally_abs_variance,
-       r.margin_abs_variance AS state_rla_margin_abs_variance
+       r.margin_abs_variance AS state_rla_margin_abs_variance,
+       a.audit_binding_text AS vv_audit_binding_text
 FROM state_totals s
 LEFT JOIN equipment v ON v."Year" = s."Year" AND v."State_Abbr" = s."State_Abbr"
 LEFT JOIN marking m ON m."Year" = s."Year" AND m."State_Abbr" = s."State_Abbr"

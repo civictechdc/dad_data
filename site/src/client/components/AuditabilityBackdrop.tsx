@@ -8,16 +8,13 @@ export function AuditabilityBackdrop({ data, year, multiplePlaces }: {
   multiplePlaces?: number;
 }) {
   const multi = multiplePlaces !== undefined && multiplePlaces > 1;
+  const missing = multi ? 'See each state’s page.' : 'Not in our tables.';
   const rows = [
-    ['How ballots are marked', data?.marking.length ? data.marking : [multi
-      ? 'See how ballots were marked on each state’s page.'
-      : 'Equipment information is unavailable for this place and election.']],
-    ['Post-election hand checks required by law', [data?.law ?? (multi
-      ? 'See each state’s law for this election.' : 'State law information is unavailable for this election.')]],
-    ['Published check results', data?.results.length ? data.results : [multi
-      ? 'See the published check counts for each state.' : 'Published check counts are unavailable for this election.']],
-    ['Official ballot-by-ballot records', [data?.records ?? (multi
-      ? 'See what the archive holds for each state.' : 'Official ballot-by-ballot records are unconfirmed for this place and election.')]],
+    ['Is there paper to check?', [data?.paper ?? missing]],
+    ['Do state rules require a check after the election?', [data?.law ?? missing]],
+    ['What did the checks find?', data?.results.length ? data.results : [multi
+      ? missing : `${missing} That doesn’t mean that nobody checked.`]],
+    ['Are there records of each ballot?', [data?.records ?? missing]],
   ] as const;
   const link = 'inline-flex min-h-[44px] items-center font-semibold text-[var(--blue)] underline underline-offset-2';
   return (
@@ -25,19 +22,20 @@ export function AuditabilityBackdrop({ data, year, multiplePlaces }: {
       <h2 id="auditability-heading" className="m-0 font-serif text-[24px] font-semibold">Can this count be checked?</h2>
       <p className="my-2 text-[15px] text-[var(--ink-soft)]">
         {multi
-          ? `This finding covers ${multiplePlaces} states. The evidence varies by place.`
-          : `Evidence for the ${year} election.`}
+          ? `This finding covers ${multiplePlaces} states. The answer differs from place to place.`
+          : `What our tables say about the ${year} election.`}
       </p>
       <dl className="m-0 divide-y divide-[var(--line)] text-[15px]">
         {rows.map(([label, values], index) => (
           <div key={label} className="grid gap-1 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
             <dt className="font-semibold">{label}</dt>
             <dd className="m-0 min-w-0 break-words text-[var(--ink-soft)]">
-              {data?.county && (index === 1 || index === 2) && <p className="m-0 font-semibold">Statewide evidence</p>}
+              {data?.county && (index === 1 || index === 2) && <p className="m-0 font-semibold">In the whole state</p>}
               <EvidenceLines values={values} />
+              {index === 0 && data?.marking.length ? <EvidenceLines values={data.marking} list /> : null}
               {index === 2 && data?.countyResults?.length ? (
                 <>
-                  <p className="mb-0 mt-2 font-semibold">County records</p>
+                  <p className="mb-0 mt-2 font-semibold">In this county</p>
                   <EvidenceLines values={data.countyResults} />
                 </>
               ) : null}
@@ -54,9 +52,9 @@ export function AuditabilityBackdrop({ data, year, multiplePlaces }: {
   );
 }
 
-function EvidenceLines({ values }: { values: readonly string[] }) {
-  return values.length === 1 ? values[0] : (
-    <ul className="m-0 space-y-1 pl-5">
+function EvidenceLines({ values, list = false }: { values: readonly string[]; list?: boolean }) {
+  return values.length === 1 && !list ? values[0] : (
+    <ul className="m-0 list-disc space-y-1 pl-5">
       {values.map((value) => <li key={value}>{value}</li>)}
     </ul>
   );

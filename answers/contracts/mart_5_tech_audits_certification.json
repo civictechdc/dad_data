@@ -42,7 +42,7 @@
         {"name": "vv_all_mail_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting all-mail jurisdictions in state-year.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "vv_has_audit_law", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether state law has any check of the count after an election, including an optional one."},
         {"name": "vv_has_rla", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether Verified Voting sorts the state's main check after an election as a risk-limiting audit, set by law or, in Pennsylvania, by a state directive. No where counties may only choose one, as in Oregon."},
-        {"name": "vv_audit_is_binding", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when audit outcomes can affect official certification."},
+        {"name": "vv_audit_is_binding", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the check can change who won. No also covers states where it can change only the totals, where the rules don't say, or that have no such law: vv_audit_binding_text tells them apart."},
         {"name": "vv_all_ballots_audited", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every kind of ballot, such as mail and early ones, can be checked. It does not mean that every ballot is."},
         {"name": "vv_audit_main_text", "logicalType": "string", "physicalType": "Utf8", "description": "Verified Voting summary description of the state's post-election audit statute."},
         {"name": "eac_certified_systems_total", "logicalType": "integer", "physicalType": "Int64", "description": "National count of active EAC-certified voting systems in this cycle (non-additive).", "logicalTypeOptions": {"minimum": 0}, "required": true},
@@ -65,7 +65,8 @@
         {"name": "vv_audit_main_code", "logicalType": "string", "physicalType": "Utf8", "description": "Verified Voting category code for the state's main post-election check, such as ARLA, APEA, AODP, or ANON. Empty where no code is recorded."},
         {"name": "state_rla_manifest_abs_variance", "logicalType": "number", "physicalType": "Float64", "description": "Total absolute ballot-count difference between batch manifests and ballot record files in state post-election checks (Colorado).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "state_rla_tally_abs_variance", "logicalType": "number", "physicalType": "Float64", "description": "Total absolute hand-versus-machine vote difference in state post-election checks (Georgia, North Carolina, and New Mexico).", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "state_rla_margin_abs_variance", "logicalType": "number", "physicalType": "Float64", "description": "Total absolute change in the winning margin in state post-election checks (Rhode Island).", "logicalTypeOptions": {"minimum": 0}}
+        {"name": "state_rla_margin_abs_variance", "logicalType": "number", "physicalType": "Float64", "description": "Total absolute change in the winning margin in state post-election checks (Rhode Island).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "vv_audit_binding_text", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the check can change the official result, in Verified Voting's words. No Guidance means that state rules don't say."}
       ],
       "quality": [
         {

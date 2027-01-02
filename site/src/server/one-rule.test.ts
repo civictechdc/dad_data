@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { formatAuditRule, MIN_PEERS } from './analytics.js';
-import { BEHIND_WORKER_RATE, computeStateMetric, getMetricFromCounty, getMetricFromVcu, MEASURE_SPECS, nationalRate, usableIn } from './core-store.js';
+import { auditabilityFor } from './auditability.js';
+import { BEHIND_WORKER_RATE, buildDreAuditSummary, computeStateMetric, getMetricFromCounty, getMetricFromVcu, MEASURE_SPECS, nationalRate, usableIn } from './core-store.js';
 import { exportExploreCsv, getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getFindingById, getFindingsList, getQuestionDetail, getStateDetail, getTopicDetail } from './data-service.js';
 import { loadParquetTable } from './ddk-client.js';
 import { isChecked, isRateKey, isStatewideForRate, partOf, RATES, whyUnusable, type Metric, type RateKey } from './offices.js';
@@ -398,4 +399,15 @@ test('"Higher than most" means the same on a district page', async () => {
   const wyoming = (await getDistrictDetail('WY', 'at-large', 2024))!;
   const mail = wyoming.measures.find((m) => m.key === 'mail_rejection_rate')!;
   assert.equal(mail.value, computeStateMetric(store, 'WY', 2024, 'mail_rejection_rate').value);
+});
+
+test('the answer on paper to check counts the same paperless offices as the finding about them', () => {
+  const { allRows, standaloneTotal, hybridTotal } = buildDreAuditSummary(store);
+  assert.ok(standaloneTotal > 0 && hybridTotal > 0);
+  for (const row of allRows) {
+    const { paper } = auditabilityFor(store, store.equipmentYear, row.stateAbbr);
+    const count = (answer: RegExp) => Number(paper.match(answer)?.slice(1).find(Boolean)?.replace(',', '') ?? 0);
+    assert.equal(count(/^Not for every vote\. In (?:all ([\d,]+)|([\d,]+) of)/), row.verifiedStandalone, row.stateAbbr);
+    if (!row.verifiedStandalone) assert.equal(count(/^For most votes\. In (?:all ([\d,]+)|([\d,]+) of)/), row.verifiedHybrid, row.stateAbbr);
+  }
 });
