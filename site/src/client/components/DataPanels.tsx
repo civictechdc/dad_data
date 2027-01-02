@@ -189,23 +189,30 @@ export function formatFileSize(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1000))} KB`;
 }
 
-const PRIVACY_WARNING = /under 11|fewer than 11|hidden|protects? privacy|for privacy|Confidential/i;
+const PRIVACY_WARNING = /under 11|fewer than 11|1 to 10|hidden|hides (?:its )?small groups|suppressed|protects? (?:privacy|voters)|for privacy|Confidential/i;
 const CRITICAL_WARNING =
-  /BISG|BIRDiE|never add|cybersecurity score|website security|not enacted law|court context only|not (?:statistical-)?model|Don't compare 2024|guessed from names|D\.C\. isn't included|territories (?:aren't|are not) (?:included|covered)|delegate districts in the territories/i;
+  /BISG|BIRDiE|never add|cybersecurity score|website security|not enacted law|court context only|not (?:statistical-)?model|Don't compare 2024|guessed from names|D\.C\. isn't included|territories (?:aren't|are not) (?:included|covered)|not U\.S\. territories|delegate districts in the territories/i;
 
-/** Keeps the first plain-English caveat, prioritizing privacy/suppression notices before other critical caveats. */
+/** Keeps up to 3 unique caveats, guaranteeing privacy/suppression notices first, then critical methodology/geography notices. */
 function cardWarnings(warnings: string[]): { shown: string[]; more: number } {
-  if (warnings.length === 0) return { shown: [], more: 0 };
-  const shown = [warnings[0]!];
-  const rest = warnings.slice(1);
-  for (const pattern of [PRIVACY_WARNING, CRITICAL_WARNING]) {
-    for (const w of rest) {
+  const unique = [...new Set(warnings)];
+  if (unique.length === 0) return { shown: [], more: 0 };
+  const privacy = unique.filter((w) => PRIVACY_WARNING.test(w));
+  const critical = unique.filter((w) => !PRIVACY_WARNING.test(w) && CRITICAL_WARNING.test(w));
+  let shown: string[];
+  if (privacy.length >= 3) {
+    shown = privacy.slice(0, 3);
+  } else {
+    shown = [unique[0]!];
+    for (const tier of [privacy, critical]) {
+      for (const w of tier) {
+        if (shown.length === 3) break;
+        if (!shown.includes(w)) shown.push(w);
+      }
       if (shown.length === 3) break;
-      if (pattern.test(w) && !shown.includes(w)) shown.push(w);
     }
-    if (shown.length === 3) break;
   }
-  return { shown, more: Math.max(0, warnings.length - shown.length) };
+  return { shown, more: Math.max(0, unique.length - shown.length) };
 }
 
 function TableActionLinks({ table }: { table: TableSummary }) {

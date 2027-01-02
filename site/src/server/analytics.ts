@@ -2,11 +2,9 @@ import type { MeasureUnit, PeerComparison, PeerStatus, QuantileSummary, WilsonCI
 import { percent } from '../percent.js';
 
 export const MUNICIPALITY_EAVS_STATES = new Set(['CT', 'MA', 'ME', 'NH', 'RI', 'VT', 'WI']);
-export const STATISTICAL_COUNTY_ROLLUP_STATES = MUNICIPALITY_EAVS_STATES;
 export const COUNTY_AND_BOARD_EAVS_STATES = new Set(['IL', 'MO']);
 export const MUNICIPALITY_AND_COUNTY_ADMIN_STATES = new Set(['MI']);
 export const STATEWIDE_EAVS_STATES = new Set(['AK']);
-export const STATEWIDE_EAVS_ONLY_STATES = STATEWIDE_EAVS_STATES;
 export const KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS: Readonly<Record<string, string>> = {
   '25017': 'Cambridge',
   '26163': 'Detroit',
@@ -441,37 +439,6 @@ export function surveyWait(row: Record<string, unknown>, of: SurveyWait['of']): 
 /** Whose answers a county's wait time comes from. */
 export const waitSource = (wait: SurveyWait | null | undefined): string =>
   wait ? `Survey answers from ${wait.answers} voters ${wait.of === 'county' ? 'here' : 'in the whole state'}` : 'Too few survey answers';
-
-/**
- * Compares the gap between two groups across two election cycles so narrative headlines
- * match the actual numeric trajectory (widened vs narrowed vs unchanged).
- */
-export function describeTwoGroupShift(
-  priorA: number | null,
-  latestA: number | null,
-  priorB: number | null,
-  latestB: number | null,
-): {
-  gapDirection: 'widened' | 'narrowed' | 'steady';
-  groupAHigherNow: boolean;
-  priorGap: number | null;
-  latestGap: number | null;
-} {
-  const groupAHigherNow = latestA !== null && latestB !== null && latestA > latestB;
-  if (priorA === null || latestA === null || priorB === null || latestB === null) {
-    return { gapDirection: 'steady', groupAHigherNow, priorGap: null, latestGap: null };
-  }
-  const priorGap = Math.abs(priorA - priorB);
-  const latestGap = Math.abs(latestA - latestB);
-  const delta = latestGap - priorGap;
-  if (delta > 0.0025) {
-    return { gapDirection: 'widened', groupAHigherNow, priorGap, latestGap };
-  }
-  if (delta < -0.0025) {
-    return { gapDirection: 'narrowed', groupAHigherNow, priorGap, latestGap };
-  }
-  return { gapDirection: 'steady', groupAHigherNow, priorGap, latestGap };
-}
 
 /**
  * Classifies an individual state's before-vs-after trajectory for StateMultiple small charts.

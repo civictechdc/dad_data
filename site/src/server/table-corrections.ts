@@ -62,8 +62,11 @@ function keyCombinations(key: TableCorrection['key']): string[] | null {
 }
 
 /** Fixes a table's rows in place and returns the corrections that no longer match anything. */
-export function correctTable(table: string, rows: Row[]): TableCorrection[] {
-  const corrections = forTable(table);
+export function correctTable(
+  table: string,
+  rows: Row[],
+  corrections: TableCorrection[] = forTable(table),
+): TableCorrection[] {
   if (corrections.length === 0) return [];
 
   const colTypes = new Map<string, string>();
@@ -75,7 +78,13 @@ export function correctTable(table: string, rows: Row[]): TableCorrection[] {
       like = typeof rows.find((r) => r[column] != null)?.[column];
       if (like !== 'undefined') colTypes.set(column, like);
     }
-    return like === 'number' ? Number(v) : like === 'boolean' ? v === 'true' : v;
+    return like === 'number'
+      ? Number(v)
+      : like === 'bigint'
+        ? /^-?\d+$/.test(v) ? BigInt(v) : v
+        : like === 'boolean'
+          ? v === 'true'
+          : v;
   };
 
   // Build hash indexes lazily per key-column tuple so matching is O(N + C) instead of O(N * C).

@@ -120,3 +120,45 @@ test('old case trackers and partial budgets are not shown as current or complete
   assert.ok(!store.purcellCases.some((c) => c.status === 'Active'));
   assert.ok(![2012, 2014, 2018, 2022, 2024].some((y) => store.countiesByYear.get(y)?.find((c) => c.fips === '53035')?.spendingPerVoter));
 });
+
+test('correctTable preserves bigint types for replacements and insertions and guards non-integer strings', () => {
+  const rows: Array<Record<string, unknown>> = [
+    { id: 10n, votes: 1n, note: 2n },
+    { id: 20n, votes: 5n, note: 3n },
+  ];
+  const unused = correctTable('synthetic-bigint', rows, [
+    {
+      table: 'synthetic-bigint',
+      key: [{ column: 'id', options: ['10'] }],
+      columns: ['votes', 'note'],
+      was: ['1', '2'],
+      value: ['9007199254740993', '-7'],
+      source: 'https://example.invalid/source',
+      reason: 'exact int64 replacement',
+    },
+    {
+      table: 'synthetic-bigint',
+      key: [{ column: 'id', options: ['20'] }],
+      columns: ['votes', 'note'],
+      was: ['5', '3'],
+      value: ['', '3.14'],
+      source: 'https://example.invalid/source',
+      reason: 'blank to null and invalid integer fallback',
+    },
+    {
+      table: 'synthetic-bigint',
+      key: [{ column: 'id', options: ['30'] }],
+      columns: ['votes', 'note'],
+      was: null,
+      value: ['42', 'bad'],
+      source: 'https://example.invalid/source',
+      reason: 'missing row insertion preserves bigint keys and values',
+    },
+  ]);
+  assert.deepEqual(unused, []);
+  assert.deepEqual(rows, [
+    { id: 10n, votes: 9007199254740993n, note: -7n },
+    { id: 20n, votes: null, note: '3.14' },
+    { id: 30n, votes: 42n, note: 'bad' },
+  ]);
+});

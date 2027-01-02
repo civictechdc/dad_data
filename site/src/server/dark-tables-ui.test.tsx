@@ -542,6 +542,12 @@ test('DataPanels preserves privacy-noise and territory caveats and prioritizes p
   const legislation = fromWording('state_election_legislation');
   const cdRollups = fromWording('mart_8_cd_rollups_cvr_forensics');
   const forensics = fromWording('cvr_county_forensics_summary');
+  const birdie = fromWording('mail_lifecycle_birdie_disparities_k11');
+  const ersTypology = fromWording('ers_county_typology_2025');
+  const mailTotals = fromWording('mail_ballot_state_totals');
+  const mailFunnel = fromWording('mail_lifecycle_funnel_7state');
+  const mailLost = fromWording('mart_2_mail_rejection_lost_votes');
+  const reconciliation = fromWording('stage_reconciliation_county');
   const excludedTerritories = makeDataset({
     alias: 'synthetic-territories',
     name: 'Synthetic territories',
@@ -561,9 +567,36 @@ test('DataPanels preserves privacy-noise and territory caveats and prioritizes p
       'Groups under 11 people are hidden.',
     ],
   });
+  const suppressedAndDedup = makeDataset({
+    alias: 'synthetic-three-privacy',
+    name: 'Synthetic three privacy',
+    layer: 'linked',
+    subjects: ['data-transparency'],
+    warnings: [
+      'Lead generic note.',
+      'Lead generic note.',
+      'Cells are suppressed for small counts.',
+      'Groups under 11 people are hidden.',
+      'Confidential microdata excluded.',
+    ],
+  });
 
   const summaries = buildDataLibrary(
-    makeCatalog([precinct, legislation, cdRollups, forensics, excludedTerritories, starvedPrivacy]),
+    makeCatalog([
+      precinct,
+      legislation,
+      cdRollups,
+      forensics,
+      birdie,
+      ersTypology,
+      mailTotals,
+      mailFunnel,
+      mailLost,
+      reconciliation,
+      excludedTerritories,
+      starvedPrivacy,
+      suppressedAndDedup,
+    ]),
   ).tables;
   const html = renderAt(<TableCards tables={summaries} />);
   assert.match(html, /changes small numbers slightly to protect privacy/);
@@ -571,6 +604,13 @@ test('DataPanels preserves privacy-noise and territory caveats and prioritizes p
   assert.match(html, /Non-voting delegate districts in the territories are included/);
   assert.match(html, /hides a total for privacy/);
   assert.match(html, /protects privacy and does not indicate a mismatch/);
+  assert.match(html, /No modeled race estimates \(such as BISG or BIRDiE\)/);
+  assert.match(html, /Groups under 11 people are hidden\. We also leave out a measure/);
+  assert.match(html, /Covers the 50 states and D\.C\. only, not U\.S\. territories\./);
+  assert.match(html, /Pennsylvania&#x27;s file already hides its small groups/);
+  assert.match(html, /hide its 2026 totals because they could reveal groups of 1 to 10 ballots/);
+  assert.match(html, /empty because they could reveal a group of 1 to 10 ballots/);
+  assert.match(html, /small random changes to precinct reports to protect voters/);
   assert.match(html, /Territories aren&#x27;t included in this rollup\./);
 
   const prioritySummary = summaries.find((t) => t.alias === 'synthetic-priority')!;
@@ -580,6 +620,14 @@ test('DataPanels preserves privacy-noise and territory caveats and prioritizes p
   assert.match(priorityHtml, /Never add these rows together\./);
   assert.match(priorityHtml, /\+1 more note/);
   assert.doesNotMatch(priorityHtml, /BISG or BIRDiE/);
+
+  const threePrivacySummary = summaries.find((t) => t.alias === 'synthetic-three-privacy')!;
+  const threePrivacyHtml = renderAt(<CompanionDatasets tables={[threePrivacySummary]} heading="Privacy cap" />);
+  assert.match(threePrivacyHtml, /Cells are suppressed for small counts\./);
+  assert.match(threePrivacyHtml, /Groups under 11 people are hidden\./);
+  assert.match(threePrivacyHtml, /Confidential microdata excluded\./);
+  assert.doesNotMatch(threePrivacyHtml, /Lead generic note\./);
+  assert.match(threePrivacyHtml, /\+1 more note(?![s])/);
 });
 
 test('MethodPage links transparency scorecards when present in data.datasets', () => {

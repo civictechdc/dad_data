@@ -6,7 +6,6 @@ import {
   cleanNumeric,
   computePeerBucket,
   computeQuantiles,
-  describeTwoGroupShift,
   erratumMatchesPlace,
   expandSearchQuery,
   formatCounts,
@@ -181,18 +180,6 @@ test('a wait time needs 30 survey answers, and says whose they are', () => {
   assert.equal(waitSource(county), 'Survey answers from 30 voters here');
   assert.equal(surveyWait(row, 'state'), null);
   assert.equal(waitSource(surveyWait({ ...row, spae_state_wait_valid_n: 150 }, 'state')), 'Survey answers from 150 voters in the whole state');
-});
-
-test('describeTwoGroupShift distinguishes narrowing gap from diverging gap', () => {
-  // 2022: 9.73% vs 6.97% (gap 2.76) -> 2024: 8.90% vs 7.93% (gap 0.96)
-  const narrowed = describeTwoGroupShift(0.0973, 0.089, 0.0697, 0.0793);
-  assert.equal(narrowed.gapDirection, 'narrowed');
-  assert.equal(narrowed.groupAHigherNow, true);
-
-  // 2022: 7.0% vs 6.5% (gap 0.5) -> 2024: 11.0% vs 6.0% (gap 5.0)
-  const widened = describeTwoGroupShift(0.07, 0.11, 0.065, 0.06);
-  assert.equal(widened.gapDirection, 'widened');
-  assert.equal(widened.groupAHigherNow, true);
 });
 
 test('erratumMatchesPlace scopes jurisdiction errata by county FIPS and measure domain', () => {
