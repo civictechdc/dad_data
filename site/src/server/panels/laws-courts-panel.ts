@@ -209,11 +209,15 @@ export async function buildLawsCourtsPanel(
   store: CoreStore,
   loadOptional: OptionalTableLoader = loadOptionalParquetTable,
 ): Promise<DataPanel | null> {
+  const readTable = (alias: string, columns: readonly string[]) =>
+    loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias)
+      ? Promise.resolve<Row[]>([])
+      : loadOptional(alias, [...columns]);
   const [lawRows, legRows, fjcRows, purcellRows] = await Promise.all([
-    loadOptional('law-in-force-master-panel', [...LAW_PANEL_COLUMNS]),
-    loadOptional('state-election-legislation', [...STATE_LEGISLATION_PANEL_COLUMNS]),
-    loadOptional('federal-voting-judges-summary', [...FJC_LATE_FILING_COLUMNS]),
-    loadOptional('purcell-litigation-cases', [...PURCELL_LITIGATION_COLUMNS]),
+    readTable('law-in-force-master-panel', LAW_PANEL_COLUMNS),
+    readTable('state-election-legislation', STATE_LEGISLATION_PANEL_COLUMNS),
+    readTable('federal-voting-judges-summary', FJC_LATE_FILING_COLUMNS),
+    readTable('purcell-litigation-cases', PURCELL_LITIGATION_COLUMNS),
   ]);
   const cycle = pickCycle(store, lawRows, legRows, fjcRows);
   if (!cycle) return null;

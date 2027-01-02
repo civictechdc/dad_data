@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CoreStore } from '../core-store.js';
 import type { OptionalTableLoader } from '../bench-context.js';
+import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
 import {
   buildLawsCourtsPanel,
   FJC_LATE_FILING_COLUMNS,
@@ -157,6 +158,7 @@ test('separates enacted vs introduced bills, excludes US Congress and territorie
   assert.match(panel.text, /Georgia \(10\)/);
   assert.match(panel.text, /1 case text mentioning the Purcell rule \(Arizona\)/);
   assert.doesNotMatch(`${panel.text} ${panel.note}`, /\bcaused\b|\brestrictiveness\b|\bNaN\b|\bundefined\b/i);
+  assert.doesNotMatch(JSON.stringify(panel), /NaN|undefined|null|No years/);
 });
 
 test('marks absent FJC and Purcell tables as Not recorded instead of coercing to zero', async () => {
@@ -176,6 +178,7 @@ test('marks absent FJC and Purcell tables as Not recorded instead of coercing to
     assert.equal(nc[idx]!.text, 'Not recorded');
     assert.equal(nc[idx]!.missing, true);
   }
+  assert.doesNotMatch(JSON.stringify(panel), /NaN|undefined|null|No years/);
 });
 
 test('falls back cleanly when law-in-force-master-panel is absent and notes off-table FJC leader', async () => {
@@ -221,4 +224,24 @@ test('falls back cleanly when law-in-force-master-panel is absent and notes off-
   assert.equal(fjcOnly.table!.rows[0]![0]!.text, 'Georgia');
   assert.equal(fjcOnly.table!.rows[0]![1]!.text, 'Not recorded');
   assert.equal(fjcOnly.table!.rows[0]![4]!.text, '4');
+  assert.doesNotMatch(JSON.stringify(fjcOnly), /NaN|undefined|null|No years/);
+});
+
+test('issues zero network fetches when default loader runs against a catalog missing the aliases', async () => {
+  let fetches = 0;
+  clearDdkCacheForTest();
+  configureDdkClientForTest({
+    fetchFn: async () => {
+      fetches += 1;
+      throw new Error('unexpected network fetch');
+    },
+  });
+  try {
+    const emptyCatalogStore = { ...makeStore(2024), catalog: { tableMap: new Map() } } as unknown as CoreStore;
+    assert.equal(await buildLawsCourtsPanel(emptyCatalogStore), null);
+    assert.equal(await buildLawsCourtsPanel(makeStore(2024)), null);
+    assert.equal(fetches, 0);
+  } finally {
+    clearDdkCacheForTest();
+  }
 });
