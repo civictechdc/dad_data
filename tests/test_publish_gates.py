@@ -412,3 +412,134 @@ def test_key_migration_unfiltered_changes_can_be_explicitly_accepted_and_still_f
     assert any(
         "unfiltered group changes" in line for line in run_check({"dim_state": missing_unfiltered})
     )
+
+
+def _pq_bytes(rows: list[dict[str, object]]) -> bytes:
+    buf = pa.BufferOutputStream()
+    pq.write_table(pa.Table.from_pylist(rows), buf)
+    return buf.getvalue().to_pybytes()
+
+
+def test_k11_unknown_schema_fails_closed_on_publish_gates() -> None:
+    import hashlib
+
+    raw = _pq_bytes([{"county_fips_2022": "37001", "some_metric": 42, "is_suppressed": False}])
+    digest = hashlib.sha256(raw).hexdigest()
+    for obj in ("sentinel_voter_churn_k11", "unlisted_counts_k11"):
+        table = {"contract_object": obj, "members": [{"remote_key": "r", "sha256": digest}]}
+        with pytest.raises(SystemExit, match="k11_unrecognized_grouped_schema"):
+            publish_gates.check_mail_disparities([table], {}, {"r": raw}.__getitem__)
+
+
+def test_external_hourly_companion_di_and_env_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    five_min = _pq_bytes(
+        [
+            {
+                "county_fips_2022": "12086",
+                "state_abbr": "FL",
+                "county_code": "DAD",
+                "county_name": "Miami-Dade",
+                "election_year": 2016,
+                "voting_date": "2016-11-04",
+                "polling_location": "Site A",
+                "bucket_5min_local": "10:00",
+                "bucket_hour_local": 10,
+                "after_7pm_flag": False,
+                "total_checkins": 20,
+                "after_7pm_checkins": 0,
+                "white_checkins_k11": None,
+                "black_checkins_k11": None,
+                "hispanic_checkins_k11": None,
+                "asian_other_unknown_checkins_k11": None,
+                "demographic_suppressed_flag": True,
+            },
+            {
+                "county_fips_2022": "12086",
+                "state_abbr": "FL",
+                "county_code": "DAD",
+                "county_name": "Miami-Dade",
+                "election_year": 2016,
+                "voting_date": "2016-11-04",
+                "polling_location": "Site B",
+                "bucket_5min_local": "10:00",
+                "bucket_hour_local": 10,
+                "after_7pm_flag": False,
+                "total_checkins": None,
+                "after_7pm_checkins": None,
+                "white_checkins_k11": None,
+                "black_checkins_k11": None,
+                "hispanic_checkins_k11": None,
+                "asian_other_unknown_checkins_k11": None,
+                "demographic_suppressed_flag": True,
+            },
+        ]
+    )
+    hourly_leak = tmp_path / "hourly_leak.parquet"
+    hourly_safe = tmp_path / "hourly_safe.parquet"
+    base_hr = {
+        "election_year": 2016,
+        "state_abbr": "FL",
+        "county_fips_2022": "12086",
+        "county_code": "DAD",
+        "county_name": "Miami-Dade",
+        "voting_date": "2016-11-04",
+        "bucket_hour_local": 10,
+        "n_polling_locations": 2,
+        "n_5min_buckets": 2,
+        "total_checkins": 35,
+        "after_7pm_checkins": 0,
+        "k_suppressed": False,
+        "suppression_kind": "none",
+        "demographic_suppressed": True,
+        "white_checkins_k11": None,
+        "black_checkins_k11": None,
+        "hispanic_checkins_k11": None,
+        "asian_other_unknown_checkins_k11": None,
+        "sqlite_county_year_total": None,
+    }
+    hourly_leak.write_bytes(_pq_bytes([base_hr]))
+    hourly_safe.write_bytes(_pq_bytes([base_hr | {"n_5min_buckets": 3}]))
+
+    entry = {
+        "contract_object": "fl_2012_2016_evid_5min_checkins",
+        "members": [{"remote_key": "r", "sha256": hashlib.sha256(five_min).hexdigest()}],
+    }
+
+    # Explicit DI catches cross-table leak and rejects missing companion file.
+    with pytest.raises(SystemExit, match="wide_k11_hourly_subtraction_leak"):
+        publish_gates.check_mail_disparities(
+            [entry],
+            {},
+            {"r": five_min}.__getitem__,
+            external_companions={"silver_fl_evid_hourly_checkins": hourly_leak},
+        )
+    with pytest.raises(SystemExit, match="missing or not a file"):
+        publish_gates.check_mail_disparities(
+            [entry],
+            {},
+            {"r": five_min}.__getitem__,
+            external_companions={"silver_fl_evid_hourly_checkins": tmp_path / "missing.parquet"},
+        )
+    # Safe companion passes.
+    publish_gates.check_mail_disparities(
+        [entry],
+        {},
+        {"r": five_min}.__getitem__,
+        external_companions={"silver_fl_evid_hourly_checkins": hourly_safe},
+    )
+
+    # Env fallback works when external_companions is omitted, fails closed when missing,
+    # and is overridden by explicit external_companions={}.
+    monkeypatch.setenv("DAD_SILVER_FL_EVID_HOURLY_PATH", str(hourly_leak))
+    with pytest.raises(SystemExit, match="wide_k11_hourly_subtraction_leak"):
+        publish_gates.check_mail_disparities([entry], {}, {"r": five_min}.__getitem__)
+    publish_gates.check_mail_disparities(
+        [entry], {}, {"r": five_min}.__getitem__, external_companions={}
+    )
+    monkeypatch.setenv("DAD_SILVER_FL_EVID_HOURLY_PATH", str(tmp_path / "missing.parquet"))
+    with pytest.raises(SystemExit, match="missing or not a file"):
+        publish_gates.check_mail_disparities([entry], {}, {"r": five_min}.__getitem__)

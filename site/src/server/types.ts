@@ -512,7 +512,6 @@ export interface QuestionDetailResponse {
       dateFiled: string;
       status: string;
       topics: string;
-      purcellMentioned: boolean;
       emergencyRelief: boolean;
       summary: string;
       /** Who wrote the summary, and their page about the case. Both empty when there is none. */

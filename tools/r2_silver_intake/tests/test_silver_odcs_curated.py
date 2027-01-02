@@ -692,13 +692,18 @@ def test_p1_1_fl_evid_county_year_complementary_and_gate_hardening(tmp_path: Pat
     by_dh = {(r["voting_date"], r["bucket_hour_local"]): r for r in rows}
     assert by_dh[("2016-10-24", 7)]["k_suppressed"] is True
     assert by_dh[("2016-10-24", 7)]["n_5min_buckets"] is None
-    # Hour 19 had after_7pm_checkins=4 (in [1, 10]), so after_7pm_checkins MUST stay NULL!
-    assert by_dh[("2016-10-25", 19)]["k_suppressed"] is False
+    # Hour 19 had after_7pm_checkins=4 (in [1, 10]); suppress whole row (no partial null).
+    assert by_dh[("2016-10-25", 19)]["k_suppressed"] is True
+    assert by_dh[("2016-10-25", 19)]["total_checkins"] is None
     assert by_dh[("2016-10-25", 19)]["after_7pm_checkins"] is None
+    assert by_dh[("2016-10-25", 19)]["n_5min_buckets"] is None
+    assert by_dh[("2016-10-25", 9)]["k_suppressed"] is False
+    assert by_dh[("2016-10-25", 9)]["total_checkins"] == 80
+    assert by_dh[("2016-10-25", 9)]["after_7pm_checkins"] == 0
 
     # Validator negative controls: after_7pm_checkins=4, non-null n_5min_buckets, n_sup=1.
     bad_rows = [dict(r) for r in rows]
-    bad_rows[-1]["after_7pm_checkins"] = 4
+    bad_rows[2]["after_7pm_checkins"] = 4
     bad_pq = tmp_path / "bad_a7.parquet"
     pq.write_table(pa.Table.from_pylist(bad_rows, schema=FL_EVID_HOURLY_CHECKINS_SCHEMA), bad_pq)
     with pytest.raises(ValueError, match="after_7pm_checkins"):
@@ -724,6 +729,118 @@ def test_p1_1_fl_evid_county_year_complementary_and_gate_hardening(tmp_path: Pat
     )
     with pytest.raises(ValueError, match="n_sup=1"):
         validate_curated_topic_parquet("silver_fl_evid_hourly_checkins", bad_nsup_pq)
+
+
+def test_v510_fl_evid_hourly_single_race_pigeonhole_and_joint_gate(tmp_path: Path) -> None:
+    """V5-10-B2: block 100% single-race, null pigeonhole n_5min_buckets, pass joint k11 gate."""
+    from r2_silver_intake.cli.sanitize_fl_evid_5min import sanitize_fl_evid_5min
+    from r2_silver_intake.k11_wide_gate import check_wide_k11_disclosure
+
+    ev5 = _write_pq(
+        tmp_path / "evid_v510.parquet",
+        {
+            "county_fips_2022": ["12001"] * 4,
+            "state_abbr": ["FL"] * 4,
+            "county_code": ["ALA"] * 4,
+            "county_name": ["Alachua County"] * 4,
+            "election_year": [2016] * 4,
+            "voting_date": ["2016-10-24"] * 4,
+            "polling_location": ["A", "B", "A", "B"],
+            "bucket_5min_local": ["08:00", "08:00", "09:00", "09:00"],
+            "bucket_hour_local": [8, 8, 9, 9],
+            "after_7pm_flag": [False, False, False, False],
+            # Hour 8: pigeonhole 6 + 6 = 12 with n_5m=2 (12 - 1 == 11 <= 11) -> n_5min_buckets=None!
+            # Hour 9: 100% single-race (24, 0, 0, 0) -> demographic_suppressed=True!
+            "total_checkins": [6, 6, 12, 12],
+            "after_7pm_checkins": [0, 0, 0, 0],
+            "white_checkins_k11": [None, None, 12, 12],
+            "black_checkins_k11": [None, None, 0, 0],
+            "hispanic_checkins_k11": [None, None, 0, 0],
+            "asian_other_unknown_checkins_k11": [None, None, 0, 0],
+            "demographic_suppressed_flag": [True, True, False, False],
+        },
+    )
+    evsq = _write_pq(
+        tmp_path / "evid_sq_v510.parquet",
+        {
+            "source_r2_key": ["raw/fl/evid.sqlite3"],
+            "source_sha256": ["a" * 64],
+            "source_table": ["evid"],
+            "county": ["ALA"],
+            "location_or_precinct": ["A"],
+            "election_label": ["2016"],
+            "time_bucket_5min": ["2000-01-01 08:00:00"],
+            "status_label": [""],
+            "checkin_count": [36],
+        },
+    )
+    ev_hr = tmp_path / "silver_fl_evid_hourly_checkins.parquet"
+    build_fl_evid_hourly_checkins(ev5, evsq, ev_hr)
+    by_hr = {r["bucket_hour_local"]: r for r in pq.read_table(ev_hr).to_pylist()}
+    assert by_hr[8]["k_suppressed"] is False
+    assert by_hr[8]["total_checkins"] == 12
+    assert by_hr[8]["n_5min_buckets"] is None
+    assert by_hr[9]["k_suppressed"] is False
+    assert by_hr[9]["demographic_suppressed"] is True
+    assert by_hr[9]["white_checkins_k11"] is None
+    assert by_hr[9]["n_5min_buckets"] == 2
+
+    san5 = tmp_path / "san5.parquet"
+    receipt = sanitize_fl_evid_5min(ev5, san5, hourly_parquet=ev_hr)
+    assert receipt["gate_passed"] is True
+    assert receipt["output_rows"] == 2
+    assert receipt["output_demo_unsuppressed_rows"] == 0
+    with pq.ParquetFile(san5) as pf, pq.ParquetFile(ev_hr) as hpf:
+        assert check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True) == (
+            True,
+            "",
+            "",
+        )
+
+    # Bonus: Pass 2 county-year exact-pin (day1=5 + day2=7 -> rem=12, n_sup=2) suppresses day3=20.
+    ev_cy = _write_pq(
+        tmp_path / "evid_cy_pin.parquet",
+        {
+            "county_fips_2022": ["12001"] * 4,
+            "state_abbr": ["FL"] * 4,
+            "county_code": ["ALA"] * 4,
+            "county_name": ["Alachua County"] * 4,
+            "election_year": [2016] * 4,
+            "voting_date": ["2016-10-24", "2016-10-25", "2016-10-26", "2016-10-27"],
+            "polling_location": ["A"] * 4,
+            "bucket_5min_local": ["08:00"] * 4,
+            "bucket_hour_local": [8, 8, 8, 8],
+            "after_7pm_flag": [False] * 4,
+            "total_checkins": [5, 7, 20, 40],
+            "after_7pm_checkins": [0] * 4,
+            "white_checkins_k11": [None] * 4,
+            "black_checkins_k11": [None] * 4,
+            "hispanic_checkins_k11": [None] * 4,
+            "asian_other_unknown_checkins_k11": [None] * 4,
+            "demographic_suppressed_flag": [True] * 4,
+        },
+    )
+    evsq_cy = _write_pq(
+        tmp_path / "evid_sq_cy.parquet",
+        {
+            "source_r2_key": ["raw/fl/evid.sqlite3"],
+            "source_sha256": ["a" * 64],
+            "source_table": ["evid"],
+            "county": ["ALA"],
+            "location_or_precinct": ["A"],
+            "election_label": ["2016"],
+            "time_bucket_5min": ["2000-01-01 08:00:00"],
+            "status_label": [""],
+            "checkin_count": [72],
+        },
+    )
+    ev_cy_out = tmp_path / "silver_fl_evid_hourly_cy.parquet"
+    build_fl_evid_hourly_checkins(ev_cy, evsq_cy, ev_cy_out)
+    cy_by_date = {r["voting_date"]: r for r in pq.read_table(ev_cy_out).to_pylist()}
+    assert cy_by_date["2016-10-24"]["k_suppressed"] is True
+    assert cy_by_date["2016-10-25"]["k_suppressed"] is True
+    assert cy_by_date["2016-10-26"]["k_suppressed"] is True
+    assert cy_by_date["2016-10-27"]["k_suppressed"] is False
 
 
 def test_p2_exact_duplicate_columns_and_heterogeneous_failed_rule_count(tmp_path: Path) -> None:

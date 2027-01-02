@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
 import { percent } from '../../percent';
 import { countyPath, statePath } from '../../places';
-import { joinWords } from '../../server/narrative';
+import { countOf, joinWords } from '../../server/narrative';
 import {
   ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lateByDistance, lookupZipMailExposure,
   type Act1MailEssayInput, type Act1MailEssayModel, type Act2VoterRollInput, type Act2VoterRollModel,
@@ -175,6 +175,16 @@ function NorthCarolina({ model }: { model: Act1MailEssayModel }) {
   );
 }
 
+function missingRepeatPhrase(
+  group: NonNullable<Act1MailEssayModel['nationalNoCureSummary']>['withoutFix'],
+  withRejected = false,
+): string {
+  const counties = `${countOf(group.missingRepeats, 'county', 'counties')}${withRejected ? ' with rejected ballots' : ''}`;
+  return group.missingRepeats > 0 && group.missingRepeatReturnedShare !== null
+    ? `${counties} (${pct(group.missingRepeatReturnedShare)} of returned ballots)`
+    : counties;
+}
+
 export interface MailEssayAct1Props {
   readonly input: Act1MailEssayInput;
   readonly initialZipQuery?: string;
@@ -200,6 +210,13 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
             {' '}With that option, {count(national.withFix.matchedCount)} of {count(national.withFix.totalCount)} reported both
             ({count(national.withFix.numerator)} out of {count(national.withFix.denominator)}).
           </p>
+          {model.showsAdjustedRejectionRates && <p className={detail}>
+            The adjusted rates remove only second ballots that offices reported:
+            {' '}{count(national.withoutFix.repeats)} in states without a rule to fix problems and {count(national.withFix.repeats)} in states with one.
+            {national.withoutFix.missingRepeats + national.withFix.missingRepeats > 0
+              ? ` Repeat counts were missing for ${missingRepeatPhrase(national.withoutFix, true)} in states without a rule and ${missingRepeatPhrase(national.withFix)} in states with one.`
+              : ' Every county with rejected ballots in both groups reported a repeat count.'}
+          </p>}
           {national.uncuredShare !== null && <p className={detail}>
             In {count(national.cureReportingCounties)} counties that reported both counts, voters had
             {' '}{count(national.offeredCures)} chances to fix a ballot problem. {pct(national.uncuredShare)} remained unresolved.

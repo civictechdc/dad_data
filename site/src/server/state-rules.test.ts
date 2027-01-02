@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { formatPolicyRuleValue } from './analytics.js';
 import { isSameKindOfElection, kindOfElection } from './election-kind.js';
 import { byChecks } from './finding-rules.js';
 import { paperlessThenAndNow } from './question-pages.js';
@@ -98,6 +99,26 @@ test('days-only changes to mail ballot deadline and cure window ignore ended, en
   const curePanel = new Map([['2024:NH', law], ['2026:NH', { ...law, tpm_mail_cure_days: 6 }]]);
   const endedCure = { ...event('c-1', 'notice_and_cure', '2026-01-01', 'mail_cure'), end_date: '2026-08-01', ends_kind: 'stayed' };
   assert.equal(sinceOf(history({ lawPanelByStateYear: curePanel, lawEvents: [endedCure] }), 'Fixing a mail ballot problem'), undefined);
+});
+
+test('0-day Election Day cure deadlines format explicitly and are not dropped as falsy when tightened', () => {
+  assert.equal(formatPolicyRuleValue('notice_and_cure', 0, 'mail_cure'), 'Voters are told and can fix it, by Election Day');
+  assert.equal(formatPolicyRuleValue('notice_and_cure', '0', 'mail_cure'), 'Voters are told and can fix it, by Election Day');
+  assert.equal(formatPolicyRuleValue('notice_and_cure', null, 'mail_cure'), 'Voters are told and can fix it');
+  assert.equal(formatPolicyRuleValue('notice_and_cure', 3, 'mail_cure'), 'Voters are told and can fix it, until 3 days after Election Day');
+  assert.equal(formatPolicyRuleValue('postmark_grace', 0, 'mail_receipt_deadline'), 'Can arrive after Election Day if mailed on time');
+
+  const panel = new Map([['2024:NH', law], ['2026:NH', { ...law, tpm_mail_cure_days: 0 }]]);
+  const lawEvents = [event('a', 'notice_and_cure', '2025-07-01', 'mail_cure')];
+  assert.equal(
+    sinceOf(history({ lawPanelByStateYear: panel, lawEvents }), 'Fixing a mail ballot problem'),
+    'Changed by the 2026 election: Voters are told and can fix it, by Election Day',
+  );
+  const rules2026 = rulesOfState(history({ lawPanelByStateYear: panel, lawEvents }), 'NH', 2026, '2026-12-29');
+  assert.equal(rules2026.find((r) => r.label === 'Fixing a mail ballot problem')?.value, 'Voters are told and can fix it, by Election Day');
+  // Null later days still omits the days-only change note.
+  const nullLaterPanel = new Map<string, Record<string, unknown>>([['2024:NH', law], ['2026:NH', { ...law, tpm_mail_cure_days: null }]]);
+  assert.equal(sinceOf(history({ lawPanelByStateYear: nullLaterPanel, lawEvents }), 'Fixing a mail ballot problem'), undefined);
 });
 
 test('a presidential year is only ever compared with presidential years', () => {

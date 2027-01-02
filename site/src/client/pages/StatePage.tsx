@@ -66,9 +66,10 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
     setSearchParams(sp);
   };
 
+  const activeMeasure = data.measures.find((measure) => measure.key === data.measureKey && measure.value !== null);
   const explanations = [...new Set([
     ...voteCountExplanation(data.auditability),
-    ...possibleExplanations(data.measures.some((measure) => measure.key === data.measureKey && measure.value !== null) ? data.measureKey : ''),
+    ...(activeMeasure ? possibleExplanations(activeMeasure.key, undefined, activeMeasure.value) : []),
     ...(data.unusual?.explanations ?? []),
     ...(data.unusualTotal?.explanations ?? []),
   ])];

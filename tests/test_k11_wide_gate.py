@@ -284,7 +284,7 @@ def test_wide_k11_gate_scans_all_row_groups_and_accepts_safe_multi_race() -> Non
             [_hourly_row(n_5min_buckets=3, total_checkins=31)],
             False,
         ),
-        # residual=12 with n_hidden=2 gives residual - (n_hidden - 1) = 11 >= 11 -> passes.
+        # residual=12 with n_hidden=2 gives residual - (n_hidden - 1) = 11 <= 11 (exact-pin) -> fails.
         (
             [
                 _evid_row(polling_location="A", total_checkins=20),
@@ -292,6 +292,16 @@ def test_wide_k11_gate_scans_all_row_groups_and_accepts_safe_multi_race() -> Non
                 _evid_row(polling_location="C", total_checkins=None, after_7pm_checkins=None),
             ],
             [_hourly_row(n_5min_buckets=3, total_checkins=32)],
+            False,
+        ),
+        # residual=13 with n_hidden=2 gives residual - (n_hidden - 1) = 12 > 11 -> passes.
+        (
+            [
+                _evid_row(polling_location="A", total_checkins=20),
+                _evid_row(polling_location="B", total_checkins=None, after_7pm_checkins=None),
+                _evid_row(polling_location="C", total_checkins=None, after_7pm_checkins=None),
+            ],
+            [_hourly_row(n_5min_buckets=3, total_checkins=33)],
             True,
         ),
         # Row-dropping attack: hourly n_5min_buckets=3 vs 2 rows present leaks 15.
@@ -611,3 +621,422 @@ def test_publish_gates_auto_detects_unlisted_grouped_k11_suffix() -> None:
     )
     with pytest.raises(SystemExit, match="single_group_stratum_disclosure"):
         _run_gate([_table_entry("future_grouped_counts_k11", single)])
+
+
+def test_wide_k11_gate_hourly_demographic_closure_and_unmasking() -> None:
+    base_5m = [
+        _evid_row(
+            polling_location="A",
+            total_checkins=24,
+            white_checkins_k11=13,
+            black_checkins_k11=0,
+            hispanic_checkins_k11=11,
+            asian_other_unknown_checkins_k11=0,
+            demographic_suppressed_flag=False,
+        ),
+        _evid_row(polling_location="B", total_checkins=None, after_7pm_checkins=None),
+        _evid_row(polling_location="C", total_checkins=None, after_7pm_checkins=None),
+    ]
+    # Exact-pin demographic residual: white 25 - 13 = 12 across 2 hidden -> 12 - 1 == 11 -> FAIL.
+    hr_exact_pin = [
+        _hourly_row(
+            n_5min_buckets=3,
+            total_checkins=50,
+            after_7pm_checkins=0,
+            demographic_suppressed=False,
+            white_checkins_k11=25,
+            black_checkins_k11=0,
+            hispanic_checkins_k11=25,
+            asian_other_unknown_checkins_k11=0,
+        )
+    ]
+    with _open_pf(_parquet_bytes(base_5m)) as pf, _open_pf(_parquet_bytes(hr_exact_pin)) as hpf:
+        ok, reason, detail = check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True)
+    assert not ok
+    assert reason == "wide_k11_hourly_subtraction_leak"
+    assert "demo_hour_leaks=1" in detail
+
+    # Suppressed hourly demographic unmasked by non-null 5-min demographic counts -> FAIL.
+    hr_sup_demo = [
+        _hourly_row(
+            n_5min_buckets=3,
+            total_checkins=50,
+            after_7pm_checkins=0,
+            demographic_suppressed=True,
+            white_checkins_k11=None,
+            black_checkins_k11=None,
+            hispanic_checkins_k11=None,
+            asian_other_unknown_checkins_k11=None,
+        )
+    ]
+    with _open_pf(_parquet_bytes(base_5m)) as pf, _open_pf(_parquet_bytes(hr_sup_demo)) as hpf:
+        ok, reason, detail = check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True)
+    assert not ok
+    assert reason == "wide_k11_hourly_subtraction_leak"
+    assert "suppressed_demo_hour_unmasking=1" in detail
+
+    # Safe residual slack (>= 12 after subtracting n_hid - 1) passes cleanly.
+    hr_safe = [
+        _hourly_row(
+            n_5min_buckets=3,
+            total_checkins=50,
+            after_7pm_checkins=0,
+            demographic_suppressed=False,
+            white_checkins_k11=26,
+            black_checkins_k11=0,
+            hispanic_checkins_k11=24,
+            asian_other_unknown_checkins_k11=0,
+        )
+    ]
+    with _open_pf(_parquet_bytes(base_5m)) as pf, _open_pf(_parquet_bytes(hr_safe)) as hpf:
+        assert check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True) == (
+            True,
+            "",
+            "",
+        )
+
+    # Small unsuppressed hourly demographic count fails unverifiable hourly join.
+    hr_small_demo = [
+        _hourly_row(
+            n_5min_buckets=3,
+            total_checkins=50,
+            after_7pm_checkins=0,
+            demographic_suppressed=False,
+            white_checkins_k11=26,
+            black_checkins_k11=5,
+            hispanic_checkins_k11=19,
+            asian_other_unknown_checkins_k11=0,
+        )
+    ]
+    with _open_pf(_parquet_bytes(base_5m)) as pf, _open_pf(_parquet_bytes(hr_small_demo)) as hpf:
+        ok, reason, detail = check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True)
+    assert not ok
+    assert reason == "wide_k11_unverifiable_hourly_join"
+    assert "unsuppressed_hourly_small_demographic" in detail
+
+
+def test_sentinel_voter_churn_exact_pin_rejected_and_safe_slack_passes() -> None:
+    def _churn_rows(ov_total: int) -> list[dict[str, Any]]:
+        common = {
+            "county_fips_2022": "37003",
+            "State_Abbr": "NC",
+            "snapshot_t0_date": "2024-11-05",
+            "snapshot_t1_date": "2026-12-14",
+            "eric_status": "never_eric",
+            "cohort_group": "t0_panel",
+            "status_transition": "inactive_to_inactive",
+        }
+        return [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": ov_total,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "18-19",
+                "voter_count": ov_total - 12 if ov_total == 683 else ov_total - 13,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "20-24",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "25-29",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+        ]
+
+    # Exact-pin: rem=12 across n_sup=2 -> 12 - (2 - 1) == 11 -> REJECTED.
+    bad = _parquet_bytes(_churn_rows(683))
+    with pytest.raises(SystemExit, match="exact_pin_margin_slack_disclosure"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", bad)])
+
+    # Safe slack: rem=13 across n_sup=2 -> 13 - (2 - 1) == 12 > 11 -> PASSES.
+    good = _parquet_bytes(_churn_rows(684))
+    _run_gate([_table_entry("sentinel_voter_churn_k11", good)])
+
+
+def test_grouped_k11_blocker1_major3_and_suppressed_hourly_non_null() -> None:
+    common = {
+        "county_fips_2022": "37003",
+        "State_Abbr": "NC",
+        "snapshot_t0_date": "2024-11-05",
+        "snapshot_t1_date": "2026-12-14",
+        "eric_status": "never_eric",
+        "cohort_group": "t0_panel",
+        "status_transition": "inactive_to_inactive",
+    }
+
+    # 1a. Unknown numeric count column (n_voters) with stratification_dim -> REJECTED.
+    unk_dim = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "n_voters": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "18-19",
+                "n_voters": 38,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "20-24",
+                "n_voters": None,
+                "is_suppressed": True,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "25-29",
+                "n_voters": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="k11_unrecognized_grouped_schema"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", unk_dim)])
+
+    # 1b. Unknown numeric count column (n_voters) without stratification_dim -> REJECTED.
+    unk_plain = _parquet_bytes(
+        [
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race_group": "white",
+                "n_voters": 38,
+                "is_suppressed": False,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race_group": "black",
+                "n_voters": None,
+                "is_suppressed": True,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race_group": "hispanic",
+                "n_voters": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="k11_unrecognized_grouped_schema"):
+        _run_gate([_table_entry("unknown_counts_k11", unk_plain)])
+
+    # 1c. Unsuppressed small base count (voter_count=5) -> REJECTED.
+    small_unsup = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "WHITE",
+                "voter_count": 45,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "BLACK",
+                "voter_count": 5,
+                "is_suppressed": False,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="grouped_small_count_below_k11"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", small_unsup)])
+
+    # 1d. Suppressed row leaking non-null voter_count=5 -> REJECTED.
+    sup_leak = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "BLACK",
+                "voter_count": 5,
+                "is_suppressed": True,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "HISPANIC",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="suppressed_non_null_base_count"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", sup_leak)])
+
+    # 1e. Unsuppressed overall row with voter_count=None -> REJECTED.
+    null_overall = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": None,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "BLACK",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+            common
+            | {
+                "stratification_dim": "self_reported_race",
+                "stratum_value": "HISPANIC",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="k11_unverifiable_strata"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", null_overall)])
+
+    # 3a. Non-stratification_dim ALL label exact-pin (50 - 38 = 12, n_sup=2) -> REJECTED.
+    all_label_pin = _parquet_bytes(
+        [
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race": "white",
+                "voter_count": 38,
+                "is_suppressed": False,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race": "black",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+            {
+                "county_fips_2022": "37003",
+                "Year": 2024,
+                "race": "hispanic",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="exact_pin_margin_slack_disclosure"):
+        _run_gate([_table_entry("race_summary_k11", all_label_pin)])
+
+    # 3b. Sole ALL_SUPPRESSED whole-stratum rollover under stratification_dim -> PASSES.
+    sole_rollover = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "ALL_SUPPRESSED",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+        ]
+    )
+    _run_gate([_table_entry("sentinel_voter_churn_k11", sole_rollover)])
+
+    # 3c. Partial rollover (ALL_SUPPRESSED + visible real sibling) -> REJECTED.
+    partial_rollover = _parquet_bytes(
+        [
+            common
+            | {
+                "stratification_dim": "overall",
+                "stratum_value": "ALL",
+                "voter_count": 50,
+                "is_suppressed": False,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "ALL_SUPPRESSED",
+                "voter_count": None,
+                "is_suppressed": True,
+            },
+            common
+            | {
+                "stratification_dim": "age_band_5yr",
+                "stratum_value": "18-19",
+                "voter_count": 30,
+                "is_suppressed": False,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="exact_pin_margin_slack_disclosure"):
+        _run_gate([_table_entry("sentinel_voter_churn_k11", partial_rollover)])
+
+    # 5. Suppressed hourly row leaking non-null count/bucket -> REJECTED.
+    raw5 = _parquet_bytes([_evid_row(total_checkins=None, after_7pm_checkins=None)])
+    for leak_field in (
+        {"total_checkins": 24},
+        {"after_7pm_checkins": 12},
+        {"n_5min_buckets": 2},
+    ):
+        bad_hr = _parquet_bytes(
+            [
+                _hourly_row(
+                    n_5min_buckets=None,
+                    total_checkins=None,
+                    after_7pm_checkins=None,
+                    k_suppressed=True,
+                    suppression_kind="k11_suppressed",
+                )
+                | leak_field
+            ]
+        )
+        with _open_pf(raw5) as pf, _open_pf(bad_hr) as hpf:
+            ok, reason, detail = check_wide_k11_disclosure(pf, hourly_pf=hpf)
+        assert not ok
+        assert reason == "wide_k11_unverifiable_hourly_join"
+        assert "suppressed_hourly_non_null_count" in detail

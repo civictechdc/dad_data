@@ -172,8 +172,41 @@ test('a pattern is shown on every state it names, and the lowest state says wher
 test('topics without a finding say so plainly, and the first lines answer their question', async () => {
   const topics = (await getHomeSummary()).topics;
   for (const slug of ['money', 'equal-access']) assert.equal(topics.find((t) => t.slug === slug)!.leadsLine, 'See what the records show');
-  assert.match((await getTopicDetail('mail-voting'))!.plainIntro, /^Nearly all the ones sent back did\. In 2024, about [\d,]+,000, or 1\.\d in every 100, were rejected in the [\d,]+ counties that reported, plus Alaska's statewide report\./);
+  assert.match((await getTopicDetail('mail-voting'))!.plainIntro, /^Nearly all the ones sent back did\. In 2024, about [\d,]+,000, or 1\.\d in every 100, were rejected in the [\d,]+ counties with usable numbers, plus Alaska's statewide report\./);
   assert.match((await getTopicDetail('polling-places'))!.plainIntro, /^In the typical state, voters waited about \d+ minutes on average/);
+});
+
+test('national KPIs separate territories from conflicting filings and keep polling-place typos out of visible copy', async () => {
+  const [polling, votes, mail, rolls] = await Promise.all([
+    getTopicDetail('polling-places'),
+    getTopicDetail('votes'),
+    getTopicDetail('mail-voting'),
+    getTopicDetail('voter-rolls'),
+  ]);
+  const pollKpi = polling!.kpis.find((k) => k.label === 'Polling places open')!;
+  assert.notEqual(pollKpi.value, '94,936');
+  assert.match(pollKpi.detail, /^On Election Day 2024, in [\d,]+ counties with a usable number$/);
+  assert.doesNotMatch(pollKpi.detail, /94,936|All offices together/i);
+  assert.match(pollKpi.technical, /usable county sum.*Crawford County, AR's 6,336.*Alaska's statewide 412.*territories 1,328.*raw filings across all offices: 94,936.*87,736/);
+
+  const provKpi = votes!.kpis.find((k) => k.label === 'Provisional ballots rejected')!;
+  assert.match(provKpi.detail, /in 50 states and D\.C\., 2024\. Adding the territories brings the raw federal survey to .+ rejected\.$/);
+  assert.doesNotMatch(provKpi.detail, /usable numbers|conflicting filings/i);
+  assert.match(provKpi.technical, /50 states and D\.C\. usable: [\d,]+; 50 states and D\.C\. raw: [\d,]+; territories: [\d,]+; all offices as filed: [\d,]+$/);
+
+  const ballotsKpi = votes!.kpis.find((k) => k.label === 'Ballots cast')!;
+  assert.match(ballotsKpi.detail, /from the offices with usable numbers, 2024\. The raw federal survey totals .+ ballots, including conflicting filings and the territories\.$/);
+
+  const mailSentKpi = mail!.kpis.find((k) => k.label === 'Mail ballots sent back')!;
+  assert.match(mailSentKpi.detail, /The raw federal survey totals .+ mail ballots sent back, including conflicting filings and the territories\.$/);
+  assert.match(mailSentKpi.technical, /where C9a was also usable\); 50 states and D\.C\. usable:/);
+
+  const mailRejKpi = mail!.kpis.find((k) => k.label === 'Mail ballots rejected')!;
+  assert.match(mailRejKpi.detail, /The raw federal survey totals .+ mail ballots rejected, including conflicting filings and the territories\.$/);
+
+  const removedKpi = rolls!.kpis.find((k) => k.label === 'People taken off the list')!;
+  assert.match(removedKpi.detail, /Adding the territories and conflicting filings brings the raw federal survey to .+ removals\.$/);
+  assert.match(removedKpi.technical, /50 states and D\.C\. usable: [\d,]+; 50 states and D\.C\. raw: [\d,]+; territories: [\d,]+; all offices as filed: [\d,]+$/);
 });
 
 test('two rates in one sentence use the same base', () => {
@@ -257,4 +290,13 @@ test('the two numbers of a finding give the "times" of its headline when divided
     checked++;
   }
   assert.ok(checked >= 4, `checked ${checked}`);
+});
+
+test('the front page and the page on laws count the same changed rules, and a court made only some of the changes on record', async () => {
+  const { topics } = await getHomeSummary();
+  const laws = (await getTopicDetail('laws'))!;
+  const [, changed, from, to] = /^(\d+) voting rules changed from (\d{4}) to (\d{4})$/.exec(topics.find((t) => t.slug === 'laws')!.leadsLine)!;
+  assert.ok(laws.plainIntro.startsWith(`Between the ${from} and ${to} elections, ${changed} voting rules changed in `));
+  const [onRecord, byCourt] = ['Rule changes on record', 'Changes made by a court'].map((label) => Number(laws.kpis.find((k) => k.label === label)!.value.replaceAll(',', '')));
+  assert.ok(byCourt! > 0 && byCourt! < onRecord!);
 });
