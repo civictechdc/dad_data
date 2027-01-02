@@ -1680,7 +1680,7 @@
   },
   "wi_md_or_az_mail_returns_2024_2026": {
     "title": "Mail ballots returned in four states",
-    "description": "Mail ballots sent and returned in Wisconsin, Maryland, Oregon and Maricopa County, Arizona, for 2024 and 2026. States report at different times and in different ways.",
+    "description": "Mail ballots sent and returned in Wisconsin, Maryland, Oregon and Maricopa County, Arizona, in 2024 and 2026. For Oregon it has earlier elections too, from 2000 on. States report at different times and in different ways.",
     "row_meaning": "One place, and party where reported, on one report date.",
     "limitations": [
       "The feeds measure different things: some by county, some by day, some for the whole state. Compare a place only with itself.",
