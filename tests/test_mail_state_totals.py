@@ -15,7 +15,7 @@ CONTRACT = json.loads((ROOT / "answers/contracts/mail_ballot_state_totals.json")
 RULES = {rule["id"]: rule["query"] for rule in CONTRACT["schema"][0]["quality"]}
 
 SHOWN = (1000, 800, 750, 50, True)
-HIDDEN = (None, None, None, None, True)
+HIDDEN = (None, None, None, None, None)
 COUNTS = ("ballots_sent", "ballots_returned", "ballots_counted", "ballots_rejected")
 
 
@@ -47,12 +47,9 @@ def totals(
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, election_date VARCHAR,
               mail_channel VARCHAR, issuance_regime VARCHAR, source_dataset_id VARCHAR,
               county_fips_2022 VARCHAR, funnel_identity_ok BOOLEAN,
-              stage_1_requested BIGINT, stage_2_issued BIGINT,
               stage_3_mailed BIGINT, stage_4_returned BIGINT, stage_5_flagged_defect BIGINT,
               stage_6a_cured_accepted BIGINT, stage_6b_substituted_in_person BIGINT,
-              stage_7_counted BIGINT, stage_8_rejected_total BIGINT,
-              arrival_share_by_t7 DOUBLE, arrival_share_by_t3 DOUBLE, arrival_share_by_t1 DOUBLE,
-              arrival_share_by_t0 DOUBLE, arrival_share_post_t0 DOUBLE
+              stage_7_counted BIGINT, stage_8_rejected_total BIGINT
             );
             CREATE TABLE mail_ballots_by_status (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
@@ -68,13 +65,7 @@ def totals(
             m, r, c, j, flagged, cured, sub, fits = _unpack_county(county)
             con.execute(
                 """
-                INSERT INTO mail_lifecycle_funnel_7state (
-                  "State_Abbr", "Year", election_id, election_date, mail_channel,
-                  issuance_regime, source_dataset_id, county_fips_2022, funnel_identity_ok,
-                  stage_3_mailed, stage_4_returned, stage_5_flagged_defect,
-                  stage_6a_cured_accepted, stage_6b_substituted_in_person,
-                  stage_7_counted, stage_8_rejected_total
-                )
+                INSERT INTO mail_lifecycle_funnel_7state
                 VALUES (?, 2026, '2026_general', '2026-11-03', 'domestic_mail',
                         'no_excuse_absentee', 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
@@ -116,14 +107,10 @@ def _rule_violations(
         con.execute("""
             CREATE TABLE mail_lifecycle_funnel_7state (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
-              funnel_identity_ok BOOLEAN,
-              stage_1_requested BIGINT, stage_2_issued BIGINT,
-              stage_3_mailed BIGINT, stage_4_returned BIGINT,
+              funnel_identity_ok BOOLEAN, stage_3_mailed BIGINT, stage_4_returned BIGINT,
               stage_5_flagged_defect BIGINT, stage_6a_cured_accepted BIGINT,
               stage_6b_substituted_in_person BIGINT, stage_7_counted BIGINT,
-              stage_8_rejected_total BIGINT,
-              arrival_share_by_t7 DOUBLE, arrival_share_by_t3 DOUBLE, arrival_share_by_t1 DOUBLE,
-              arrival_share_by_t0 DOUBLE, arrival_share_post_t0 DOUBLE
+              stage_8_rejected_total BIGINT
             );
             CREATE TABLE answer (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
@@ -135,12 +122,7 @@ def _rule_violations(
         for county in counties:
             m, r, c, j, flagged, cured, sub, fits = _unpack_county(county)
             con.execute(
-                "INSERT INTO mail_lifecycle_funnel_7state ("
-                '"State_Abbr", "Year", election_id, mail_channel, funnel_identity_ok, '
-                "stage_3_mailed, stage_4_returned, stage_5_flagged_defect, "
-                "stage_6a_cured_accepted, stage_6b_substituted_in_person, "
-                "stage_7_counted, stage_8_rejected_total"
-                ") VALUES ('GA', 2026, 'e', 'm', ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO mail_lifecycle_funnel_7state VALUES ('GA', 2026, 'e', 'm', ?, ?, ?, ?, ?, ?, ?, ?)",
                 [fits, m, r, flagged, cured, sub, c, j],
             )
         con.execute(
@@ -423,12 +405,9 @@ def test_blocker6_nc_upstream_null_never_understates_whole_state_sum() -> None:
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, election_date VARCHAR,
               mail_channel VARCHAR, issuance_regime VARCHAR, source_dataset_id VARCHAR,
               county_fips_2022 VARCHAR, funnel_identity_ok BOOLEAN,
-              stage_1_requested BIGINT, stage_2_issued BIGINT,
               stage_3_mailed BIGINT, stage_4_returned BIGINT, stage_5_flagged_defect BIGINT,
               stage_6a_cured_accepted BIGINT, stage_6b_substituted_in_person BIGINT,
-              stage_7_counted BIGINT, stage_8_rejected_total BIGINT,
-              arrival_share_by_t7 DOUBLE, arrival_share_by_t3 DOUBLE, arrival_share_by_t1 DOUBLE,
-              arrival_share_by_t0 DOUBLE, arrival_share_post_t0 DOUBLE
+              stage_7_counted BIGINT, stage_8_rejected_total BIGINT
             );
             CREATE TABLE mail_ballots_by_status (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
@@ -439,16 +418,10 @@ def test_blocker6_nc_upstream_null_never_understates_whole_state_sum() -> None:
               "Year" INT, mail_channel VARCHAR, ballots_sent DOUBLE, ballots_returned DOUBLE,
               ballots_accepted DOUBLE, ballots_rejected_total DOUBLE
             );
-            INSERT INTO mail_lifecycle_funnel_7state (
-              "State_Abbr", "Year", election_id, election_date, mail_channel,
-              issuance_regime, source_dataset_id, county_fips_2022, funnel_identity_ok,
-              stage_3_mailed, stage_4_returned, stage_5_flagged_defect,
-              stage_6a_cured_accepted, stage_6b_substituted_in_person,
-              stage_7_counted, stage_8_rejected_total
-            ) VALUES
+            INSERT INTO mail_lifecycle_funnel_7state VALUES
               ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37001', true, 1000, 800, 50, 0, 0, 750, 50),
-              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37003', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37005', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37003', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37005', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
             -- County 2 has an upstream NULL ballots_sent (would understate state sum if sum() were unguarded).
             INSERT INTO north_carolina_mail_ballots VALUES
               (2026, 'domestic_mail', 1000, 800, 750, 50),
@@ -664,8 +637,8 @@ def test_r2_blocker1_substituted_in_person_blocks_mb_rb_and_not_back_leaks() -> 
         (1000, 800, 750, 50, None, 0, 0, True),
         (45, None, None, None, None, 0, 30, True),  # true (45,15,10,5,sub=30): m-r-sub = 0
         (55, None, None, None, None, 0, 35, True),  # true (55,20,13,7,sub=35): m-r-sub = 0
-        (None, None, None, None, None, 0, 50, True),  # true (100,50,40,10,sub=50): m-r-sub = 0
-        (None, None, None, None, None, 0, 45, True),  # true (100,50,40,10,sub=45): m-r-sub = 5
+        (None, None, None, None, None, 0, 50, None),  # true (100,50,40,10,sub=50): m-r-sub = 0
+        (None, None, None, None, None, 0, 45, None),  # true (100,50,40,10,sub=45): m-r-sub = 5
     ]
     whole_1d = (1300, 935, 853, 82)
     row_1d = totals(whole_1d, counties_1d)
@@ -682,7 +655,7 @@ def test_r2_blocker1_substituted_in_person_blocks_mb_rb_and_not_back_leaks() -> 
         (45, None, None, None, None, 0, 30, True),
         (55, None, None, None, None, 0, 35, True),
         (None, 50, 40, 10, None, 0, 50, True),  # C1: true m=100, r=50, sub=50
-        (None, None, None, None, None, 0, 45, True),  # D1: true m=100, r=50, sub=45
+        (None, None, None, None, None, 0, 45, None),  # D1: true m=100, r=50, sub=45
     ]
     whole_1e = (1300, 935, 853, 82)
     row_1e = totals(whole_1e, counties_1e)
@@ -786,7 +759,7 @@ def test_r2_blocker3_mailed_alone_safe_enforces_hidden_mailed_floor() -> None:
     counties_3_sub = [
         (1000, 800, 750, 50, None, 0, 0, True),
         (None, 32, 12, 20, None, 0, 0, True),
-        (None, None, None, None, None, 0, 50, True),
+        (None, None, None, None, None, 0, 50, None),
     ]
     row_3_sub = totals((1082, 832, 762, 70), counties_3_sub)
     assert row_3_sub["ballots_sent"] is None
@@ -892,7 +865,7 @@ def test_r3_blocker_tight_b_county_cannot_unmask_lone_d_county() -> None:
             [
                 (1000, 800, 750, 50, None, 0, 0, True),
                 (20, None, None, None, None, 0, 20, True),  # m - sub = 0
-                (None, None, None, None, None, 0, 0, True),  # lone D1 (200,150,130,20)
+                (None, None, None, None, None, 0, 0, None),  # lone D1 (200,150,130,20)
             ],
             (1220, 950, 880, 70),
         ),
@@ -900,7 +873,7 @@ def test_r3_blocker_tight_b_county_cannot_unmask_lone_d_county() -> None:
             [
                 (1000, 800, 750, 50, None, 0, 0, True),
                 (25, None, None, None, None, 25, 0, True),  # m - cured = 0
-                (None, None, None, None, None, 0, 0, True),  # lone D1 (200,150,130,20)
+                (None, None, None, None, None, 0, 0, None),  # lone D1 (200,150,130,20)
             ],
             (1225, 975, 905, 70),
         ),
@@ -908,7 +881,7 @@ def test_r3_blocker_tight_b_county_cannot_unmask_lone_d_county() -> None:
             [
                 (1000, 800, 750, 50, None, 0, 0, True),
                 (10, None, None, None, None, 0, 0, True),  # m = 10 < 11
-                (None, None, None, None, None, 0, 0, True),  # lone D1 (200,155,135,20)
+                (None, None, None, None, None, 0, 0, None),  # lone D1 (200,155,135,20)
             ],
             (1210, 955, 885, 70),
         ),

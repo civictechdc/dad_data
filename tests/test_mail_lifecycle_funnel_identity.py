@@ -194,14 +194,65 @@ def _eval_funnel(rows: list[dict[str, object]]) -> list[dict[str, object]]:
                 "excluded_uocava": 0.0,
             },
         ),
+        (
+            "non_identity_cols_only",
+            {
+                "State_Abbr": "NC",
+                "county_fips_2022": "37185",
+                "county_name": "WARREN COUNTY",
+                "issuance_regime": "no_excuse_absentee",
+                "source_granularity": "ballot_level_panel",
+                "substituted": 25.0,
+                "undeliverable": 12.0,
+                "spoiled": 15.0,
+                "outstanding": 40.0,
+            },
+        ),
     ],
 )
-def test_all_null_suppressed_rows_are_not_stamped_identity_ok(
+def test_all_null_suppressed_rows_are_null_not_stamped_identity_ok(
     label: str, overrides: dict[str, object]
 ) -> None:
     (out,) = _eval_funnel([_base_row(**overrides)])
-    assert out["funnel_identity_ok"] is False, label
+    assert out["funnel_identity_ok"] is None, label
     assert all(out[c] is None for c in RATE_AND_ARRIVAL_COLS), label
+
+
+def test_funnel_contract_rule_rejects_mismatched_three_valued_identity() -> None:
+    rule = FUNNEL_RULES["funnel_rates_require_consistent_counts"]
+    with duckdb.connect() as con:
+        add_functions(con, "share")
+        rows = [
+            _base_row(),
+            _base_row(county_fips_2022="37001", State_Abbr="NC", mailed=100.0),
+            _base_row(county_fips_2022="37003", State_Abbr="NC", by_t0=0.5),
+        ]
+        con.register(
+            "mail_ballot_totals", pa.Table.from_pylist(rows, schema=MAIL_BALLOT_TOTALS_SCHEMA)
+        )
+        con.execute(f"CREATE TABLE funnel AS {_duck_answer_sql('mail_lifecycle_funnel_7state')}")
+        assert con.execute(rule.replace("${object}", "funnel")).fetchone() == (0,)
+
+        # All-NULL row stamped TRUE must fail contract check.
+        bad_true = (
+            "(SELECT * REPLACE (true AS funnel_identity_ok) FROM funnel "
+            "WHERE county_fips_2022 = '32031')"
+        )
+        assert con.execute(rule.replace("${object}", bad_true)).fetchone() == (1,)
+
+        # Non-null stage row stamped NULL must fail contract check.
+        bad_stage_null = (
+            "(SELECT * REPLACE (CAST(NULL AS BOOLEAN) AS funnel_identity_ok) FROM funnel "
+            "WHERE county_fips_2022 = '37001')"
+        )
+        assert con.execute(rule.replace("${object}", bad_stage_null)).fetchone() == (1,)
+
+        # Non-null arrival-share row stamped NULL must fail contract check.
+        bad_arr_null = (
+            "(SELECT * REPLACE (CAST(NULL AS BOOLEAN) AS funnel_identity_ok) FROM funnel "
+            "WHERE county_fips_2022 = '37003')"
+        )
+        assert con.execute(rule.replace("${object}", bad_arr_null)).fetchone() == (1,)
 
 
 @pytest.mark.parametrize(
@@ -437,6 +488,50 @@ def test_state_totals_preserve_suppressed_all_null_states_and_reject_conflicts()
             requested=100.0,
             issued=150.0,
         ),
+        # FL: 1 shown + 1 arrival-share-only violation (by_t0=1.05, all 8 stages NULL!) ->
+        # funnel_identity_ok MUST be FALSE (not NULL) even though output masks arrival_share_by_t0
+        # to NULL, forcing counts_fit=False and tripping fits_the_counties if bypassed.
+        _base_row(
+            State_Abbr="FL",
+            county_fips_2022="12086",
+            source_granularity="eavs_section_c_county",
+            mailed=1000.0,
+            returned=800.0,
+            counted=760.0,
+            rejected=40.0,
+        ),
+        _base_row(
+            State_Abbr="FL",
+            county_fips_2022="12049",
+            source_granularity="eavs_section_c_county",
+            by_t0=1.05,
+        ),
+        # OR: 1 shown + 1 arrival-share-only violation (by_t7=-0.01, all 8 stages NULL!) -> FALSE.
+        _base_row(
+            State_Abbr="OR",
+            county_fips_2022="41001",
+            source_granularity="ballot_level_panel",
+            mailed=1000.0,
+            returned=800.0,
+            counted=760.0,
+            rejected=40.0,
+        ),
+        _base_row(
+            State_Abbr="OR",
+            county_fips_2022="41003",
+            source_granularity="ballot_level_panel",
+            by_t7=-0.01,
+        ),
+        # ME extra county with non-identity cols only -> NULL, keeps ME counts_fit=True.
+        _base_row(
+            State_Abbr="ME",
+            county_fips_2022="23005",
+            source_granularity="ballot_level_panel",
+            substituted=25.0,
+            undeliverable=12.0,
+            spoiled=15.0,
+            outstanding=40.0,
+        ),
     ]
     with duckdb.connect() as con:
         add_functions(con, "enough_voters", "enough_left_over", "share")
@@ -451,7 +546,9 @@ def test_state_totals_preserve_suppressed_all_null_states_and_reject_conflicts()
             CREATE TABLE mail_ballots_by_status AS SELECT * FROM (VALUES
               ('GA', 2026, '2026_general', 'domestic_mail', 3000.0, 2400.0, 2280.0, 120.0, true),
               ('ME', 2026, '2026_general', 'domestic_mail', 1500.0, 1200.0, 1140.0, 60.0, true),
-              ('PA', 2026, '2026_general', 'domestic_mail', 2000.0, 1600.0, 1500.0, 100.0, true)
+              ('PA', 2026, '2026_general', 'domestic_mail', 2000.0, 1600.0, 1500.0, 100.0, true),
+              ('FL', 2026, '2026_general', 'domestic_mail', 2000.0, 1600.0, 1500.0, 100.0, true),
+              ('OR', 2026, '2026_general', 'domestic_mail', 2000.0, 1600.0, 1500.0, 100.0, true)
             ) t("State_Abbr", "Year", election_id, mail_channel, state_mailed, state_returned,
                 state_counted, state_rejected, state_counts_fit);
             CREATE TABLE north_carolina_mail_ballots AS SELECT * FROM (VALUES
@@ -463,11 +560,17 @@ def test_state_totals_preserve_suppressed_all_null_states_and_reject_conflicts()
             f"CREATE TABLE mail_ballot_state_totals AS "
             f"{_duck_answer_sql('mail_ballot_state_totals')}"
         )
-        # All 3 GA, 2 ME, 2 suppressed NC, and the violating PA county have funnel_identity_ok=False.
+        # All 3 GA, 3 ME, 2 suppressed NC have funnel_identity_ok IS NULL.
         assert con.execute(
             "SELECT count(*) FROM mail_lifecycle_funnel_7state "
-            "WHERE \"State_Abbr\" IN ('GA', 'ME') AND funnel_identity_ok"
+            "WHERE \"State_Abbr\" IN ('GA', 'ME') AND funnel_identity_ok IS NOT NULL"
         ).fetchone() == (0,)
+        # Arrival-share-only conflicts retain funnel_identity_ok=FALSE even with masked outputs.
+        assert con.execute(
+            "SELECT county_fips_2022, funnel_identity_ok, arrival_share_by_t0, arrival_share_by_t7 "
+            "FROM mail_lifecycle_funnel_7state WHERE county_fips_2022 IN ('12049', '41003') "
+            "ORDER BY 1"
+        ).fetchall() == [("12049", False, None, None), ("41003", False, None, None)]
         for name, query in STATE_RULES.items():
             assert con.execute(
                 query.replace("${object}", "mail_ballot_state_totals")
@@ -485,15 +588,18 @@ def test_state_totals_preserve_suppressed_all_null_states_and_reject_conflicts()
         assert got["ME"] == (True, 1500, 1200, 1140, 60, 0.8, 0.05)
         assert got["NC"] == (True, 3000, 2400, 2280, 120, 0.8, 0.05)
         assert got["PA"] == (False, None, None, None, None, None, None)
+        assert got["FL"] == (False, None, None, None, None, None, None)
+        assert got["OR"] == (False, None, None, None, None, None, None)
 
-        # Planted negative control: forcing PA counts_fit=True MUST be rejected by fits_the_counties.
-        bad_pa = (
-            "(SELECT * REPLACE (true AS counts_fit) FROM mail_ballot_state_totals "
-            "WHERE \"State_Abbr\" = 'PA')"
-        )
-        assert con.execute(
-            STATE_RULES["fits_the_counties"].replace("${object}", bad_pa)
-        ).fetchone() == (1,)
+        # Planted negative control: forcing PA/FL/OR counts_fit=True MUST fail fits_the_counties.
+        for bad_st in ("PA", "FL", "OR"):
+            bad = (
+                f"(SELECT * REPLACE (true AS counts_fit) FROM mail_ballot_state_totals "
+                f"WHERE \"State_Abbr\" = '{bad_st}')"
+            )
+            assert con.execute(
+                STATE_RULES["fits_the_counties"].replace("${object}", bad)
+            ).fetchone() == (1,), bad_st
 
         # Planted negative control: raw_counts_fit=False still suppresses all-NULL GA state totals.
         con.execute(
@@ -515,6 +621,18 @@ def test_funnel_identity_docspec_datafusion_parity(tmp_path: Path) -> None:
     rows = [
         _base_row(),
         _base_row(
+            State_Abbr="GA",
+            county_fips_2022="13001",
+            source_granularity="ballot_level_panel",
+            excluded_uocava=0.0,
+        ),
+        _base_row(
+            State_Abbr="GA",
+            county_fips_2022="13003",
+            source_granularity="ballot_level_panel",
+            excluded_uocava=0.0,
+        ),
+        _base_row(
             State_Abbr="FL",
             county_fips_2022="12086",
             source_granularity="eavs_section_c_county",
@@ -527,19 +645,91 @@ def test_funnel_identity_docspec_datafusion_parity(tmp_path: Path) -> None:
             State_Abbr="FL",
             county_fips_2022="12049",
             source_granularity="eavs_section_c_county",
-            mailed=1000.0,
-            returned=979.0,
-            counted=979.0,
-            rejected=7.0,
+            by_t0=1.05,
         ),
         _base_row(
             State_Abbr="NC",
             county_fips_2022="37001",
             source_granularity="ballot_level_panel",
-            by_t0=1.05,
+            mailed=100.0,
+        ),
+        _base_row(
+            State_Abbr="NC",
+            county_fips_2022="37003",
+            source_granularity="ballot_level_panel",
+            by_t0=0.5,
+        ),
+        _base_row(
+            State_Abbr="NC",
+            county_fips_2022="37005",
+            source_granularity="ballot_level_panel",
+            excluded_dropbox=0.0,
+            excluded_uocava=0.0,
+        ),
+        _base_row(
+            State_Abbr="OR",
+            county_fips_2022="41001",
+            source_granularity="ballot_level_panel",
+            by_t7=-0.01,
+        ),
+        _base_row(
+            State_Abbr="PA",
+            county_fips_2022="42001",
+            source_granularity="eavs_section_c_county",
+            mailed=1000.0,
+            returned=979.0,
+            counted=979.0,
+            rejected=7.0,
         ),
     ]
     pq.write_table(pa.Table.from_pylist(rows, schema=MAIL_BALLOT_TOTALS_SCHEMA), in_path)
+    status_path = tmp_path / "mail_ballots_by_status.parquet"
+    nc_path = tmp_path / "north_carolina_mail_ballots.parquet"
+    state_out_path = tmp_path / "mail_ballot_state_totals.parquet"
+    pq.write_table(
+        pa.Table.from_pylist(
+            [
+                {
+                    "State_Abbr": "GA",
+                    "Year": 2026,
+                    "election_id": "2026_general",
+                    "mail_channel": "domestic_mail",
+                    "state_mailed": 2000.0,
+                    "state_returned": 1600.0,
+                    "state_counted": 1500.0,
+                    "state_rejected": 100.0,
+                    "state_counts_fit": True,
+                },
+                {
+                    "State_Abbr": "FL",
+                    "Year": 2026,
+                    "election_id": "2026_general",
+                    "mail_channel": "domestic_mail",
+                    "state_mailed": 2000.0,
+                    "state_returned": 1600.0,
+                    "state_counted": 1500.0,
+                    "state_rejected": 100.0,
+                    "state_counts_fit": True,
+                },
+            ]
+        ),
+        status_path,
+    )
+    pq.write_table(
+        pa.Table.from_pylist(
+            [
+                {
+                    "Year": 2026,
+                    "mail_channel": "domestic_mail",
+                    "ballots_sent": 2000.0,
+                    "ballots_returned": 1600.0,
+                    "ballots_accepted": 1500.0,
+                    "ballots_rejected_total": 100.0,
+                }
+            ]
+        ),
+        nc_path,
+    )
     spec_path = tmp_path / "job.json"
     spec_path.write_text(
         json.dumps(
@@ -552,7 +742,17 @@ def test_funnel_identity_docspec_datafusion_parity(tmp_path: Path) -> None:
                         "kind": "parquet",
                         "name": "mail_ballot_totals",
                         "path": str(in_path.resolve()),
-                    }
+                    },
+                    {
+                        "kind": "parquet",
+                        "name": "mail_ballots_by_status",
+                        "path": str(status_path.resolve()),
+                    },
+                    {
+                        "kind": "parquet",
+                        "name": "north_carolina_mail_ballots",
+                        "path": str(nc_path.resolve()),
+                    },
                 ],
                 "steps": [
                     {
@@ -561,7 +761,12 @@ def test_funnel_identity_docspec_datafusion_parity(tmp_path: Path) -> None:
                             ROOT / "answers/tables/mail_lifecycle_funnel_7state.sql"
                         ).read_text(),
                         "materialize": True,
-                    }
+                    },
+                    {
+                        "name": "mail_ballot_state_totals",
+                        "sql": (ROOT / "answers/tables/mail_ballot_state_totals.sql").read_text(),
+                        "materialize": True,
+                    },
                 ],
                 "outputs": [
                     {
@@ -582,7 +787,27 @@ def test_funnel_identity_docspec_datafusion_parity(tmp_path: Path) -> None:
                             "created_by": "dad_data",
                             "footer_limit": 1 << 20,
                         },
-                    }
+                    },
+                    {
+                        "name": "mail_ballot_state_totals",
+                        "path": str(state_out_path.resolve()),
+                        "sql": (
+                            'SELECT "State_Abbr", counts_fit, ballots_sent, '
+                            '"State_Abbr" AS sort_0 '
+                            "FROM mail_ballot_state_totals"
+                        ),
+                        "settings": {
+                            "profile": "whole",
+                            "row_group_rows": 65536,
+                            "order_by": ["sort_0"],
+                            "columns": ["State_Abbr", "counts_fit", "ballots_sent"],
+                            "dictionary_columns": [],
+                            "delta_columns": [],
+                            "key_column": None,
+                            "created_by": "dad_data",
+                            "footer_limit": 1 << 20,
+                        },
+                    },
                 ],
             }
         )
@@ -599,6 +824,18 @@ def test_funnel_identity_docspec_datafusion_parity(tmp_path: Path) -> None:
     assert got == [
         {"county_fips_2022": "12049", "funnel_identity_ok": False, "return_rate": None},
         {"county_fips_2022": "12086", "funnel_identity_ok": True, "return_rate": 0.8},
-        {"county_fips_2022": "32031", "funnel_identity_ok": False, "return_rate": None},
-        {"county_fips_2022": "37001", "funnel_identity_ok": False, "return_rate": None},
+        {"county_fips_2022": "13001", "funnel_identity_ok": None, "return_rate": None},
+        {"county_fips_2022": "13003", "funnel_identity_ok": None, "return_rate": None},
+        {"county_fips_2022": "32031", "funnel_identity_ok": None, "return_rate": None},
+        {"county_fips_2022": "37001", "funnel_identity_ok": True, "return_rate": None},
+        {"county_fips_2022": "37003", "funnel_identity_ok": True, "return_rate": None},
+        {"county_fips_2022": "37005", "funnel_identity_ok": None, "return_rate": None},
+        {"county_fips_2022": "41001", "funnel_identity_ok": False, "return_rate": None},
+        {"county_fips_2022": "42001", "funnel_identity_ok": False, "return_rate": None},
+    ]
+    state_got = pq.read_table(state_out_path).to_pylist()
+    assert state_got == [
+        {"State_Abbr": "FL", "counts_fit": False, "ballots_sent": None},
+        {"State_Abbr": "GA", "counts_fit": True, "ballots_sent": 2000.0},
+        {"State_Abbr": "NC", "counts_fit": True, "ballots_sent": 2000.0},
     ]

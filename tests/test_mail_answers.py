@@ -216,11 +216,14 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
     con.execute(
         f"CREATE TABLE mail_lifecycle_funnel_7state AS {answer_sql('mail_lifecycle_funnel_7state')}"
     )
-    # All-NULL suppressed GA/ME/NC/PA 2024 rows are unverifiable (funnel_identity_ok=False);
-    # verifiable rows (CA, FL, NV, PA 2026 primary) stay True.
+    # All-NULL suppressed GA/ME/NC/PA 2024 rows are unverifiable (funnel_identity_ok IS NULL);
+    # no rows conflict (FALSE), and verifiable rows (CA, FL, NV, PA 2026 primary) stay True.
+    assert con.execute(
+        "SELECT count(*) FROM mail_lifecycle_funnel_7state WHERE funnel_identity_ok IS FALSE"
+    ).fetchone() == (0,)
     assert con.execute(
         'SELECT "State_Abbr", election_id FROM mail_lifecycle_funnel_7state '
-        "WHERE NOT funnel_identity_ok ORDER BY 1, 2"
+        "WHERE funnel_identity_ok IS NULL ORDER BY 1, 2"
     ).fetchall() == [
         ("GA", "2024_general"),
         ("ME", "2024_general"),
