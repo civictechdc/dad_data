@@ -35,7 +35,9 @@ function daysChangedSince(h: RuleHistory, abbr: string, year: number, law: LawEv
   const years = [...h.lawPanelByStateYear.keys()].filter((k) => k.endsWith(`:${abbr}`)).map((k) => Number(k.split(':')[0]));
   const newest = Math.max(...years.filter((y) => electionDayOf(y) <= today));
   const later = newest > year ? h.lawPanelByStateYear.get(`${newest}:${abbr}`) : undefined;
-  if (!later || later.tpm_mail_cure !== law.tpm_mail_cure || !later.tpm_mail_cure_days || later.tpm_mail_cure_days === law.tpm_mail_cure_days) return undefined;
+  // Hawaii gives five business days, which is 8 days in one year and 7 in another. Only a new law changes the rule.
+  const hasNewLaw = h.lawEvents.some((e) => str(e.State_Abbr) === abbr && str(e.policy) === 'mail_cure' && str(e.effective_date) > electionDayOf(year) && str(e.effective_date) <= electionDayOf(newest));
+  if (!later || !hasNewLaw || later.tpm_mail_cure !== law.tpm_mail_cure || !later.tpm_mail_cure_days || later.tpm_mail_cure_days === law.tpm_mail_cure_days) return undefined;
   return `Changed by the ${newest} election: ${formatPolicyRuleValue(later.tpm_mail_cure, later.tpm_mail_cure_days, 'mail_cure')}`;
 }
 
@@ -63,6 +65,10 @@ export function rulesOfState(h: RuleHistory, abbr: string, year: number, today =
       ...rule('Fixing a mail ballot problem', 'mail_cure', law.tpm_mail_cure),
       value: formatPolicyRuleValue(law.tpm_mail_cure, law.tpm_mail_cure_days, 'mail_cure'),
       since: changedSince(h, abbr, year, 'mail_cure', law.tpm_mail_cure, today) ?? daysChangedSince(h, abbr, year, law, today),
+    },
+    {
+      ...rule('Mail ballot deadline', 'mail_receipt_deadline', law.tpm_mail_receipt_deadline),
+      value: formatPolicyRuleValue(law.tpm_mail_receipt_deadline, law.tpm_mail_receipt_deadline_days, 'mail_receipt_deadline'),
     },
     // The table's number of days counts different things in different states, so the page leaves it out.
     rule('Early in-person voting', 'early_voting', law.tpm_early_voting),

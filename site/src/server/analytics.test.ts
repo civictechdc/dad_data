@@ -314,15 +314,15 @@ test('formatPolicyRuleValue is context-aware for ambiguous tokens like none and 
   assert.equal(formatPolicyRuleValue('none', undefined, 'voter_id'), 'No ID document required');
   assert.equal(formatPolicyRuleValue('none', undefined, 'early_voting'), 'Not offered');
   assert.equal(formatPolicyRuleValue('none', undefined, 'no_witness'), 'No witness or notary required');
-  assert.equal(formatPolicyRuleValue('dpoc_required_some', undefined, 'no_dpoc'), 'Required for some voters');
-  assert.equal(formatPolicyRuleValue('attestation_only', undefined, 'no_dpoc'), 'Citizenship attestation only');
+  assert.equal(formatPolicyRuleValue('dpoc_required_some', undefined, 'no_dpoc'), 'Some people must show a document');
+  assert.equal(formatPolicyRuleValue('attestation_only', undefined, 'no_dpoc'), 'Signing that you are a citizen is enough');
 });
 
 test('formatPolicyName converts raw Law-in-Force policy keys into readable labels', () => {
-  assert.equal(formatPolicyName('no_dpoc'), 'Proof of citizenship');
+  assert.equal(formatPolicyName('no_dpoc'), 'Proof of citizenship to register');
   assert.equal(formatPolicyName('voter_id'), 'Voter ID');
   assert.equal(formatPolicyName('mail_automatic'), 'Automatic mailings');
-  assert.equal(formatPolicyName('no_witness'), 'Mail ballot witness / notary');
+  assert.equal(formatPolicyName('no_witness'), 'Witness or notary for a mail ballot');
 });
 
 test('formatCourtDetail normalizes raw snake_case statuses and omits empty court separator', () => {
