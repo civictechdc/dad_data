@@ -73,6 +73,7 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
     measures: [],
     yearSpan: '2004 to 2024',
     latestYear: 2024,
+    surveyToCome: { year: 2026, text: 'Looking for the 2026 election? It is due.', sources: [{ label: 'The law', href: 'https://example.test/law' }] },
     equipmentYear: 2024,
     waitYear: 2024,
     rules: {
@@ -102,6 +103,7 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
   assert.match(html, /we put 50 made-up mistakes into a copy of the survey on December 26, 2026\. The checks caught 39\. That says how good the checks are/);
   assert.match(html, /Our checks miss some mistakes\.<\/strong> To test our checks, we put 50 made-up mistakes into a copy of the survey on December 26, 2026\. The checks caught 39\. That says how good the checks are, not how many numbers/);
   assert.match(html, /Documented issues in the records/);
+  assert.match(html, /Looking for the 2026 election\? It is due\. <a href="https:\/\/example\.test\/law"/);
   assert.match(html, /Have another record or an explanation\? Send it to us\./);
   assert.match(html, /Why it is marked/);
   assert.match(html, />Basis</);
