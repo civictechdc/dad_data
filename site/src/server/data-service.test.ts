@@ -529,3 +529,47 @@ test('Explore marks a number that rests on an unusual one, in the table and in t
   assert.ok(marked.size < 300, `${marked.size}: a mark on most places says nothing`);
   for (const id of [...marked].slice(0, 5)) assert.ok((await county(id, 2024))!.unusual, `${id} says so on its own page too`);
 });
+
+test('Explore hideErrata=true keeps Maine 2024 visible across state, county, and town levels despite filled_in pre-fills', async () => {
+  for (const measure of ['reporting_score', 'mail_rejection_rate', 'uocava_rejection_rate'] as const) {
+    const states = await getExploreData({
+      measure,
+      level: 'state',
+      year: 2024,
+      state: 'ME',
+      hideErrata: true,
+    });
+    assert.ok(
+      states.rows.some((r) => r.id === 'ME' && !r.hasErrata),
+      `ME 2024 must remain visible under hideErrata=true for state ${measure}`,
+    );
+  }
+
+  const meCounties = await getExploreData({
+    measure: 'reporting_score',
+    level: 'county',
+    year: 2024,
+    state: 'ME',
+    hideErrata: true,
+    pageSize: 50,
+  });
+  assert.equal(meCounties.totalMatched, 16, 'all 16 Maine counties must remain visible under hideErrata=true');
+  assert.ok(meCounties.rows.every((r) => !r.hasErrata));
+
+  const meTowns = await getExploreData({
+    measure: 'reporting_score',
+    level: 'town',
+    year: 2024,
+    state: 'ME',
+    hideErrata: true,
+    pageSize: 50,
+  });
+  assert.ok(meTowns.totalMatched >= 400, `expected >= 400 Maine towns visible under hideErrata=true, got ${meTowns.totalMatched}`);
+
+  const meDetail = (await getStateDetail('ME', 2024, 'reporting_score'))!;
+  assert.ok(meDetail.errata.some((e) => e.marks === 'filled_in'), 'filled_in notes remain visible in KnownErrors');
+  assert.ok(
+    meDetail.countyGrid.some((tile) => !tile.hasErrata),
+    'Maine county grid tiles must not all be flagged hasErrata by filled_in pre-fills',
+  );
+});

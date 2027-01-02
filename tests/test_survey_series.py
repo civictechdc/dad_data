@@ -287,6 +287,62 @@ def test_a_question_that_no_source_lists_stops_the_build(tmp_path) -> None:
     assert refused <= one_more - all_listed
 
 
+def test_filled_in_answers_excluded_from_stopped_and_counted_as_not_applicable(tmp_path) -> None:
+    """Non-empty filled_in_answers moves cells from not_available to not_applicable and excludes them from stopped."""
+    folder = tmp_path / "filled_trend"
+    write_survey(folder)
+    con = duckdb.connect()
+    add_functions(con, "proportion")
+    for name in answers.SOURCES:
+        for file in answers.source_files(name, folder):
+            con.read_parquet(str(file)).create_view(name)
+    con.execute(f"""CREATE TABLE scorecard_questions AS {duck_sql("scorecard_questions")};
+        CREATE TABLE timeseries_codes AS {duck_sql("timeseries_codes")};
+        CREATE TABLE lost_answer_errors ("Year" BIGINT, "State_Abbr" VARCHAR, variable VARCHAR);
+        CREATE TABLE filled_in_answers (eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, variable VARCHAR);
+        -- Mark one after-number cell (2024 STOPPED mail_undel=-99999) and one after-zero cell
+        -- (2022 ONCE_ZERO scanner_use=-99) as filled in by the form.
+        INSERT INTO filled_in_answers VALUES
+          ('2024|{STOPPED}', 2024, 'KS', 'mail_undel'),
+          ('2022|{ONCE_ZERO}', 2022, 'KS', 'scanner_use')""")
+    file = folder / "trend.parquet"
+    con.sql(
+        f"SELECT * FROM ({duck_sql(TREND)}) WHERE \"State_Abbr\" IN ('KS', 'NE')"
+    ).write_parquet(str(file))
+    contract = json.loads(answers.CONTRACTS[TREND].read_text(encoding="utf-8"))["schema"][0]
+    contract |= {"alias": TREND, "properties": answers.contract_columns(TREND)}
+    report = evaluate_catalog_quality(
+        {"datasets": [contract]}, parquet_map={TREND: file}, include_join_metrics=False
+    )
+    unexpected = [v for v in report["violations"] if v["rule_id"] != "row_count"]
+    assert unexpected == []
+
+    rows = {
+        row["Year"]: row
+        for row in pq.read_table(file).to_pylist()
+        if (row["State_Abbr"], row["question_group"]) == ("KS", "every_survey")
+    }
+    # 2022: ONCE_ZERO scanner_use moves out of not_available and not_available_after_zero into not_applicable/filled_in.
+    assert (
+        rows[2022]["not_available"],
+        rows[2022]["not_applicable"],
+        rows[2022]["filled_in"],
+        rows[2022]["applicable_cells"],
+        rows[2022]["not_available_after_number"],
+        rows[2022]["not_available_after_zero"],
+    ) == (5, 1, 1, 23, 2, 1)
+    # 2024: STOPPED mail_undel (-99999) moves out of not_available and not_available_after_number into not_applicable/filled_in,
+    # while STOPPED scanner_use (-99) stays in not_available_after_number.
+    assert (
+        rows[2024]["not_available"],
+        rows[2024]["not_applicable"],
+        rows[2024]["filled_in"],
+        rows[2024]["applicable_cells"],
+        rows[2024]["not_available_after_number"],
+        rows[2024]["not_available_after_zero"],
+    ) == (3, 1, 1, 23, 1, 0)
+
+
 def test_a_code_stands_only_where_the_survey_table_has_no_number(built) -> None:
     codes = built["survey_answer_codes"]
     assert len(codes) == 3 * len(NEBRASKA + KANSAS) + len(SERIES), "every office has a row"

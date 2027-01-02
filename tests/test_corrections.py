@@ -27,7 +27,7 @@ KNOWN_ERROR = {
     "scope": "statewide|jurisdiction|multi_jurisdiction",
     # A code that starts with 00 has lost its state, so it would match no place.
     # Maine's row for voters overseas has only the state's code.
-    "places": r"((?!00)\d{10}(;(?!00)\d{10})*|\d\d)?",
+    "places": r"((?!00)\d{10}(;(?!00)\d{10})*|(?!00)\d\d)?",
     "affected_columns": r"[^;]+(;[^;]+)*",
     "marks": r"(\w+(;\w+)*)?",
     # Whether the filed numbers can't all be right, or we judge one of them to be wrong.
@@ -59,6 +59,8 @@ def read(name: str) -> list[dict[str, str]]:
 
 
 def test_each_known_error_is_filled_in():
+    assert re.fullmatch(KNOWN_ERROR["places"], "00") is None
+    assert re.fullmatch(KNOWN_ERROR["places"], "23") is not None
     errors = read("upstream_errata.csv")
     assert len({row["erratum_id"] for row in errors}) == len(errors)
     for row in errors:

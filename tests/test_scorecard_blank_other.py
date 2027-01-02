@@ -1,11 +1,15 @@
 """Focused unit tests for answers that don't count as missing in both transparency scorecards.
 
-Covers DuckDB execution and DocSpec DataFusion parity across all five edge cases:
+Covers DuckDB execution and DocSpec DataFusion parity across all seven edge cases:
 1. `prov_oth` genuinely blank (`t.prov_oth IS NULL AND s.prov_oth IS NULL`)
 2. `prov_oth = -77` (2020 valid skip)
 3. `prov_oth = -5` (Wave 1A preserved negative anomaly in `timeseries`)
 4. `lost_answer_errors` containing `variable = 'prov_oth'` (no double subtraction)
-5. `filled_in_answers`: "not available" that the survey's own form filled in for a town of Maine
+5. `filled_in_answers` for a Maine town (including `-99999` sentinel parity)
+6. Maine `UOCAVA-ME` (`FIPSCode = '23'`) excluded from the statewide Section B `filled_in` rule
+   (EAC 2024 Report Table 6 "except UOCAVA-ME"), keeping `fpca_rej_tot = -99` in `n_not_available`
+7. Kalawao-style `n_applicable = 0` office where every question is `filled_in`
+   (`reported_of_applicable_share IS NULL` and `completeness_tier IS NULL`)
 """
 
 from collections import Counter
@@ -71,12 +75,28 @@ QUESTIONS = (
 SENTINELS = {-99999: "not_available", -99: "not_available", -88: "not_applicable"}
 SENTINELS |= {-77: "valid_skip", -66: "not_asked"}
 
-# Five offices in distinct (Year, State_Abbr) pairs so both jurisdiction and state tables isolate each case:
+SECTION_B_QUESTIONS = {
+    "trans_tot",
+    "retrn_tot",
+    "count_tot",
+    "rej_tot",
+    "rej_late_tot",
+    "rej_sign_tot",
+    "fpca_rej_tot",
+}
+UOCAVA_ME_OVERRIDES = {
+    q: -99 for q in QUESTIONS if q not in SECTION_B_QUESTIONS and q != "turnout_tot"
+} | {"fpca_rej_tot": -99}
+KALAWAO_OVERRIDES = dict.fromkeys(QUESTIONS, -99)
+
+# Offices across distinct (Year, State_Abbr) pairs so both jurisdiction and state tables isolate each case:
 # - (2022, WY): genuinely blank `prov_oth` + one other blank (`turnout_tot`)
 # - (2020, WY): 2020 valid skip (`prov_oth = -77`)
 # - (2022, ND): Wave 1A preserved negative anomaly (`prov_oth = -5`)
 # - (2024, SD): genuinely blank `prov_oth` + `turnout_tot` blank, with `prov_oth` in `lost_answer_errors`
-# - (2024, ME): three times "not available", two of them filled in by the form, and a count next to those two
+# - (2024, ME): Maine town (two filled-in cells using -99 and -99999 + one genuine -99) AND
+#   UOCAVA-ME (FIPSCode='23', 34 non-Section-B items filled in, fpca_rej_tot=-99 NOT excused by statewide rule)
+# - (2024, HI): Kalawao-style n_applicable=0 (all 42 filled in) alongside Maui (all 42 reported)
 CASES = (
     (
         "blank_other",
@@ -105,7 +125,34 @@ CASES = (
         "Maine",
         "2300102060",
         "23001",
-        {"pworker_tot": -99, "trans_tot": -99, "rej_tot": -99, "fpca_rej_tot": 0},
+        {"pworker_tot": -99, "trans_tot": -99, "rej_tot": -99999, "fpca_rej_tot": 0},
+    ),
+    (
+        "UOCAVA-ME",
+        2024,
+        "ME",
+        "Maine",
+        "23",
+        None,
+        UOCAVA_ME_OVERRIDES,
+    ),
+    (
+        "KALAWAO COUNTY",
+        2024,
+        "HI",
+        "Hawaii",
+        "1500500000",
+        "15005",
+        KALAWAO_OVERRIDES,
+    ),
+    (
+        "MAUI COUNTY",
+        2024,
+        "HI",
+        "Hawaii",
+        "1500900000",
+        "15009",
+        {},
     ),
 )
 
@@ -213,22 +260,53 @@ def _write_synthetic_inputs(folder: Path) -> Path:
             "evidence_summary": "Synthetic test erratum for lost prov_oth.",
         },
         {
-            "erratum_id": "ME_2024_FILLED_IN",
+            "erratum_id": "ME_2024_OVERSEAS_FILLED_IN",
             "state_abbr": "ME",
             "years": "2024",
             "scope": "statewide",
             "places": None,
             "marks": "filled_in",
             "basis": "contradiction",
-            "affected_columns": "trans_*;rej_*;fpca_*",
-            "evidence_summary": "Synthetic test erratum for answers that the form filled in.",
+            "affected_columns": "count_*;fpca_*;fwab_*;rej_*;retrn_*;trans_*;uocv_*",
+            "evidence_summary": "Synthetic test erratum for Maine town Section B answers filled in by the form.",
+        },
+        {
+            "erratum_id": "ME_2024_OVERSEAS_OFFICE_FILLED_IN",
+            "state_abbr": "ME",
+            "years": "2024",
+            "scope": "jurisdiction",
+            "places": "23",
+            "marks": "filled_in",
+            "basis": "contradiction",
+            "affected_columns": (
+                "confnotc_*;drenovvpat_*;dropbox_*;epb_*;mail_*;prov_*;pworker_*;reg_*;regist_*;"
+                "remov_*;sdr_*;turnout_*"
+            ),
+            "evidence_summary": "Synthetic test erratum for UOCAVA-ME non-Section-B answers filled in by the form.",
+        },
+        {
+            "erratum_id": "HI_2024_KALAWAO_FILLED_IN",
+            "state_abbr": "HI",
+            "years": "2024",
+            "scope": "jurisdiction",
+            "places": "1500500000",
+            "marks": "filled_in",
+            "basis": "contradiction",
+            "affected_columns": "*",
+            "evidence_summary": "Synthetic test erratum for Kalawao County answers filled in by the form.",
         },
     ]
     pq.write_table(pa.Table.from_pylist(errata_rows), errata_path)
     return errata_path
 
 
-def _build_duckdb(folder: Path, errata_path: Path) -> dict[str, dict[tuple[int, str], dict]]:
+def _row_key(table: str, row: dict) -> tuple:
+    if table == "transparency_scorecard_jurisdiction":
+        return (row["Year"], row["State_Abbr"], row["FIPSCode"])
+    return (row["Year"], row["State_Abbr"])
+
+
+def _build_duckdb(folder: Path, errata_path: Path) -> dict[str, dict[tuple, dict]]:
     con = duckdb.connect()
     add_functions(con, "proportion", "completeness_tier")
     con.execute("CREATE MACRO array_has(arr, val) AS list_contains(arr, val)")
@@ -261,13 +339,13 @@ def _build_duckdb(folder: Path, errata_path: Path) -> dict[str, dict[tuple[int, 
             .to_arrow_table()
             .to_pylist()
         )
-        result[table] = {(r["Year"], r["State_Abbr"]): r for r in rows}
+        result[table] = {_row_key(table, r): r for r in rows}
     return result
 
 
 def _build_docspec(
     home: Path, errata_path: Path
-) -> tuple[dict[str, dict[tuple[int, str], dict]], dict[str, Path]]:
+) -> tuple[dict[str, dict[tuple, dict]], dict[str, Path]]:
     data, out, work = home / "data", home / "out", home / "work"
     job = answers.job(data, out, work, list(SCORECARD_TABLES), allow_missing=True)
     replaced = False
@@ -284,16 +362,16 @@ def _build_docspec(
         path = out / f"{table}.parquet"
         paths[table] = path
         rows = pq.read_table(path).to_pylist()
-        tables[table] = {(r["Year"], r["State_Abbr"]): r for r in rows}
+        tables[table] = {_row_key(table, r): r for r in rows}
     return tables, paths
 
 
-def _assert_scorecard_expectations(built: dict[str, dict[tuple[int, str], dict]]) -> None:
+def _assert_scorecard_expectations(built: dict[str, dict[tuple, dict]]) -> None:
     jur = built["transparency_scorecard_jurisdiction"]
     state = built["transparency_scorecard_state"]
 
     # Case (a): prov_oth genuinely blank (plus turnout_tot genuinely blank -> 2 blanks total, 1 blank_other)
-    j = jur[2022, "WY"]
+    j = jur[2022, "WY", "5600100000"]
     assert (j["n_asked"], j["n_reported"], j["n_blank"], j["n_blank_other"], j["n_applicable"]) == (
         42,
         40,
@@ -326,7 +404,7 @@ def _assert_scorecard_expectations(built: dict[str, dict[tuple[int, str], dict]]
     assert s["reported_of_applicable_share"] == pytest.approx(40 / 41)
 
     # Case (b): prov_oth = -77 (2020 valid skip) -> blank_other = 0
-    j = jur[2020, "WY"]
+    j = jur[2020, "WY", "5600100000"]
     assert (
         j["n_asked"],
         j["n_valid_skip"],
@@ -349,7 +427,7 @@ def _assert_scorecard_expectations(built: dict[str, dict[tuple[int, str], dict]]
     assert s["blank_and_anomaly_of_applicable_share"] == pytest.approx(0.0)
 
     # Case (c): prov_oth = -5 (Wave 1A preserved negative anomaly) -> blank_other = 0, still counted as applicable & anomaly
-    j = jur[2022, "ND"]
+    j = jur[2022, "ND", "3800100000"]
     assert (j["n_asked"], j["n_reported"], j["n_blank"], j["n_blank_other"], j["n_applicable"]) == (
         42,
         41,
@@ -380,7 +458,7 @@ def _assert_scorecard_expectations(built: dict[str, dict[tuple[int, str], dict]]
     assert s["blank_and_anomaly_of_applicable_share"] == pytest.approx(1 / 42)
 
     # Case (d): lost_answer_errors containing prov_oth -> blank_other decremented to 0, no double subtraction
-    j = jur[2024, "SD"]
+    j = jur[2024, "SD", "4600100000"]
     assert (
         j["n_not_asked"],
         j["n_asked"],
@@ -404,8 +482,9 @@ def _assert_scorecard_expectations(built: dict[str, dict[tuple[int, str], dict]]
     assert s["blank_and_anomaly_of_applicable_share"] == pytest.approx(1 / 41)
     assert s["reported_of_applicable_share"] == pytest.approx(40 / 41)
 
-    # Case (e): the two answers that the form filled in don't apply. The office's own "not available" still counts.
-    j = jur[2024, "ME"]
+    # Case (e): Maine town — the two answers filled in by the form (-99 and -99999) don't apply;
+    # the town's own pworker_tot=-99 still counts as not_available.
+    j = jur[2024, "ME", "2300102060"]
     assert (
         j["n_reported"],
         j["n_not_available"],
@@ -414,16 +493,64 @@ def _assert_scorecard_expectations(built: dict[str, dict[tuple[int, str], dict]]
         j["n_applicable"],
     ) == (39, 1, 2, 2, 40)
     assert j["reported_of_applicable_share"] == pytest.approx(39 / 40)
+
+    # Case (f): UOCAVA-ME (FIPSCode='23') is excluded from statewide ME_2024_OVERSEAS_FILLED_IN,
+    # so fpca_rej_tot=-99 stays in n_not_available while 34 non-Section-B items are in n_filled_in.
+    uocava = jur[2024, "ME", "23"]
+    assert (
+        uocava["n_reported"],
+        uocava["n_not_available"],
+        uocava["n_not_applicable"],
+        uocava["n_filled_in"],
+        uocava["n_applicable"],
+    ) == (7, 1, 34, 34, 8)
+    assert uocava["reported_of_applicable_share"] == pytest.approx(7 / 8)
+    assert uocava["not_available_of_applicable_share"] == pytest.approx(1 / 8)
+
     s = state[2024, "ME"]
     assert (
+        s["jurisdictions"],
         s["reported"],
         s["not_available"],
         s["not_applicable"],
         s["filled_in"],
         s["applicable_cells"],
-    ) == (39, 1, 2, 2, 40)
-    assert s["reported_of_applicable_share"] == pytest.approx(39 / 40)
-    assert {built_row["n_filled_in"] for key, built_row in jur.items() if key[1] != "ME"} == {0}
+    ) == (2, 46, 2, 36, 36, 48)
+    assert s["reported_of_applicable_share"] == pytest.approx(46 / 48)
+
+    # Case (g): Kalawao-style n_applicable = 0 row (all 42 questions filled in by the form).
+    kalawao = jur[2024, "HI", "1500500000"]
+    assert (
+        kalawao["n_reported"],
+        kalawao["n_not_available"],
+        kalawao["n_not_applicable"],
+        kalawao["n_filled_in"],
+        kalawao["n_applicable"],
+    ) == (0, 0, 42, 42, 0)
+    assert kalawao["reported_of_applicable_share"] is None
+    assert kalawao["not_available_of_applicable_share"] is None
+    assert kalawao["completeness_tier"] is None
+
+    maui = jur[2024, "HI", "1500900000"]
+    assert (maui["n_reported"], maui["n_filled_in"], maui["n_applicable"]) == (42, 0, 42)
+    assert maui["reported_of_applicable_share"] == pytest.approx(1.0)
+    assert maui["completeness_tier"] == "high"
+
+    hi = state[2024, "HI"]
+    assert (
+        hi["jurisdictions"],
+        hi["reported"],
+        hi["not_available"],
+        hi["not_applicable"],
+        hi["filled_in"],
+        hi["applicable_cells"],
+    ) == (2, 42, 0, 42, 42, 42)
+    assert hi["reported_of_applicable_share"] == pytest.approx(1.0)
+    assert hi["completeness_tier"] == "high"
+
+    assert {
+        built_row["n_filled_in"] for key, built_row in jur.items() if key[1] not in ("ME", "HI")
+    } == {0}
 
 
 def test_scorecards_blank_other_duckdb(tmp_path: Path) -> None:
