@@ -25,7 +25,7 @@ import { percent } from '../../percent';
 const VERDICTS: Record<CheckVerdict, { label: string; bg: string; fg: string }> = {
   agrees: { label: 'Agrees', bg: 'var(--orange-soft)', fg: 'var(--orange-deep)' },
   differs: { label: 'Differs', bg: 'var(--blue-soft)', fg: 'var(--blue-deep)' },
-  no_data: { label: 'No data', bg: 'var(--neutral-tag)', fg: 'var(--ink-soft)' },
+  no_data: { label: 'Too little data', bg: 'var(--neutral-tag)', fg: 'var(--ink-soft)' },
 };
 
 /** Facts beside the checks, each with the record it comes from. */

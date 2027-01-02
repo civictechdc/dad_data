@@ -16,9 +16,9 @@ test('checksWords and notListedWords handle zero-data comparisons and singular/p
     assert.equal(notListedWords(none), 'Not on our findings list: no data to compare with');
   }
   assert.equal(checksWords(counts('place', 1, 1, 0)), 'Stands out in 1 of 1 comparison');
-  assert.equal(checksWords(counts('place', 0, 2, 1)), 'Stands out in 0 of 1 comparison, no data for 1 more');
-  assert.equal(checksWords(counts('place', 4, 5, 1)), 'Stands out in 4 of 4 comparisons, no data for 1 more');
-  assert.equal(checksWords(counts('place', 3, 5, 1)), 'Stands out in 3 of 4 comparisons, no data for 1 more');
+  assert.equal(checksWords(counts('place', 0, 2, 1)), 'Stands out in 0 of 1 comparison, too little data for 1 more');
+  assert.equal(checksWords(counts('place', 4, 5, 1)), 'Stands out in 4 of 4 comparisons, too little data for 1 more');
+  assert.equal(checksWords(counts('place', 3, 5, 1)), 'Stands out in 3 of 4 comparisons, too little data for 1 more');
   assert.equal(checksWords(counts('place', 4, 5, 0)), 'Stands out in 4 of 5 comparisons');
   assert.equal(checksWords(counts('pattern', 2, 2, 0)), 'Holds up in 2 of 2 comparisons');
 

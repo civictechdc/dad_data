@@ -87,7 +87,7 @@ const CONFIGS: Record<string, PageConfig> = {
       'Not every county says how many ballots were fixed after a problem.',
     ],
     methodNote:
-      'We compare each county with similar counties, meaning the same group by number of voters, and about as rural or urban. Then we look at the same state, the county\'s own past, mail delivery times, and the state\'s own files.',
+      'We compare each county with similar counties, meaning the same group by number of voters, and about as rural or urban. Then we look at the same state, the county\'s own past, and the state\'s own files where we have them.',
   },
   removals: {
     tileMeasure: 'purge_rate',

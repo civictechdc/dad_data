@@ -324,6 +324,41 @@ function lateTip(c: CountyYearRecord): string {
   return ` Send it early: in ${c.year}, ${Math.round(late.share * 100)} in every 100 ballots rejected here arrived too late.`;
 }
 
+/**
+ * How often ballot problems got fixed is background, never a comparison that counts: it is another number, and where many ballots
+ * are rejected it is no lower than elsewhere.
+ */
+function ballotsFixedNote(fixed: number, peersNow: CountyYearRecord[]): ContextNote {
+  const peers = computeQuantiles(peersNow.map((o) => o.mailCureSuccess));
+  const enough = peers !== null && peers.count >= 5 ? peers : null;
+  return {
+    id: 'ballots-fixed',
+    source: 'Federal election survey, ballot-fixing questions',
+    plainSummary: enough === null
+      ? `In the federal survey, ${perHundredShort(fixed)} of voters with a ballot problem got it fixed, but too few similar counties reported that to compare.`
+      : `${fixed < enough.p25 ? 'Voters with a ballot problem got it fixed less often than in at least three in four similar counties' : 'The share of voters with a ballot problem who got it fixed was not unusually low'}: ${perHundredShort(fixed)}, compared with ${perHundredShort(enough.median)} in the typical one.`,
+    technicalDetail: `eavs_mail_cure_success_rate=${formatMeasureValue(fixed, 'percent')} vs similar-county median ${formatMeasureValue(peers?.median ?? null, 'percent')}, 25th percentile ${formatMeasureValue(peers?.p25 ?? null, 'percent')} (n=${peers?.count ?? 0}).`,
+  };
+}
+
+/**
+ * How often mail is on time is background, never a comparison that counts. In 2024 the Postal Service scored whole districts, so
+ * in some states every county is among the slowest, and within a state slow mail doesn't go with more rejected ballots.
+ */
+function mailDeliveryNote(c: CountyYearRecord, onTime: number, slowest: number): ContextNote {
+  const late = mailReasons(c).find((r) => r.key === 'late');
+  const cameLate = !late || late.unusual !== undefined ? ''
+    : ` The county said that ${num(late.count)} of its ${num(c.mailRej)} rejected ballots came too late.`;
+  return {
+    id: 'mail-delivery',
+    source: 'U.S. Postal Service delivery times',
+    plainSummary:
+      `The Postal Service scored whole districts in ${c.year}, not single counties. Around here, ${perHundredShort(onTime)} pieces of mail were on time` +
+      `${onTime < slowest ? ', a lower share than in three out of four counties' : ''}.${cameLate}`,
+    technicalDetail: `usps_spm_on_time_pct=${(onTime * 100).toFixed(2)}%; county 25th percentile ${(slowest * 100).toFixed(2)}%.`,
+  };
+}
+
 /** How many reasons a finding lists in a sentence. The numbers below it list them all. */
 const REASONS_LISTED = 4;
 
@@ -358,38 +393,12 @@ function mailRule(store: CoreStore): PlaceRule {
     detail: ({ c }) => topReasonSentence(c),
     extraChecks: (p) => {
       const { c } = p;
-      const fixed = c.mailCureSuccess;
-      const peerFix = computeQuantiles(p.peersNow.map((o) => o.mailCureSuccess));
-      const fewerFixed = fixed === null || !peerFix || peerFix.count < 5 ? null : fixed < peerFix.p25;
-      const slow = c.uspsOnTimePct === null || !postal ? null : c.uspsOnTimePct < postal.p25;
       const adminMatch =
         c.stateAdminMailRejRate === null || p.cmp.peerP75 === null
           ? null
           : c.stateAdminMailRejRate > p.cmp.peerP75;
 
       return [
-        makeCheck(
-          'ballots-fixed',
-          'Federal election survey, ballot-fixing questions',
-          fewerFixed,
-          fixed === null
-            ? 'The federal survey has no number from the county of voters who fixed a problem with their ballot.'
-            : !peerFix || fewerFixed === null
-              ? `In the federal survey, ${perHundredShort(fixed)} of voters with a ballot problem got it fixed, but too few similar counties reported that to compare.`
-              : `${fewerFixed ? 'Voters with a ballot problem got it fixed less often than in at least three in four similar counties' : 'The share of voters with a ballot problem who got it fixed was not unusually low'}: ${perHundredShort(fixed)}, compared with ${perHundredShort(peerFix.median)} in the typical one.`,
-          `eavs_mail_cure_success_rate=${formatMeasureValue(fixed, 'percent')} vs similar-county median ${formatMeasureValue(peerFix?.median ?? null, 'percent')}, 25th percentile ${formatMeasureValue(peerFix?.p25 ?? null, 'percent')} (n=${peerFix?.count ?? 0}).`,
-        ),
-        fromAnotherRecord(makeCheck(
-          'postal',
-          'U.S. Postal Service delivery times',
-          slow,
-          c.uspsOnTimePct === null || !postal || slow === null
-            ? 'No Postal Service delivery score covers this county.'
-            : slow
-              ? `Mail in the postal area that covers this county was on time less often than in three out of four counties: ${perHundredShort(c.uspsOnTimePct)} pieces.`
-              : `Mail in the postal area that covers this county was not unusually slow: ${perHundredShort(c.uspsOnTimePct)} pieces arrived on time.`,
-          `usps_spm_on_time_pct=${c.uspsOnTimePct !== null ? `${(c.uspsOnTimePct * 100).toFixed(2)}%` : 'n/a'}; county 25th percentile ${postal ? `${(postal.p25 * 100).toFixed(2)}%` : 'n/a'}.`,
-        )),
         fromAnotherRecord(makeCheck(
           'state-records',
           'State mail ballot files',
@@ -410,7 +419,7 @@ function mailRule(store: CoreStore): PlaceRule {
       const near = Math.abs(c.stateAdminMailRejRate - value) <= value * FINDING_RULES.nearlyTheSame;
       return `${stateName}'s own mail ballot file ${near ? 'shows nearly the same rate' : 'gives a different rate'}: ${theirs}, against ${ours} in the federal survey.`;
     },
-    context: ({ c, stateName }) => {
+    context: ({ c, stateName, peersNow }) => {
       const law = lawFor(c.stateAbbr);
       const notes: ContextNote[] = [];
       if (law?.tpm_mail_cure) {
@@ -423,6 +432,8 @@ function mailRule(store: CoreStore): PlaceRule {
         });
       }
       const reasons = mailReasons(c);
+      if (c.mailCureSuccess !== null) notes.push(ballotsFixedNote(c.mailCureSuccess, peersNow));
+      if (c.uspsOnTimePct !== null && postal) notes.push(mailDeliveryNote(c, c.uspsOnTimePct, postal.p25));
       if (reasons.length > 0) {
         const listed = reasons.slice(0, REASONS_LISTED);
         const doubted = listed.filter((r) => r.unusual !== undefined)

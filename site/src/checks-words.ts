@@ -11,7 +11,7 @@ export interface CheckCounts {
 
 const inComparisons = (f: CheckCounts): string => {
   const withData = f.checksTotal - f.checksNoData;
-  return `${f.checksAgree} of ${withData} ${withData === 1 ? 'comparison' : 'comparisons'}${f.checksNoData > 0 ? `, no data for ${f.checksNoData} more` : ''}`;
+  return `${f.checksAgree} of ${withData} ${withData === 1 ? 'comparison' : 'comparisons'}${f.checksNoData > 0 ? `, too little data for ${f.checksNoData} more` : ''}`;
 };
 
 export function checksWords(f: CheckCounts): string {

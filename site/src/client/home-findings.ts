@@ -1,17 +1,16 @@
 /**
  * Picks the three findings on the front page. Pure, no React.
- * The rule, which the page states: two counties with a check from outside the federal survey, about
- * different topics, and one pattern across states. Each is the first of its kind in the ranked list.
+ * The rule, which the page states: a county that stands out in a record from outside the federal survey, a county
+ * on another topic, and a pattern across states. Each is the first of its kind in the ranked list.
  */
 import type { FindingCardSummary } from '../server/types';
 
 const COUNTIES = 2;
 
 export function homeFindings(ranked: FindingCardSummary[]): { cards: FindingCardSummary[]; keepsRule: boolean } {
-  const topics = new Set<string>();
-  const counties = ranked
-    .filter((f) => f.kind === 'place' && f.outsideAgree > 0 && !topics.has(f.topicSlug) && topics.add(f.topicSlug))
-    .slice(0, COUNTIES);
+  const places = ranked.filter((f) => f.kind === 'place');
+  const outside = places.find((f) => f.outsideAgree > 0);
+  const counties = outside ? [outside, ...places.filter((f) => f.topicSlug !== outside.topicSlug)].slice(0, COUNTIES) : [];
   const pattern = ranked.find((f) => f.kind === 'pattern');
   const picked = pattern ? [...counties, pattern] : counties;
   const rest = ranked.filter((f) => !picked.includes(f));
