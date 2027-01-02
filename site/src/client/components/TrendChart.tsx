@@ -12,6 +12,8 @@ import { percent } from '../../percent';
 
 const PAD = { left: 48, right: 26, top: 28, bottom: 34 };
 const DOT = 4.5;
+/** How far below its dot a number stands. */
+const UNDER = 21;
 /** The width of one character of a number next to its dot, and the gap to the next number. */
 const [CHARACTER, GAP] = [7.5, 11.5];
 /** The decimals that tell small shares apart. Without them, each dot of a line below 0.5% would say "under 1%". */
@@ -179,8 +181,10 @@ export function TrendChart({
           {lines.map((line, i) => {
             const points = line.points.filter((p): p is typeof p & { value: number } => p.value !== null && Number.isFinite(p.value));
             return points.map((p) => {
-              // The lower of two numbers goes under its dot, clear of the other line.
-              const under = lines.some((other) => other !== line && (finiteVal(pointIn(other, p.year)?.value) ?? 0) > p.value);
+              // The lower of two numbers goes under its dot, clear of the other line. Near zero it would cover the year
+              // below the axis, so there it goes above its dot where the other line leaves room.
+              const gaps = lines.map((other) => y(p.value) - y(finiteVal(pointIn(other, p.year)?.value) ?? 0)).filter((gap) => gap > 0);
+              const under = gaps.length > 0 && (y(p.value) + UNDER < H - PAD.bottom + GAP || Math.min(...gaps) < 2 * UNDER);
               const number = percent(p.value, digits);
               // "under 1%" at the right edge ends at its dot, or the edge would cut it off.
               const wide = (number.length * CHARACTER) / 2 > PAD.right;
@@ -191,7 +195,7 @@ export function TrendChart({
                     <text
                       // At the left edge the number starts at its dot, clear of the axis.
                       x={x(p.year) - (p.year === firstYear ? DOT : 0)}
-                      y={y(p.value) + (under ? 21 : -11)}
+                      y={y(p.value) + (under ? UNDER : -11)}
                       textAnchor={p.year === firstYear ? 'start' : p.year === lastYear && wide ? 'end' : 'middle'}
                       fontSize="12.5"
                       fontWeight="600"

@@ -56,6 +56,7 @@ import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
 import { isIsoDay } from './law-status.js';
 import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
 import { auditabilityPanels } from './panels/auditability-panel.js';
+import { votingMethodsPanels } from './panels/voting-methods-panel.js';
 import { residualCvrScannersPanels } from './panels/residual-cvr-scanners-panel.js';
 import { buildGrantReceiptsPanels, buildPurcellCitationsPanel } from './panels/grants-purcell-panel.js';
 import { buildLawsCourtsPanel } from './panels/laws-courts-panel.js';
@@ -836,7 +837,7 @@ async function panelsFor(
         auditabilityPanels(store),
         residualCvrScannersPanels(store),
       ]);
-      return [...officePanels, ...auditPanels, ...residualPanels];
+      return [...votingMethodsPanels(store), ...officePanels, ...auditPanels, ...residualPanels];
     }
 
     case 'records': {

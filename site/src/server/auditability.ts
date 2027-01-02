@@ -3,20 +3,20 @@ import type { CoreStore } from './core-store.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { AuditabilityDetails, FindingCardSummary } from './types.js';
 import { isPaperlessForAll } from './paperless.js';
+import { ALL_ON_PAPER, loadVotingMethods, paperInState, readVotingMethods } from './voting-methods.js';
 
 type Row = Record<string, unknown>;
 
 export const MART5_COLUMNS = [
   'Year', 'State_Abbr', 'eavs_jurisdiction_count', 'eavs_paperless_dre_jurisdictions',
-  'eavs_paperless_dre_voter_share', 'eavs_epb_voter_share', 'vv_jurisdiction_count', 'vv_paperless_dre_count',
+  'eavs_paperless_dre_voter_share', 'eavs_epb_voter_share',
   'vv_has_audit_law', 'vv_has_rla', 'vv_audit_is_binding', 'vv_all_ballots_audited', 'vv_audit_main_text',
   'state_rla_contests_audited', 'state_rla_batches_or_precincts_audited', 'state_rla_total_abs_variance',
   'state_rla_source', 'has_state_rla_audit_data',
 ] as const;
 
 export const MART5_OPTIONAL_COLUMNS = [
-  'vv_hmpb_jurisdiction_count', 'vv_universal_bmd_jurisdiction_count', 'vv_audit_main_code',
-  'vv_standalone_paperless_dre_count', 'vv_hybrid_paperless_dre_count',
+  'vv_audit_main_code',
   'state_rla_manifest_abs_variance', 'state_rla_tally_abs_variance', 'state_rla_margin_abs_variance',
   // Some active releases predate the archive inventory, independently of the split check results.
   'silver_official_audit_pdf_count', 'silver_official_canvass_pdf_count',
@@ -29,14 +29,15 @@ export const INVENTORY_COLUMNS = [
 ] as const;
 
 export async function loadAuditabilityInputs(year: number) {
-  const [crosswalk, coverage] = await Promise.all([
+  const [crosswalk, coverage, methods] = await Promise.all([
     loadOptionalParquetTable(`verified-voting-dre-audit-${year}-jurisdiction`, ['eavs_row_id', 'State_Abbr', 'fips_10_digit']),
     loadOptionalParquetTable('silver-election-data-coverage', [
       'Year', 'State_Abbr', 'county_fips_2022', 'election_type', 'geo_grain',
       'has_official_cvr', 'official_audit_pdf_count', 'official_canvass_pdf_count',
     ]),
+    loadVotingMethods(),
   ]);
-  return { crosswalk, coverage };
+  return { crosswalk, coverage, methods };
 }
 
 export function byStateYear(rows: Row[]) {
@@ -84,7 +85,7 @@ function methodsOf(row: Row): Method[] {
 }
 
 type EquipmentStore = Pick<CoreStore, 'vvInventory' | 'equipmentYear' | 'officesByStateYear'>;
-export function indexAuditability(store: EquipmentStore, inputs?: Awaited<ReturnType<typeof loadAuditabilityInputs>>) {
+export function indexAuditability(store: EquipmentStore, inputs?: Partial<Awaited<ReturnType<typeof loadAuditabilityInputs>>>) {
   const crosswalk = new Map<string, Row[]>();
   for (const row of inputs?.crosswalk ?? []) {
     const state = str(row.State_Abbr);
@@ -138,7 +139,7 @@ export function indexAuditability(store: EquipmentStore, inputs?: Awaited<Return
       countyRecords.set(`${row.Year}:${row.State_Abbr}:${fips}`, row);
     }
   }
-  return { marking, countyRecords };
+  return { marking, countyRecords, votingMethods: readVotingMethods(inputs?.methods) };
 }
 
 /** Verified Voting's answers on whether the check can change the result. Releases without them only have a yes, or a no that covers the other three. */
@@ -206,46 +207,21 @@ function paperAnswer({ offices, methods }: Marking): string {
   }
   if (of('paperlessHelp')) return `For most votes. ${offices > 1 ? `${where(of('paperlessHelp'))}, voters` : 'Voters'} with a disability can use a machine that keeps no paper record.`;
   if (of('unknown')) return `Not recorded for ${offices === 1 ? 'this office' : `${n(of('unknown'))} of ${n(offices)} election offices`}.`;
-  return 'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.';
-}
-
-/** State-level fallback when office-by-office equipment inventory is absent for the requested election. */
-function paperFromMart5(row: Row | undefined): string | null {
-  const offices = cleanNumeric(row?.vv_jurisdiction_count);
-  const standalone = cleanNumeric(row?.vv_standalone_paperless_dre_count);
-  const hybrid = cleanNumeric(row?.vv_hybrid_paperless_dre_count);
-  const paperless = cleanNumeric(row?.vv_paperless_dre_count);
-  const where = (count: number) => (offices && count === offices ? `In all ${n(offices)} election offices`
-    : offices ? `In ${n(count)} of ${n(offices)} election offices`
-    : `In ${n(count)} election ${count === 1 ? 'office' : 'offices'}`);
-  if (standalone !== null && standalone > 0) {
-    return `Not for every vote. ${offices === 1 ? 'Some or all voting machines here' : `${where(standalone)}, some or all voting machines`} keep no paper record.`;
-  }
-  if (hybrid !== null && hybrid > 0) {
-    return `For most votes. ${offices === 1 ? 'Voters' : `${where(hybrid)}, voters`} with a disability can use a machine that keeps no paper record.`;
-  }
-  if (standalone === 0 && hybrid === 0 && (paperless === null || paperless === 0) && offices !== null && offices > 0) {
-    return 'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.';
-  }
-  if (paperless !== null && offices !== null && offices > 0) {
-    if (paperless === 0) return 'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.';
-    return `Not for every vote. ${offices === 1 ? 'Some voting machines here' : `${where(paperless)}, some voting machines`} keep no paper record.`;
-  }
-  return null;
+  return ALL_ON_PAPER;
 }
 
 export function auditabilityFor(store: CoreStore, year: number, state: string, county?: string | null): AuditabilityDetails {
   const row = store.mart5ByStateYear.get(`${year}:${state}`);
   const key = county ? `${state}:${county}` : state;
   const inventory = year === store.equipmentYear ? store.auditability.marking.get(key) : undefined;
+  // Only the newest election has the list of each office here. Earlier ones have each state's totals.
+  const earlier = inventory || county ? undefined : store.auditability.votingMethods.get(`${year}:${state}`);
+  const inState = earlier && paperInState(earlier);
   const marking = inventory ? Object.entries(LABELS).flatMap(([method, label]) => {
     const count = inventory.methods.get(method as Method);
     if (!count || (method === 'machine' && inventory.methods.get('universalMachine') === count)) return [];
     return [inventory.offices === 1 ? label : `${label}: ${n(count)} of ${n(inventory.offices)} offices`];
-  }) : county ? [] : tally(row, [
-    ['vv_hmpb_jurisdiction_count', 'Offices where voters fill in paper ballots by hand'],
-    ['vv_universal_bmd_jurisdiction_count', 'Offices where a machine marks the paper ballot for all voters'],
-  ]);
+  }) : inState?.marking ?? [];
   const countyRow = county ? store.auditability.countyRecords.get(`${year}:${key}`) : undefined;
   const hasRecords = boolVal(county ? countyRow?.has_official_cvr : row?.has_silver_official_cvr);
   const places = cleanNumeric(row?.silver_official_cvr_jurisdiction_count);
@@ -256,11 +232,7 @@ export function auditabilityFor(store: CoreStore, year: number, state: string, c
     ['official_audit_pdf_count', 'Official reports of checks in our archive'],
     ['official_canvass_pdf_count', 'Official reports on the final count in our archive'],
   ], 1);
-  const paper = inventory
-    ? paperAnswer(inventory)
-    : (!county ? paperFromMart5(row) : null) ?? (marking.length
-      ? 'Our tables list marking methods below, not whether every machine keeps a paper record.'
-      : NOT_HERE);
+  const paper = inventory ? paperAnswer(inventory) : inState?.paper ?? NOT_HERE;
   return {
     paper, marking,
     law: law(row, boolVal(store.lawPanelByStateYear.get(`${year}:${state}`)?.vv_audit_statute_required_flag)),
