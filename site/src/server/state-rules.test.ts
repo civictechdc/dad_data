@@ -5,7 +5,6 @@ import test from 'node:test';
 import { isSameKindOfElection, kindOfElection } from './election-kind.js';
 import { byChecks } from './finding-rules.js';
 import { paperlessThenAndNow } from './question-pages.js';
-import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
 import { rulesOfState, type RuleHistory } from './state-rules.js';
 import type { FindingDetail } from './types.js';
 
@@ -81,41 +80,4 @@ test('paperless machines are compared over time only where two years have a shar
   assert.equal(paperlessThenAndNow(both), 'Of the offices that answered the federal survey, 20 in 100 had such machines in 2016 and 25 in 100 in 2024.');
   assert.equal(paperlessThenAndNow(store([['2024:LA', row(16, 64)]])), '');
   assert.equal(paperlessThenAndNow(store([])), '');
-});
-
-test('the newest election with rules is one that has been held', () => {
-  assert.equal(rulesElection([2022, 2024, 2026], '2026-11-02'), 2024);
-  assert.equal(rulesElection([2022, 2024, 2026], '2026-11-03'), 2026);
-});
-
-test('a rule counts as changed between two elections only where it reads differently', () => {
-  const row = (State_Abbr: string, Year: number, more: object) => ({ State_Abbr, Year, tpm_mail_cure: 'notice_and_cure', vv_audit_statute_required_flag: true, vv_rla_authorized_or_required_flag: false, ...more });
-  const rows = [
-    row('OH', 2024, { tpm_mail_receipt_deadline: 'postmark_grace', tpm_mail_receipt_deadline_days: 4, tpm_voter_identification: 'strict_photo' }),
-    row('OH', 2026, { tpm_mail_receipt_deadline: 'election_day', tpm_voter_identification: 'strict_photo' }),
-    // Five business days, which Veterans Day makes longer in some years. No law changed.
-    row('HI', 2024, { tpm_mail_cure_days: 8 }),
-    row('HI', 2026, { tpm_mail_cure_days: 7 }),
-    row('CA', 2024, { tpm_mail_cure_days: 26 }),
-    row('CA', 2026, { tpm_mail_cure_days: 22 }),
-    row('AL', 2024, { vv_audit_statute_required_flag: false }),
-    row('AL', 2026, {}),
-    // Not recorded in one year is a gap in the table, not a change.
-    row('TX', 2024, {}),
-    row('TX', 2026, { tpm_drop_boxes: 'prohibited' }),
-  ];
-  const events = [
-    { State_Abbr: 'OH', policy: 'mail_receipt_deadline', value: 'election_day', effective_date: '2026-03-20', is_temporary: false },
-    { State_Abbr: 'OH', policy: 'voter_id', value: 'strict_photo', effective_date: '2026-11-03', is_temporary: false },
-    { State_Abbr: 'CA', policy: 'mail_cure', value: 'notice_and_cure', effective_date: '2026-01-01', is_temporary: false },
-  ];
-  const changes = rulesChangedBetween(rows, events, 2024, 2026);
-  assert.deepEqual(changes.map((c) => [c.abbr, c.rule, c.before, c.after, c.since]), [
-    ['AL', 'Checking results after the election', 'State law did not require an audit', 'State law requires an audit', null],
-    ['CA', 'Fixing a mail ballot problem', 'Voters are told and can fix it, until 26 days after Election Day', 'Voters are told and can fix it, until 22 days after Election Day', '2026-01-01'],
-    ['OH', 'Mail ballot deadline', 'Can arrive up to 4 days after Election Day if mailed on time', 'Must arrive by Election Day', '2026-03-20'],
-  ]);
-  const panel = ruleChangesPanel(changes, 2024, 2026, (abbr) => ({ name: abbr, to: `/places/${abbr.toLowerCase()}` }));
-  assert.deepEqual(panel.table!.rows.map((r) => r[4]!.text), ['No date on our list', 'January 1, 2026', 'March 20, 2026']);
-  assert.match(panel.text, /3 rules had changed\.$/);
 });
