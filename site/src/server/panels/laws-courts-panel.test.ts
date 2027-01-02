@@ -108,6 +108,9 @@ test('separates enacted vs introduced bills, excludes US Congress and territorie
   assert.ok(panel);
   assert.equal(panel.id, 'laws-shifts-and-late-cases');
   assert.match(panel.eyebrow, /2022 to 2024/);
+  assert.match(panel.heading, /^In 2022–2024,/);
+  assert.match(panel.text, /last cycle with full federal survey and court-docket records/);
+  assert.match(panel.note!, /omit Verified Voting audit laws and newer election changes shown above/);
   assert.deepEqual(panel.table!.columns, [
     'State',
     'Rules changed (2022–2024)',

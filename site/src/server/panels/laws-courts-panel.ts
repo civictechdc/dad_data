@@ -261,7 +261,7 @@ export async function buildLawsCourtsPanel(
 
   const introParts = [
     shifts.size > 0
-      ? `Across ${n(shifts.size)} places (states and D.C.) tracked on both Election Days, ${statesShifted} changed at least one of ${TRACKED_RULE_COLUMNS.length} voting rules between ${cycle.prevYear} and ${cycle.currYear} (${n(totalRuleChanges)} rule changes total).`
+      ? `Across ${n(shifts.size)} places (states and D.C.) in the ${cycle.prevYear}–${cycle.currYear} cycle — the last cycle with full federal survey and court-docket records — ${statesShifted} changed at least one of ${TRACKED_RULE_COLUMNS.length} tracked rules (${n(totalRuleChanges)} rule changes total).`
       : '',
     fjc.hasCycleRows
       ? `In the final 60 days before Election Day ${cycle.currYear}, ${countOf(fjc.totalLate, 'federal voting-rights case')} ${fjc.totalLate === 1 ? 'was' : 'were'} filed in trial courts${fjcLeaders.length > 0 ? ` — led by ${joinWords(fjcLeaders.map(([a, c]) => `${nameOf(store, a)} (${n(c)})`))}` : ''}.`
@@ -278,7 +278,7 @@ export async function buildLawsCourtsPanel(
     lit.useExactDates
       ? `Purcell text mentions and emergency-relief filings come from a separate litigation list (excluding FJC dockets) filed after ${cycle.prevElectionDate} through ${cycle.currElectionDate}.`
       : 'Purcell text mentions and emergency-relief filings come from a separate litigation list (excluding FJC dockets).',
-    'Rule changes count how many of 16 core rules differed between the two Election Days (Times, Places and Manner). They do not label laws as easier or harder, and they omit rules that started and ended in between.',
+    `Rule changes count how many of 16 core rules differed between the two Election Days (Times, Places and Manner) in ${cycle.prevYear}–${cycle.currYear}. They omit Verified Voting audit laws and newer election changes shown above, do not label laws as easier or harder, and omit rules that started and ended in between.`,
     ...(bills.congress && (bills.congress.legiscanIntroduced !== null || bills.congress.legiscanEnacted !== null)
       ? [`Congress is kept separate from the states: in ${cycleLabel}, LegiScan (CC BY 4.0) recorded ${bills.congress.legiscanIntroduced !== null ? n(bills.congress.legiscanIntroduced) : 'no count of'} federal election bills introduced and ${bills.congress.legiscanEnacted !== null ? n(bills.congress.legiscanEnacted) : 'no count of'} enacted (NCSL tracks states only).`]
       : []),
@@ -289,7 +289,7 @@ export async function buildLawsCourtsPanel(
   return {
     id: 'laws-shifts-and-late-cases',
     eyebrow: `Voting rules, NCSL bills, FJC dockets and litigation records, ${cycle.prevYear} to ${cycle.currYear}`,
-    heading: 'Where did voting rules shift most, and where were late federal lawsuits filed?',
+    heading: `In ${cycle.prevYear}–${cycle.currYear}, where did voting rules shift most alongside late federal lawsuits?`,
     text: introParts.join(' '),
     table: {
       columns: [
