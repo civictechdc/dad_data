@@ -1,10 +1,12 @@
 // Sub-county polling access panels for /topics/polling-places: 2016 building types and
-// neighborhood visit times (Chen and others, 2022) plus 2020-2026 NC polling-place shifts.
+// visit times by the polling place's neighborhood (Chen and others, 2022) plus NC polling-place addresses, 2020-2026.
 // Aggregate non-causal summaries only; never projects addresses or restricted daily/check-in tables.
 import { countyPath, STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR } from '../../places.js';
 import { cleanNumeric, computeQuantiles, formatMeasureValue } from '../analytics.js';
 import { is50StateOrDc, str, type CoreStore } from '../core-store.js';
-import { countOf, countStates, joinWords, perHundred } from '../narrative.js';
+import { formatDay } from '../law-status.js';
+import { capitalize, countOf, countStates, joinWords, perHundred, perHundredShort } from '../narrative.js';
+import { POLLING_PLACE_YEARS } from '../offices.js';
 import { loadOptionalParquetTable } from '../sources.js';
 import type { DataPanel } from '../types.js';
 
@@ -15,15 +17,15 @@ export type OptionalTableLoader = (tableName: string, columns?: string[]) => Pro
 const MAX_NC_ROWS = 10;
 const MIN_GROUP_OBS = 11;
 const MIN_WITHIN_STATE_OBS = 200;
-const STEADY_THRESHOLD = 0.05;
+const SQUARE_FEET = 10.7639;
 const ALL_51_ABBRS = [...STATE_NAME_BY_ABBR.keys()];
 
 export const CHEN_BUILDINGS_COLUMNS = [
-  'state_name', 'county_fips_2020', 'facility_category', 'precincts_in_poll',
+  'state_name', 'facility_category', 'precincts_in_poll',
   'building_match', 'pseudo_building', 'building_area_m2',
 ] as const;
 export const CHEN_WAITS_COLUMNS = [
-  'state_abbr', 'block_group_fips', 'voter_obs_n', 'wait_mean_minutes',
+  'state_abbr', 'voter_obs_n', 'wait_mean_minutes',
   'wait_over_30min_count', 'facility_category', 'bg_race_black_share',
   'bg_race_hispanic_share', 'bg_race_white_share', 'bg_poverty_share',
 ] as const;
@@ -31,18 +33,26 @@ export const NC_PLACES_COLUMNS = [
   'election_year', 'election_dt', 'state_abbr', 'county_fips_2022',
   'county_name', 'polling_place_id', 'polling_place_name', 'site_key_norm',
 ] as const;
+export const DISASTER_COLUMNS = [
+  'disaster_number', 'election_year', 'county_fips_2020', 'incident_type', 'incident_begin_date', 'declaration_date',
+] as const;
 
 const BUILDING_LABELS: Readonly<Record<string, string>> = {
-  Public: 'Public buildings', School: 'Schools', Religious: 'Churches and religious sites',
+  Public: 'Public buildings', School: 'Schools', Religious: 'Churches and other religious sites',
   Private: 'Private buildings', Commercial: 'Commercial spaces', Medical: 'Medical facilities',
 };
 const BG_GROUPS = [
-  ['black', 'Majority-Black block group (50%+)'],
-  ['hispanic', 'Majority-Hispanic block group (50%+)'],
-  ['mixed', 'Other or no single majority'],
-  ['white', 'Majority-white block group (50%+)'],
+  ['black', 'Mostly Black'],
+  ['hispanic', 'Mostly Hispanic'],
+  ['mixed', 'Other neighborhoods'],
+  ['white', 'Mostly white'],
 ] as const;
 type BgGroupKey = (typeof BG_GROUPS)[number][0];
+
+/** Said with every time from the smartphone study. */
+const WHAT_TIME_MEANS =
+  "The time includes walking in, checking in and voting, so don't compare it with the waits in line from the voter survey on this page. " +
+  "People without a smartphone that shares its location aren't in the data.";
 
 const n = (v: number) => Math.round(v).toLocaleString('en-US');
 const pct = (v: number | null) => formatMeasureValue(v, 'percent');
@@ -55,31 +65,31 @@ const missingCell = (text = 'Not given'): PanelCell => ({ text, missing: true })
 const numCell = (v: number | null, text?: string): PanelCell => (v === null ? missingCell() : { text: text ?? n(v), sort: v });
 const deltaCell = (v: number): PanelCell => ({ text: v > 0 ? `+${n(v)}` : v < 0 ? `−${n(-v)}` : '0', sort: v });
 
-interface WaitAgg { obs: number; weightedMin: number; over30Obs: number; over30Count: number; bgs: Set<string>; }
-const newWaitAgg = (): WaitAgg => ({ obs: 0, weightedMin: 0, over30Obs: 0, over30Count: 0, bgs: new Set() });
+interface WaitAgg { obs: number; weightedMin: number; over30Obs: number; over30Count: number; places: number; }
+const newWaitAgg = (): WaitAgg => ({ obs: 0, weightedMin: 0, over30Obs: 0, over30Count: 0, places: 0 });
 const waitMean = (a: WaitAgg | undefined) => (a && a.obs > 0 ? a.weightedMin / a.obs : null);
 const safeOver30Share = (a: WaitAgg | undefined) =>
   a && a.over30Obs >= MIN_GROUP_OBS && (a.over30Count === 0 || (a.over30Count >= MIN_GROUP_OBS && a.over30Obs - a.over30Count >= MIN_GROUP_OBS))
     ? a.over30Count / a.over30Obs
     : null;
-function addWaitObs(agg: WaitAgg, obs: number, meanMin: number, over30: number | null, bg?: string): void {
+function addWaitObs(agg: WaitAgg, obs: number, meanMin: number, over30: number | null): void {
+  agg.places += 1;
   agg.obs += obs;
   agg.weightedMin += meanMin * obs;
   if (over30 !== null && over30 <= obs) { agg.over30Obs += obs; agg.over30Count += over30; }
-  if (bg) agg.bgs.add(bg);
 }
 
+/** One polling place. The shares are those of the Census block group it is in, as the study has them, not of its voters. */
 interface CleanWaitRow {
-  stateAbbr: string; bg: string; obs: number; meanMin: number; over30: number | null;
-  category: string; bgGroup: BgGroupKey | null; otherMajority: boolean; poverty: number | null;
+  stateAbbr: string; obs: number; meanMin: number; over30: number | null;
+  category: string; bgGroup: BgGroupKey | null; poverty: number | null;
 }
 
-function classifyBgGroup(black: number | null, hisp: number | null, white: number | null): { bgGroup: BgGroupKey | null; otherMajority: boolean } {
-  if (black === null || hisp === null || white === null) return { bgGroup: null, otherMajority: false };
-  if (black >= 0.5 && black > hisp && black > white) return { bgGroup: 'black', otherMajority: false };
-  if (hisp >= 0.5 && hisp > black && hisp > white) return { bgGroup: 'hispanic', otherMajority: false };
-  if (white >= 0.5 && white > black && white > hisp) return { bgGroup: 'white', otherMajority: false };
-  return { bgGroup: 'mixed', otherMajority: 1 - black - hisp - white >= 0.5 };
+function classifyBgGroup(black: number | null, hisp: number | null, white: number | null): BgGroupKey | null {
+  if (black === null || hisp === null || white === null) return null;
+  if (black >= 0.5 && black > hisp && black > white) return 'black';
+  if (hisp >= 0.5 && hisp > black && hisp > white) return 'hispanic';
+  return white >= 0.5 && white > black && white > hisp ? 'white' : 'mixed';
 }
 
 function parseWaitRows(store: CoreStore, rows: Row[]): { clean: CleanWaitRow[]; droppedInvalid: number } {
@@ -91,15 +101,15 @@ function parseWaitRows(store: CoreStore, rows: Row[]): { clean: CleanWaitRow[]; 
     const obs = cleanNumeric(r.voter_obs_n), meanMin = cleanNumeric(r.wait_mean_minutes);
     if (!obs || obs <= 0 || meanMin === null) { droppedInvalid += 1; continue; }
     const rawOver30 = cleanNumeric(r.wait_over_30min_count);
-    const { bgGroup, otherMajority } = classifyBgGroup(
+    const bgGroup = classifyBgGroup(
       cleanNumeric(r.bg_race_black_share, { maxRate: 1 }),
       cleanNumeric(r.bg_race_hispanic_share, { maxRate: 1 }),
       cleanNumeric(r.bg_race_white_share, { maxRate: 1 }),
     );
     clean.push({
-      stateAbbr: abbr, bg: str(r.block_group_fips), obs, meanMin,
+      stateAbbr: abbr, obs, meanMin,
       over30: rawOver30 !== null && rawOver30 <= obs ? rawOver30 : null,
-      category: str(r.facility_category), bgGroup, otherMajority,
+      category: str(r.facility_category), bgGroup,
       poverty: cleanNumeric(r.bg_poverty_share, { maxRate: 1 }),
     });
   }
@@ -140,20 +150,17 @@ function compareStates(rows: readonly CleanWaitRow[], pick: (r: CleanWaitRow) =>
 function buildBuildingsPanel(store: CoreStore, buildingRows: Row[], waitRows: readonly CleanWaitRow[]): DataPanel | null {
   const cats = new Map<string, { sites: number; multi: number; precKnown: number; areas: number[] }>();
   const states = new Set<string>();
-  const counties = new Set<string>();
-  let totalSites = 0, matchedReal = 0, pseudoCount = 0, totalMulti = 0, totalPrecKnown = 0;
+  let totalSites = 0, matchedReal = 0, totalMulti = 0, totalPrecKnown = 0;
   for (const r of buildingRows) {
     const abbr = STATE_ABBR_BY_NAME[str(r.state_name)] ?? '';
     const cat = str(r.facility_category);
     if (!is50StateOrDc(store, abbr) || !cat) continue;
     totalSites += 1; states.add(abbr);
-    if (str(r.county_fips_2020)) counties.add(str(r.county_fips_2020));
     const entry = cats.get(cat) ?? { sites: 0, multi: 0, precKnown: 0, areas: [] };
     entry.sites += 1;
     const prec = cleanNumeric(r.precincts_in_poll);
     if (prec !== null && prec >= 1) { entry.precKnown += 1; totalPrecKnown += 1; if (prec > 1) { entry.multi += 1; totalMulti += 1; } }
     const pseudo = cleanNumeric(r.pseudo_building) === 1, area = cleanNumeric(r.building_area_m2);
-    if (pseudo) pseudoCount += 1;
     if (cleanNumeric(r.building_match) === 1 && !pseudo && area !== null && area > 0) { matchedReal += 1; entry.areas.push(area); }
     cats.set(cat, entry);
   }
@@ -170,21 +177,24 @@ function buildBuildingsPanel(store: CoreStore, buildingRows: Row[], waitRows: re
   }
   const relVsSchool = compareStates(waitRows, (r) => r.category === 'Religious' ? 'a' : r.category === 'School' ? 'b' : null);
   const missing = missingStatesList(store, states);
-  const stateCmp = relVsSchool.comparableAbbrs.length > 0
-    ? ` In the ${countStates(relVsSchool.comparableAbbrs)} with at least ${MIN_WITHIN_STATE_OBS} visits at both, religious sites averaged longer stays than schools in ${relVsSchool.aLonger}.`
+  const [religious, school] = [waitMean(waitsByCat.get('Religious')), waitMean(waitsByCat.get('School'))];
+  const stateCmp = relVsSchool.comparableAbbrs.length > 0 && religious !== null && school !== null
+    ? ` On average, people spent ${mins(religious)} at churches and other religious sites and ${mins(school)} at schools. They spent longer at the religious sites in ${relVsSchool.aLonger} of the ${countStates(relVsSchool.comparableAbbrs)} with at least ${MIN_WITHIN_STATE_OBS} measured visits to both.`
     : '';
-  const multiSentence = totalPrecKnown > 0 ? `, ${perHundred(totalMulti / totalPrecKnown)} served two or more precincts` : '';
-  const waitCoverage = waitRows.length > 0
-    ? `Times cover ${n(waitRows.length)} of these ${n(totalSites)} polling places (${n(totalWaitObs)} smartphone visits) and `
-    : 'Times ';
+  const ranked = [...cats.entries()].sort((a, b) => b[1].sites - a[1].sites);
+  const common = ranked.slice(0, 3).map(([cat, g], i) => `${Math.round((g.sites / totalSites) * 100)} ${i ? 'were' : 'in every 100 were'} ${(BUILDING_LABELS[cat] ?? cat).toLowerCase()}`);
+  const multiSentence = totalPrecKnown > 0 ? ` ${capitalize(perHundred(totalMulti / totalPrecKnown))} served two or more precincts, the areas that voters are assigned to.` : '';
+  const times = waitRows.length > 0
+    ? ` The times come from ${n(totalWaitObs)} visits with a smartphone to ${n(waitRows.length)} of the places. ${WHAT_TIME_MEANS}`
+    : '';
   return {
     id: 'chen-2016-buildings-waits',
     eyebrow: `Smartphone-location study (Chen and others, 2022), 2016 · ${countStates([...states])}`,
-    heading: 'What kinds of buildings hosted voting, and how long did people stay?',
-    text: `In 2016 records covering ${countOf(totalSites, 'polling place')} across ${countOf(counties.size, 'county', 'counties')}${multiSentence}.${stateCmp}`,
+    heading: 'What kinds of buildings did people vote in, and how long did it take?',
+    text: `Of ${countOf(totalSites, 'polling place')} in 2016, about ${joinWords(common)}.${multiSentence}${stateCmp}`,
     table: {
-      columns: ['Building type', 'Polling places', '2+ precincts', 'Typical size (square meters)', 'Average time', 'Over 30 minutes'],
-      rows: [...cats.entries()].sort((a, b) => b[1].sites - a[1].sites).map(([cat, g]) => {
+      columns: ['Building', 'Polling places', 'Average time there', 'Longer than 30 minutes', 'For 2 or more precincts', 'Typical size (square feet)'],
+      rows: ranked.map(([cat, g]) => {
         const w = waitsByCat.get(cat);
         const wm = w && w.obs >= MIN_GROUP_OBS ? waitMean(w) : null;
         const o30 = safeOver30Share(w);
@@ -193,15 +203,15 @@ function buildBuildingsPanel(store: CoreStore, buildingRows: Row[], waitRows: re
         return [
           { text: BUILDING_LABELS[cat] ?? cat },
           numCell(g.sites, `${n(g.sites)} (${pct(g.sites / totalSites)})`),
-          numCell(multiShare, multiShare === null ? undefined : pct(multiShare)),
-          numCell(medArea, medArea === null ? undefined : n(medArea)),
           numCell(wm, wm === null ? undefined : mins(wm)),
           numCell(o30, o30 === null ? undefined : pct(o30)),
+          numCell(multiShare, multiShare === null ? undefined : pct(multiShare)),
+          numCell(medArea, medArea === null ? undefined : n(medArea * SQUARE_FEET)),
         ];
       }),
     },
-    note: `These records are from 2016, not 2024 or 2026${missing.length ? `, and leave out ${joinWords(missing)}` : ''}. Building sizes use only ${countOf(matchedReal, 'site')} matched to a real map outline${pseudoCount > 0 ? ` (${countOf(pseudoCount, 'grouped placeholder')} excluded)` : ''}. ${waitCoverage}come from smartphone locations; they include walking in, checking in and voting, not just waiting in line. Voters without location-sharing smartphones are not in the data. Connecticut uses its eight 2020 counties in this table.`,
-    link: { label: 'Open the 2016 polling-building table', to: '/data/chen-2016-polling-buildings' },
+    note: `These are records from 2016, not from a later election.${missing.length ? ` The study has no places in ${joinWords(missing)}.` : ''}${times}${matchedReal > 0 ? ` The sizes come from ${countOf(matchedReal, 'place')} that the study could match to a building on a map.` : ''}`,
+    link: { label: 'Open the table of polling places in 2016', to: '/data/chen-2016-polling-buildings' },
   };
 }
 
@@ -211,18 +221,16 @@ function buildNeighborhoodWaitPanel(store: CoreStore, waitRows: readonly CleanWa
   const byGroup = new Map<BgGroupKey, WaitAgg>(BG_GROUPS.map(([k]) => [k, newWaitAgg()]));
   const ge11ByGroup = new Map<BgGroupKey, WaitAgg>(BG_GROUPS.map(([k]) => [k, newWaitAgg()]));
   const pov = { low: newWaitAgg(), mid: newWaitAgg(), high: newWaitAgg() };
-  let missingRaceRows = 0, missingRaceObs = 0, missingPovRows = 0, otherMajRows = 0;
+  let missingRaceRows = 0, missingRaceObs = 0;
 
   for (const r of waitRows) {
     states.add(r.stateAbbr);
-    if (r.otherMajority) otherMajRows += 1;
     if (r.bgGroup === null) { missingRaceRows += 1; missingRaceObs += r.obs; }
     else {
-      addWaitObs(byGroup.get(r.bgGroup)!, r.obs, r.meanMin, r.over30, r.bg);
-      if (r.obs >= MIN_GROUP_OBS) addWaitObs(ge11ByGroup.get(r.bgGroup)!, r.obs, r.meanMin, r.over30, r.bg);
+      addWaitObs(byGroup.get(r.bgGroup)!, r.obs, r.meanMin, r.over30);
+      if (r.obs >= MIN_GROUP_OBS) addWaitObs(ge11ByGroup.get(r.bgGroup)!, r.obs, r.meanMin, r.over30);
     }
-    if (r.poverty === null) missingPovRows += 1;
-    else addWaitObs(r.poverty < 0.1 ? pov.low : r.poverty < 0.2 ? pov.mid : pov.high, r.obs, r.meanMin, r.over30);
+    if (r.poverty !== null) addWaitObs(r.poverty < 0.1 ? pov.low : r.poverty < 0.2 ? pov.mid : pov.high, r.obs, r.meanMin, r.over30);
   }
   if (![...byGroup.values()].some((a) => a.obs >= MIN_GROUP_OBS)) return null;
 
@@ -231,66 +239,89 @@ function buildNeighborhoodWaitPanel(store: CoreStore, waitRows: readonly CleanWa
   const bMean = waitMean(bAgg), wMean = waitMean(wAgg), bO30 = safeOver30Share(bAgg), wO30 = safeOver30Share(wAgg);
   const fullGap = bwOk && bMean !== null && wMean !== null ? bMean - wMean : null;
   const cmp = compareStates(waitRows, (r) => r.bgGroup === 'black' ? 'a' : r.bgGroup === 'white' ? 'b' : null, fullGap);
-  const looSubject = cmp.loo ? (cmp.loo.stateAbbr === 'DC' ? 'D.C.' : `the single state with the largest shift (${stateName(store, cmp.loo.stateAbbr)})`) : '';
-  const textParts = [
-    bwOk && bMean !== null && wMean !== null
-      ? `In 2016 smartphone records, visits from majority-Black Census neighborhoods (block groups) averaged ${mins(bMean)}${bO30 !== null ? ` (${perHundred(bO30)} over 30 minutes)` : ''}, compared with ${mins(wMean)}${wO30 !== null ? ` (${perHundred(wO30)} over 30 minutes)` : ''} from majority-white block groups.`
-      : '',
-    cmp.comparableAbbrs.length > 0
-      ? `Within the ${countStates(cmp.comparableAbbrs)} with at least ${MIN_WITHIN_STATE_OBS} visits in both groups, majority-Black block groups averaged longer stays in ${cmp.aLonger} and shorter stays in ${cmp.comparableAbbrs.length - cmp.aLonger}.`
-      : '',
-    cmp.loo && fullGap !== null
-      ? `Dropping ${looSubject} moves the gap from ${fullGap.toFixed(1)} to ${cmp.loo.looGap.toFixed(1)} minutes.`
-      : '',
-  ].filter(Boolean);
+  const lead = bwOk && bMean !== null && wMean !== null
+    ? `In 2016, people spent ${mins(bMean)} on average at polling places in mostly Black neighborhoods, and ${mins(wMean)} at polling places in mostly white ones.` +
+      (bO30 !== null && wO30 !== null ? ` ${capitalize(perHundred(bO30))} spent longer than 30 minutes in mostly Black neighborhoods, compared with ${perHundredShort(wO30)} in mostly white ones.` : '') +
+      (cmp.comparableAbbrs.length ? ` Voting took longer in mostly Black neighborhoods in ${cmp.aLonger} of the ${countStates(cmp.comparableAbbrs)} with at least ${MIN_WITHIN_STATE_OBS} measured visits in both.` : '')
+    : 'How long people spent at their polling place in 2016, by the neighborhood that the place is in.';
 
   const missing = missingStatesList(store, states);
   const ge11B = ge11ByGroup.get('black')!, ge11W = ge11ByGroup.get('white')!;
   const [ge11Bm, ge11Wm, povLow, povHigh] = [waitMean(ge11B), waitMean(ge11W), waitMean(pov.low), waitMean(pov.high)];
   const povOk = pov.low.obs >= MIN_GROUP_OBS && pov.high.obs >= MIN_GROUP_OBS && povLow !== null && povHigh !== null;
   const ge11Ok = ge11B.obs >= MIN_GROUP_OBS && ge11W.obs >= MIN_GROUP_OBS && ge11Bm !== null && ge11Wm !== null;
-  const missVisitLabel = missingRaceObs === 0 ? '0 visits' : missingRaceObs >= MIN_GROUP_OBS ? `${n(missingRaceObs)} visits` : `under ${MIN_GROUP_OBS} visits`;
-  const exclusions = [
-    missingRaceRows > 0 ? `${countOf(missingRaceRows, 'row')} (${missVisitLabel}) missing neighborhood demographics` : '',
-    droppedInvalid > 0 ? `${countOf(droppedInvalid, 'row')} with unusable counts or times` : '',
-  ].filter(Boolean);
+  const missVisitLabel = missingRaceObs >= MIN_GROUP_OBS ? countOf(missingRaceObs, 'visit') : `fewer than ${MIN_GROUP_OBS} visits`;
   const notes = [
-    'These figures describe the neighborhood (Census block group) where observed smartphones lived, not the background of individual voters waiting in line.',
-    `The source file publishes Black, Hispanic and white neighborhood shares separately, so majority-Asian, Native or other neighborhoods appear under "Other or no single majority"${otherMajRows > 0 ? ` (${countOf(otherMajRows, 'row')})` : ''}.`,
-    `Time inside measures how long phones stayed in or near the building, not time in line alone. Voters without location-sharing smartphones are not in the data. This table covers 2016, not 2024 or 2026${missing.length ? `, and leaves out ${joinWords(missing)}` : ''}. Connecticut uses its eight 2020 counties.`,
-    povOk ? `By neighborhood poverty rate, stays averaged ${mins(povLow)} where under 10% live below the poverty line and ${mins(povHigh)} where 20% or more do${missingPovRows > 0 ? ` (${countOf(missingPovRows, 'row')} lacked poverty data)` : ''}.` : '',
-    ge11Ok ? `Checking only site rows with ${MIN_GROUP_OBS}+ visits gives ${mins(ge11Bm)} for majority-Black block groups and ${mins(ge11Wm)} for majority-white block groups; busier polling places draw both more phone observations and longer lines.` : '',
-    exclusions.length ? `Excluded: ${exclusions.join(' and ')}.` : '',
+    `A neighborhood is the Census block group that a polling place is in, and "mostly" means at least half of the people who live there. The study doesn't say who the voters were or where they lived.`,
+    `The times come from smartphone locations. ${WHAT_TIME_MEANS}`,
+    cmp.loo && fullGap !== null ? `${stateName(store, cmp.loo.stateAbbr)} changes the difference between the two most: it is ${mins(fullGap)} with it and ${mins(cmp.loo.looGap)} without it.` : '',
+    ge11Ok ? `At the polling places with at least ${MIN_GROUP_OBS} measured visits, the averages are ${mins(ge11Bm)} in mostly Black and ${mins(ge11Wm)} in mostly white neighborhoods.` : '',
+    povOk ? `The average was ${mins(povLow)} in neighborhoods where fewer than 10 in every 100 people live in poverty, and ${mins(povHigh)} where 20 or more do.` : '',
+    missing.length ? `The study has no visits in ${joinWords(missing)}.` : '',
+    missingRaceRows > 0 ? `We left out ${missVisitLabel} in neighborhoods without these numbers.` : '',
+    droppedInvalid > 0 ? `We also left out ${countOf(droppedInvalid, 'row')} without a usable number of visits or time.` : '',
   ].filter(Boolean);
 
   return {
     id: 'chen-2016-neighborhood-waits',
     eyebrow: `Smartphone-location study (Chen and others, 2022), 2016 · ${countStates([...states])}`,
-    heading: 'How did 2016 stays vary across neighborhoods?',
-    text: textParts.join(' ') || 'Average 2016 smartphone time at polling places by home Census neighborhood (block group).',
+    heading: 'Did voting take longer in some neighborhoods?',
+    text: lead,
     table: {
-      columns: ['Neighborhood (block group)', 'Block groups', 'Visits counted', 'Average time', 'Over 30 minutes'],
+      columns: ['Neighborhood', 'Average time', 'Longer than 30 minutes', 'Visits measured', 'Polling places'],
       rows: BG_GROUPS.map(([key, label]) => {
         const a = byGroup.get(key)!;
-        if (a.obs === 0) return [{ text: label }, numCell(0), numCell(0), missingCell(), missingCell()];
+        if (a.obs === 0) return [{ text: label }, missingCell(), missingCell(), numCell(0), numCell(0)];
         if (a.obs < MIN_GROUP_OBS) {
-          const under = missingCell(`Under ${MIN_GROUP_OBS}`);
-          return [{ text: label }, under, under, missingCell(), missingCell()];
+          const under = missingCell(`Fewer than ${MIN_GROUP_OBS}`);
+          return [{ text: label }, missingCell(), missingCell(), under, under];
         }
         const wm = waitMean(a), o30 = safeOver30Share(a);
-        return [{ text: label }, numCell(a.bgs.size), numCell(a.obs), numCell(wm, wm === null ? undefined : mins(wm)), numCell(o30, o30 === null ? undefined : pct(o30))];
+        return [{ text: label }, numCell(wm, wm === null ? undefined : mins(wm)), numCell(o30, o30 === null ? undefined : pct(o30)), numCell(a.obs), numCell(a.places)];
       }),
     },
     note: notes.join(' '),
-    link: { label: 'Open the 2016 neighborhood wait table', to: '/data/chen-2016-site-bg-wait-summary' },
+    link: { label: 'Open the table of times by neighborhood', to: '/data/chen-2016-site-bg-wait-summary' },
   };
 }
 
-function buildNcShiftsPanel(store: CoreStore, ncRows: Row[]): DataPanel | null {
-  const byYear = new Map<number, Set<string>>();
-  const byCounty = new Map<string, { fips: string; name: string; counts: Map<number, Set<string>> }>();
-  const siteYears = new Map<string, Set<number>>();
-  const idByYear = new Map<string, { key: string; name: string }>();
+/** With fewer counties than this, a fall in one election doesn't say much about a disaster. */
+const MIN_STORM_COUNTIES = 3;
+
+interface NcCounty { fips: string; name: string; /** The addresses in each election, and how many precincts voted there. */ byYear: Map<number, { places: Set<string>; precincts: number }>; }
+
+/** Counties in one federal disaster area that had fewer addresses in one election than in the elections before and after it. */
+function disasterDips(counties: readonly NcCounty[], years: readonly number[], dates: ReadonlyMap<number, string>, disasters: readonly Row[]) {
+  const count = (c: NcCounty, y: number) => c.byYear.get(y)?.places.size ?? 0;
+  const byDisaster = new Map<string, { id: string; before: number; year: number; after: number; kind: string; began: string; counties: NcCounty[] }>();
+  for (const [i, year] of years.entries()) {
+    const [before, after] = [years[i - 1], years[i + 1]];
+    if (before === undefined || after === undefined) continue;
+    const dipped = new Map(counties.filter((c) => count(c, year) > 0 && count(c, year) < Math.min(count(c, before), count(c, after))).map((c) => [c.fips, c]));
+    for (const d of disasters) {
+      const c = dipped.get(str(d.county_fips_2020)), [declared, began] = [str(d.declaration_date), str(d.incident_begin_date)];
+      if (!c || cleanNumeric(d.election_year) !== year || !declared || !began || declared > dates.get(year)!) continue;
+      const key = `${year}|${str(d.disaster_number)}`;
+      const found = byDisaster.get(key) ?? { id: str(d.disaster_number), before, year, after, kind: str(d.incident_type).toLowerCase(), began, counties: [] };
+      if (!found.counties.includes(c)) found.counties.push(c);
+      byDisaster.set(key, found);
+    }
+  }
+  const most = [...byDisaster.values()].sort((a, b) => b.counties.length - a.counties.length)[0];
+  if (!most || most.counties.length < MIN_STORM_COUNTIES) return null;
+  const sum = (f: (c: NcCounty) => number) => most.counties.reduce((total, c) => total + f(c), 0);
+  return {
+    ...most,
+    names: most.counties.map((c) => c.name.replace(/ County$/, '')).sort((a, b) => a.localeCompare(b)),
+    precincts: sum((c) => c.byYear.get(most.year)!.precincts),
+    places: (y: number) => sum((c) => count(c, y)),
+  };
+}
+
+function buildNcPlacesPanel(store: CoreStore, ncRows: Row[], disasters: readonly Row[]): DataPanel | null {
+  const byYear = new Map<number, Map<string, string>>();
+  const byCounty = new Map<string, NcCounty>();
+  const dates = new Map<number, string>();
   let droppedRows = 0;
 
   for (const r of ncRows) {
@@ -299,63 +330,74 @@ function buildNcShiftsPanel(store: CoreStore, ncRows: Row[]): DataPanel | null {
     if (str(r.state_abbr).toUpperCase() !== 'NC' || !validNov || !/^\d{5}$/.test(fips) || !siteKey) {
       droppedRows += 1; continue;
     }
-    (byYear.get(yr) ?? byYear.set(yr, new Set()).get(yr)!).add(siteKey);
-    (siteYears.get(siteKey) ?? siteYears.set(siteKey, new Set()).get(siteKey)!).add(yr);
+    dates.set(yr, dt);
+    // The name says whether an address that left the list may be the same building under another address.
+    (byYear.get(yr) ?? byYear.set(yr, new Map()).get(yr)!).set(siteKey, `${fips}|${str(r.polling_place_name).toUpperCase().replace(/[^A-Z0-9]/g, '')}`);
     const c = byCounty.get(fips) ?? byCounty.set(fips, {
-      fips, name: store.countiesByFips.get(fips)?.name ?? titleCase(str(r.county_name)), counts: new Map(),
+      fips, name: store.countiesByFips.get(fips)?.name ?? titleCase(str(r.county_name)), byYear: new Map(),
     }).get(fips)!;
-    (c.counts.get(yr) ?? c.counts.set(yr, new Set()).get(yr)!).add(siteKey);
-    if (str(r.polling_place_id)) {
-      idByYear.set(`${yr}|${fips}|${str(r.polling_place_id)}`, { key: siteKey, name: str(r.polling_place_name).toUpperCase() });
-    }
+    const then = c.byYear.get(yr) ?? c.byYear.set(yr, { places: new Set(), precincts: 0 }).get(yr)!;
+    then.places.add(siteKey);
+    then.precincts += 1;
   }
   const years = [...byYear.keys()].sort((a, b) => a - b);
   if (years.length < 2) return null;
   const firstY = years[0]!, lastY = years.at(-1)!;
-  const prevPresY = years.filter((y) => y < lastY && y % 4 === 0).at(-1) ?? lastY;
-  const firstSet = byYear.get(firstY)!, lastSet = byYear.get(lastY)!, cmpSet = byYear.get(prevPresY)!;
-  const dropped = (a: Set<string>, b: Set<string>) => [...a].filter((k) => !b.has(k)).length;
-  const keptAll = [...siteYears.values()].filter((ys) => ys.size === years.length).length;
-  const driftStats = (targetY: number) => {
-    let diff = 0, same = 0;
-    for (const [k, a] of idByYear) {
-      if (!k.startsWith(`${firstY}|`)) continue;
-      const b = idByYear.get(`${targetY}|${k.slice(String(firstY).length + 1)}`);
-      if (!b || a.key === b.key) continue;
-      diff += 1; if (a.name && a.name === b.name) same += 1;
-    }
-    return { diff, same };
-  };
-  const driftPrev = driftStats(prevPresY), driftLast = driftStats(lastY);
-  const counties = [...byCounty.values()];
-  const top = counties
-    .map((c) => ({ c, delta: (c.counts.get(lastY)?.size ?? 0) - (c.counts.get(firstY)?.size ?? 0), deltaPrev: (c.counts.get(prevPresY)?.size ?? 0) - (c.counts.get(firstY)?.size ?? 0) }))
-    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta) || Math.abs(b.deltaPrev) - Math.abs(a.deltaPrev) || a.c.name.localeCompare(b.c.name))
-    .slice(0, MAX_NC_ROWS);
-  const fewer = counties.filter((c) => (c.counts.get(lastY)?.size ?? 0) < (c.counts.get(firstY)?.size ?? 0)).length;
-  const more = counties.filter((c) => (c.counts.get(lastY)?.size ?? 0) > (c.counts.get(firstY)?.size ?? 0)).length;
-  const isSteady = firstSet.size > 0 && Math.abs(lastSet.size - firstSet.size) / firstSet.size < STEADY_THRESHOLD;
-  const churnLead = isSteady ? 'That steady total hides turnover:' : 'Behind that net change is wider turnover:';
-  const churnNote = prevPresY !== firstY && prevPresY !== lastY
-    ? `Between ${firstY} and ${prevPresY}, ${countOf(dropped(firstSet, cmpSet), 'address', 'addresses')} left the list and ${countOf(dropped(cmpSet, firstSet), 'address', 'addresses')} appeared. `
-    : '';
-  const driftParts = [
-    prevPresY !== lastY && driftPrev.diff > 0 ? `between ${firstY} and ${prevPresY}, ${n(driftPrev.same)} of ${countOf(driftPrev.diff, 'polling-place ID')} with changed addresses kept the exact same building name` : '',
-    driftLast.diff > 0 ? `between ${firstY} and ${lastY}, ${n(driftLast.same)} of ${countOf(driftLast.diff, 'polling-place ID')} did` : '',
-  ].filter(Boolean);
-  const driftNote = driftParts.length ? `Address matching can also count spelling updates or temporary moves as turnover: ${driftParts.join('; ')}.` : '';
+  const first = byYear.get(firstY)!, last = byYear.get(lastY)!;
+  const gone = [...first].filter(([k]) => !last.has(k)), added = [...last.keys()].filter((k) => !first.has(k));
+  // The older files cut long names off, so the start of a name has to do.
+  const names = added.map((k) => last.get(k)!);
+  const sameName = gone.filter(([, old]) => names.some((name) => name.startsWith(old) || old.startsWith(name))).length;
+
+  const counties = [...byCounty.values()].map((c) => {
+    const counts = years.map((y) => c.byYear.get(y)?.places.size ?? null);
+    const known = counts.filter((v): v is number => v !== null);
+    const precincts = (y: number) => c.byYear.get(y)?.precincts ?? 0;
+    return { c, counts, delta: (counts.at(-1) ?? 0) - (counts[0] ?? 0), swing: Math.max(...known) - Math.min(...known), fewerPrecincts: precincts(lastY) < precincts(firstY) };
+  });
+  const ranked = counties.filter((x) => x.swing > 0).sort((a, b) => b.swing - a.swing || Math.abs(b.delta) - Math.abs(a.delta) || a.c.name.localeCompare(b.c.name));
+  // Counties with the same difference as the last one on the list are on it too.
+  const table = ranked.filter((x) => x.swing >= (ranked[MAX_NC_ROWS - 1]?.swing ?? 0));
+  const fewer = counties.filter((x) => x.delta < 0), more = counties.filter((x) => x.delta > 0).length;
+  const merged = fewer.filter((x) => x.fewerPrecincts).length;
+
+  const dip = disasterDips([...byCounty.values()], years, dates, disasters);
+  const [surveyFirst, surveyLast] = [POLLING_PLACE_YEARS[0]!, POLLING_PLACE_YEARS.at(-1)!];
+  const filed = (y: number) => (dip?.counties ?? []).reduce<number | null>((sum, c) => {
+    const places = store.countyYearMap.get(`${y}:${c.fips}`)?.pollingPlaces;
+    return sum === null || !places ? null : sum + places;
+  }, 0);
+  const [filedFirst, filedLast] = [filed(surveyFirst), filed(surveyLast)];
 
   return {
     id: 'nc-polling-place-shifts',
-    eyebrow: `North Carolina State Board of Elections · November general elections, ${firstY}–${lastY} (North Carolina only)`,
-    heading: `How did North Carolina's polling places shift from ${firstY} to ${lastY}?`,
-    text: `Across all ${countOf(counties.length, 'county', 'counties')}, North Carolina's unique polling-place addresses went from ${n(firstSet.size)} in ${firstY} to ${n(lastSet.size)} in ${lastY}. ${churnLead} ${countOf(dropped(firstSet, lastSet), 'address', 'addresses')} from ${firstY} were not on the ${lastY} list, and ${countOf(dropped(lastSet, firstSet), 'new address', 'new addresses')} appeared. ${churnNote}${n(keptAll)} of ${n(siteYears.size)} addresses used across the period stayed open in all ${years.length} general elections. Overall, ${countOf(fewer, 'county', 'counties')} had fewer addresses in ${lastY} than in ${firstY} and ${countOf(more, 'county', 'counties')} had more.`,
+    eyebrow: `North Carolina State Board of Elections, November ${joinWords(years.map(String))}`,
+    heading: 'How often do polling places move in North Carolina?',
+    text:
+      `The state's list has ${countOf(first.size, 'address', 'addresses')} for ${firstY} and ${n(last.size)} for ${lastY}. ` +
+      `Many places changed in between: ${n(gone.length)} of the addresses from ${firstY} aren't on the list for ${lastY}, and ${n(added.length)} on it are new.` +
+      (dip
+        ? ` In ${dip.year}, ${countOf(dip.counties.length, 'county', 'counties')} had fewer addresses for that election only, and were in the federal disaster area of a ${dip.kind} that began on ${formatDay(dip.began)}: ${joinWords(dip.names)}. ` +
+          `Their ${countOf(dip.precincts, 'precinct')} voted at ${n(dip.places(dip.year))} addresses, after ${n(dip.places(dip.before))} in ${dip.before} and before ${n(dip.places(dip.after))} in ${dip.after}.`
+        : ''),
     table: {
       columns: ['County', ...years.map(String), `Change (${firstY}–${lastY})`],
-      rows: top.map(({ c, delta }) => [{ text: c.name, to: countyPath('NC', c.fips) }, ...years.map((y) => numCell(c.counts.get(y)?.size ?? null)), deltaCell(delta)]),
+      rows: table.map(({ c, counts, delta }) => [{ text: c.name, to: countyPath('NC', c.fips) }, ...counts.map((v) => numCell(v)), deltaCell(delta)]),
     },
-    note: `North Carolina only — this does not describe other states. Counts distinct normalized street addresses (county, address and ZIP code) for November general elections, so precincts sharing one building count once. Some 2020 locations reflected temporary COVID-19 consolidations or relocations, and the 2026 list reflects pre-election filings rather than final Election Day counts. ${driftNote}${droppedRows > 0 ? ` ${countOf(droppedRows, 'row')} with missing codes, non-November dates or missing addresses excluded.` : ''}`.trim(),
-    link: { label: 'Open the North Carolina polling-place table', to: '/data/nc-2020-2026-polling-places' },
+    note: [
+      'These are the counties with the biggest difference between any two of the elections. An address counts once, also where several precincts vote there.',
+      `Of all ${countOf(counties.length, 'county', 'counties')}, ${n(fewer.length)} had fewer addresses in ${lastY} than in ${firstY}, and ${n(more)} had more.` +
+        (merged ? ` In ${n(merged)} of the ${n(fewer.length)}, the county also had fewer precincts, the areas that voters are assigned to.` : ''),
+      sameName ? `For at least ${n(sameName)} of the ${n(gone.length)} addresses that left the list, a place with the same name is new on the list for ${lastY} in the same county. These may be the same building with its address written in another way.` : '',
+      'The state makes each list a few days before the election, so later changes are missing.',
+dip?.year === surveyLast && filedFirst && filedLast && filedLast >= filedFirst
+        ? `The federal survey doesn't show the change of ${surveyLast}: these ${n(dip.counties.length)} counties reported ${countOf(filedFirst, 'polling place')} for ${surveyFirst} and ${n(filedLast)} for ${surveyLast}.`
+        : '',
+      'Other states may differ.',
+      droppedRows > 0 ? `We left out ${countOf(droppedRows, 'row')} without an address or for another kind of election.` : '',
+    ].filter(Boolean).join(' '),
+    link: { label: "Open North Carolina's list of polling places", to: '/data/nc-2020-2026-polling-places' },
+    ...(dip ? { source: { label: 'The disaster on FEMA’s website', href: `https://www.fema.gov/disaster/${dip.id}` } } : {}),
   };
 }
 
@@ -366,15 +408,16 @@ export async function subcountyAccessPanels(
 ): Promise<DataPanel[]> {
   const load = (alias: string, cols: readonly string[]): Promise<Row[]> =>
     loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias) ? Promise.resolve([]) : loadOptional(alias, [...cols]);
-  const [buildings, waits, ncRows] = await Promise.all([
+  const [buildings, waits, ncRows, disasters] = await Promise.all([
     load('chen-2016-polling-buildings', CHEN_BUILDINGS_COLUMNS),
     load('chen-2016-site-bg-wait-summary', CHEN_WAITS_COLUMNS),
     load('nc-2020-2026-polling-places', NC_PLACES_COLUMNS),
+    load('openfema-disasters', DISASTER_COLUMNS),
   ]);
   const { clean, droppedInvalid } = parseWaitRows(store, waits);
   return [
     buildBuildingsPanel(store, buildings, clean),
     buildNeighborhoodWaitPanel(store, clean, droppedInvalid),
-    buildNcShiftsPanel(store, ncRows),
+    buildNcPlacesPanel(store, ncRows, disasters),
   ].filter((p): p is DataPanel => p !== null);
 }
