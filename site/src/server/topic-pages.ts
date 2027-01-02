@@ -820,7 +820,7 @@ async function panelsFor(
       const [urgentRows, lawsPanels, purcellCitationsPanel] = await Promise.all([
         loadSupremeCourt(),
         darkGoldLawsPanels(store),
-        buildPurcellCitationsPanel(),
+        buildPurcellCitationsPanel(store),
       ]);
       const changes = changedSinceLastElection(store, rules.year);
       const urgent = urgentRequests(urgentRows).slice(0, MAX_ROWS);

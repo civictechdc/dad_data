@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildCoreStoreFromTables } from '../data-service.js';
+import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
 import type { OptionalPanelLoader, Row } from '../topic-panels.js';
 import {
   FUNDER_FILINGS_TABLE, GRANT_RECEIPTS_PANEL_ID, MACOUPIN_GRANT_ITEMS_TABLE,
@@ -77,6 +78,7 @@ test('buildGrantReceiptsPanel aggregates IRS 990 filings, excludes summary total
   assert.equal(panel.id, GRANT_RECEIPTS_PANEL_ID);
   assert.ok(!seenCols[FUNDER_FILINGS_TABLE]?.includes('recipient_irc_section'));
   const serialized = JSON.stringify(panel);
+  assert.doesNotMatch(serialized, /NaN|undefined|null|No years/);
   assert.ok(!serialized.includes('MACOUPIN COUNTY CLER'));
   assert.ok(!serialized.includes('501(C)(3)'));
   assert.ok(!serialized.includes('TOTAL SPENT'));
@@ -127,8 +129,9 @@ test('buildPurcellCitationsPanel deduplicates clusters, separates RNC v. DNC and
     cite({ citing_opinion_id: '9008', citing_cluster_id: '505', Year: -99, date_filed: null, federal_circuit: '4', court_level: 'federal_district' }),
     cite({ cited_landmark_name: 'Reynolds v. Sims', cited_cluster_id: '100', citing_opinion_id: '9009', citing_cluster_id: '506', is_purcell_citation: false }),
   ];
-  const panel = await buildPurcellCitationsPanel(loaderFor({ [PURCELL_CITATIONS_TABLE]: rows }));
+  const panel = await buildPurcellCitationsPanel(store, loaderFor({ [PURCELL_CITATIONS_TABLE]: rows }));
   assert.ok(panel);
+  assert.doesNotMatch(JSON.stringify(panel), /NaN|undefined|null|No years/);
   assert.equal(panel.id, PURCELL_CITATIONS_PANEL_ID);
   assert.match(panel.text, /3 cases from 2022-09-20 through 2024-10-15/);
   assert.match(panel.text, /67% landed in even-numbered general-election years/);
@@ -145,9 +148,27 @@ test('buildPurcellCitationsPanel deduplicates clusters, separates RNC v. DNC and
 });
 
 test('buildPurcellCitationsPanel returns null on empty or non-Purcell tables', async () => {
-  assert.equal(await buildPurcellCitationsPanel(loaderFor({})), null);
+  assert.equal(await buildPurcellCitationsPanel(store, loaderFor({})), null);
   assert.equal(
-    await buildPurcellCitationsPanel(loaderFor({ [PURCELL_CITATIONS_TABLE]: [cite({ cited_landmark_name: 'Reynolds v. Sims', is_purcell_citation: false })] })),
+    await buildPurcellCitationsPanel(store, loaderFor({ [PURCELL_CITATIONS_TABLE]: [cite({ cited_landmark_name: 'Reynolds v. Sims', is_purcell_citation: false })] })),
     null,
   );
+});
+
+test('both panels make 0 network fetches when store.catalog.tableMap omits their aliases', async () => {
+  let fetchCount = 0;
+  clearDdkCacheForTest();
+  configureDdkClientForTest({
+    fetchFn: (async () => {
+      fetchCount += 1;
+      throw new Error('Unexpected network fetch');
+    }) as typeof fetch,
+  });
+  try {
+    assert.equal(await buildGrantReceiptsPanel(store), null);
+    assert.equal(await buildPurcellCitationsPanel(store), null);
+    assert.equal(fetchCount, 0);
+  } finally {
+    clearDdkCacheForTest();
+  }
 });

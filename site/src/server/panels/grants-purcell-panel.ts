@@ -168,14 +168,21 @@ function summarizeMacoupin(rows: readonly Row[]) {
   };
 }
 
+const loadTable = (
+  store: CoreStore, loadOptional: OptionalPanelLoader, alias: string, columns: readonly string[],
+): Promise<Row[]> =>
+  loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias)
+    ? Promise.resolve([])
+    : loadOptional(alias, [...columns]);
+
 /** Builds the `/topics/money` panel pairing IRS Form 990 funder filings with Macoupin County, IL line-item receipts. */
 export async function buildGrantReceiptsPanel(
-  _store: CoreStore,
+  store: CoreStore,
   loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
 ): Promise<DataPanel | null> {
   const [filingRows, macoupinRows] = await Promise.all([
-    loadOptional(FUNDER_FILINGS_TABLE, [...FUNDER_FILINGS_COLUMNS]),
-    loadOptional(MACOUPIN_GRANT_ITEMS_TABLE, [...MACOUPIN_GRANT_ITEMS_COLUMNS]),
+    loadTable(store, loadOptional, FUNDER_FILINGS_TABLE, FUNDER_FILINGS_COLUMNS),
+    loadTable(store, loadOptional, MACOUPIN_GRANT_ITEMS_TABLE, MACOUPIN_GRANT_ITEMS_COLUMNS),
   ]);
   const filings = summarizeFunders(filingRows);
   const macoupin = summarizeMacoupin(macoupinRows);
@@ -234,9 +241,10 @@ export async function buildGrantReceiptsPanel(
 
 /** Builds the `/topics/laws` panel tracking federal court citations of *Purcell v. Gonzalez* (549 U.S. 1). */
 export async function buildPurcellCitationsPanel(
+  store: CoreStore,
   loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
 ): Promise<DataPanel | null> {
-  const rows = await loadOptional(PURCELL_CITATIONS_TABLE, [...PURCELL_CITATIONS_COLUMNS]);
+  const rows = await loadTable(store, loadOptional, PURCELL_CITATIONS_TABLE, PURCELL_CITATIONS_COLUMNS);
   if (rows.length === 0) return null;
 
   const casesByKey = new Map<string, { year: number; date: string; month: string; level: string; circuitKey: string; circuitLabel: string }>();
