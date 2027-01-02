@@ -64,7 +64,7 @@ export function HomeMap({
     </p>
   );
   // As tall as the finished map, so that the page below it stays put.
-  if (!data) return <div className="min-h-[779px] sm:min-h-[709px]">{problem}</div>;
+  if (!data) return <div className="min-h-[843px] sm:min-h-[752px]">{problem}</div>;
 
   const { tileMap, year } = data;
   const headline = homeMapHeadline(measure, tileMap);
@@ -103,7 +103,7 @@ export function HomeMap({
             </select>
           </div>
         }
-        note={tileMap.description}
+        note={[tileMap.description, tileMap.note].filter(Boolean).join(' ')}
       />
       <p className="mt-4 mb-0 text-[14px] text-[var(--ink-soft)]">
         {headline && (
