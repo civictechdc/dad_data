@@ -67,9 +67,22 @@ _SUBCOUNT_TOKEN_RE = re.compile(
     r"numerator|num|count|with_dates|arrived|post_eday|after_t\d+)(?:$|_)",
     re.IGNORECASE,
 )
+# Non-population infrastructure, operational, and temporal stems are never population totals.
+# Geographic grain nouns (`county`, `state`, `district`, `jurisdiction`) are excluded ONLY
+# when used as entity counts (plurals like `counties`/`districts_total`/`total_jurisdictions`,
+# or singular entity-count compounds like `county_count`/`n_county_total`), so grain-prefixed
+# population totals (`county_t0_total`, `county_total_ballots`, `state_voters_total`) remain
+# eligible as parent totals and parent-child denominators.
 _EXCLUDED_NON_PARENT_STEM_RE = re.compile(
-    r"(?:precinct|county|counties|district|state|jurisdiction|station|"
-    r"poll|machine|scanner|file|row|year|month|day|rank|round|batch|sheet|page)",
+    r"(?:^|_)(?:"
+    r"precincts?|poll(?:s|ing|place|places)?|stations?|machines?|scanners?|"
+    r"files?|rows?|years?|months?|days?|ranks?|rounds?|batch(?:es)?|sheets?|pages?|"
+    r"r2_keys?|key_(?:counts?|cnt|total|tot)|"
+    r"counties|states|districts|jurisdictions|"
+    r"(?:county|state|district|jurisdiction)_(?:counts?|cnt|num|n)|"
+    r"(?:n|num|count|cnt|total|tot|all)_(?:county|state|district|jurisdiction)"
+    r"(?:$|_(?:counts?|cnt|total|tot|n)$)"
+    r")(?:$|_)",
     re.IGNORECASE,
 )
 _GENERIC_STEM_TOKENS: frozenset[str] = frozenset(
@@ -168,9 +181,15 @@ def _decimal_places_from_raw(raw: Any, *, shift: int = 0) -> int | None:
 
 
 def _rate_matches_denom(rate: float, places: int, denom: int) -> bool:
-    if denom <= 0:
+    """Check whether ``rate`` is consistent with ``k / denom`` at ``places`` decimals.
+
+    Uses the GRIM granularity consistency bound (Brown & Heathers 2016) rather than Python
+    half-to-even ``round()`` so half-up ties (e.g., ``0.13`` vs ``1/8 = 0.125`` at 2 decimals)
+    are caught alongside half-to-even values.
+    """
+    if denom <= 0 or places < 0:
         return False
-    return round(round(rate * denom) / denom, places) == round(rate, places)
+    return abs(rate - round(rate * denom) / denom) <= 0.5 * (10.0**-places) + 1e-12
 
 
 def _check_direct_small_cells(
@@ -304,12 +323,20 @@ def _check_stratum_residual(
 ) -> tuple[bool, str, dict[str, Any]]:
     visible = [v for v, is_sup in entries if v is not None and not is_sup]
     missing = [(v, is_sup) for v, is_sup in entries if v is None or is_sup]
-    if not missing or not visible:
+    if not missing:
+        return True, "", {}
+    has_explicit_sup = any(is_sup for _, is_sup in missing)
+    # When all body cells are missing (n_vis == 0), still fail closed on Mode-1 explicit
+    # marginal rows ("ALL"/"TOTAL") and on strata with explicit string suppression tokens
+    # ("*", "<11", "suppressed", etc.). Mode-2 numeric-NULL columns without explicit string
+    # suppression tokens stay skipped here to avoid false positives on uncollected optional
+    # all-NULL columns; row-level boolean suppression flags (`is_suppressed`, `k_suppressed`,
+    # `is_k11_suppressed`) are enforced separately in `k11_strata.check_grouped_disclosure`.
+    if not visible and marginal_source != "marginal_row" and not has_explicit_sup:
         return True, "", {}
     rem = marginal_total - sum(visible)
     if rem < -1e-6:
         return True, "", {}
-    has_explicit_sup = any(is_sup for _, is_sup in missing)
     sup_cnt = len(missing)
     if sup_cnt == 1 and (0.0 < rem < float(threshold) or (has_explicit_sup and rem > 0.0)):
         return (
@@ -558,7 +585,7 @@ def _check_rounded_rate_denominators(
             for n_val in visible_parents:
                 for r_col, fval, plc in unexplained:
                     k_est = round(fval * n_val)
-                    if round(k_est / n_val, plc) == round(fval, plc) and (
+                    if _rate_matches_denom(fval, plc, n_val) and (
                         0 < k_est < threshold or 0 < n_val - k_est < threshold
                     ):
                         return (

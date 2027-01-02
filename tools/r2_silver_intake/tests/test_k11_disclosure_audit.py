@@ -9,7 +9,13 @@ import pyarrow.parquet as pq
 import pytest
 
 from r2_silver_intake.cli import promote_h1_ring0 as prom_mod
-from r2_silver_intake.cli.k11_disclosure_audit import audit_k11_small_cell_disclosure
+from r2_silver_intake.cli.k11_disclosure_audit import (
+    _EXCLUDED_NON_PARENT_STEM_RE,
+    _check_stratum_residual,
+    _discover_parent_child_pairs,
+    _rate_matches_denom,
+    audit_k11_small_cell_disclosure,
+)
 
 
 def _write_pq(tmp_path: Path, name: str, table: pa.Table) -> tuple[pq.ParquetFile, int]:
@@ -391,3 +397,206 @@ def test_b1_shared_denom_and_b2a_cross_measure_leaks_rejected_by_audit(tmp_path:
     pf_h1, sz_h1 = _write_pq(tmp_path, "h1_arr_leak.parquet", pa.Table.from_pylist(h1_rows))
     ok_h1, reason_h1, _ = audit_k11_small_cell_disclosure(pf_h1, parquet_bytes=sz_h1)
     assert not ok_h1 and reason_h1 == "shared_denominator_single_group_disclosure"
+
+
+def test_grain_prefixed_totals_admitted_while_entity_counts_stay_excluded(tmp_path: Path) -> None:
+    # Grain-prefixed population totals are admitted as parent totals, catching remainder leaks.
+    for parent_col in ("county_t0_total", "county_total_ballots", "state_voters_total"):
+        assert not _EXCLUDED_NON_PARENT_STEM_RE.search(parent_col), parent_col
+    tbl_leak = pa.table(
+        {
+            "county_fips_2022": ["37183"],
+            "county_t0_total": [100],
+            "voter_count": [95],
+        }
+    )
+    pf_leak, sz_leak = _write_pq(tmp_path, "county_t0_remainder_leak.parquet", tbl_leak)
+    ok, reason, detail = audit_k11_small_cell_disclosure(pf_leak, parquet_bytes=sz_leak)
+    assert not ok and reason == "parent_child_remainder_below_k11"
+    assert detail["parent_col"] == "county_t0_total"
+    assert detail["child_col"] == "voter_count"
+    assert detail["remainder"] == 5.0
+
+    # Clean churn table with grain-prefixed `county_t0_total` clears its rate without Farey FPs.
+    tbl_clean_churn = pa.table(
+        {
+            "county_fips_2022": ["37183"],
+            "county_t0_total": [1000],
+            "voter_count": [14],
+            "voter_churn_rate": [round(14 / 1000, 6)],
+        }
+    )
+    pf_cc, sz_cc = _write_pq(tmp_path, "county_t0_clean_churn.parquet", tbl_clean_churn)
+    assert audit_k11_small_cell_disclosure(pf_cc, parquet_bytes=sz_cc)[:2] == (True, "")
+
+    # Entity-count columns stay excluded so they are never mistaken for population totals.
+    excluded_entity_cols = (
+        "county_count",
+        "n_counties_total",
+        "total_counties",
+        "counties",
+        "counties_with_blanks",
+        "precinct_count",
+        "precinct_tot",
+        "pollplace_tot",
+        "total_jurisdictions",
+        "num_precincts",
+        "source_r2_key_count",
+        "districts_total",
+    )
+    for col in excluded_entity_cols:
+        assert _EXCLUDED_NON_PARENT_STEM_RE.search(col), col
+
+    tbl_entity_counts = pa.table(
+        {
+            "state": ["NC"],
+            "county_count": [20],
+            "n_counties_total": [20],
+            "total_jurisdictions": [20],
+            "voters_total": [1000],
+            "voter_count": [15],
+        }
+    )
+    pf_ec, sz_ec = _write_pq(tmp_path, "entity_counts_excluded.parquet", tbl_entity_counts)
+    assert audit_k11_small_cell_disclosure(pf_ec, parquet_bytes=sz_ec)[:2] == (True, "")
+
+    # Direct parent-child discovery check with entity counts = 5 (never mistaken for parent totals).
+    entity_parsed: dict[str, list[tuple[float | None, bool]]] = {
+        "county_count": [(5.0, False)],
+        "n_counties_total": [(5.0, False)],
+        "total_jurisdictions": [(5.0, False)],
+        "voter_count": [(3.0, False)],
+    }
+    assert _discover_parent_child_pairs(list(entity_parsed.keys()), entity_parsed, None) == []
+
+
+def test_grim_bound_catches_half_up_rate_leaks(tmp_path: Path) -> None:
+    # Direct GRIM check: 1/8 = 0.125 rounds half-up to 0.13 and half-to-even to 0.12.
+    assert _rate_matches_denom(0.13, 2, 8)
+    assert _rate_matches_denom(0.12, 2, 8)
+    assert not _rate_matches_denom(0.14, 2, 8)
+
+    # Hidden denominator leak: N=12, hidden d=8 (u=4 < 11), rate=1/8 rounded half-up to 0.13.
+    tbl_denom = pa.table(
+        {
+            "county": ["Wake"],
+            "voters_total": [12],
+            "accept_rate": [0.13],
+        }
+    )
+    pf_d, sz_d = _write_pq(tmp_path, "grim_half_up_denom.parquet", tbl_denom)
+    ok_d, reason_d, detail_d = audit_k11_small_cell_disclosure(pf_d, parquet_bytes=sz_d)
+    assert not ok_d and reason_d == "rounded_rate_denominator_leak_below_k11"
+    assert detail_d["matching_denominators"] == [8]
+
+    # Direct numerator leak: N=16, k=2 (2/16 = 0.125) rounded half-up to 0.13 at 2 decimals.
+    tbl_num = pa.table(
+        {
+            "county": ["Wake"],
+            "voters_total": [16],
+            "accept_rate": [0.13],
+        }
+    )
+    pf_n, sz_n = _write_pq(tmp_path, "grim_half_up_num.parquet", tbl_num)
+    ok_n, reason_n, detail_n = audit_k11_small_cell_disclosure(pf_n, parquet_bytes=sz_n)
+    assert not ok_n and reason_n == "rounded_rate_numerator_below_k11"
+    assert detail_n["reconstructed_numerator"] == 2
+
+    # Unbounded Farey leak: 5/16 = 0.3125 rounded half-up to 0.313 at 3 decimals.
+    tbl_f = pa.table({"county": ["Hidden"], "accept_rate": [0.313]})
+    pf_f, sz_f = _write_pq(tmp_path, "grim_half_up_farey.parquet", tbl_f)
+    ok_f, reason_f, detail_f = audit_k11_small_cell_disclosure(pf_f, parquet_bytes=sz_f)
+    assert not ok_f and reason_f == "rounded_rate_farey_leak_below_k11"
+    assert detail_f["inferred_denominator"] == 16
+    assert detail_f["inferred_numerator"] == 5
+
+
+def test_stratum_residual_closes_zero_visible_fail_open_without_optional_null_fp(
+    tmp_path: Path,
+) -> None:
+    # Mode 1 (ALL=11, 2 suppressed, n_vis == 0): slack = 11 - 1 = 10 < 11 -> FAIL CLOSED.
+    tbl_all11 = pa.table(
+        {
+            "county": ["Wake", "Wake", "Wake"],
+            "party": ["ALL", "DEM", "REP"],
+            "ballots_count": [11, None, None],
+        }
+    )
+    pf_11, sz_11 = _write_pq(tmp_path, "all11_zero_vis.parquet", tbl_all11)
+    ok_11, reason_11, detail_11 = audit_k11_small_cell_disclosure(pf_11, parquet_bytes=sz_11)
+    assert not ok_11 and reason_11 == "k11_residual_slack_below_k11"
+    assert detail_11["residual_slack"] == 10.0
+
+    # Mode 1 (ALL=12, 2 suppressed, n_vis == 0): slack = 12 - 1 = 11 >= 11 -> PASS.
+    tbl_all12 = pa.table(
+        {
+            "county": ["Wake", "Wake", "Wake"],
+            "party": ["ALL", "DEM", "REP"],
+            "ballots_count": [12, None, None],
+        }
+    )
+    pf_12, sz_12 = _write_pq(tmp_path, "all12_zero_vis.parquet", tbl_all12)
+    assert audit_k11_small_cell_disclosure(pf_12, parquet_bytes=sz_12)[:2] == (True, "")
+
+    # Mode 1 (ALL=10, 1 suppressed, n_vis == 0): direct helper check -> FAIL CLOSED.
+    ok_10, reason_10, detail_10 = _check_stratum_residual(
+        col="ballots_count",
+        stratum_col="party",
+        marginal_total=10.0,
+        entries=[(None, False)],
+        threshold=11,
+        marginal_source="marginal_row",
+    )
+    assert not ok_10 and reason_10 == "k11_complementary_suppression_leak"
+    assert detail_10["reconstructed_value"] == 10.0
+
+    # Mode 1 (ALL=15, 1 explicitly suppressed string cell, n_vis == 0) -> FAIL CLOSED.
+    tbl_all15_sup = pa.table(
+        {
+            "county": ["Wake", "Wake"],
+            "party": ["ALL", "DEM"],
+            "ballots_count": ["15", "*"],
+        }
+    )
+    pf_15, sz_15 = _write_pq(tmp_path, "all15_explicit_sup.parquet", tbl_all15_sup)
+    ok_15, reason_15, detail_15 = audit_k11_small_cell_disclosure(pf_15, parquet_bytes=sz_15)
+    assert not ok_15 and reason_15 == "k11_complementary_suppression_leak"
+    assert detail_15["reconstructed_value"] == 15.0
+
+    # Mode 2 with explicit string suppression tokens (n_vis == 0, total=11, 2 sup) -> FAIL CLOSED.
+    tbl_m2_sup = pa.table(
+        {
+            "county": ["Wake", "Wake"],
+            "method": ["Mail", "Early"],
+            "ballots_total": [11, 11],
+            "method_count": ["*", "*"],
+        }
+    )
+    pf_m2s, sz_m2s = _write_pq(tmp_path, "m2_explicit_sup_zero_vis.parquet", tbl_m2_sup)
+    ok_m2s, reason_m2s, detail_m2s = audit_k11_small_cell_disclosure(pf_m2s, parquet_bytes=sz_m2s)
+    assert not ok_m2s and reason_m2s == "k11_residual_slack_below_k11"
+    assert detail_m2s["residual_slack"] == 10.0
+
+    # Mode 2 with explicit string suppression tokens (n_vis == 0, total=12, 2 sup) -> PASS.
+    tbl_m2_sup_ok = pa.table(
+        {
+            "county": ["Wake", "Wake"],
+            "method": ["Mail", "Early"],
+            "ballots_total": [12, 12],
+            "method_count": ["*", "*"],
+        }
+    )
+    pf_m2so, sz_m2so = _write_pq(tmp_path, "m2_explicit_sup_ok.parquet", tbl_m2_sup_ok)
+    assert audit_k11_small_cell_disclosure(pf_m2so, parquet_bytes=sz_m2so)[:2] == (True, "")
+
+    # Mode 2 all-NULL optional numeric column (n_vis == 0, no suppression tokens) -> PASS (0 FP).
+    tbl_m2_opt = pa.table(
+        {
+            "county": pa.array(["Wake", "Wake"], type=pa.string()),
+            "method": pa.array(["Mail", "Early"], type=pa.string()),
+            "ballots_total": pa.array([11, 11], type=pa.int64()),
+            "optional_cured_count": pa.array([None, None], type=pa.int64()),
+        }
+    )
+    pf_m2o, sz_m2o = _write_pq(tmp_path, "m2_optional_all_null.parquet", tbl_m2_opt)
+    assert audit_k11_small_cell_disclosure(pf_m2o, parquet_bytes=sz_m2o)[:2] == (True, "")
