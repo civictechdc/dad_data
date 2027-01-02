@@ -1,6 +1,7 @@
 import { UNUSUAL } from '../inconsistent.js';
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
 import { MART7_BASE_COLUMNS, MART7_FJC_OPTIONAL_COLUMNS } from './bench-context.js';
+import { CENSUS_MARGIN_COLUMNS, censusFacts, censusShares } from './census-shares.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, officeCode, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
@@ -179,6 +180,8 @@ export async function withCoreStoreForTest<T>(
     testStoreOverride = prev;
   }
 }
+
+const MART7_OPTIONAL_COLUMNS = [...MART7_FJC_OPTIONAL_COLUMNS, ...CENSUS_MARGIN_COLUMNS];
 
 export const PARQUET_TABLE_COLUMNS = {
   'dim-state': [
@@ -894,7 +897,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         provRej: null,
         ruralPct: null,
         sviThemes: null,
-        disabilityRate: null,
         vraCaseCount: null,
         reportingPct,
         reportingTier: sc?.tier || null,
@@ -1089,10 +1091,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.provRej = cleanNumeric(r.eavs_prov_rej);
     rec.ruralPct = cleanNumeric(r.pdb_pct_rural_pop_cen_2020);
     rec.sviThemes = cleanNumeric(r.svi_rpl_themes, { maxRate: 1 });
-    rec.disabilityRate = cleanNumeric(r.acs_b18101_adult_disability_rate, { maxRate: 1 });
     rec.vraCaseCount = cleanNumeric(r.state_vra_case_count ?? r.vra_case_count);
-    rec.limitedEnglishRate = cleanNumeric(r.acs_adult_18plus_lep_share, { maxRate: 1 });
-    rec.noInternetRate = cleanNumeric(r.acs_no_internet_share, { maxRate: 1 });
+    rec.censusShares = censusShares(r);
     rec.hasTribalLand = boolVal(r.has_aiannh_overlap);
     rec.tribalLandShare = cleanNumeric(r.aiannh_land_area_share, { maxRate: 1 });
     // A state figure, repeated on each of the state's counties.
@@ -1451,7 +1451,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('mart-3-list-maintenance-policy', [...PARQUET_TABLE_COLUMNS['mart-3-list-maintenance-policy']]),
       loadParquetTable('mart-4-polling-access-voter-exp', [...PARQUET_TABLE_COLUMNS['mart-4-polling-access-voter-exp']], { optionalColumns: [...REGISTRY_COLUMNS] }),
       loadParquetTable('mart-5-tech-audits-certification', [...MART5_COLUMNS, ...MART5_OPTIONAL_COLUMNS], { optionalColumns: [...MART5_OPTIONAL_COLUMNS] }),
-      loadParquetTable('mart-7-equity-disability-tribal-litigation', [...MART7_BASE_COLUMNS, ...MART7_FJC_OPTIONAL_COLUMNS], { optionalColumns: [...MART7_FJC_OPTIONAL_COLUMNS] }),
+      loadParquetTable('mart-7-equity-disability-tribal-litigation', [...MART7_BASE_COLUMNS, ...MART7_OPTIONAL_COLUMNS], { optionalColumns: MART7_OPTIONAL_COLUMNS }),
       loadOptionalParquetTable('mart-9-vcu-jurisdictions', [...PARQUET_TABLE_COLUMNS['mart-9-vcu-jurisdictions']]),
       loadParquetTable('transparency-scorecard-state', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-state']]),
       loadParquetTable('transparency-scorecard-jurisdiction', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-jurisdiction']]),
@@ -2073,11 +2073,8 @@ export async function getStateDetail(
 /** Facts about a county that help read its numbers. They are never compared or ranked. */
 function localContextFor(store: CoreStore, rec: CountyYearRecord): CountyDetailResponse['localContext'] {
   const languages = countyLanguageHelp(store, rec.fips);
-  const share = (v: number | null) => (v === null ? null : formatMeasureValue(v, 'percent'));
   const facts: Array<{ label: string; value: string | null; detail: string }> = [
-    { label: 'Adults with a disability', value: share(rec.disabilityRate), detail: 'Census estimate' },
-    { label: 'Adults who speak limited English', value: share(rec.limitedEnglishRate), detail: 'Census estimate' },
-    { label: 'Homes without internet', value: share(rec.noInternetRate), detail: 'Census estimate' },
+    ...censusFacts(rec.censusShares),
     {
       label: 'Voting help in another language',
       value: languages.length > 0 ? joinWords(languages) : 'Not required',
