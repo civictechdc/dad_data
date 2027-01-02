@@ -66,13 +66,13 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     },
     {
       title: 'Check it other ways',
-      body: 'The headline is always a comparison with similar counties or other states. Does it stand out in other comparisons too? Some use the same federal survey. Others use separate records, such as state files, the Postal Service, moves and deaths, and voting machine inventories.',
+      body: 'The headline is always a comparison with similar counties or other states. Does it stand out in other comparisons too? Some use the same federal survey. Others use separate records, such as state files, moves and deaths, and voting machine inventories.',
       detail: 'The headline’s own comparison is shown but not counted. The others can come out either way. If we have no record for one, we say so, and it never counts in a finding’s favor. For most findings we have no second source for the number itself, and the page says so.',
     },
     {
       title: 'Count the comparisons',
       body: 'Findings are ranked by how many comparisons they stand out in, then by what share that is.',
-      detail: `A county is listed only if it stands out in more than half of them. A pattern has to hold up in more than half, and in at least ${r.minPatternChecks}. State rules and reporting scores are shown for context and never counted. When counties tie, one that stands out in a separate record too comes first, then the one furthest from similar counties. When patterns tie, the one that covers more states comes first. We list at most ${r.maxPlacesPerQuestion} counties for each question, from different states. The front page shows the first two counties, on different topics, that stand out in a record from outside the federal survey, and the first pattern.`,
+      detail: `A county is listed only if it stands out in more than half of them. A pattern has to hold up in more than half, and in at least ${r.minPatternChecks}. State rules, reporting scores, mail delivery times and how often ballot problems got fixed are shown for context and never counted. When counties tie, one that stands out in a separate record too comes first, then the one furthest from similar counties. When patterns tie, the one that covers more states comes first. We list at most ${r.maxPlacesPerQuestion} counties for each question, from different states. The front page shows the first county that stands out in a record from outside the federal survey, the first county on another topic, and the first pattern.`,
     },
     {
       title: 'Show our work',

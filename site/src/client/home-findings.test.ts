@@ -6,23 +6,25 @@ import { homeFindings } from './home-findings.js';
 const card = (id: string, over: Partial<FindingCardSummary>) => ({ id, kind: 'place', topicSlug: id, outsideAgree: 1, ...over }) as FindingCardSummary;
 const ids = (cards: FindingCardSummary[]) => cards.map((c) => c.id);
 
-test('the front page takes two counties with an outside check, on different topics, then the first pattern', () => {
+test('the front page takes a county that stands out in an outside record, a county on another topic, and the first pattern', () => {
   const ranked = [
+    card('survey-only', { outsideAgree: 0 }),
     card('mail-a', { topicSlug: 'mail' }),
     card('mail-b', { topicSlug: 'mail' }),
-    card('survey-only', { outsideAgree: 0 }),
     card('rolls', {}),
     card('pattern-1', { kind: 'pattern', outsideAgree: 0 }),
     card('pattern-2', { kind: 'pattern' }),
   ];
   const { cards, keepsRule } = homeFindings(ranked);
-  assert.deepEqual(ids(cards), ['mail-a', 'rolls', 'pattern-1']);
+  assert.deepEqual(ids(cards), ['mail-a', 'survey-only', 'pattern-1']);
   assert.equal(keepsRule, true);
 });
 
 test('when too few counties qualify, the page still shows three but no longer claims the rule', () => {
-  const { cards, keepsRule } = homeFindings([card('survey-only', { outsideAgree: 0 }), card('rolls', {}), card('p', { kind: 'pattern' })]);
-  assert.deepEqual(ids(cards), ['rolls', 'p', 'survey-only']);
-  assert.equal(keepsRule, false);
+  const pattern = card('p', { kind: 'pattern' });
+  const oneTopic = homeFindings([card('mail-a', { topicSlug: 'mail' }), card('mail-b', { topicSlug: 'mail' }), pattern]);
+  assert.deepEqual(ids(oneTopic.cards), ['mail-a', 'p', 'mail-b']);
+  assert.equal(oneTopic.keepsRule, false);
+  assert.equal(homeFindings([card('survey-only', { outsideAgree: 0 }), card('rolls', { outsideAgree: 0 }), pattern]).keepsRule, false);
   assert.deepEqual(homeFindings([]), { cards: [], keepsRule: false });
 });

@@ -218,26 +218,34 @@ test('rejected ballots of voters whose other ballot was accepted make no finding
   );
 });
 
-test('ballots-fixed check distinguishes a reported county cure rate with too few peers from a missing county figure', () => {
+test('how often ballot problems got fixed is background, and says so when too few similar counties reported it', () => {
   const [noCountyRate] = placeFindings(70_000);
-  const missingCheck = noCountyRate!.checks.find((c) => c.id === 'ballots-fixed')!;
-  assert.equal(missingCheck.verdict, 'no_data');
-  assert.equal(
-    missingCheck.plainSummary,
-    'The federal survey has no number from the county of voters who fixed a problem with their ballot.',
-  );
+  assert.deepEqual(noCountyRate!.checks.map((c) => c.id), ['same-state', 'own-past', 'state-records']);
+  assert.ok(!noCountyRate!.context.some((c) => c.id === 'ballots-fixed'));
 
   // County reports 40% cure success, while only 4 similar counties (< 5 peer minimum) report a cure rate.
   const [fewPeers] = placeFindings(70_000, [], undefined, (i, year) =>
     year !== 2024 ? {} : i === 40 ? { eavs_mail_cure_success_rate: 0.4 } : i < 4 ? { eavs_mail_cure_success_rate: 0.8 } : {},
   );
-  const fewPeersCheck = fewPeers!.checks.find((c) => c.id === 'ballots-fixed')!;
-  assert.equal(fewPeersCheck.verdict, 'no_data');
+  assert.ok(!fewPeers!.checks.some((c) => c.id === 'ballots-fixed'));
+  const note = fewPeers!.context.find((c) => c.id === 'ballots-fixed')!;
   assert.equal(
-    fewPeersCheck.plainSummary,
+    note.plainSummary,
     'In the federal survey, 40 in 100 of voters with a ballot problem got it fixed, but too few similar counties reported that to compare.',
   );
-  assert.match(fewPeersCheck.technicalDetail, /eavs_mail_cure_success_rate=40\.0%.*\(n=4\)/);
+  assert.match(note.technicalDetail, /eavs_mail_cure_success_rate=40\.0%.*\(n=4\)/);
+});
+
+test('slow mail is background too, next to how many rejected ballots came too late', () => {
+  const late = (rejected: number) => ({ mail_rej_late: Math.round(rejected * 0.1), mail_rej_novotersign: Math.round(rejected * 0.9) });
+  const mailAt = (here: number) => placeFindings(70_000, [], late, (i) => ({ usps_spm_on_time_pct: i === 40 ? here : 90 }))[0]!;
+  const note = (here: number) => mailAt(here).context.find((c) => c.id === 'mail-delivery')!.plainSummary;
+  assert.ok(!mailAt(80).checks.some((c) => /postal|mail-delivery/.test(c.id)));
+  assert.match(
+    note(80),
+    /^The Postal Service scored whole districts in 2024, not single counties\. Around here, 80 in 100 pieces of mail were on time, a lower share than in three out of four counties\. The county said that [\d,]+ of its [\d,]+ rejected ballots came too late\.$/,
+  );
+  assert.match(note(95), /^The Postal Service scored .* Around here, 95 in 100 pieces of mail were on time\. The county said/);
 });
 
 test('polling and removals findings keep unusual sub-claims and checks off the page', () => {
