@@ -711,6 +711,8 @@ def restore(
         fetch, destination, staged_pointer_bytes=pointer, **checks
     )
     tables = _tables_with_contracts(prior["manifest"]["logical_tables"], prior["catalog"])
+    # Non-local restores default to failing closed; rehearse() passes True explicitly while
+    # keeping plain LocalFilesystemStorageAdapter / Rehearsal spy tests 3-arg compatible.
     require_hourly = (
         require_fl_evid_hourly_companion
         if require_fl_evid_hourly_companion is not None

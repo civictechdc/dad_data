@@ -191,11 +191,7 @@ def test_sparse_rows_skips_all_total_rollover_before_has_hidden() -> None:
             [_churn_row("active_to_active", 10660)],
             "county_t0_total_margin_disclosure",
         ),
-        # Null, negative, and conflicting county_t0_total fail closed.
-        (
-            [_churn_row("active_to_active", 10666, total=None)],
-            "k11_unverifiable_strata",
-        ),
+        # Negative and conflicting county_t0_total fail closed (uniform None is shielded below).
         (
             [_churn_row("active_to_active", 100, total=-1)],
             "k11_unverifiable_strata",
@@ -767,3 +763,229 @@ def test_flagged_suppression_margins_catches_tx_and_cvr_and_passes_summary_marts
     )
     with pytest.raises(SystemExit, match="grouped_small_count_below_k11"):
         publish_gates.check_mail_disparities([entry_p], {}, {"r": bad_panel}.__getitem__)
+
+
+def test_county_t0_total_cohort_shielded_and_missing_overall_controls() -> None:
+    # t1_entrants with voter_count > county_t0_total and rem == 5 both pass (not t0_panel).
+    t1_ok = [
+        _churn_row("active_to_active", 10666),
+        _churn_row("new_registrant", 12000, total=10666, cohort="t1_entrants"),
+        _churn_row("new_registrant", 10661, total=10666, cohort="t1_entrants", county="37043"),
+        _churn_row("active_to_active", 10666, county="37043"),
+    ]
+    with _open_pf(_pq_bytes(t1_ok)) as pf:
+        assert check_grouped_disclosure(pf, require_grouped=True) == (True, "", {})
+
+    # Uniformly-None protected-voter slice passes when voter_churn_rate is null.
+    shielded_ok = [{**_churn_row("active_to_active", 100, total=None), "voter_churn_rate": None}]
+    with _open_pf(_pq_bytes(shielded_ok)) as pf:
+        assert check_grouped_disclosure(pf, require_grouped=True) == (True, "", {})
+
+    # Uniformly-None county_t0_total with published voter_churn_rate fails closed.
+    shielded_bad = [{**_churn_row("active_to_active", 100, total=None), "voter_churn_rate": 0.05}]
+    with _open_pf(_pq_bytes(shielded_bad)) as pf:
+        assert check_grouped_disclosure(pf, require_grouped=True)[:2] == (
+            False,
+            "k11_unverifiable_strata",
+        )
+
+    # Dropped t0_panel transition (n_sup == 0, rem == 15) fails closed.
+    dropped = [_churn_row("active_to_active", 10651, total=10666)]
+    with _open_pf(_pq_bytes(dropped)) as pf:
+        assert check_grouped_disclosure(pf, require_grouped=True)[:2] == (
+            False,
+            "county_t0_total_margin_disclosure",
+        )
+
+    # Unknown cohort_group fails closed.
+    bad_cohort = [_churn_row("active_to_active", 10666, cohort="other_cohort")]
+    with _open_pf(_pq_bytes(bad_cohort)) as pf:
+        assert check_grouped_disclosure(pf, require_grouped=True)[:2] == (
+            False,
+            "k11_unverifiable_strata",
+        )
+
+    # t0_panel missing overall rows (both small total=5 and normal total=100) fails closed.
+    missing_ov_small = [_churn_row("active_to_active", 20, dim="party_bucket", val="DEM", total=5)]
+    with _open_pf(_pq_bytes(missing_ov_small)) as pf:
+        assert check_grouped_disclosure(pf, require_grouped=True)[:2] == (
+            False,
+            "county_t0_total_margin_disclosure",
+        )
+    missing_ov_norm = [_churn_row("active_to_active", 20, dim="party_bucket", val="DEM", total=100)]
+    with _open_pf(_pq_bytes(missing_ov_norm)) as pf:
+        assert check_grouped_disclosure(pf, require_grouped=True)[:2] == (
+            False,
+            "k11_unverifiable_strata",
+        )
+
+    # Mixed None / non-None county_t0_total in one slice fails closed.
+    mixed_t0 = [
+        _churn_row("active_to_active", 100, total=10666),
+        _churn_row("inactive_to_inactive", 10566, total=None),
+    ]
+    with _open_pf(_pq_bytes(mixed_t0)) as pf:
+        assert check_grouped_disclosure(pf, require_grouped=True)[:2] == (
+            False,
+            "k11_unverifiable_strata",
+        )
+
+
+def test_flagged_margins_general_counts_singletons_and_secondary_columns() -> None:
+    # Unsuppressed ballots_rejected=5 and suppressed ballots_rejected=5 both fail closed.
+    unsup_rej = _pq_bytes(
+        [{"Year": 2024, "county_fips_2022": "37001", "ballots_rejected": 5, "k_suppressed": False}]
+    )
+    with _open_pf(unsup_rej) as pf:
+        assert check_flagged_suppression_margins(pf, flag_cols=("k_suppressed",))[:2] == (
+            False,
+            "grouped_small_count_below_k11",
+        )
+    sup_rej = _pq_bytes(
+        [{"Year": 2024, "county_fips_2022": "37001", "ballots_rejected": 5, "k_suppressed": True}]
+    )
+    with _open_pf(sup_rej) as pf:
+        assert check_flagged_suppression_margins(pf, flag_cols=("k_suppressed",))[:2] == (
+            False,
+            "suppressed_non_null_base_count",
+        )
+
+    # county_t0_total is NOT skipped when stratification_dim lacks a _GROUPS label column.
+    no_label_t0 = _pq_bytes(
+        [
+            {
+                "State_Abbr": "NC",
+                "county_fips_2022": "37041",
+                "stratification_dim": "overall",
+                "voter_count": 10661,
+                "county_t0_total": 10666,
+                "is_suppressed": False,
+            }
+        ]
+    )
+    with _open_pf(no_label_t0) as pf:
+        assert check_flagged_suppression_margins(pf, flag_cols=("is_suppressed",))[:2] == (
+            False,
+            "exact_pin_margin_slack_disclosure",
+        )
+
+    # Singleton suppression (n_vis >= 1, n_sup == 1) on multi-row panel fails closed.
+    singleton_panel = _pq_bytes(
+        [
+            {
+                "Year": 2026,
+                "county_fips_2022": "32031",
+                "transit_bucket": "0_3_days",
+                "ballot_records": 100,
+                "k_suppressed": False,
+            },
+            {
+                "Year": 2026,
+                "county_fips_2022": "32031",
+                "transit_bucket": "31_plus_days",
+                "ballot_records": None,
+                "k_suppressed": True,
+            },
+        ]
+    )
+    with _open_pf(singleton_panel) as pf:
+        assert check_flagged_suppression_margins(pf, flag_cols=("k_suppressed",))[:2] == (
+            False,
+            "single_group_stratum_disclosure",
+        )
+
+    # Secondary subset column (ballots_rejected=27) alongside partitioning ballots_cast=100 passes.
+    secondary_ok = _pq_bytes(
+        [
+            {
+                "Year": 2024,
+                "election": "general",
+                "county_fips_2022": "37001",
+                "voting_method_group": "mail",
+                "ballots_cast": 60,
+                "ballots_rejected": 15,
+                "county_total_ballots": 100,
+                "is_suppressed": False,
+            },
+            {
+                "Year": 2024,
+                "election": "general",
+                "county_fips_2022": "37001",
+                "voting_method_group": "early",
+                "ballots_cast": 40,
+                "ballots_rejected": 12,
+                "county_total_ballots": 100,
+                "is_suppressed": False,
+            },
+        ]
+    )
+    with _open_pf(secondary_ok) as pf:
+        assert check_flagged_suppression_margins(pf, flag_cols=("is_suppressed",)) == (
+            True,
+            "",
+            {},
+        )
+
+
+def test_suffix_k11_margins_contractless_flags_and_hourly_null_after7pm() -> None:
+    # suffix_is_k11 table carrying county_stage_total exact-pin leak fails closed via margins.
+    k11_parent = _pq_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "48349",
+                "race_group": "WHITE",
+                "voter_count": None,
+                "county_stage_total": 12,
+                "is_k11_suppressed": True,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "48349",
+                "race_group": "BLACK",
+                "voter_count": None,
+                "county_stage_total": 12,
+                "is_k11_suppressed": True,
+            },
+        ]
+    )
+    entry_k11 = _table_entry("custom_stage_k11", k11_parent)
+    with pytest.raises(SystemExit, match="exact_pin_margin_slack_disclosure"):
+        publish_gates.check_mail_disparities([entry_k11], {}, {"r": k11_parent}.__getitem__)
+
+    # Contractless non-_k11 table with suppression flag column still fails closed.
+    contractless = _pq_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "48349",
+                "record_count": None,
+                "county_stage_total": 12,
+                "is_k11_suppressed": True,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "48349",
+                "record_count": None,
+                "county_stage_total": 12,
+                "is_k11_suppressed": True,
+            },
+        ]
+    )
+    entry_no_ct = {
+        "table_name": "contractless-rejections",
+        "members": [{"remote_key": "r", "sha256": sha256(contractless).hexdigest()}],
+    }
+    with pytest.raises(SystemExit, match="exact_pin_margin_slack_disclosure"):
+        publish_gates.check_mail_disparities([entry_no_ct], {}, {"r": contractless}.__getitem__)
+
+    # _load_hourly_state rejects null after_7pm_checkins when k_suppressed=False.
+    five_min = _pq_bytes([_evid_row(total_checkins=24, after_7pm_checkins=0)])
+    hourly_null_aft = _pq_bytes(
+        [_hourly_row(total_checkins=24, after_7pm_checkins=None, n_5min_buckets=1)]
+    )
+    with _open_pf(five_min) as pf, _open_pf(hourly_null_aft) as hpf:
+        ok, reason, detail = check_wide_k11_disclosure(pf, hourly_pf=hpf)
+    assert not ok
+    assert reason == "wide_k11_unverifiable_hourly_join"
+    assert "unsuppressed_hourly_null_after7pm" in detail

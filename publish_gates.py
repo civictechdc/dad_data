@@ -283,10 +283,27 @@ def check_mail_disparities(
         suffix_is_k11 = any(
             isinstance(n, str) and n.casefold().endswith(("_k11", "-k11")) for n in (obj, tname)
         )
+        data: bytes | None = None
         if wide_name is None and not contract_is_wide and not suffix_is_k11 and not contract_flags:
-            continue
+            if contract_cols or len(table.get("members") or ()) != 1:
+                continue
+            cand = _load_single_member(
+                table, str(obj or tname).replace("-", "_"), replacements, read
+            )
+            if not cand.startswith(b"PAR1"):
+                continue
+            with pq.ParquetFile(pa.BufferReader(cand)) as pf_probe:
+                probe_flags = {
+                    c.casefold()
+                    for c in pf_probe.schema_arrow.names
+                    if c.casefold() in _SUPPRESSION_FLAG_COLS
+                }
+            if not probe_flags:
+                continue
+            data = cand
         name = wide_name or str(obj or tname).replace("-", "_")
-        data = _load_single_member(table, name, replacements, read)
+        if data is None:
+            data = _load_single_member(table, name, replacements, read)
         with pq.ParquetFile(pa.BufferReader(data)) as pf:
             if (
                 wide_name is not None
@@ -298,6 +315,18 @@ def check_mail_disparities(
                 ok, reason, detail = check_grouped_disclosure(
                     pf, require_disparities=False, require_grouped=True
                 )
+                if ok:
+                    present_flags = tuple(
+                        sorted(
+                            c.casefold()
+                            for c in pf.schema_arrow.names
+                            if c.casefold() in _SUPPRESSION_FLAG_COLS
+                        )
+                    )
+                    if present_flags:
+                        ok, reason, detail = check_flagged_suppression_margins(
+                            pf, flag_cols=present_flags
+                        )
                 if not ok:
                     raise SystemExit(
                         f"{name} failed {reason} {detail}. Rebuild {name} with "

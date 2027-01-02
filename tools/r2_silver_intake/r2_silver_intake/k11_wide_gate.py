@@ -234,6 +234,8 @@ def _load_hourly_state(hourly_pf: pq.ParquetFile, k_min: int) -> tuple[HourlySta
             ok_a, h_aft = _parse_count(data[aft_c][i]) if aft_c is not None else (True, None)
             if not ok_a:
                 return None, "invalid_hourly_after7pm"
+            if aft_c is not None and h_aft is None:
+                return None, "unsuppressed_hourly_null_after7pm"
             if _is_small(h_aft, k_min):
                 return None, "unsuppressed_hourly_small_after7pm"
             if h_aft is not None:

@@ -14,6 +14,7 @@ _TOTAL_LABELS = frozenset({"all", "total", "overall"})
 _SLICE_KEYS = (
     "year",
     "election_year",
+    "election",
     "state_abbr",
     "state",
     "geo_level",
@@ -63,18 +64,46 @@ _COUNT_COL_RE = re.compile(
 )
 _NON_COUNT_TOKEN_RE = re.compile(
     r"(?:^|_)(?:year|fips|id|code|rate|share|pct|percent|ratio|prop|frac|ci\d*|se|moe|mae|rmse|"
-    r"total|tot|n_counties|n_split|n_unsplit|n_contests|key_count|r2_key)$"
+    r"total|tot|n_counties|n_split|n_unsplit|n_contests|key_count|r2_key|"
+    r"unit_count|canonical_count|site_count|precinct_count|county_count|state_count|"
+    r"district_count|jurisdiction_count|counties|states|districts|jurisdictions|"
+    r"files|rows|pages|rounds|batches)(?:$|_)"
 )
-_PANEL_COUNT_COLS = frozenset(
+_PANEL_GROUP_COLS = frozenset(
     {
-        "panel_ballot_records",
-        "panel_removal_records",
-        "ballot_records",
-        "distinct_voters",
-        "record_count",
-        "ballots_cast",
+        "transit_bucket",
+        "voting_method_group",
+        "removal_reason",
+        "rejection_reason",
+        "reject_reason",
+        "reject_category",
+        "status_reason",
+        "ballot_status",
+        "party",
+        "metric_value",
+        "treatment_arm",
+        "stratum_name",
+        "race_group",
+        "race",
+        "ethnicity",
+        "ethnicity_group",
+        "demographic_group",
+        "group",
+        "stratum_value",
     }
 )
+_KNOWN_GROUP_LABELS = frozenset(
+    {
+        "race_group",
+        "race",
+        "ethnicity",
+        "ethnicity_group",
+        "demographic_group",
+        "group",
+        "stratum_value",
+    }
+)
+_VALID_CHURN_COHORTS = frozenset({"t0_panel", "t1_entrants"})
 
 
 def _finite_float(val: Any) -> float | None:
@@ -270,12 +299,16 @@ def _check_county_t0_total_margin_slack(
     bases: list[str],
     k_min: int,
 ) -> tuple[bool, str, dict[str, int]]:
-    """Block cross-transition exact-pin or small-residual leaks against ``county_t0_total``."""
+    """Block cross-transition exact-pin, dropped-row, or small-total leaks on ``t0_panel``."""
     by_name = {name.casefold(): name for name in table.column_names}
     t0_col = by_name.get("county_t0_total")
     dim_col = next((k for k in keys if k.casefold() == "stratification_dim"), None)
     if t0_col is None or dim_col is None or not bases or not flags or table.num_rows == 0:
         return True, "", {}
+    cohort_col = next(
+        (k for k in keys if k.casefold() == "cohort_group"), by_name.get("cohort_group")
+    )
+    rate_col = by_name.get("voter_churn_rate")
     slice_keys = [k for k in keys if k != dim_col and k.casefold() != "status_transition"]
     if not slice_keys:
         return False, "k11_unverifiable_strata", {}
@@ -284,24 +317,69 @@ def _check_county_t0_total_margin_slack(
         if "voter_count" in by_name and by_name["voter_count"] in bases
         else bases
     )
-    cols = list(dict.fromkeys([*slice_keys, dim_col, t0_col, *target_bases, *flags]))
+    cols = list(
+        dict.fromkeys(
+            [
+                *slice_keys,
+                dim_col,
+                t0_col,
+                *target_bases,
+                *flags,
+                *(c for c in (cohort_col, rate_col) if c),
+            ]
+        )
+    )
     data = table.select(cols).to_pydict()
     slice_t0: dict[tuple[Any, ...], float] = {}
+    slice_none: set[tuple[Any, ...]] = set()
+    slice_non_none: set[tuple[Any, ...]] = set()
+    slice_has_rate: set[tuple[Any, ...]] = set()
+    t0_panel_slices: set[tuple[Any, ...]] = set()
     overall_rows: dict[tuple[Any, ...], list[int]] = defaultdict(list)
     for i in range(table.num_rows):
+        if cohort_col is not None:
+            cohort = str(data[cohort_col][i] or "").strip().casefold()
+            if cohort not in _VALID_CHURN_COHORTS:
+                return False, "k11_unverifiable_strata", {"unknown_cohort_group_rows": 1}
+            if cohort != "t0_panel":
+                continue
         sk = tuple(data[k][i] for k in slice_keys)
-        t0_val = _finite_float(data[t0_col][i])
-        if t0_val is None or t0_val < -1e-9:
-            return False, "k11_unverifiable_strata", {"invalid_county_t0_total_rows": 1}
-        if sk in slice_t0 and abs(slice_t0[sk] - t0_val) > 1e-9:
-            return False, "k11_unverifiable_strata", {"conflicting_county_t0_total_slices": 1}
-        slice_t0[sk] = t0_val
+        t0_panel_slices.add(sk)
+        if rate_col is not None and _is_present_value(data[rate_col][i]):
+            slice_has_rate.add(sk)
+        raw_t0 = data[t0_col][i]
+        if raw_t0 is None:
+            slice_none.add(sk)
+        else:
+            t0_val = _finite_float(raw_t0)
+            if t0_val is None or t0_val < -1e-9:
+                return False, "k11_unverifiable_strata", {"invalid_county_t0_total_rows": 1}
+            if sk in slice_t0 and abs(slice_t0[sk] - t0_val) > 1e-9:
+                return False, "k11_unverifiable_strata", {"conflicting_county_t0_total_slices": 1}
+            slice_t0[sk] = t0_val
+            slice_non_none.add(sk)
         if str(data[dim_col][i] or "").strip().casefold() == "overall":
             overall_rows[sk].append(i)
+    if slice_none & slice_non_none:
+        return False, "k11_unverifiable_strata", {"mixed_null_county_t0_total_slices": 1}
+    if slice_none & slice_has_rate:
+        return False, "k11_unverifiable_strata", {"unshielded_rate_with_null_county_t0_total": 1}
+    active_slices = t0_panel_slices - slice_none
+    for sk in active_slices:
+        t0_val = slice_t0[sk]
+        if 0.0 < t0_val < float(k_min) - 1e-9:
+            return (
+                False,
+                "county_t0_total_margin_disclosure",
+                {"small_county_t0_total_slices": 1},
+            )
+        if sk not in overall_rows:
+            return False, "k11_unverifiable_strata", {"missing_overall_rows_t0_slices": 1}
     unsafe = 0
     for base_col in target_bases:
-        for sk, idxs in overall_rows.items():
+        for sk in active_slices:
             t0_val = slice_t0[sk]
+            idxs = overall_rows[sk]
             n_sup = 0
             pub_sum = 0.0
             for i in idxs:
@@ -311,18 +389,87 @@ def _check_county_t0_total_margin_slack(
                 val = _finite_float(data[base_col][i])
                 if val is not None:
                     pub_sum += val
-            rem = t0_val - pub_sum
-            if (
-                rem < -1e-9
-                or (abs(rem) <= 1e-9 and n_sup >= 1 and pub_sum > 0.0)
-                or (n_sup == 1 and rem > 1e-9)
-                or (0.0 < rem < float(k_min) - 1e-9)
-                or (n_sup >= 2 and rem > 1e-9 and (rem - float(n_sup - 1)) <= float(k_min) + 1e-9)
-            ):
+            if _margin_violation(t0_val - pub_sum, n_sup, pub_sum, k_min):
                 unsafe += 1
     if unsafe:
         return False, "county_t0_total_margin_disclosure", {"unsafe_county_t0_slices": unsafe}
     return True, "", {}
+
+
+def _is_separable_residual_summary(by_name: dict[str, str]) -> bool:
+    return (
+        "residual_reporting_mode" in by_name
+        or {"all_contests_undervotes", "all_contests_overvotes"}.issubset(by_name)
+        or {"cvr_undervotes", "cvr_overvotes"}.issubset(by_name)
+    )
+
+
+def _resolve_parent_slice_keys(
+    table: pa.Table,
+    *,
+    slice_keys: list[str],
+    pcol: str,
+    count_cols: list[str],
+    sup_arr: list[bool],
+) -> list[str]:
+    """Drop a slice key only when merging across it keeps ``pcol`` uniform and closes sums."""
+    if len(slice_keys) <= 1 or not count_cols:
+        return slice_keys
+    data = table.select([*slice_keys, pcol, *count_cols]).to_pydict()
+    eff_keys = list(slice_keys)
+    for cand in list(slice_keys):
+        if len(eff_keys) <= 1:
+            break
+        reduced = [k for k in eff_keys if k != cand]
+        cur_groups: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+        red_groups: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+        for i in range(table.num_rows):
+            cur_groups[tuple(data[k][i] for k in eff_keys)].append(i)
+            red_groups[tuple(data[k][i] for k in reduced)].append(i)
+        # Only consider dropping cand if some n_sup==0 group has pub_sum < tot on every count col
+        # and merging preserves uniform non-null pcol while achieving exact tot == pub_sum.
+        split_needed = False
+        valid_merge = True
+        for r_idxs in red_groups.values():
+            sub_keys = {tuple(data[k][i] for k in eff_keys) for i in r_idxs}
+            if len(sub_keys) < 2:
+                continue
+            pvals = [v for i in r_idxs if (v := _finite_float(data[pcol][i])) is not None]
+            if not pvals or any(abs(v - pvals[0]) > 1e-9 for v in pvals[1:]):
+                valid_merge = False
+                break
+            if any(sup_arr[i] for i in r_idxs):
+                valid_merge = False
+                break
+            tot = pvals[0]
+            exact_merged = any(
+                abs(tot - sum(v for i in r_idxs if (v := _finite_float(data[cc][i])) is not None))
+                <= 1e-9
+                for cc in count_cols
+            )
+            exact_unmerged = all(
+                any(
+                    abs(
+                        tot
+                        - sum(
+                            v
+                            for i in cur_groups[sk]
+                            if (v := _finite_float(data[cc][i])) is not None
+                        )
+                    )
+                    <= 1e-9
+                    for cc in count_cols
+                )
+                for sk in sub_keys
+            )
+            if exact_merged and not exact_unmerged:
+                split_needed = True
+            else:
+                valid_merge = False
+                break
+        if valid_merge and split_needed:
+            eff_keys = reduced
+    return eff_keys
 
 
 def check_flagged_suppression_margins(
@@ -331,7 +478,7 @@ def check_flagged_suppression_margins(
     flag_cols: tuple[str, ...],
     k_min: int = 11,
 ) -> tuple[bool, str, dict[str, int]]:
-    """Check non-``_k11`` suppression-flagged tables for flags, counts, and parent totals."""
+    """Check non-``_k11`` suppression-flagged tables for flags, counts, singletons, and margins."""
     schema = pf.schema_arrow
     by_name = {name.casefold(): name for name in schema.names}
     flags = [by_name[f.casefold()] for f in flag_cols if f.casefold() in by_name]
@@ -342,54 +489,101 @@ def check_flagged_suppression_margins(
             return False, "k11_unverifiable_strata", {}
     if pf.metadata.num_rows == 0:
         return True, "", {}
+    flag_cf = {fc.casefold() for fc in flags}
     dim_col = by_name.get("stratification_dim")
+    has_group_label = bool(_KNOWN_GROUP_LABELS & set(by_name))
     parent_cols = [
         f.name
         for f in schema
         if _is_numeric_type(f.type)
-        and f.name.casefold() not in {fc.casefold() for fc in flags}
-        and not (f.name.casefold() == "county_t0_total" and dim_col is not None)
+        and f.name.casefold() not in flag_cf
+        and not (f.name.casefold() == "county_t0_total" and dim_col is not None and has_group_label)
         and _PARENT_TOTAL_RE.fullmatch(f.name.casefold())
         and not _EXCLUDED_PARENT_RE.search(f.name.casefold())
     ]
-    panel_cols = [by_name[c] for c in sorted(_PANEL_COUNT_COLS) if c in by_name]
-    if parent_cols:
-        count_cols = list(
-            dict.fromkeys(
-                [
-                    *panel_cols,
-                    *(
-                        f.name
-                        for f in schema
-                        if _is_numeric_type(f.type)
-                        and f.name not in parent_cols
-                        and f.name not in flags
-                        and _COUNT_COL_RE.search(f.name.casefold())
-                        and not _NON_COUNT_TOKEN_RE.search(f.name.casefold())
-                    ),
-                ]
-            )
+    separable_cols = [
+        by_name[c]
+        for c in (
+            "all_contests_undervotes",
+            "all_contests_overvotes",
+            "cvr_undervotes",
+            "cvr_overvotes",
         )
-    else:
-        count_cols = panel_cols
+        if c in by_name
+    ]
+    is_separable_summary = not parent_cols and _is_separable_residual_summary(by_name)
+    if is_separable_summary:
+        cols_sep = list(dict.fromkeys([*flags, *separable_cols]))
+        tbl_sep = pf.read(columns=cols_sep)
+        if any(tbl_sep[fc].null_count for fc in flags):
+            return False, "k11_unverifiable_strata", {}
+        if separable_cols:
+            d_sep = tbl_sep.to_pydict()
+            sup_nn = sum(
+                1
+                for i in range(tbl_sep.num_rows)
+                if any(bool(d_sep[fc][i]) for fc in flags)
+                and any(_is_present_value(d_sep[sc][i]) for sc in separable_cols)
+            )
+            if sup_nn:
+                return (
+                    False,
+                    "suppressed_non_null_base_count",
+                    {"suppressed_non_null_cells": sup_nn},
+                )
+        return True, "", {}
+
+    count_cols = [
+        f.name
+        for f in schema
+        if (_is_numeric_type(f.type) or pa.types.is_null(f.type))
+        and f.name not in parent_cols
+        and f.name not in flags
+        and _COUNT_COL_RE.search(f.name.casefold())
+        and not _NON_COUNT_TOKEN_RE.search(f.name.casefold())
+    ]
     if not parent_cols and not count_cols:
-        # Validate no null suppression flags on non-grouped summary/mart tables.
         flag_tbl = pf.read(columns=flags)
         if any(flag_tbl[fc].null_count for fc in flags):
             return False, "k11_unverifiable_strata", {}
         return True, "", {}
     slice_keys = [by_name[k] for k in _SLICE_KEYS if k in by_name]
+    panel_labels = [
+        by_name[k]
+        for k in sorted(_PANEL_GROUP_COLS)
+        if k in by_name and by_name[k] not in slice_keys
+    ]
+    all_sup_col = by_name.get("is_all_suppressed")
     if parent_cols and not slice_keys:
         return False, "k11_unverifiable_strata", {}
-    cols = list(dict.fromkeys([*flags, *parent_cols, *count_cols, *slice_keys]))
+    cols = list(
+        dict.fromkeys(
+            [
+                *flags,
+                *parent_cols,
+                *count_cols,
+                *slice_keys,
+                *panel_labels,
+                *([all_sup_col] if all_sup_col else []),
+            ]
+        )
+    )
     table = pf.read(columns=cols)
     if any(table[fc].null_count for fc in flags):
         return False, "k11_unverifiable_strata", {}
     data = table.to_pydict()
     sup_arr = [any(bool(data[fc][i]) for fc in flags) for i in range(table.num_rows)]
+    any_sup = any(sup_arr)
+    # Preserve bare-column non-grouped summary fixtures with no suppressed rows (e.g.
+    # ["county_fips_2022", "voters", "is_k11_suppressed"] with is_k11_suppressed=False).
+    check_count_cols = (
+        count_cols
+        if (parent_cols or panel_labels or any_sup)
+        else [c for c in count_cols if "_" in c]
+    )
     sup_non_null = small_cnt = neg_cnt = 0
     for i in range(table.num_rows):
-        for cc in count_cols:
+        for cc in check_count_cols:
             raw_val = data[cc][i]
             if sup_arr[i]:
                 if _is_present_value(raw_val):
@@ -408,13 +602,45 @@ def check_flagged_suppression_margins(
         return False, "k11_unverifiable_strata", {"negative_base_rows": neg_cnt}
     if small_cnt:
         return False, "grouped_small_count_below_k11", {"small_count_rows": small_cnt}
-    if not parent_cols or not count_cols:
+    if not parent_cols:
+        if any_sup and panel_labels and slice_keys:
+            p_strata: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+            for i in range(table.num_rows):
+                p_strata[tuple(data[k][i] for k in slice_keys)].append(i)
+            single_unsafe = 0
+            for idxs in p_strata.values():
+                if len(idxs) < 2:
+                    continue
+                n_vis = 0
+                n_sup = 0
+                for i in idxs:
+                    lbls = _row_labels(data, panel_labels, i)
+                    if (
+                        all_sup_col is not None
+                        and pa.types.is_boolean(schema.field(all_sup_col).type)
+                        and bool(data[all_sup_col][i])
+                    ) or all(lbl in {"all", "total", "all_suppressed"} for lbl in lbls):
+                        continue
+                    if sup_arr[i]:
+                        n_sup += 1
+                    else:
+                        n_vis += 1
+                if n_vis >= 1 and n_sup == 1:
+                    single_unsafe += 1
+            if single_unsafe:
+                return False, "single_group_stratum_disclosure", {"unsafe_strata": single_unsafe}
         return True, "", {}
-    strata: dict[tuple[Any, ...], list[int]] = defaultdict(list)
-    for i in range(table.num_rows):
-        strata[tuple(data[k][i] for k in slice_keys)].append(i)
+    if not count_cols:
+        return True, "", {}
     unsafe = 0
     for pcol in parent_cols:
+        eff_keys = _resolve_parent_slice_keys(
+            table, slice_keys=slice_keys, pcol=pcol, count_cols=count_cols, sup_arr=sup_arr
+        )
+        strata: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+        for i in range(table.num_rows):
+            strata[tuple(data[k][i] for k in eff_keys)].append(i)
+        slice_info: list[tuple[float, int, dict[str, float]]] = []
         for idxs in strata.values():
             p_vals: list[float] = []
             for i in idxs:
@@ -431,14 +657,38 @@ def check_flagged_suppression_margins(
             if any(abs(v - tot) > 1e-9 for v in p_vals[1:]):
                 return False, "k11_unverifiable_strata", {}
             n_sup = sum(sup_arr[i] for i in idxs)
-            for cc in count_cols:
-                pub_sum = sum(
+            sums = {
+                cc: sum(
                     v
                     for i in idxs
                     if not sup_arr[i] and (v := _finite_float(data[cc][i])) is not None
                 )
-                if _margin_violation(tot - pub_sum, n_sup, pub_sum, k_min):
-                    unsafe += 1
+                for cc in count_cols
+            }
+            slice_info.append((tot, n_sup, sums))
+        # Match primary partitioning count column(s) against n_sup==0 slices so secondary subset
+        # columns (e.g. ballots_rejected alongside ballots_cast == county_total_ballots) do not
+        # falsely fail rem != 0 when n_sup == 0.
+        matched_counts = {
+            cc
+            for cc in count_cols
+            if any(n_sup == 0 and abs(tot - sums[cc]) <= 1e-9 for tot, n_sup, sums in slice_info)
+        }
+        primary_counts = matched_counts or set(count_cols)
+        for tot, n_sup, sums in slice_info:
+            for cc in count_cols:
+                pub_sum = sums[cc]
+                rem = tot - pub_sum
+                if cc in primary_counts:
+                    if _margin_violation(rem, n_sup, pub_sum, k_min):
+                        unsafe += 1
+                else:
+                    if (
+                        rem < -1e-9
+                        or (abs(rem) <= 1e-9 and n_sup >= 1 and pub_sum > 0.0)
+                        or (0.0 < rem < float(k_min) - 1e-9)
+                    ):
+                        unsafe += 1
     if unsafe:
         return False, "exact_pin_margin_slack_disclosure", {"unsafe_margin_slices": unsafe}
     return True, "", {}

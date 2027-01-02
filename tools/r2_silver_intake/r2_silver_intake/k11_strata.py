@@ -667,7 +667,13 @@ def check_grouped_disclosure(
         )
     extra_cols = [
         by_name[c]
-        for c in (*_NUMERATORS, *_PROTECTED_DISPARITY_COLS, "suppression_reason", "county_t0_total")
+        for c in (
+            *_NUMERATORS,
+            *_PROTECTED_DISPARITY_COLS,
+            "suppression_reason",
+            "county_t0_total",
+            "voter_churn_rate",
+        )
         if c in by_name
     ]
     cols_to_read = list(dict.fromkeys([*labels, *flags, *keys, *bases, *extra_cols]))
