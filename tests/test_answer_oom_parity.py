@@ -491,7 +491,7 @@ def test_job_materializes_wide_unnest_helpers_without_leaf_double_write(tmp_path
 
     # Internal wide-unnest helpers (uses > 0, width >= 100) MUST materialize.
     for helper in (
-        "unusual_states",
+        "state_question_sums",
         "lists_not_adding_up",
         "all_usable_numbers",
         "filled_in_answers",
@@ -511,7 +511,7 @@ def test_job_materializes_wide_unnest_helpers_without_leaf_double_write(tmp_path
     # Single-table targeted jobs respect the exact same uses > 0 boundary.
     unusual_job = answers.job(data, out, work, ["survey_unusual_numbers"], allow_missing=True)
     unusual_steps = {step["name"]: step for step in unusual_job["steps"]}
-    assert unusual_steps["unusual_states"].get("materialize") is True
+    assert unusual_steps["state_question_sums"].get("materialize") is True
     assert unusual_steps["lists_not_adding_up"].get("materialize") is True
     assert unusual_steps["all_usable_numbers"].get("materialize") is True
     assert unusual_steps["survey_unusual_numbers"].get("materialize") is not True
@@ -536,7 +536,7 @@ def test_docspec_datafusion_survey_unusual_numbers_4g_and_8g_parity(tmp_path: Pa
 
     for plan in (plan_8g, plan_4g):
         steps = {step["name"]: step for step in plan["steps"]}
-        assert steps["unusual_states"].get("materialize") is True
+        assert steps["state_question_sums"].get("materialize") is True
         assert steps["lists_not_adding_up"].get("materialize") is True
         assert steps["all_usable_numbers"].get("materialize") is True
         assert steps["survey_unusual_numbers"].get("materialize") is not True
