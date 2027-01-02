@@ -595,7 +595,8 @@ test('P1 #1: buildFindings populates partialCoverage and coverageNote end-to-end
     mart1: [{ Year: 2024, State_Abbr: 'PA', eavs_regist_tot: 1100000 }],
     mart2: [
       { Year: 2024, State_Abbr: 'PA', county_fips_2022: '42003', eavs_mail_ret: 6000, eavs_mail_rej_tot: 900, eavs_mail_rejection_rate: 0.15, state_admin_mail_rejection_rate: 0.14 },
-      { Year: 2020, State_Abbr: 'PA', county_fips_2022: '42003', eavs_mail_ret: 5000, eavs_mail_rej_tot: 100, eavs_mail_rejection_rate: 0.02 },
+      // 2008 to 2016 wouldn't do: this county's real counts of rejected mail ballots are marked as wrong in those years.
+      ...[2020, 2004].map((Year) => ({ Year, State_Abbr: 'PA', county_fips_2022: '42003', eavs_mail_ret: 5000, eavs_mail_rej_tot: 100, eavs_mail_rejection_rate: 0.02 })),
       ...peerCounties.flatMap((p) => [
         { Year: 2024, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_mail_ret: p.mailRet, eavs_mail_rej_tot: p.mailRej, eavs_mail_rejection_rate: p.mailRej / p.mailRet },
         { Year: 2020, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_mail_ret: p.mailRet, eavs_mail_rej_tot: p.mailRej, eavs_mail_rejection_rate: p.mailRej / p.mailRet },
@@ -603,7 +604,7 @@ test('P1 #1: buildFindings populates partialCoverage and coverageNote end-to-end
     ],
     mart3: [
       { Year: 2024, State_Abbr: 'PA', county_fips_2022: '42003', eavs_regist_tot: 100000 },
-      { Year: 2020, State_Abbr: 'PA', county_fips_2022: '42003', eavs_regist_tot: 95000 },
+      ...[2020, 2004].map((Year) => ({ Year, State_Abbr: 'PA', county_fips_2022: '42003', eavs_regist_tot: 95000 })),
       ...peerCounties.flatMap((p) => [
         { Year: 2024, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_regist_tot: p.regist },
         { Year: 2020, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_regist_tot: p.regist },
@@ -615,7 +616,7 @@ test('P1 #1: buildFindings populates partialCoverage and coverageNote end-to-end
     ],
     mart4: [
       { Year: 2024, State_Abbr: 'PA', county_fips_2022: '42003', eavs_turnout_tot: 70000 },
-      { Year: 2020, State_Abbr: 'PA', county_fips_2022: '42003', eavs_turnout_tot: 65000 },
+      ...[2020, 2004].map((Year) => ({ Year, State_Abbr: 'PA', county_fips_2022: '42003', eavs_turnout_tot: 65000 })),
       ...peerCounties.flatMap((p) => [
         { Year: 2024, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_turnout_tot: 70000 },
         { Year: 2020, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_turnout_tot: 65000 },
@@ -624,7 +625,7 @@ test('P1 #1: buildFindings populates partialCoverage and coverageNote end-to-end
     timeseries: [
       { Year: 2024, State_Abbr: 'PA', FIPSCode: '4200300001', county_fips: '42003', regist_tot: 85000, mail_ret: 6000, mail_rej_tot: 900 },
       { Year: 2024, State_Abbr: 'PA', FIPSCode: '4200300002', county_fips: '42003', regist_tot: 15000, mail_ret: null, mail_rej_tot: null },
-      { Year: 2020, State_Abbr: 'PA', FIPSCode: '4200300001', county_fips: '42003', regist_tot: 95000, mail_ret: 5000, mail_rej_tot: 100 },
+      ...[2020, 2004].map((Year) => ({ Year, State_Abbr: 'PA', FIPSCode: '4200300001', county_fips: '42003', regist_tot: 95000, mail_ret: 5000, mail_rej_tot: 100 })),
       ...peerCounties.flatMap((p) => [
         { Year: 2024, State_Abbr: 'PA', FIPSCode: `${p.fips}00000`, county_fips: p.fips, regist_tot: p.regist, mail_ret: p.mailRet, mail_rej_tot: p.mailRej },
         { Year: 2020, State_Abbr: 'PA', FIPSCode: `${p.fips}00000`, county_fips: p.fips, regist_tot: p.regist, mail_ret: p.mailRet, mail_rej_tot: p.mailRej },

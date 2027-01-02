@@ -259,22 +259,20 @@ test('polling and removals findings keep unusual sub-claims and checks off the p
       errataRows: [],
       ericTimeline: [],
     });
-    return buildFindings(store, indexUnusual(unusual)).find((f) => f.id === `polling-${synthFips(40)}-2024`)!;
+    return buildFindings(store, indexUnusual(unusual)).find((f) => f.id === `polling-${synthFips(40)}-2024`);
   };
 
-  const pollClean = runPolling();
+  const pollClean = runPolling()!;
   assert.equal(pollClean.checks.find((c) => c.id === 'poll-workers')!.verdict, 'agrees');
   assert.match(pollClean.plainSentence, /cast in person on Election Day/);
 
-  const pollUnusualWorkers = runPolling([mkUnusual('pworker_tot', 80)]);
-  assert.equal(pollUnusualWorkers.checks.find((c) => c.id === 'poll-workers')!.verdict, 'no_data');
-  assert.match(pollUnusualWorkers.checks.find((c) => c.id === 'poll-workers')!.plainSummary, /unusual, not proven wrong/);
-  assert.match(pollUnusualWorkers.plainSentence, /cast in person on Election Day/);
+  // A 40-minute wait by 60 survey answers is background, and one earlier year says nothing about what is usual.
+  assert.deepEqual(pollClean.checks.map((c) => [c.id, c.verdict]), [['same-state', 'agrees'], ['own-past', 'no_data'], ['poll-workers', 'agrees']]);
+  assert.match(pollClean.context.find((c) => c.id === 'waits')!.plainSummary, /^60 voters who answered here said they waited about 40 minutes on average\./);
 
-  const pollUnusualTurnout = runPolling([mkUnusual('turnout_tot', 72_000)]);
-  assert.equal(pollUnusualTurnout.checks.find((c) => c.id === 'poll-workers')!.verdict, 'no_data');
-  assert.doesNotMatch(pollUnusualTurnout.plainSentence, /cast in person on Election Day/);
-  assert.doesNotMatch(pollUnusualTurnout.subtitle, /cast in person on Election Day/);
+  // Without its poll workers, this county stands out in one comparison of three, so it isn't on the list.
+  assert.equal(runPolling([mkUnusual('pworker_tot', 80)]), undefined);
+  assert.equal(runPolling([mkUnusual('turnout_tot', 72_000)]), undefined);
 
   const runRemovals = (unusual: Array<Record<string, unknown>> = []) => {
     const survey = [2020, 2024].flatMap((year) =>

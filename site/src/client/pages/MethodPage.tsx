@@ -70,7 +70,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     {
       title: 'Compare fairly',
       body: 'Each county is compared with similar counties, with the rest of its state, and with its own past.',
-      detail: `Similar means about as many registered voters and about as rural or urban. “Its own past” is the last ${r.historyElections} elections of the same kind that it reported: presidential years with presidential years, midterms with midterms. For the share of mail ballots sent back, places that mail every voter a ballot are compared only with each other. For election spending per voter, each state counts different costs, so counties are compared only with the other counties in the same state (and states are not compared with each other).`,
+      detail: `Similar means about as many registered voters and about as rural or urban. “Its own past” is the last ${r.historyElections} elections of the same kind that it reported: presidential years with presidential years, midterms with midterms. A county stands out from its past only if its number is higher than in all of them${r.minPastElections ? `, and only if there are at least ${r.minPastElections}` : ''}. For the share of mail ballots sent back, places that mail every voter a ballot are compared only with each other. For election spending per voter, each state counts different costs, so counties are compared only with the other counties in the same state (and states are not compared with each other).`,
     },
     {
       title: 'Check it other ways',
@@ -372,7 +372,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             `A rate counts only the offices whose numbers fit together. We show one for a county or state when those offices have at least ${percent(MIN_COVERAGE)} of its voters. A state also gets none when one county without a number has more than ${percent(MAX_MISSING_COUNTY_SHARE)} of its voters, or when most of its voters are at offices that say the question doesn’t apply to them. We say how much a rate covers when that is less than ${percent(MIN_FULL_STATE_COVERAGE)} of a state or ${percent(MIN_FULL_COVERAGE)} of a county. A rate above 100% is a mistake, so we show none.`,
             'A state\'s voters per poll worker and spending per voter are all of its voters or spending added up, so that every voter counts once. The range next to them shows where the middle half of its counties or towns are.',
             'We use neutral words about voter lists. Removals are shown next to how many we would expect from people moving or dying, not as accusations.',
-            `Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates). We show an average only when at least ${r.minWaitAnswers} voters answered. Where fewer did in a county, we show its state's average.`,
+            `Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates). We show an average only when at least ${r.minWaitAnswers} voters answered. Where fewer did in a county, we show its state's average. The survey has too few answers in any one county to compare it with others, so a county's wait never counts for a finding.`,
           ]}
         />
 

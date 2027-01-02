@@ -114,6 +114,7 @@ export interface MethodPayload {
   waitYear: number;
   rules: {
     historyElections: number;
+    minPastElections?: number;
     minYearCoverage: number;
     minPatternChecks: number;
     maxPlacesPerQuestion: number;

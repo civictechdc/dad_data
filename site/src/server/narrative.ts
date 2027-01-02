@@ -7,7 +7,7 @@ import type { CheckItem, CheckVerdict } from './types.js';
 /** "about 4 in every 100". Small rates switch to every 1,000 or 10,000 so they never read as zero. */
 export function perHundred(rate: number): string {
   const per100 = rate * 100;
-  if (per100 >= 9.5) return `about ${Math.round(per100)} in every 100`;
+  if (per100 >= 9.95) return `about ${Math.round(per100)} in every 100`;
   if (per100 >= 0.95) return `about ${Number(per100.toFixed(1))} in every 100`;
   if (per100 >= 0.095) return `about ${Math.round(rate * 1000)} in every 1,000`;
   if (rate >= 0.00005) return `about ${Math.round(rate * 10_000)} in every 10,000`;
