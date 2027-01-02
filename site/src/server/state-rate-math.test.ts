@@ -16,6 +16,7 @@ import { nationalTotals, provisionalKpi, questionPageSpec } from './question-pag
 import { QUESTIONS } from './questions.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { countedAsSent, coverageOf, impossibleMail, mailRejectionsUnsure, partialShare, provisionalOutcomes, purgeRates, ratioOf, weightedRatio, workersWithVoters, type MailCounts } from './state-rate-math.js';
+import { newTopicSpec } from './topic-pages.js';
 import type { StateMeasureCompare } from './types.js';
 
 const office = (size: number, counts: Partial<Office> = {}): Office => ({
@@ -329,9 +330,148 @@ test('where some offices gave usable numbers and they are too few for the countr
   assert.match(tooFew.technical, /^No number: 7 offices with 70% of voters gave usable ones \(EAVS/);
   assert.match(card(1).detail, /^Too few offices/);
   assert.match(card(0).detail, /^No office gave/);
-  assert.deepEqual([card(8).value, card(8).detail], ['80', 'Of 800 provisional ballots that offices decided on, 2024']);
+  // A total that leaves numbers out says what the raw federal survey totals, including conflicting filings.
+  assert.deepEqual([card(8).value, card(8).detail], ['80', 'Of 800 provisional ballots that offices decided on, in the places with usable numbers, 2024. The raw federal survey totals 100 rejected, including conflicting filings.']);
+  assert.match(card(8).technical, /; 50 states and D.C. usable: 80; 50 states and D.C. raw: 100$/);
+  assert.deepEqual([card(10).value, card(10).detail], ['100', 'Of 1,000 provisional ballots that offices decided on, 2024']);
   // Offices whose voters are unknown gave usable numbers too, though no share of voters shows it.
   assert.match(card(7, null).detail, /^Too few offices/);
+});
+
+test('national KPIs separate 50-state+DC exclusions from territories, include nouns, and never show polling-place typos in visible copy', async () => {
+  const row = (state: string, fips: string, extra: Record<string, unknown>) => ({
+    eavs_row_id: `2024|${state}|${fips}|OFFICE ${fips}|1`,
+    Year: 2024,
+    State_Abbr: state,
+    FIPSCode: fips,
+    county_fips: fips.slice(0, 5),
+    Jurisdiction_Name: `OFFICE ${fips}`,
+    ...extra,
+  });
+
+  // 1. Territory-only gap: 50+DC 100% usable + Puerto Rico rows must credit territories, never "usable numbers" or conflicting filings.
+  const territoryOnly = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'AL', state_fips: '01', state_full: 'Alabama', is_territory: false },
+      { State_Abbr: 'PR', state_fips: '72', state_full: 'Puerto Rico', is_territory: true },
+    ],
+    dimCounties: [
+      { county_fips_2022: '01001', State_Abbr: 'AL', county_name: 'AUTAUGA COUNTY' },
+      { county_fips_2022: '72001', State_Abbr: 'PR', county_name: 'ADJUNTAS' },
+    ],
+    timeseries: [
+      row('AL', '0100100000', { regist_tot: 10_000, regist_actv: 9_000, remov_tot: 1_000, prov_tot: 1_000, prov_countfull: 900, prov_rej: 100 }),
+      row('PR', '7200100000', { regist_tot: 2_000, regist_actv: 1_800, remov_tot: 200, prov_tot: 200, prov_countfull: 175, prov_rej: 25 }),
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const provTerrOnly = provisionalKpi(nationalTotals(territoryOnly));
+  assert.equal(provTerrOnly.value, '100');
+  assert.equal(
+    provTerrOnly.detail,
+    'Of 1,000 provisional ballots that offices decided on, in 50 states and D.C., 2024. Adding the territories brings the raw federal survey to 125 rejected.',
+  );
+  assert.doesNotMatch(provTerrOnly.detail, /usable numbers|conflicting filings/i);
+  assert.match(provTerrOnly.technical, /50 states and D\.C\. usable: 100; 50 states and D\.C\. raw: 100; territories: 25; all offices as filed: 125$/);
+  const removalsTerrOnly = questionPageSpec(territoryOnly, 'removals')!.kpis[0]!;
+  assert.match(removalsTerrOnly.detail, /in 50 states and D\.C\. Adding the territories brings the raw federal survey to 1,200 removals\.$/);
+  assert.doesNotMatch(removalsTerrOnly.detail, /D\.C\.\.|usable numbers|conflicting filings/i);
+
+  // 2. Small 50+DC gap (0.5%, <1%) + larger territory gap puts territories first.
+  const smallGapPlusTerr = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'AL', state_fips: '01', state_full: 'Alabama', is_territory: false },
+      { State_Abbr: 'PR', state_fips: '72', state_full: 'Puerto Rico', is_territory: true },
+    ],
+    dimCounties: [
+      { county_fips_2022: '01001', State_Abbr: 'AL', county_name: 'AUTAUGA COUNTY' },
+      { county_fips_2022: '01003', State_Abbr: 'AL', county_name: 'BALDWIN COUNTY' },
+      { county_fips_2022: '72001', State_Abbr: 'PR', county_name: 'ADJUNTAS' },
+    ],
+    timeseries: [
+      row('AL', '0100100000', { regist_tot: 100_000, regist_actv: 90_000, remov_tot: 10_000 }),
+      // Unusable for purge_rate because regist_tot is missing -> 50 / 10,000 = 0.5% 50+DC gap.
+      row('AL', '0100300000', { regist_tot: null, remov_tot: 50 }),
+      row('PR', '7200100000', { regist_tot: 5_000, regist_actv: 4_500, remov_tot: 600 }),
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const removedSmall = questionPageSpec(smallGapPlusTerr, 'removals')!.kpis[0]!;
+  assert.match(removedSmall.detail, /Adding the territories and conflicting filings brings the raw federal survey to 11k removals\.$/);
+  assert.match(removedSmall.technical, /50 states and D\.C\. usable: 10,000; 50 states and D\.C\. raw: 10,050; territories: 600; all offices as filed: 10,650$/);
+
+  // 3. Mixed 50+DC conflicting (>=1%) + territories names both conflicting filings and territories AND the noun.
+  const mixed = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'AL', state_fips: '01', state_full: 'Alabama', is_territory: false },
+      { State_Abbr: 'AR', state_fips: '05', state_full: 'Arkansas', is_territory: false },
+      { State_Abbr: 'PR', state_fips: '72', state_full: 'Puerto Rico', is_territory: true },
+    ],
+    dimCounties: [
+      { county_fips_2022: '01001', State_Abbr: 'AL', county_name: 'AUTAUGA COUNTY' },
+      { county_fips_2022: '01003', State_Abbr: 'AL', county_name: 'BALDWIN COUNTY' },
+      { county_fips_2022: '05101', State_Abbr: 'AR', county_name: 'NEWTON COUNTY' },
+      { county_fips_2022: '72001', State_Abbr: 'PR', county_name: 'ADJUNTAS' },
+    ],
+    timeseries: [
+      row('AL', '0100100000', { regist_tot: 100_000, turnout_tot: 80_000, mail_ret: 10_000, mail_rej_tot: 200 }),
+      // Impossible mail (rejected > returned) excluded from usable mail totals -> 10% 50+DC mail gap.
+      row('AL', '0100300000', { regist_tot: 5_000, turnout_tot: 0, mail_ret: 1_000, mail_rej_tot: 2_000 }),
+      // Held in answers/assets/corrections.csv (AR_2024_BALLOTS_VS_PRESIDENT) -> 5% 50+DC ballots gap.
+      row('AR', '0510100000', { regist_tot: 5_000, turnout_tot: 4_000 }),
+      row('PR', '7200100000', { regist_tot: 5_000, turnout_tot: 2_000, mail_ret: 500, mail_rej_tot: 50 }),
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const [mailSentKpi, mailRejKpi] = questionPageSpec(mixed, 'mail')!.kpis;
+  assert.match(mailSentKpi!.detail, /The raw federal survey totals 12k mail ballots sent back, including conflicting filings and the territories\.$/);
+  assert.match(mailSentKpi!.technical, /where C9a was also usable\); 50 states and D\.C\. usable: 10,000; 50 states and D\.C\. raw: 11,000; territories: 500; all offices as filed: 11,500$/);
+  assert.match(mailRejKpi!.detail, /The raw federal survey totals 2,250 mail ballots rejected, including conflicting filings and the territories\.$/);
+  const ballotsKpi = (await newTopicSpec(mixed, 'votes', nationalTotals(mixed))).kpis[0]!;
+  assert.match(ballotsKpi.detail, /The raw federal survey totals 86k ballots, including conflicting filings and the territories\.$/);
+  assert.match(ballotsKpi.technical, /50 states and D\.C\. usable: 80,000; 50 states and D\.C\. raw: 84,000; territories: 2,000; all offices as filed: 86,000$/);
+
+  // 4. Polling places KPI must NEVER present Crawford County AR's 6,336 voter-count typo in visible KPI copy.
+  const pollingStore = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'AL', state_fips: '01', state_full: 'Alabama', is_territory: false },
+      { State_Abbr: 'AR', state_fips: '05', state_full: 'Arkansas', is_territory: false },
+      { State_Abbr: 'AK', state_fips: '02', state_full: 'Alaska', is_territory: false },
+      { State_Abbr: 'PR', state_fips: '72', state_full: 'Puerto Rico', is_territory: true },
+    ],
+    dimCounties: [
+      { county_fips_2022: '01001', State_Abbr: 'AL', county_name: 'AUTAUGA COUNTY' },
+      { county_fips_2022: '05033', State_Abbr: 'AR', county_name: 'CRAWFORD COUNTY' },
+      { county_fips_2022: '72001', State_Abbr: 'PR', county_name: 'ADJUNTAS' },
+    ],
+    timeseries: [
+      row('AL', '0100100000', { regist_tot: 10_000, turnout_ed: 5_000, pollplace_ed_tot: 100 }),
+      row('AR', '0503300000', { regist_tot: 30_000, turnout_ed: 6_336, pollplace_ed_tot: 6_336 }),
+      { ...row('AK', '0200000000', { regist_tot: 500_000, turnout_ed: 100_000, pollplace_ed_tot: 412 }), county_fips: null },
+      row('PR', '7200100000', { regist_tot: 5_000, turnout_ed: 2_000, pollplace_ed_tot: 100 }),
+    ],
+    mart3: [
+      { Year: 2024, State_Abbr: 'AL', county_fips_2022: '01001' },
+      { Year: 2024, State_Abbr: 'AR', county_fips_2022: '05033' },
+      { Year: 2024, State_Abbr: 'PR', county_fips_2022: '72001' },
+    ],
+    pollShocks: [
+      { county_fips_2022: '01001', State_Abbr: 'AL', eavs_pollplace_ed_2024: 100 },
+      { county_fips_2022: '05033', State_Abbr: 'AR', eavs_pollplace_ed_2024: 6_336 },
+      { county_fips_2022: '72001', State_Abbr: 'PR', eavs_pollplace_ed_2024: 100 },
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const pollingKpi = (await newTopicSpec(pollingStore, 'polling-places', nationalTotals(pollingStore))).kpis[0]!;
+  assert.equal(pollingKpi.label, 'Polling places open');
+  assert.equal(pollingKpi.value, '100');
+  assert.equal(pollingKpi.detail, 'On Election Day 2024, in 1 county with a usable number');
+  assert.doesNotMatch(pollingKpi.detail, /6,336|6,948|all offices|raw federal/i);
+  assert.match(pollingKpi.technical, /100 usable county sum.*excludes 6,336 in conflicting county filings \(such as Crawford County, AR's 6,336 voter-count entry\).*Alaska's statewide 412.*territories 100.*raw filings across all offices: 6,948/);
 });
 
 test('the answer tables work out the provisional ballots decided on in the same way', () => {
