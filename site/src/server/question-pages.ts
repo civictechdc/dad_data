@@ -48,6 +48,7 @@ import { QUESTION_BY_SLUG, QUESTIONS } from './questions.js';
 import type { FindingDetail, QuestionDetailResponse, QuestionOverview } from './types.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
 import { isWithinState } from '../within-state.js';
+import { checkTestWords, type CheckTest } from '../check-test.js';
 import { percent } from '../percent.js';
 
 export type Kpis = QuestionDetailResponse['kpis'];
@@ -63,36 +64,10 @@ export interface PageConfig {
   methodNote: string;
 }
 
-function finiteCheckNumber(value: string | undefined): number | null {
-  if (value === undefined || value.trim() === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-/** Plain-language summary of the latest planted-error & policy-shift test for `/questions/missing`. */
-export function formatCheckTestLimitation(latest?: Record<string, string> | null): string {
-  const planted = finiteCheckNumber(latest?.planted);
-  const caught = finiteCheckNumber(latest?.caught);
-  if (!latest || planted === null || planted <= 0 || caught === null) {
-    return 'Our automated error checks miss some mistakes, so some survey numbers remain unmarked.';
-  }
-  const unweighted = finiteCheckNumber(latest.unweighted_recall) ?? caught / planted;
-  const missed = Math.max(0, planted - caught);
-  const vw = finiteCheckNumber(latest.voter_weighted_recall);
-  const shockCases = finiteCheckNumber(latest.shock_cases);
-  const shockFp = finiteCheckNumber(latest.shock_false_positives);
-  const shockFpRate =
-    finiteCheckNumber(latest.shock_fp_rate) ??
-    (shockCases !== null && shockCases > 0 && shockFp !== null ? shockFp / shockCases : null);
-  const recallPart =
-    vw !== null
-      ? ` (${percent(unweighted, 1)} unweighted, ${percent(vw, 1)} weighted by registered voters)`
-      : ` (${percent(unweighted, 1)})`;
-  const shockPart =
-    shockCases !== null && shockCases > 0 && shockFp !== null
-      ? ` They also falsely flagged ${shockFp} of ${shockCases} realistic policy shifts${shockFpRate !== null ? ` (${percent(shockFpRate, 1)})` : ''}.`
-      : '';
-  return `In our newest test, our checks caught ${caught} of ${planted} made-up mistakes${recallPart}, missing ${missed}.${shockPart} Some errors in the survey still go unmarked.`;
+/** What `/questions/missing` says about the mistakes that our checks don't see. */
+export function formatCheckTestLimitation(latest?: CheckTest | null): string {
+  const words = checkTestWords(latest);
+  return words ? `${words} Some errors in the survey still go unmarked.` : 'Our automated error checks miss some mistakes, so some survey numbers remain unmarked.';
 }
 
 const CONFIGS: Record<string, PageConfig> = {
@@ -574,7 +549,8 @@ function plainMarkingMethod(label: string): string {
     .replace(/Ballot Marking Devices|BMDs/i, 'Machines that print a ballot')
     .replace(/Hand marked paper ballots/i, 'Paper ballots marked by hand')
     .replace(/; /g, ', plus ')
-    .replace(/ and (Machines|Touchscreens)/, (_, w: string) => `, plus ${w.toLowerCase()}`);
+    .replace(/,? and (Machines|Touchscreens)/, (_, w: string) => `, plus ${w.toLowerCase()}`)
+    .replace(/, (Machines|Touchscreens)/, (_, w: string) => `, ${w.toLowerCase()}`);
 }
 
 export function questionPageSpec(store: CoreStore, slug: string): PageSpec | null {
@@ -697,10 +673,10 @@ export function buildPage(
       mfgCounts.set(mfg, (mfgCounts.get(mfg) ?? 0) + 1);
     }
     const markingMethods = Array.from(methodCounts.entries())
-      .map(([label, count]) => ({ label, count, sharePct: Math.round((count / Math.max(1, totalJ)) * 1000) / 10 }))
+      .map(([label, count]) => ({ label, count, sharePct: (count / Math.max(1, totalJ)) * 100 }))
       .sort((a, b) => b.count - a.count);
     const manufacturers = Array.from(mfgCounts.entries())
-      .map(([label, count]) => ({ label, count, sharePct: Math.round((count / Math.max(1, totalJ)) * 1000) / 10 }))
+      .map(([label, count]) => ({ label, count, sharePct: (count / Math.max(1, totalJ)) * 100 }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 6);
     const paperlessDiscrepancies = buildDreAuditSummary(store).notableRows.slice(0, 12);

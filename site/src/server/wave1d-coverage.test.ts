@@ -232,21 +232,9 @@ test('Latest check_tests.csv recall caveat, honest direct-SPAE wait copy, and Cl
 
   const missingPage = buildQuestionDetail(store, 'missing')!;
   const latest = loadCheckTests().at(-1)!;
-  const planted = Number(latest.planted);
-  const caught = Number(latest.caught);
-  const unweightedText = percent(Number(latest.unweighted_recall) || caught / planted, 1);
-  const missed = planted - caught;
-  assert.ok(
-    missingPage.about.limitations.some((l) =>
-      l.includes(`${caught} of ${planted} made-up mistakes (${unweightedText}`),
-    ),
-  );
-  assert.ok(
-    missingPage.about.limitations.some((l) => l.includes(`missing ${missed}.`)),
-  );
-  assert.ok(
-    missingPage.about.limitations.some((l) => l.includes('falsely flagged')),
-  );
+  const limits = missingPage.about.limitations.join(' ');
+  assert.ok(limits.includes(`we put ${latest.planted} made-up mistakes into a copy of the survey`) && limits.includes(`The checks caught ${latest.caught}.`), limits);
+  assert.match(limits, /changes that can really happen, .* The checks took (?:none|\d+) of them for/);
 
   // Empty-string shock_false_positives MUST NOT coerce to 0 (`Number('') === 0` guard).
   const legacyBlank = formatCheckTestLimitation({
@@ -257,8 +245,8 @@ test('Latest check_tests.csv recall caveat, honest direct-SPAE wait copy, and Cl
     shock_cases: '6',
     shock_false_positives: '',
   });
-  assert.match(legacyBlank, /caught 39 of 50 made-up mistakes \(78\.0%\), missing 11\./);
-  assert.doesNotMatch(legacyBlank, /falsely flagged|weighted by registered voters/);
+  assert.match(legacyBlank, /put 50 made-up mistakes .* caught 39\. Some errors/);
+  assert.doesNotMatch(legacyBlank, /can really happen/);
 
   assert.match(MEASURE_SPECS.wait_minutes!.description, /direct weighted average/i);
   assert.match(MEASURE_SPECS.wait_minutes!.description, /not a modeled estimate/i);
