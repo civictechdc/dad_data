@@ -126,7 +126,7 @@ export function DataPanels({ panels, showNumbers = false }: { panels: DataPanel[
             </p>
             {p.trend && <PanelTrend views={p.trend} heading={p.heading} showNumbers={showNumbers} />}
             {p.bars && <PanelBars bars={p.bars} />}
-            {p.table && <PanelTable table={p.table} label={p.heading} />}
+            {p.table && <div className={p.bars || p.trend ? 'mt-6' : undefined}><PanelTable table={p.table} label={p.heading} /></div>}
             {p.note && <p className="text-[14px] text-[var(--ink-soft)] mt-4 mb-0 max-w-[75ch]"><PlaceText text={p.note} /></p>}
             {p.link && (
               <Link
