@@ -2,10 +2,11 @@
  * Cross-source 2026 mail-ballot squeeze panel for `/topics/mail-voting`.
  * Joins USPS plant-distance exposure, single-year USPS election-mail delivery scores, state
  * receipt-deadline/fix-a-ballot rules, and eligible late-ballot rejections without composite scoring.
+ * Gives the late ballots of the same states' counties closer to a plant, too: the three together don't mean more late ballots.
  */
 import { percent } from '../../percent.js';
 import { countyPath } from '../../places.js';
-import { cleanNumeric } from '../analytics.js';
+import { cleanNumeric, formatPolicyRuleValue } from '../analytics.js';
 import { boolVal, is50StateOrDc, normalizeFips, str, type CoreStore } from '../core-store.js';
 import { wrongCounts } from '../held-back.js';
 import { countOf, countStates, joinWords } from '../narrative.js';
@@ -36,6 +37,12 @@ interface FunnelLateCount {
   readonly year: number;
 }
 
+/** Mail ballots that the survey has as returned, and those rejected because they came late. */
+interface LateCount {
+  readonly returned: number;
+  readonly late: number;
+}
+
 interface MailSqueezeCounty {
   readonly fips: string;
   readonly name: string;
@@ -47,14 +54,14 @@ interface MailSqueezeCounty {
   readonly facilityState: string;
   readonly spm: SpmCountyScore | null;
   readonly rules: StateMailRules;
-  readonly histReturned: number | null;
-  readonly histLate: number | null;
+  readonly hist: LateCount | null;
   readonly funnelFallback: FunnelLateCount | null;
 }
 
 const MAX_ROWS = 15;
 const fmtInt = (v: number) => Math.round(v).toLocaleString('en-US');
 const fmtLatePct = (late: number, ret: number) => percent(late / ret, late / ret > 0 && late / ret < 0.01 ? 2 : 1);
+const addUp = (list: readonly LateCount[]): LateCount => ({ returned: list.reduce((s, c) => s + c.returned, 0), late: list.reduce((s, c) => s + c.late, 0) });
 const titleCase = (raw: string) => raw.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
 function classifyDeadline(raw: unknown): MailDeadlineKind {
@@ -179,6 +186,30 @@ function contradictedMailFips(store: CoreStore, year: number): Set<string> {
   return contradicted;
 }
 
+/** A county's late ballots in the survey, or null where its numbers are missing, contradict each other or are known to be wrong. */
+function surveyLateCount(store: CoreStore, year: number, fips: string, contradicted: ReadonlySet<string>): LateCount | null {
+  const rec = store.countyYearMap.get(`${year}:${fips}`);
+  const held = wrongCounts(rec?.heldBack);
+  const mailHeld =
+    held.has('mail') || held.has('mail_returned') || held.has('mail_rejected') || Boolean(rec?.heldBack?.counts.includes('mail_rejected'));
+  const usable =
+    !contradicted.has(fips) && !mailHeld && rec != null && isEligibleMailReasonRow(rec) &&
+    rec.mailRet !== null && rec.mailRet > 0 &&
+    rec.mailRejLate !== null && rec.mailRejLate >= 0 && rec.mailRejLate <= rec.mailRet &&
+    (rec.mailRej === null || rec.mailRejLate <= rec.mailRej);
+  return usable ? { returned: rec.mailRet!, late: rec.mailRejLate! } : null;
+}
+
+/** Whether more ballots came late in these counties than in the same states' counties closer to a plant. */
+function lateBallotsText(here: LateCount, closer: LateCount, year: number): string {
+  if (here.returned === 0) return `There is no usable number of late ballots there for ${year}.`;
+  const [a, b] = [fmtLatePct(here.late, here.returned), closer.returned > 0 ? fmtLatePct(closer.late, closer.returned) : null];
+  if (b === null) return `In ${year}, ${a} of the mail ballots returned there were rejected because they came late.`;
+  if (a === b) return `In ${year}, about the same share of mail ballots came too late there (${a}) as in the same states’ counties closer to a plant.`;
+  const fewer = here.late / here.returned < closer.late / closer.returned;
+  return `${fewer ? 'But in' : 'In'} ${year}, a ${fewer ? 'smaller' : 'larger'} share of mail ballots came too late there (${a}) than in the same states’ counties closer to a plant (${b}).`;
+}
+
 /**
  * Builds the 2026 Mail-Ballot Squeeze panel for `/topics/mail-voting`.
  * Returns `[]` cleanly when required exposure or state-rule tables are empty or yield zero qualifying counties.
@@ -211,6 +242,7 @@ export async function mailSqueezePanel(
   let bothExcluded = 0;
   let unknownExposureOrLaw = 0;
   const triple: MailSqueezeCounty[] = [];
+  const closer: LateCount[] = [];
 
   for (const r of rtoRows) {
     const abbr = str(r.State_Abbr).toUpperCase();
@@ -233,20 +265,12 @@ export async function mailSqueezePanel(
     if (rules.deadlineKind === 'postmark_grace') postmarkExcluded += 1;
     if (rules.cureKind === 'has_cure') cureExcluded += 1;
     if (rules.deadlineKind === 'postmark_grace' && rules.cureKind === 'has_cure') bothExcluded += 1;
-    if (!isMajority || rules.deadlineKind !== 'strict_receipt' || rules.cureKind !== 'no_cure') continue;
-
-    const rec = store.countyYearMap.get(`${histYear}:${fips}`);
-    const held = wrongCounts(rec?.heldBack);
-    const mailHeld =
-      held.has('mail') ||
-      held.has('mail_returned') ||
-      held.has('mail_rejected') ||
-      Boolean(rec?.heldBack?.counts.includes('mail_rejected'));
-    const eligibleHist =
-      !contradicted.has(fips) && !mailHeld && rec != null && isEligibleMailReasonRow(rec) &&
-      rec.mailRet !== null && rec.mailRet > 0 &&
-      rec.mailRejLate !== null && rec.mailRejLate >= 0 && rec.mailRejLate <= rec.mailRet &&
-      (rec.mailRej === null || rec.mailRejLate <= rec.mailRej);
+    if (rules.deadlineKind !== 'strict_receipt' || rules.cureKind !== 'no_cure') continue;
+    const hist = surveyLateCount(store, histYear, fips, contradicted);
+    if (!isMajority) {
+      if (hist) closer.push(hist);
+      continue;
+    }
 
     const rawName = str(r.county_name);
     triple.push({
@@ -260,9 +284,8 @@ export async function mailSqueezePanel(
       facilityState: str(r.primary_processing_facility_state).toUpperCase(),
       spm: spmByFips.get(fips) ?? null,
       rules,
-      histReturned: eligibleHist ? rec.mailRet! : null,
-      histLate: eligibleHist ? rec.mailRejLate! : null,
-      funnelFallback: eligibleHist ? null : (funnelLateByFips.get(fips) ?? null),
+      hist,
+      funnelFallback: hist ? null : (funnelLateByFips.get(fips) ?? null),
     });
   }
 
@@ -270,82 +293,74 @@ export async function mailSqueezePanel(
 
   const tripleStates = [...new Set(triple.map((c) => c.stateAbbr))].sort();
   const criticalCount = triple.filter((c) => c.tier === 'critical').length;
-  const histPaired = triple.filter((c) => c.histLate !== null && c.histReturned !== null && c.histReturned > 0);
-  const histLateSum = histPaired.reduce((s, c) => s + c.histLate!, 0);
-  const histRetSum = histPaired.reduce((s, c) => s + c.histReturned!, 0);
-  const nonReportingStates = tripleStates
-    .filter((abbr) => !histPaired.some((c) => c.stateAbbr === abbr))
-    .map((abbr) => {
-      const total = triple.filter((c) => c.stateAbbr === abbr).length;
-      return `${store.statesByAbbr.get(abbr)?.name ?? abbr} (${total} of ${total} not reported)`;
-    });
+  const withLate = triple.filter((c) => c.hist !== null);
+  const [here, near] = [addUp(withLate.map((c) => c.hist!)), addUp(closer)];
+  const noNumberStates = tripleStates
+    .filter((abbr) => !withLate.some((c) => c.stateAbbr === abbr))
+    .map((abbr) => store.statesByAbbr.get(abbr)?.name ?? abbr);
   const scoredSpm = triple.filter((c) => c.spm?.avgDays != null);
   const slowest = [...scoredSpm]
     .sort((a, b) => (b.spm!.avgDays! - a.spm!.avgDays!) || a.fips.localeCompare(b.fips))[0];
-  const spmGranularityNote =
+  const scoreArea =
     spmYear === null || scoredSpm.length === 0
       ? ''
       : scoredSpm.every((c) => c.spm!.avgZcta3Share === 0)
-        ? `${spmYear} postal scores cover whole postal districts, so counties in the same district show the same delivery score.`
+        ? 'by postal district'
         : scoredSpm.some((c) => c.spm!.avgZcta3Share !== null && c.spm!.avgZcta3Share < 1)
-          ? `${spmYear} postal scores are weighted mainly by three-digit ZIP area (falling back to the wider postal district where a ZIP area has no score), so neighboring counties sharing an area can show the same delivery score.`
-          : `${spmYear} postal scores are averaged by three-digit ZIP area, so neighboring counties sharing one three-digit ZIP area show the same delivery score.`;
+          ? 'mostly by the first three digits of the ZIP code'
+          : 'by the first three digits of the ZIP code';
   const shown = [...triple]
     .sort((a, b) =>
-      (b.histLate ?? -1) - (a.histLate ?? -1) ||
+      (b.hist?.late ?? -1) - (a.hist?.late ?? -1) ||
       (b.spm?.avgDays ?? -1) - (a.spm?.avgDays ?? -1) ||
       b.rtoShare - a.rtoShare || a.fips.localeCompare(b.fips),
     )
     .slice(0, MAX_ROWS);
 
-  const scopeRef = triple.length === 1 ? 'that county' : `those ${fmtInt(triple.length)} counties`;
-  const histSummary =
-    histPaired.length > 0 && histRetSum > 0
-      ? ` Of ${scopeRef}, ${fmtInt(histPaired.length)} reported consistent ${histYear} returned and late-arrival counts (${fmtInt(histLateSum)} late out of ${fmtInt(histRetSum)} returned, ${fmtLatePct(histLateSum, histRetSum)}).`
-      : ` ${triple.length === 1 ? 'That county had no' : `None of those ${fmtInt(triple.length)} counties had`} consistent ${histYear} returned and late-arrival counts.`;
-  const showingNote =
-    histPaired.length === 0
-      ? `Showing ${shown.length === triple.length ? (shown.length === 1 ? 'the 1 qualifying county' : `all ${shown.length} qualifying counties`) : `${shown.length} of ${fmtInt(triple.length)} qualifying counties`}.`
-      : `Showing ${shown.length === triple.length ? (shown.length === 1 ? 'the 1 county' : `all ${shown.length} counties`) : `the ${shown.length} of ${fmtInt(triple.length)} counties`} with the most late-arriving ballots rejected in ${histYear}.`;
   const note = [
-    showingNote,
-    'Each factor stands side by side, with no combined score.',
-    `Across all ${fmtInt(compared)} compared ${compared === 1 ? 'county' : 'counties'}, ${countOf(postmarkExcluded, 'county', 'counties')} ${postmarkExcluded === 1 ? 'allows' : 'allow'} later arrival with a timely postmark under ${lawYear} rules and ${countOf(cureExcluded, 'county', 'counties')} ${cureExcluded === 1 ? 'lets' : 'let'} voters fix a ballot problem${bothExcluded > 0 ? ` (${fmtInt(bothExcluded)} ${bothExcluded === 1 ? 'has' : 'have'} both)` : ''}.`,
-    unknownExposureOrLaw > 0 ? `${countOf(unknownExposureOrLaw, 'county', 'counties')} lacked complete distance or rule records and ${unknownExposureOrLaw === 1 ? 'is' : 'are'} excluded.` : '',
-    nonReportingStates.length > 0 ? `States where none of these counties reported usable ${histYear} late counts: ${joinWords(nonReportingStates)}.` : '',
-    slowest && spmYear !== null
-      ? `By ${spmYear} postal delivery averages alone, the slowest score ${triple.length === 1 ? 'for that county' : 'among these counties'} was ${slowest.name}, ${slowest.stateAbbr} (${slowest.spm!.avgDays!.toFixed(1)} days${slowest.spm!.avgOnTimePct !== null ? `, ${slowest.spm!.avgOnTimePct.toFixed(1)}% on time` : ''}).`
+    shown.length < triple.length
+      ? `The table has ${shown.length} of the ${fmtInt(triple.length)} counties${withLate.length > 0 ? `, those with the most ballots rejected as late in ${histYear}` : ''}.`
       : '',
-    spmGranularityNote,
-    `Distance and rules show where delays could matter in ${lawYear}, not why past ballots arrived late. Postal routes come from 2026 while ballot rejections come from ${histYear}. State rules are summarized for reference, not legal advice.`,
+    here.returned > 0
+      ? `Rejected as late in ${histYear}: ${fmtInt(here.late)} of ${fmtInt(here.returned)} returned ballots in ${countOf(withLate.length, 'county', 'counties')} with usable numbers${near.returned > 0 ? `, and ${fmtInt(near.late)} of ${fmtInt(near.returned)} in ${countOf(closer.length, 'county', 'counties')} closer to a plant` : ''}.`
+      : '',
+    noNumberStates.length > 0 ? `${joinWords(noNumberStates)} ${noNumberStates.length === 1 ? 'has' : 'have'} no usable number of late ballots for ${histYear}.` : '',
+    `Of the ${countOf(compared, 'county', 'counties')} compared, ${fmtInt(postmarkExcluded)} ${postmarkExcluded === 1 ? 'is' : 'are'} in states that also count ballots mailed in time that come later, and ${fmtInt(cureExcluded)} in states that let voters fix a mistake${bothExcluded > 0 ? ` (${fmtInt(bothExcluded)} in both)` : ''}.`,
+    unknownExposureOrLaw > 0 ? `${countOf(unknownExposureOrLaw, 'county', 'counties')} ${unknownExposureOrLaw === 1 ? 'isn’t' : 'aren’t'} compared, because the distance or a rule is missing.` : '',
+    'The distance is a straight line.',
+    scoreArea ? `The delivery times are the Postal Service’s own scores for election mail around Election Day ${spmYear}, ${scoreArea}, so neighboring counties can show the same.` : '',
+    slowest && triple.length > 1
+      ? `The slowest was ${slowest.name}, ${slowest.stateAbbr}: ${slowest.spm!.avgDays!.toFixed(1)} days on average${slowest.spm!.avgOnTimePct !== null ? `, ${slowest.spm!.avgOnTimePct.toFixed(1)}% on time` : ''}.`
+      : '',
+    `The postal routes and rules are from ${lawYear}, and the late ballots from ${histYear}, the newest federal survey. This isn’t legal advice.`,
   ].filter(Boolean).join(' ');
 
   return [{
     id: 'mail-squeeze-2026',
-    eyebrow: `Postal routes, ${lawYear} state rules and ${histYear} mail ballots`,
-    heading: `Which counties face all three mail-ballot pressures in ${lawYear}?`,
-    text:
-      `${fmtInt(triple.length)} of ${fmtInt(compared)} ${compared === 1 ? 'county' : 'counties'} across ${countStates(tripleStates)} ${triple.length === 1 ? 'sits' : 'sit'} where most residents live more than 50 straight-line miles from a mail plant, ` +
-      'ballots must arrive on or before Election Day with no postmark grace period, and state law offers no right to fix a ballot problem.' +
-      (criticalCount > 0 ? (triple.length === 1 ? ' That county also sits where within-state first-class mail standards are three days or longer.' : ` ${fmtInt(criticalCount)} of those counties also ${criticalCount === 1 ? 'sits' : 'sit'} where within-state first-class mail standards are three days or longer.`) : '') +
-      histSummary,
+    eyebrow: `Postal routes, state rules of ${lawYear} and mail ballots of ${histYear}`,
+    heading: `Where did a distant mail plant, a strict deadline and no rule for fixing mistakes come together in ${lawYear}?`,
+    text: [
+      `${fmtInt(triple.length)} of ${countOf(compared, 'county', 'counties')}, in ${countStates(tripleStates)}, had all three on Election Day ${lawYear}: most people get their mail from a plant more than 50 miles away, a mail ballot had to arrive by Election Day, and no statewide rule let voters fix a mistake on it.`,
+      criticalCount > 0 ? `In ${fmtInt(criticalCount)} of these counties, letters from the same state should take three days or more by the Postal Service’s own standards.` : '',
+      lateBallotsText(here, near, histYear),
+    ].filter(Boolean).join(' '),
     table: {
-      columns: ['County', 'Over 50 miles from plant', spmYear !== null ? `${spmYear} mail delivery` : 'Mail delivery', `${lawYear} deadline`, 'Fix-a-ballot rule', `Late ballots (${histYear})`],
+      columns: ['County', 'People over 50 miles from their plant', spmYear !== null ? `Delivery of election mail, ${spmYear}` : 'Delivery of election mail', `Deadline in ${lawYear}`, 'If a ballot has a mistake', `Rejected as late, ${histYear}`],
       rows: shown.map((c) => {
         const facilityStateName = store.statesByAbbr.get(c.facilityState)?.name ?? c.facilityState;
         const outOfState = c.crossStateShare !== null && c.crossStateShare >= 0.5 && c.facilityState && c.facilityState !== c.stateAbbr ? ` · sorted in ${facilityStateName}` : '';
         const spmText = c.spm?.avgDays != null ? `${c.spm.avgDays.toFixed(1)} days${c.spm.avgOnTimePct !== null ? ` · ${c.spm.avgOnTimePct.toFixed(1)}% on time` : ''}` : null;
-        const lateCell = c.histLate !== null && c.histReturned !== null && c.histReturned > 0
-          ? { text: `${fmtInt(c.histLate)} of ${fmtInt(c.histReturned)} (${fmtLatePct(c.histLate, c.histReturned)})`, sort: c.histLate }
+        const lateCell = c.hist !== null
+          ? { text: `${fmtInt(c.hist.late)} of ${fmtInt(c.hist.returned)} (${fmtLatePct(c.hist.late, c.hist.returned)})`, sort: c.hist.late }
           : c.funnelFallback !== null
             ? { text: `${fmtInt(c.funnelFallback.late)} of ${fmtInt(c.funnelFallback.returned)} (${fmtLatePct(c.funnelFallback.late, c.funnelFallback.returned)}, ${c.funnelFallback.year} file)`, missing: true as const }
-            : { text: 'Not reported', missing: true as const };
+            : { text: 'No usable number', missing: true as const };
         return [
           { text: `${c.name}, ${c.stateAbbr}`, to: countyPath(c.stateAbbr, c.fips) },
-          { text: `${Math.round(c.rtoShare * 100)}% (${Math.round(c.distMiles)} miles avg.)${c.tier === 'critical' ? ' · 3+ day mail standard' : ''}${outOfState}`, sort: c.rtoShare },
+          { text: `${Math.round(c.rtoShare * 100)}% (${Math.round(c.distMiles)} miles on average)${c.tier === 'critical' ? ' · mail should take 3 days or more' : ''}${outOfState}`, sort: c.rtoShare },
           spmText !== null ? { text: spmText, sort: c.spm!.avgDays! } : { text: 'Not recorded', missing: true as const },
-          { text: c.rules.deadlineRaw === 'before_election_day' ? 'Before Election Day' : 'On Election Day' },
-          { text: c.rules.cureRaw === 'notice_only' ? 'Notice only, no fix' : 'No notice or fix' },
+          { text: formatPolicyRuleValue(c.rules.deadlineRaw, undefined, 'mail_receipt_deadline') },
+          { text: formatPolicyRuleValue(c.rules.cureRaw, undefined, 'mail_cure') },
           lateCell,
         ];
       }),

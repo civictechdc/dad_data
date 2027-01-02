@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 
@@ -266,6 +267,36 @@ def write_parquet_with_receipt(
     return target, rec_path
 
 
+def _dataframe_to_arrow_table(df: pd.DataFrame, schema: pa.Schema) -> pa.Table:
+    """Coerce scalars via ``apply_arrow_schema`` and emit a clean ``pa.Table`` (no bad metadata).
+
+    Pandas ``ArrowDtype(pa.list_(...))`` leaks ``"numpy_type": "list<...>[pyarrow]"`` metadata
+    that breaks ``pd.read_parquet()``; building a pure ``pa.Table`` avoids that completely.
+    """
+    scalar_fields = [(f.name, f.type) for f in schema if not pa.types.is_nested(f.type)]
+    coerced = apply_arrow_schema(df, scalar_fields) if scalar_fields else df
+    arrays: list[pa.Array] = []
+    for field in schema:
+        if pa.types.is_nested(field.type):
+            raw_vals = df[field.name].tolist() if field.name in df.columns else [None] * len(df)
+            if pa.types.is_list(field.type) or pa.types.is_large_list(field.type):
+                norm_vals = [
+                    v.tolist()
+                    if isinstance(v, np.ndarray) and v.ndim > 0
+                    else (list(v) if isinstance(v, (list, tuple)) else None)
+                    for v in raw_vals
+                ]
+            else:
+                norm_vals = [
+                    None if v is None or (isinstance(v, float) and bool(np.isnan(v))) else v
+                    for v in raw_vals
+                ]
+            arrays.append(pa.array(norm_vals, type=field.type))
+        else:
+            arrays.append(pa.array(coerced[field.name], type=field.type, from_pandas=True))
+    return pa.Table.from_arrays(arrays, schema=schema)
+
+
 def write_silver_parquet(
     df: pd.DataFrame | pa.Table,
     out_path: Path,
@@ -297,6 +328,8 @@ def write_silver_parquet(
     if arrow_schema is not None:
         if isinstance(ordered, pa.Table):
             ordered = ordered.cast(arrow_schema)
+        elif any(pa.types.is_nested(f.type) for f in arrow_schema):
+            ordered = _dataframe_to_arrow_table(ordered, arrow_schema)
         else:
             ordered = apply_arrow_schema(ordered, arrow_schema)
     return write_parquet_with_receipt(

@@ -99,7 +99,7 @@ test('a state with hidden counties shows its own totals, one for each kind of ma
     ['Maine (without military and overseas)', '5,000', '30', '0.60%', 'Mail only (drop box separated)'],
     ['Maine (military and overseas)', 'Hidden', 'Hidden', 'Cannot calculate', 'Military and overseas only'],
   ]);
-  assert.match(shown.text, /tracked for 3 states,/);
+  assert.match(shown.text, /from the files of 3 states,/);
   assert.match(
     shown.note!,
     /We hide some counts for Maine \(military and overseas\), because they could reveal groups of 1 to 10 ballots\. So we can’t give its total here\./,
@@ -260,7 +260,7 @@ test('single-county sibling channel omitted from stateTotals stays visible with 
     ['Georgia (military and overseas)', '50', '5', '10.0%', 'Military and overseas only'],
     ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
   ]);
-  assert.match(shown.text, /tracked for 1 state,/);
+  assert.match(shown.text, /from the files of 1 state,/);
 });
 
 test('electronic_accessible_other channel gets a distinct suffix and badge without colliding with domestic_mail', async () => {
@@ -310,7 +310,7 @@ test('non-general 2026_primary totals are ignored and Washoe County NV remains c
     ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
     ['Washoe County, Nevada', 'Hidden', 'Not given', 'Cannot calculate', 'Mail only (drop box separated)'],
   ]);
-  assert.match(shown.text, /tracked for 1 state and Washoe County, Nevada,/);
+  assert.match(shown.text, /from the files of 1 state and Washoe County, Nevada,/);
   assert.match(shown.note!, /We hide some counts for Washoe County, Nevada/);
   assert.match(shown.note!, /The file of Washoe County, Nevada doesn’t say how many were rejected\./);
 });

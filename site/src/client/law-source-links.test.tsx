@@ -194,4 +194,12 @@ test('TopicPage law table rejects javascript: URLs, falls back to plain name, an
   assert.doesNotMatch(html, /javascript:/i);
   assert.doesNotMatch(html, /href=""/);
   assert.equal((html.match(/↗/g) ?? []).length, 1);
+
+  // A filter that would find nothing isn't there.
+  const filters = (data: QuestionDetailResponse) =>
+    [...renderAt(<TopicPage kind="question" initialData={data} />, '/questions/mail', '/questions/:slug').matchAll(/aria-pressed="\w+"[^>]*>([^<]+)</g)].map((m) => m[1]);
+  assert.deepEqual(filters(initialData), []);
+  const { lawsAndCourts } = initialData;
+  const lawEvents = lawsAndCourts.lawEvents.map((ev, i) => ({ ...ev, isJudicialOverride: i === 0 }));
+  assert.deepEqual(filters({ ...initialData, lawsAndCourts: { ...lawsAndCourts, lawEvents } }), ['All', 'Rules changed by a court']);
 });

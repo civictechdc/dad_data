@@ -2,7 +2,7 @@
  * A state's voting rules at one election, and what has replaced them since. Pure over the loaded tables of laws, no
  * network. Entry point: rulesOfState.
  */
-import { formatAuditRule, formatPolicyRuleValue } from './analytics.js';
+import { cleanNumeric, formatAuditRule, formatPolicyRuleValue } from './analytics.js';
 import { str } from './core-store.js';
 import { electionDayOf, formatDay, inEricOn, isIsoDay, wasInEric, type LawEvent } from './law-status.js';
 import type { StateRule } from './types.js';
@@ -60,7 +60,7 @@ function daysChangedSince(
   if (held.length === 0) return undefined;
   const newest = Math.max(...held);
   const later = newest > year ? h.lawPanelByStateYear.get(`${newest}:${abbr}`) : undefined;
-  if (!later || !str(later[col]) || str(later[col]) !== str(law[col]) || !later[daysCol] || later[daysCol] === law[daysCol]) return undefined;
+  if (!later || !str(later[col]) || str(later[col]) !== str(law[col]) || cleanNumeric(later[daysCol]) === null || later[daysCol] === law[daysCol]) return undefined;
   const fromDay = electionDayOf(year);
   const toDay = electionDayOf(newest);
   // Hawaii gives five business days, which is 8 days in one year and 7 in another. Only a new law changes the rule.

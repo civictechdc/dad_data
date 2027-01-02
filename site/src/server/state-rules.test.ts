@@ -2,10 +2,12 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { formatPolicyRuleValue } from './analytics.js';
 import { isSameKindOfElection, kindOfElection } from './election-kind.js';
 import { byChecks } from './finding-rules.js';
 import { paperlessThenAndNow } from './question-pages.js';
 import { rulesOfState, type RuleHistory } from './state-rules.js';
+import { surveyToCome, yearToCome } from './survey-to-come.js';
 import type { FindingDetail } from './types.js';
 
 const law = { tpm_voter_identification: 'non_strict_photo', tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 3, tpm_mail_eligibility: 'no_excuse' };
@@ -99,6 +101,26 @@ test('days-only changes to mail ballot deadline and cure window ignore ended, en
   assert.equal(sinceOf(history({ lawPanelByStateYear: curePanel, lawEvents: [endedCure] }), 'Fixing a mail ballot problem'), undefined);
 });
 
+test('0-day Election Day cure deadlines format explicitly and are not dropped as falsy when tightened', () => {
+  assert.equal(formatPolicyRuleValue('notice_and_cure', 0, 'mail_cure'), 'Voters are told and can fix it, by Election Day');
+  assert.equal(formatPolicyRuleValue('notice_and_cure', '0', 'mail_cure'), 'Voters are told and can fix it, by Election Day');
+  assert.equal(formatPolicyRuleValue('notice_and_cure', null, 'mail_cure'), 'Voters are told and can fix it');
+  assert.equal(formatPolicyRuleValue('notice_and_cure', 3, 'mail_cure'), 'Voters are told and can fix it, until 3 days after Election Day');
+  assert.equal(formatPolicyRuleValue('postmark_grace', 0, 'mail_receipt_deadline'), 'Can arrive after Election Day if mailed on time');
+
+  const panel = new Map([['2024:NH', law], ['2026:NH', { ...law, tpm_mail_cure_days: 0 }]]);
+  const lawEvents = [event('a', 'notice_and_cure', '2025-07-01', 'mail_cure')];
+  assert.equal(
+    sinceOf(history({ lawPanelByStateYear: panel, lawEvents }), 'Fixing a mail ballot problem'),
+    'Changed by the 2026 election: Voters are told and can fix it, by Election Day',
+  );
+  const rules2026 = rulesOfState(history({ lawPanelByStateYear: panel, lawEvents }), 'NH', 2026, '2026-12-29');
+  assert.equal(rules2026.find((r) => r.label === 'Fixing a mail ballot problem')?.value, 'Voters are told and can fix it, by Election Day');
+  // Null later days still omits the days-only change note.
+  const nullLaterPanel = new Map<string, Record<string, unknown>>([['2024:NH', law], ['2026:NH', { ...law, tpm_mail_cure_days: null }]]);
+  assert.equal(sinceOf(history({ lawPanelByStateYear: nullLaterPanel, lawEvents }), 'Fixing a mail ballot problem'), undefined);
+});
+
 test('a presidential year is only ever compared with presidential years', () => {
   assert.deepEqual([2024, 2022, 2008, 2010].map(kindOfElection), ['presidential', 'midterm', 'presidential', 'midterm']);
   assert.ok(isSameKindOfElection(2024, 2020) && !isSameKindOfElection(2024, 2022));
@@ -119,4 +141,26 @@ test('paperless machines are compared over time only where two years have a shar
   assert.equal(paperlessThenAndNow(both), 'Of the offices that answered the federal survey, 20 in 100 had such machines in 2016 and 25 in 100 in 2024.');
   assert.equal(paperlessThenAndNow(store([['2024:LA', row(16, 64)]])), '');
   assert.equal(paperlessThenAndNow(store([])), '');
+});
+
+test('an election is named as not out yet from the day after it until its numbers are here', () => {
+  assert.equal(surveyToCome(2024, '2026-11-03'), null);
+  const winter = surveyToCome(2024, '2026-11-04')!;
+  assert.equal(winter.year, 2026);
+  assert.equal(winter.text, 'Looking for the 2026 election? The federal survey’s numbers aren’t out yet. Its report is due by June 30, 2027.');
+  assert.deepEqual(winter.sources.map((s) => s.label), ['The law that sets the date', 'The survey’s schedule for 2026']);
+  assert.equal(
+    surveyToCome(2024, '2027-07-01')!.text,
+    'Looking for the 2026 election? The federal survey’s report was due by June 30, 2027. Its numbers aren’t in our tables yet.',
+  );
+  // With the numbers of 2026 in our tables, the next election is 2028. We have no schedule for it.
+  assert.equal(surveyToCome(2026, '2027-07-01'), null);
+  assert.deepEqual(surveyToCome(2026, '2028-11-08')!.sources.map((s) => s.label), ['The law that sets the date']);
+  // yearToCome forwards today and guards non-integer inputs.
+  assert.equal(yearToCome(2024, '2026-11-03'), null);
+  assert.equal(yearToCome(2024, '2026-11-04'), 2026);
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 2024.5]) {
+    assert.equal(surveyToCome(bad, '2026-11-04'), null);
+    assert.equal(yearToCome(bad, '2026-11-04'), null);
+  }
 });

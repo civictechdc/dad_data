@@ -6,6 +6,7 @@ import { TERRITORIES, TOPICS } from '../../server/topics';
 import { isWithinState } from '../../within-state';
 import { CompareTable, onOneBasis, sortMeasures, type Group, type Place } from '../components/CompareTable';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
+import { YearOptions } from '../components/YearOptions';
 import { nextSort, type SortState } from '../sort';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -165,11 +166,7 @@ export function ComparePage() {
               }}
               className="dd-select font-mono-data"
             >
-              {states.availableYears.map((y) => (
-                <option key={y} value={y}>
-                  {y} election
-                </option>
-              ))}
+              <YearOptions years={states.availableYears} toCome={states.yearToCome} />
             </select>
           </div>
         </header>

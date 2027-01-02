@@ -1,5 +1,5 @@
 // "Chart and compare": one measure for every county, state or town, ranked, filtered and downloadable. Pure functions
-// over the loaded store. `data-service.ts` loads it and calls these.
+// over the loaded store plus async loaders (`loadExploreData`, `loadExploreCsv`) called by `data-service.ts`.
 
 import { UNUSUAL } from '../inconsistent.js';
 import { comparisonGroupFor, isWithinState } from '../within-state.js';
@@ -33,8 +33,9 @@ import {
 } from './core-store.js';
 import { erratumAppliesTo } from './held-back.js';
 import { partialNote, showMetric } from './missing.js';
-import type { Metric } from './offices.js';
+import type { Metric, Office } from './offices.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates } from './peers.js';
+import { loadExploreRepeats, noteRepeats, repeatsIn, statesHighByRepeats, type RepeatIndex } from './repeat-ballots.js';
 import { adjustedValue, typicalCounty } from './small-counties.js';
 import { partialShare } from './state-rate-math.js';
 import { isRoughMeasure } from './survey-estimates.js';
@@ -73,6 +74,10 @@ export interface ExploreRow extends WithBasis {
   hasErrata: boolean;
   /** Whether the number rests on one that is unusual, but not proven wrong. */
   usesUnusual?: boolean;
+  /** Rejected mail ballots from voters who already had another ballot accepted. Only under the rate of rejected ones. */
+  repeatBallots?: number | null;
+  /** That rate without them, where they are many. */
+  repeatNote?: string | null;
   /** Share of the place's voters covered when some offices are missing (< 95%). */
   partialCoverage?: number | null;
   coverageNote?: string | null;
@@ -161,7 +166,7 @@ export function resolveExploreTarget(store: CoreStore, params: ExploreQueryParam
   return { measureKey, level, compareWithKey, availableYears, year };
 }
 
-function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: ReadonlySet<string> = new Set()) {
+function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: ReadonlySet<string> = new Set(), repeats?: RepeatIndex) {
   const { measureKey, level, compareWithKey, availableYears, year } = resolveExploreTarget(store, params);
   const inStates = metricsByState(store, year, measureKey);
   const comparedInStates = compareWithKey ? metricsByState(store, year, compareWithKey) : null;
@@ -179,8 +184,17 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
   /** What a share is multiplied by to be in the measure's unit. */
   const scale = spec.unit === 'per1k' ? 1000 : 1;
   const genuineSubset = isGenuineSubsetMeasure(measureKey);
-  /** The columns that hold the measure itself, at every level. */
-  const measured = (id: string, mv: Metric, cv: Metric | null, cmp: PeerComparison, place: string) => {
+  /** The columns that hold the measure itself, at every level. `compare` puts another rate of the place in its stead. */
+  const measured = (
+    id: string,
+    mv: Metric,
+    cv: Metric | null,
+    compare: (rate?: number) => PeerComparison,
+    place: string,
+    offices: () => readonly Office[],
+    areaId?: string,
+  ) => {
+    const cmp = compare();
     const wilson = genuineSubset ? wilsonInterval(mv.numerator, mv.denominator) : null;
     const adjusted = adjustedValue(mv, measureKey, typical);
     const base = comparedNumber(measureKey, year, mv, cmp);
@@ -189,9 +203,11 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
       usesUnusual && (base.status === 'higher' || base.status === 'lower')
         ? { status: 'no_comparison' as const, statusLabel: UNUSUAL }
         : {};
+    const repeatBallots = repeats && !usesUnusual ? repeatsIn(offices(), area, mv.numerator, repeats, areaId, year) : undefined;
     return {
       ...base,
       ...qualified,
+      ...(repeatBallots !== undefined ? { repeatBallots, repeatNote: noteRepeats(mv, repeatBallots, compare) } : {}),
       ...(usesUnusual ? { usesUnusual: true } : {}),
       // At most one of the two columns is turnout.
       denominatorBasis: mv.denominatorBasis ?? cv?.denominatorBasis,
@@ -230,8 +246,6 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
         continue;
       }
 
-      // Compared with the other states, as on the state's own page.
-      const cmp = compareWithStates(store, st.abbr, year, measureKey, mv.value, inStates);
       rows.push({
         id: st.abbr,
         name: st.name,
@@ -239,7 +253,16 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
         stateName: st.name,
         countyFips: null,
         year,
-        ...measured(st.abbr, mv, cv, cmp, st.name),
+        ...measured(
+          st.abbr,
+          mv,
+          cv,
+          // Compared with the other states, as on the state's own page.
+          (rate) => compareWithStates(store, st.abbr, year, measureKey, rate ?? mv.value, inStates),
+          st.name,
+          () => store.officesByStateYear.get(`${year}:${st.abbr}`) ?? [],
+          st.abbr,
+        ),
         registeredVoters: stateTotals(store, st.abbr, year).registeredVoters,
         reportingPct: repPct,
         hasErrata,
@@ -290,7 +313,6 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
         continue;
       }
 
-      const cmp = compareWithState(store, v, measureKey);
       rows.push({
         id: v.canonicalGeoId,
         name: `${v.jurisdictionName}, ${v.stateAbbr}`,
@@ -299,7 +321,14 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
         countyFips: v.countyFips,
         primaryCountyFips: v.primaryCountyFips ?? null,
         year,
-        ...measured(v.canonicalGeoId, mv, cv, cmp, v.jurisdictionName),
+        ...measured(
+          v.canonicalGeoId,
+          mv,
+          cv,
+          (rate) => compareWithState(store, v, measureKey, rate),
+          v.jurisdictionName,
+          () => (store.officeOfTown.has(v) ? [store.officeOfTown.get(v)!] : []),
+        ),
         registeredVoters: v.registeredVoters,
         reportingPct: v.reportingPct ?? null,
         hasErrata,
@@ -332,7 +361,6 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
         continue;
       }
       const cv = compareWithKey ? getMetricFromCounty(c, compareWithKey) : null;
-      const cmp = compareWithSimilar(store, c, measureKey, unusual);
       rows.push({
         id: c.fips,
         name: `${c.countyName}, ${c.stateAbbr}`,
@@ -340,7 +368,15 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
         stateName: store.statesByAbbr.get(c.stateAbbr)?.name ?? c.stateAbbr,
         countyFips: c.fips,
         year,
-        ...measured(c.fips, mv, cv, cmp, c.countyName),
+        ...measured(
+          c.fips,
+          mv,
+          cv,
+          (rate) => compareWithSimilar(store, c, measureKey, unusual, rate),
+          c.countyName,
+          () => (store.officesByStateYear.get(`${year}:${c.stateAbbr}`) ?? []).filter((o) => o.countyFips === c.fips),
+          c.fips,
+        ),
         registeredVoters: c.registTot,
         reportingPct: c.reportingPct,
         hasErrata,
@@ -406,9 +442,10 @@ export function exploreData(
   params: ExploreQueryParams,
   unusual: ReadonlySet<string> = new Set(),
   stateUnusual?: ReadonlySet<string>,
+  repeats?: RepeatIndex,
 ): ExploreResponse {
   const { measureKey, spec, compareWithKey, compareSpec, level, year, availableYears, sortBy, sortDir, adjustment, rows } =
-    exploreRows(store, params, unusual);
+    exploreRows(store, params, unusual, repeats);
 
   const reportedRows = rows.filter((r) => r.value !== null);
   const stateFilter = params.state ? params.state.trim().toUpperCase() : '';
@@ -503,9 +540,14 @@ export function exploreData(
   };
 }
 
-export function exploreCsv(store: CoreStore, params: ExploreQueryParams, unusual: ReadonlySet<string> = new Set()): { filename: string; csv: string } {
+export function exploreCsv(
+  store: CoreStore,
+  params: ExploreQueryParams,
+  unusual: ReadonlySet<string> = new Set(),
+  repeats?: RepeatIndex,
+): { filename: string; csv: string } {
   // Query full unpaginated rows directly so bulk CSV exports are never truncated by UI page limits
-  const { measureKey, compareWithKey, level, year, adjustment, rows: allRows } = exploreRows(store, params, unusual);
+  const { measureKey, compareWithKey, level, year, adjustment, rows: allRows } = exploreRows(store, params, unusual, repeats);
   const hasTurnout = [measureKey, compareWithKey].includes('turnout_rate');
   const headers = [
     'place_name',
@@ -530,6 +572,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams, unusual
     'measure_coverage',
     'has_known_errata',
     'uses_unusual_number',
+    ...(repeats ? ['rejected_because_another_ballot_was_accepted'] : []),
   ];
   const comparisonGroup = comparisonGroupFor(measureKey, level);
   const rows = allRows.map((r) => [
@@ -555,7 +598,37 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams, unusual
     r.measureCoverage !== null ? Number(r.measureCoverage.toFixed(4)) : null,
     r.hasErrata,
     r.value !== null && unusual.has(r.id),
+    ...(repeats ? [r.repeatBallots ?? null] : []),
   ]);
   const filename = `data-and-democracy_${measureKey}_${level}_${year}.csv`;
   return { filename, csv: toCsv(headers, rows) };
+}
+
+type UnusualLoader = (level: ExploreLevel, measureKey: string, year: number) => Promise<ReadonlySet<string>>;
+
+export async function loadExploreData(
+  store: CoreStore,
+  params: ExploreQueryParams,
+  unusualFor: UnusualLoader,
+): Promise<ExploreResponse> {
+  const { level, measureKey, year } = resolveExploreTarget(store, params);
+  const [unusual, stateUnusual, repeats, repeatsNote] = await Promise.all([
+    unusualFor(level, measureKey, year),
+    level === 'state' ? Promise.resolve<ReadonlySet<string> | undefined>(undefined) : unusualFor('state', measureKey, year),
+    loadExploreRepeats(measureKey, year),
+    statesHighByRepeats(store, year, measureKey),
+  ]);
+  const answer = exploreData(store, params, unusual, stateUnusual ?? unusual, repeats);
+  const stateMapNote = [answer.stateMapNote, repeatsNote].filter(Boolean).join(' ');
+  return stateMapNote ? { ...answer, stateMapNote } : answer;
+}
+
+export async function loadExploreCsv(
+  store: CoreStore,
+  params: ExploreQueryParams,
+  unusualFor: UnusualLoader,
+): Promise<{ filename: string; csv: string }> {
+  const { level, measureKey, year } = resolveExploreTarget(store, params);
+  const [unusual, repeats] = await Promise.all([unusualFor(level, measureKey, year), loadExploreRepeats(measureKey, year)]);
+  return exploreCsv(store, params, unusual, repeats);
 }

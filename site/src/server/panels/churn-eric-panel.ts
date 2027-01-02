@@ -1,10 +1,8 @@
 /**
- * Voter-roll topic panels comparing expected natural churn against observed county removals
- * (plus Utah k>=11 record-privacy snapshots) and multistate removals after ERIC exits.
- * Uses only `mart-3-list-maintenance-policy`, `ut-nvra-panel-cohorts`, and
+ * Voter-roll topic panels comparing county removals with an estimate from moves and deaths,
+ * and multistate removals after ERIC exits. Uses only `mart-3-list-maintenance-policy` and
  * `eric-exit-multistate-panel-2009-2026` via optional Parquet loading.
  */
-import { UNUSUAL } from '../../inconsistent.js';
 import { percent } from '../../percent.js';
 import { countyPath, statePath } from '../../places.js';
 import { cleanNumeric, computeQuantiles } from '../analytics.js';
@@ -19,21 +17,14 @@ import type { DataPanel } from '../types.js';
 export type ChurnEricTableLoader = (tableName: string, columns?: string[], options?: LoadParquetOptions) => Promise<Row[]>;
 
 const MART3_TABLE = 'mart-3-list-maintenance-policy';
-const UT_COHORTS_TABLE = 'ut-nvra-panel-cohorts';
 const ERIC_PANEL_TABLE = 'eric-exit-multistate-panel-2009-2026';
-const UT_OVERLAP_GUARD = 'do_not_union_with_ut_nvra_monthly';
-const K_MIN = 11;
 const MAX_ROWS = 10;
 const LEVERAGE_SHARE_THRESHOLD = 0.5;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const MART3_OPTIONAL_COLUMNS = ['has_upstream_errata_flag', 'is_partial_county_reporting', 'excess_purge_anomaly_flag', 'voter_churn_rate', 'sentinel_expected_churn_rate', 'sentinel_churn_anomaly_z', 'sentinel_churn_anomaly_flag'];
-const UT_COLUMNS = ['Year', 'State_Abbr', 'snapshot_date', 'is_all_suppressed', 'removal_reason', 'panel_removal_records', 'k_suppressed', 'gold_overlap_guard'];
 const ERIC_COLUMNS = ['State_Abbr', 'geo_level', 'Year', 'Month', 'period_granularity', 'period_start_date', 'period_end_date', 'eric_treatment_group', 'eric_membership_status', 'eric_exit_date', 'removed_total', 'removed_nvra_mail_verif'];
-const UT_PRIVACY_CLASS_LABELS: Readonly<Record<string, string>> = {
-  voters_removed_public: 'public', voters_removed_private: 'private', voters_removed_withheld: 'withheld', voters_removed_at_risk: 'at-risk',
-};
 
 const n = (v: number) => Math.round(v).toLocaleString('en-US');
 const nameOf = (store: CoreStore, abbr: string) => store.statesByAbbr.get(abbr)?.name ?? abbr;
@@ -47,67 +38,12 @@ const formatSignedPct = (ratio: number): string => {
   return `${p > 0 ? '+' : p < 0 ? '−' : ''}${Math.abs(p).toFixed(1)}%`;
 };
 
-interface UtahCohortSummary {
-  readonly minDate: string;
-  readonly maxDate: string;
-  readonly visibleByClass: ReadonlyArray<{ readonly label: string; readonly count: number }>;
-  readonly hiddenCells: number;
-  readonly pooledRows: number;
-}
-
-/** Fail-closed k>=11 summary of Utah snapshots grouped by record privacy class (not removal reason). */
-export function summarizeUtahCohorts(rows: readonly Row[]): UtahCohortSummary | null {
-  if (rows.length === 0) return null;
-  const dates: string[] = [];
-  const byClass = new Map<string, number>();
-  let hiddenCells = 0;
-  let pooledRows = 0;
-
-  for (const r of rows) {
-    if (str(r.State_Abbr).toUpperCase() !== 'UT' || str(r.gold_overlap_guard) !== UT_OVERLAP_GUARD) continue;
-    const isAll = boolVal(r.is_all_suppressed) === true;
-    const rawClass = str(r.removal_reason);
-    if (boolVal(r.k_suppressed) !== false || isAll || rawClass === 'ALL_SUPPRESSED') {
-      hiddenCells += 1;
-      if (isAll || rawClass === 'ALL_SUPPRESSED') pooledRows += 1;
-      continue;
-    }
-    const rawCount = cleanNumeric(r.panel_removal_records);
-    if (rawCount === null || !Number.isInteger(rawCount) || (rawCount > 0 && rawCount < K_MIN)) {
-      hiddenCells += 1;
-      continue;
-    }
-    const label = UT_PRIVACY_CLASS_LABELS[rawClass];
-    const dt = str(r.snapshot_date);
-    if (!label || !ISO_DATE_RE.test(dt)) continue;
-    dates.push(dt);
-    byClass.set(label, (byClass.get(label) ?? 0) + rawCount);
-  }
-
-  dates.sort();
-  if (dates.length === 0 || byClass.size === 0) return null;
-  const visibleByClass = [...byClass.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
-  return { minDate: dates[0]!, maxDate: dates.at(-1)!, visibleByClass, hiddenCells, pooledRows };
-}
-
-function buildUtahNote(summary: UtahCohortSummary | null): string {
-  if (!summary) return '';
-  const classText = summary.visibleByClass.map((c) => `${n(c.count)} ${c.label}`).join(', ');
-  const hiddenNote = summary.hiddenCells > 0
-    ? ` ${n(summary.hiddenCells)} ${summary.hiddenCells === 1 ? 'cell is' : 'cells are'} hidden under privacy rules for groups under ${K_MIN}` +
-      `${summary.pooledRows > 0 ? ` (including ${countOf(summary.pooledRows, 'pooled row')})` : ''}, never shown as zero.`
-    : '';
-  const fromLabel = formatYearMonth(summary.minDate), toLabel = formatYearMonth(summary.maxDate);
-  const span = fromLabel === toLabel ? fromLabel : `${fromLabel}–${toLabel}`;
-  return ` For monthly context, Utah’s ${span} snapshots (${classText}) sort records by privacy class, not removal reason, despite the file’s column name.${hiddenNote} Never add them to Utah’s official monthly removal totals.`;
-}
-
 interface CleanCountyChurn {
   readonly abbr: string; readonly fips: string; readonly obs: number; readonly exp: number;
   readonly z: number | null; readonly ratio: number; readonly flagged: boolean; readonly excess2x: boolean;
 }
 
-function buildChurnPanel(store: CoreStore, martRows: readonly Row[], utah: UtahCohortSummary | null): DataPanel | null {
+function buildChurnPanel(store: CoreStore, martRows: readonly Row[]): DataPanel | null {
   const usableByYear = new Map<number, CleanCountyChurn[]>();
   const excludedFlagsByYear = new Map<number, number>();
   const cleanFlagsNoObsByYear = new Map<number, number>();
@@ -150,36 +86,37 @@ function buildChurnPanel(store: CoreStore, martRows: readonly Row[], utah: UtahC
   const cleanFlagsNoObs = cleanFlagsNoObsByYear.get(latestYear) ?? 0;
   const cleanFlagsNoExp = cleanFlagsNoExpByYear.get(latestYear) ?? 0;
   const cleanFlagsBelow = cleanFlagsBelowByYear.get(latestYear) ?? 0;
+  const marked = (count: number) => countOf(count, 'marked county', 'marked counties');
   const noteParts = [
-    'Both rates cover two years of removals, so natural churn is compounded over two years rather than one.',
-    'Higher totals can follow delayed address-check cleanups, multi-year backlogs, or duplicate-record cleanups.',
-    excludedFlags > 0 ? `${countOf(excludedFlags, 'other flagged county record')} ${excludedFlags === 1 ? 'was' : 'were'} left out because of any known survey error or partial reporting.` : '',
-    cleanFlagsNoObs > 0 ? `${countOf(cleanFlagsNoObs, 'flagged county', 'flagged counties')} lacked a usable observed removal rate.` : '',
-    cleanFlagsNoExp > 0 ? `${countOf(cleanFlagsNoExp, 'flagged county', 'flagged counties')} lacked a matching expected rate from moves and deaths.` : '',
-    cleanFlagsBelow > 0 ? `${countOf(cleanFlagsBelow, 'flagged county', 'flagged counties')} sat at or below ${cleanFlagsBelow === 1 ? 'its' : 'their'} expected rate.` : '',
+    'The estimate comes from tax returns that moved to another county and from deaths. Both rates are for two years.',
+    'A high number can follow late address checks, a backlog of several years or the removal of duplicates. The mark is a reason to look closer, not a sign that anyone did something wrong.',
+    excludedFlags > 0 ? `We left out ${countOf(excludedFlags, 'more marked county', 'more marked counties')} where a number is known to be wrong or covers only a part of the county.` : '',
+    cleanFlagsNoObs > 0 ? `For ${marked(cleanFlagsNoObs)} we have no usable number of removals.` : '',
+    cleanFlagsNoExp > 0 ? `For ${marked(cleanFlagsNoExp)} we have no estimate.` : '',
+    cleanFlagsBelow > 0 ? `In ${marked(cleanFlagsBelow)} removals weren’t above the estimate.` : '',
   ].filter(Boolean);
 
   return {
     id: 'expected-churn-vs-removals',
     eyebrow: `Federal election survey and Census estimates, ${latestYear}`,
-    heading: 'Where did removals sit well above expected natural churn?',
+    heading: 'Where were more voters taken off than moves and deaths would suggest?',
     text:
-      `Across ${n(rows.length)} counties in ${placeSpread} with clean two-year counts, the typical county took off about ${(obsMedian * 100).toFixed(1)} voters per 100 registered.` +
-      ` Moves and deaths alone account for about ${(expMedian * 100).toFixed(1)} per 100 over two years.` +
-      ` ${countOf(highFlagged.length, 'county', 'counties')} stood out well above expected` +
-      `${excess2xCount > 0 ? `, including ${countOf(excess2xCount, 'county', 'counties')} above twice that mark` : ''}.` +
-      ` Showing the top ${Math.min(MAX_ROWS, highFlagged.length)}.`,
+      `For ${countOf(rows.length, 'county', 'counties')} in ${placeSpread}, we have usable numbers. In the two years before the ${latestYear} election, the typical county took ${(obsMedian * 100).toFixed(1)} of every 100 registered voters off its list.` +
+      ` If voters moved to another county or died as often as the people who live there do, it would be about ${(expMedian * 100).toFixed(1)}.` +
+      ` In ${n(rows.filter((r) => r.obs < r.exp).length)} of the counties, removals were below this estimate, so read it as an upper limit.` +
+      ` A statistical model marks ${countOf(highFlagged.length, 'county', 'counties')} as far above theirs` +
+      `${excess2xCount > 0 ? `, ${n(excess2xCount)} of them with more than twice as many` : ''}.` +
+      `${highFlagged.length > MAX_ROWS ? ` These are the ${MAX_ROWS} with the highest scores.` : ''}`,
     table: {
-      columns: ['County', 'Taken off (2 yrs)', 'Expected from moves & deaths', 'Vs. expected', 'Status'],
+      columns: ['County', 'Taken off in two years', 'Estimate from moves and deaths', 'Times the estimate'],
       rows: highFlagged.slice(0, MAX_ROWS).map((c) => [
         { text: `${store.countiesByFips.get(c.fips)?.name ?? c.fips}, ${nameOf(store, c.abbr)}`, to: countyPath(c.abbr, c.fips) },
         { text: percent(c.obs, 1), sort: c.obs },
         { text: percent(c.exp, 1), sort: c.exp },
         { text: `${c.ratio.toFixed(1)}×`, sort: c.ratio },
-        { text: UNUSUAL },
       ]),
     },
-    note: `${noteParts.join(' ')}${buildUtahNote(utah)}`,
+    note: noteParts.join(' '),
     link: { label: 'Open county list-maintenance data', to: `/data/${MART3_TABLE}` },
   };
 }
@@ -302,9 +239,9 @@ function buildEricPanel(store: CoreStore, ericRows: readonly Row[]): DataPanel |
   const otherLabel = exitStates.length === 2 ? 'the other state' : `the other ${countOf(exitStates.length - 1, 'state')}`;
   const driverText = driver
     ? driver.reverses
-      ? ` Dropping ${nameOf(store, driver.abbr)} reverses the combined change across states that left.`
-      : ` One state drives most of the combined shift: ${nameOf(store, driver.abbr)} accounts for ${(driver.shareOfShift * 100).toFixed(1)}% of the combined yearly change.` +
-        ` Without ${nameOf(store, driver.abbr)}, ${otherLabel} averaged ${n(driver.withoutBeforeAnnual)} removals a year before leaving and ${n(driver.withoutAfterAnnual)} after.`
+      ? ` Without ${nameOf(store, driver.abbr)}, the combined change would go the other way.`
+      : ` ${(driver.shareOfShift * 100).toFixed(1)}% of the combined change is in one state, ${nameOf(store, driver.abbr)}.` +
+        ` Without it, ${otherLabel} averaged ${n(driver.withoutBeforeAnnual)} removals a year before leaving and ${n(driver.withoutAfterAnnual)} after.`
     : '';
   const ordered = [...summaries].sort((a, b) => Number(b.isExit) - Number(a.isExit) || a.abbr.localeCompare(b.abbr));
   const controlClause = controlStates.length > 0 ? `, alongside ${countOf(controlStates.length, 'state')} that stayed` : '';
@@ -320,25 +257,25 @@ function buildEricPanel(store: CoreStore, ericRows: readonly Row[]): DataPanel |
   return {
     id: 'eric-exit-state-panel',
     eyebrow: `State voter-roll reports, ${ordered.map((s) => s.before.firstStart.slice(0, 4)).sort()[0] ?? ''}–${ordered.map((s) => s.after.lastEnd.slice(0, 4)).sort().at(-1) ?? ''}`,
-    heading: 'What shifted in removals after states left ERIC?',
-    text: `Average yearly voters taken off the list before and after ${countOf(exitStates.length, 'state')} left ERIC in ${earliestExitDate?.slice(0, 4) ?? ''}${controlClause}.${driverText}`,
+    heading: 'What changed in removals after states left ERIC?',
+    text: `ERIC is a group of states that share voter list records to spot people who moved or died. The table has the voters taken off the list in an average year, before and after ${countOf(exitStates.length, 'state')} left ERIC in ${earliestExitDate?.slice(0, 4) ?? ''}${controlClause}.${driverText}`,
     table: {
       columns: ['State', 'ERIC status', 'Before (per year)', 'After (per year)', 'Change', 'Data tracked'],
       rows: ordered.map((s) => {
-        const unit = s.isMonthly ? 'mo' : 'yr';
+        const unit = s.isMonthly ? 'month' : 'year';
         return [
           { text: nameOf(store, s.abbr), to: statePath(s.abbr) },
           { text: s.isExit && s.exitDate ? `Left ${formatYearMonth(s.exitDate)}` : 'Stayed in ERIC' },
           { text: n(s.before.annualized), sort: s.before.annualized },
           { text: n(s.after.annualized), sort: s.after.annualized },
           s.pctChange !== null ? { text: formatSignedPct(s.pctChange), sort: s.pctChange } : { text: 'Cannot calculate', missing: true as const },
-          { text: `${s.before.count} ${unit} before, ${s.after.count} ${unit} after` },
+          { text: `${countOf(s.before.count, unit)} before, ${s.after.count} after` },
         ];
       }),
     },
     note: [
-      'Counts are raw yearly averages, not rates per registered voter, because not every state publishes matching voter counts here.',
-      'These comparisons show what changed after exits, without showing why; state cleanup schedules, roll growth, and 2020 pauses also matter.',
+      'These are counts, not shares of the registered voters, because not every state publishes a matching number of voters.',
+      'This shows what happened after states left, not why. When a state cleans its list, how fast the list grows and the pauses of 2020 matter too.',
       ...nvraNotes,
       ...exclNotes,
     ].join(' '),
@@ -353,13 +290,12 @@ export async function churnEricPanels(
 ): Promise<DataPanel[]> {
   const loadTable = (alias: string, columns: string[], options?: LoadParquetOptions) =>
     loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias) ? Promise.resolve<Row[]>([]) : loadOptional(alias, columns, options);
-  const [martRows, utRows, ericRows] = await Promise.all([
+  const [martRows, ericRows] = await Promise.all([
     loadTable(MART3_TABLE, ['Year', 'State_Abbr', 'county_fips_2022', ...MART3_OPTIONAL_COLUMNS], { optionalColumns: MART3_OPTIONAL_COLUMNS }),
-    loadTable(UT_COHORTS_TABLE, UT_COLUMNS),
     loadTable(ERIC_PANEL_TABLE, ERIC_COLUMNS),
   ]);
   return [
-    buildChurnPanel(store, martRows, summarizeUtahCohorts(utRows)),
+    buildChurnPanel(store, martRows),
     buildEricPanel(store, ericRows),
   ].filter((p): p is DataPanel => p !== null);
 }

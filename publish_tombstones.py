@@ -186,6 +186,28 @@ def _default_transport(
         return resp.status_code, dict(resp.headers), resp.content
 
 
+def _verify_with_transport(
+    tombstones: Sequence[PrivacyTombstone],
+    root: str,
+    hdrs: dict[str, str],
+    send: TransportFn,
+    timeout: float,
+) -> list[str]:
+    errors: list[str] = []
+    for item in tombstones:
+        url = f"{root}/{quote(item.remote_key, safe='/')}"
+        for method in ("HEAD", "GET"):
+            req_hdrs = {**hdrs, "Range": "bytes=0-15"} if method == "GET" else dict(hdrs)
+            try:
+                status, _, _ = send(method, url, req_hdrs, None, timeout)
+            except (httpx.HTTPError, OSError, RuntimeError, TimeoutError) as exc:
+                errors.append(f"{item.table}: {method} {item.remote_key} ({type(exc).__name__})")
+            else:
+                if status != 404:
+                    errors.append(f"{item.table}: {method} {item.remote_key} HTTP {status} != 404")
+    return errors
+
+
 def verify_tombstones_absent(
     tombstones: Sequence[PrivacyTombstone],
     *,
@@ -193,20 +215,20 @@ def verify_tombstones_absent(
     transport: TransportFn | None = None,
     timeout: float = 30.0,
 ) -> list[str]:
-    """Fail closed unless both HEAD and GET return HTTP 404 for every tombstoned object."""
-    send, root = transport or _default_transport, base_url.rstrip("/")
-    hdrs, errors = {"Cache-Control": "no-cache", "User-Agent": USER_AGENT}, []
-    for item in tombstones:
-        url = f"{root}/{quote(item.remote_key, safe='/')}"
-        for method in ("HEAD", "GET"):
-            try:
-                status, _, _ = send(method, url, dict(hdrs), None, timeout)
-            except (httpx.HTTPError, OSError, RuntimeError, TimeoutError) as exc:
-                errors.append(f"{item.table}: {method} {item.remote_key} ({type(exc).__name__})")
-            else:
-                if status != 404:
-                    errors.append(f"{item.table}: {method} {item.remote_key} HTTP {status} != 404")
-    return errors
+    """Fail closed unless HEAD and ranged GET (bytes=0-15) return HTTP 404 for every tombstone."""
+    if not tombstones:
+        return []
+    root, hdrs = base_url.rstrip("/"), {"Cache-Control": "no-cache", "User-Agent": USER_AGENT}
+    if transport is not None:
+        return _verify_with_transport(tombstones, root, hdrs, transport, timeout)
+    with httpx.Client(follow_redirects=False, timeout=timeout) as client:
+
+        def probe(method: str, url: str, h: dict[str, str], body: bytes | None, t: float):
+            req_h = {**h, "Accept-Encoding": "identity"}
+            with client.stream(method, url, headers=req_h, content=body, timeout=t) as resp:
+                return resp.status_code, dict(resp.headers), b""
+
+        return _verify_with_transport(tombstones, root, hdrs, probe, timeout)
 
 
 def purge_tombstones(

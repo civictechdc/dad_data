@@ -83,15 +83,13 @@ test('exact ±1% / ±5% IEEE-754 boundaries and sub-0.0005% crossings match stat
   ]);
   assert.ok(panel);
   const byCounty = new Map(panel.table!.rows.map((r) => [r[0]!.text, r]));
-  assert.deepEqual(byCounty.get('Atkinson County, GA')!.slice(4), [{ text: '+100 (+1.00%)', sort: 100 }, { text: 'Checks agree (within 1%)' }]);
-  assert.deepEqual(byCounty.get('DeKalb County, GA')!.slice(4), [{ text: '−100 (−1.00%)', sort: -100 }, { text: 'Checks agree (within 1%)' }]);
-  assert.deepEqual(byCounty.get('Gwinnett County, GA')!.slice(4), [{ text: '+500 (+5.00%)', sort: 500 }, { text: 'Within 5% (check difference)' }]);
-  assert.deepEqual(byCounty.get('Van Buren County, MI')!.slice(4), [{ text: '−500 (−5.00%)', sort: -500 }, { text: 'Within 5% (check difference)' }]);
-  assert.deepEqual(byCounty.get('Accomack County, VA')!.slice(4), [{ text: '+50,004 (+5.0004%)', sort: 50004 }, { text: 'Ballot records higher (over 5%)' }]);
-  assert.deepEqual(byCounty.get('Alamance County, NC')!.slice(4), [{ text: '+10,004 (+1.0004%)', sort: 10004 }, { text: 'Within 5% (check difference)' }]);
-  assert.match(panel.text, /5 of 6 official county-election checks/);
-  assert.match(panel.text, /2 are within 1%\./);
-  assert.match(panel.text, /1 shows a gap above 5%\./);
+  assert.deepEqual(byCounty.get('Atkinson County, GA')!.slice(4), [{ text: '+100 (+1.00%)', sort: 100 }, { text: 'Within 1%' }]);
+  assert.deepEqual(byCounty.get('DeKalb County, GA')!.slice(4), [{ text: '−100 (−1.00%)', sort: -100 }, { text: 'Within 1%' }]);
+  assert.deepEqual(byCounty.get('Gwinnett County, GA')!.slice(4), [{ text: '+500 (+5.00%)', sort: 500 }, { text: 'Within 5%' }]);
+  assert.deepEqual(byCounty.get('Van Buren County, MI')!.slice(4), [{ text: '−500 (−5.00%)', sort: -500 }, { text: 'Within 5%' }]);
+  assert.deepEqual(byCounty.get('Accomack County, VA')!.slice(4), [{ text: '+50,004 (+5.0004%)', sort: 50004 }, { text: 'Ballot records higher by more than 5%' }]);
+  assert.deepEqual(byCounty.get('Alamance County, NC')!.slice(4), [{ text: '+10,004 (+1.0004%)', sort: 10004 }, { text: 'Within 5%' }]);
+  assert.match(panel.text, /In 5 of 6 cases, the difference is 5% or less\. In 2 it’s 1% or less\. It’s more than 5% in 1\./);
 });
 
 test('ballot-vs-survey panel uses 6 cols, deduplicates categories, tracks no_comparable_counts, and guards NC copy', () => {
@@ -133,27 +131,29 @@ test('ballot-vs-survey panel uses 6 cols, deduplicates categories, tracks no_com
   assert.ok(panel);
   assert.equal(panel.id, 'record-reconciliation');
   assert.equal(panel.eyebrow, 'Ballot records and federal survey, 2024');
-  assert.deepEqual(panel.table!.columns, ['County', 'Election date', 'Ballot records', 'Federal survey', 'Difference', 'Status']);
+  assert.equal(panel.heading, 'Do the ballot records fit the federal survey?');
+  assert.deepEqual(panel.table!.columns, ['County', 'Election day', 'Ballots in the records', 'Voters in the survey', 'Difference', 'How close']);
   assert.equal(panel.table!.rows.length, 5);
-  assert.equal(panel.table!.rows[0]![1]!.sort, undefined, 'ISO dates sort chronologically without year-only override');
+  assert.deepEqual(panel.table!.rows[0]![1], { text: 'November 5, 2024', sort: 20241105 });
   assert.equal(panel.link?.to, '/data/stage-reconciliation-county');
 
   const byCounty = new Map(panel.table!.rows.map((r) => [r[0]!.text, r]));
   assert.equal(byCounty.get('Gwinnett County, GA')![0]!.to, '/places/ga/13135');
-  assert.equal(byCounty.get('Gwinnett County, GA')![5]!.text, 'Ballot records lower (over 5%)');
+  assert.equal(byCounty.get('Gwinnett County, GA')![5]!.text, 'Ballot records lower by more than 5%');
   assert.equal(byCounty.get('DeKalb County, GA')![4]!.text, '−4,307 (−1.2%)');
-  assert.equal(byCounty.get('Van Buren County, MI')![5]!.text, 'Checks agree (within 1%)');
+  assert.equal(byCounty.get('Van Buren County, MI')![5]!.text, 'Within 1%');
   assert.equal(byCounty.get('Atkinson County, GA')![4]!.text, '0 (0.0%)');
-  assert.equal(byCounty.get('Atkinson County, GA')![5]!.text, 'Checks agree (exact match)');
-  assert.equal(byCounty.get('Alamance County, NC')![5]!.text, 'NC privacy rule applies');
+  assert.equal(byCounty.get('Atkinson County, GA')![5]!.text, 'The same');
+  assert.equal(byCounty.get('Alamance County, NC')![5]!.text, 'Changed for privacy');
 
-  assert.match(panel.text, /3 of 5 official county-election checks/);
-  assert.match(panel.text, /2 are within 1%, including 1 exact match\./);
-  assert.match(panel.text, /1 shows a gap above 5% outside North Carolina privacy masking\./);
-  assert.match(panel.note!, /1 has no matching ballot or survey count/);
-  assert.match(panel.note!, /1 has no election date/);
-  assert.match(panel.note!, /1 row with hidden ballot totals is left out of numeric checks\./);
-  assert.ok(!panel.note!.includes('Table shows up to'), 'no truncation note when rows <= 10');
+  assert.match(panel.text, /In 3 of 5 cases, the difference is 5% or less\. In 2 it’s 1% or less, and in 1 the numbers are the same\./);
+  assert.match(panel.text, /Apart from North Carolina, which changes its counts for privacy, it’s more than 5% in 1\./);
+  assert.match(panel.note!, /We can’t compare the votes in a single race yet\./);
+  assert.match(panel.note!, /1 has no other count to compare with/);
+  assert.match(panel.note!, /1 has no election day/);
+  assert.match(panel.note!, /We left out 1 row where the number of ballots is hidden for privacy\./);
+  assert.ok(!panel.note!.includes('The table shows'), 'no truncation note when rows <= 10');
+  assert.doesNotMatch(JSON.stringify(panel), /EAVS|contest|state-year|archived|third-party|privacy masking/, 'no insider words');
 
   const copy = JSON.stringify(panel).toLowerCase();
   for (const banned of ['fraud', 'rigged', 'stolen', 'wrong', 'corrupt', 'suspicious', 'nan', 'undefined']) {
@@ -174,14 +174,14 @@ test('rounding boundaries never contradict status labels and zero NC rows emit z
   assert.ok(panel);
   const byCounty = new Map(panel.table!.rows.map((r) => [r[0]!.text, r]));
   assert.equal(byCounty.get('Atkinson County, GA')![4]!.text, '+104 (+1.04%)');
-  assert.equal(byCounty.get('Atkinson County, GA')![5]!.text, 'Within 5% (check difference)');
+  assert.equal(byCounty.get('Atkinson County, GA')![5]!.text, 'Within 5%');
   assert.equal(byCounty.get('DeKalb County, GA')![4]!.text, '+504 (+5.04%)');
-  assert.equal(byCounty.get('DeKalb County, GA')![5]!.text, 'Ballot records higher (over 5%)');
+  assert.equal(byCounty.get('DeKalb County, GA')![5]!.text, 'Ballot records higher by more than 5%');
   assert.equal(byCounty.get('Gwinnett County, GA')![4]!.text, '−504 (−5.04%)');
-  assert.equal(byCounty.get('Gwinnett County, GA')![5]!.text, 'Ballot records lower (over 5%)');
+  assert.equal(byCounty.get('Gwinnett County, GA')![5]!.text, 'Ballot records lower by more than 5%');
   assert.equal(byCounty.get('Van Buren County, MI')![4]!.text, '−2 (−0.02%)');
   assert.equal(byCounty.get('Accomack County, VA')![4]!.text, '−805 (−0.95%)');
-  assert.ok(!panel.text.includes('exact match'), 'omit 0 exact matches');
+  assert.ok(!panel.text.includes('the same'), 'omit 0 exact matches');
   assert.ok(!JSON.stringify(panel).includes('North Carolina'), 'no phantom NC text when 0 NC rows');
 });
 
@@ -241,10 +241,10 @@ test('single-race panel isolates official lane, verifies ratio consistency, and 
   assert.equal(single.id, 'reconciliation-single-race');
   assert.equal(single.table!.rows.length, 2, 'only consistent official single-race rows');
   assert.equal(single.table!.columns.length, 7);
-  assert.match(single.text, /1 of 2 official single-race comparisons/);
-  assert.match(single.text, /Coverage is limited to Georgia 2024 \(1 county\), not a national sample\./);
-  assert.match(single.note!, /Ballot records may cover a different top race\./);
-  assert.match(single.note!, /1 separate non-official check is kept apart/);
+  assert.match(single.text, /We can compare the two in Georgia 2024 \(1 county\)\. In 1 of 2 cases, the difference is 5% or less\./);
+  assert.match(single.text, /This says nothing about other places\./);
+  assert.match(single.note!, /The ballot records may be about a different race\./);
+  assert.match(single.note!, /The full table also has 1 comparison with files from others\./);
 
   // Non-official-only rows get one separate panel per lane.
   const nonOfficialPanels = buildReconciliationPanels(store, [
@@ -252,6 +252,55 @@ test('single-race panel isolates official lane, verifies ratio consistency, and 
     baseRow({ geo_code: '13089', county_fips_2022: '13089', trust_lane: 'third_party_mirror', cvr_trust_lane: 'third_party_mirror', cvr_county_total_ballots: 1000, benchmark_eavs_turnout_tot: 1000 }),
   ]);
   assert.deepEqual(nonOfficialPanels.map((p) => p.id), ['record-reconciliation-civic_reference', 'record-reconciliation-third_party_mirror']);
-  assert.match(nonOfficialPanels[0]!.text, /civic or academic reference county-election check/);
-  assert.match(nonOfficialPanels[1]!.text, /third-party copy county-election check/);
+  assert.equal(nonOfficialPanels[0]!.heading, 'Do the ballot records fit the federal survey, in files from nonprofits and universities?');
+  assert.equal(nonOfficialPanels[1]!.heading, 'Do the ballot records fit the federal survey, in copies kept by others?');
+  assert.match(nonOfficialPanels[0]!.text, /In the one case, the numbers are the same\. This says nothing about other places\./);
+});
+
+test('non-ISO election_date omits sort so NaN or JSON sort: null is never emitted', () => {
+  const store = makeStore();
+  const [panel] = buildReconciliationPanels(store, [
+    baseRow({ election_date: '2024/11/05', cvr_county_total_ballots: 3067, benchmark_eavs_turnout_tot: 3067 }),
+  ]);
+  assert.ok(panel);
+  const dateCell = panel.table!.rows[0]![1]!;
+  assert.deepEqual(dateCell, { text: '2024/11/05' });
+  assert.equal('sort' in dateCell, false);
+  assert.doesNotMatch(JSON.stringify(panel), /"sort"\s*:\s*null|NaN/);
+});
+
+test('howClose handles NC-only >5% gaps and single-row cases cleanly without awkward counts', () => {
+  const store = makeStore();
+  const [ncOnlyOver5] = buildReconciliationPanels(store, [
+    baseRow({ geo_code: '13003', county_fips_2022: '13003', cvr_county_total_ballots: 1005, benchmark_eavs_turnout_tot: 1000 }),
+    baseRow({
+      State_Abbr: 'NC', geo_code: '37001', county_fips_2022: '37001', canonical_geo_label: 'Alamance County, NC',
+      cvr_county_total_ballots: 1100, benchmark_eavs_turnout_tot: 1000,
+      statutory_noise_regime: 'nc_gs_163_132_5g_small_precinct_masking',
+    }),
+  ]);
+  assert.ok(ncOnlyOver5);
+  assert.match(ncOnlyOver5.text, /Apart from North Carolina, which changes its counts for privacy, none is more than 5%\./);
+  assert.doesNotMatch(ncOnlyOver5.text, /more than 5% in 0/);
+
+  const singleCases: Array<[Row, RegExp]> = [
+    [baseRow({ cvr_county_total_ballots: 1000, benchmark_eavs_turnout_tot: 1000 }), /In the one case, the numbers are the same\. This says nothing about other places\.$/],
+    [baseRow({ cvr_county_total_ballots: 1005, benchmark_eavs_turnout_tot: 1000 }), /In the one case, the difference is 1% or less\. This says nothing about other places\.$/],
+    [baseRow({ cvr_county_total_ballots: 1030, benchmark_eavs_turnout_tot: 1000 }), /In the one case, the difference is 5% or less\. This says nothing about other places\.$/],
+    [baseRow({ cvr_county_total_ballots: 1100, benchmark_eavs_turnout_tot: 1000 }), /In the one case, the difference is more than 5%\. This says nothing about other places\.$/],
+    [
+      baseRow({
+        State_Abbr: 'NC', geo_code: '37001', county_fips_2022: '37001', canonical_geo_label: 'Alamance County, NC',
+        cvr_county_total_ballots: 1100, benchmark_eavs_turnout_tot: 1000,
+        statutory_noise_regime: 'nc_gs_163_132_5g_small_precinct_masking',
+      }),
+      /In the one case, the difference is more than 5%, in North Carolina, which changes its counts for privacy\. This says nothing about other places\.$/,
+    ],
+  ];
+  for (const [row, pattern] of singleCases) {
+    const [p] = buildReconciliationPanels(store, [row]);
+    assert.ok(p);
+    assert.match(p.text, pattern);
+    assert.doesNotMatch(p.text, /In 1 it’s/);
+  }
 });

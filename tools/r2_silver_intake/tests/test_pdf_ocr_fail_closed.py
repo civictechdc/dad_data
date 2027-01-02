@@ -414,6 +414,8 @@ sys.exit(0)
         df,
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
+        source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim,
         fast_ocr_backend="apple-vision",
@@ -444,6 +446,8 @@ sys.exit(0)
         df,
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
+        source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim,
         fast_ocr_backend="apple-vision",
@@ -465,6 +469,8 @@ sys.exit(0)
         df_sha,
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
+        source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim,
         fast_ocr_backend="apple-vision",
@@ -483,6 +489,8 @@ sys.exit(0)
         df,
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
+        source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim,
         fast_ocr_backend="apple-vision",
@@ -502,6 +510,8 @@ sys.exit(0)
         df,
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
+        source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim,
         fast_ocr_backend="apple-vision",
@@ -521,6 +531,8 @@ sys.exit(0)
         df,
         client=fake_r2,  # type: ignore[arg-type]
         stage_dir=stage,
+        source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim,
         fast_ocr_backend="ovis",
@@ -589,6 +601,7 @@ def test_tesseract_normal_run_persists_checkpoint_and_pii_dispositions(tmp_path:
         " extractor_tool='poppler-pdftotext-layout'),\n"
         "], columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))\n"
         f"cat = run_pdf_ocr_batch(df, client=FakeR2(), stage_dir=Path({str(stage)!r}), "
+        "source_catalog={}, allow_empty_catalog=True, min_free_gib=0.01, "
         "engine='tesseract', batch_size=1, workers=1, resume=False, keep_local=True)\n"
         "print(json.dumps(cat['summary']))\n"
     )
@@ -628,6 +641,9 @@ def test_tesseract_normal_run_persists_checkpoint_and_pii_dispositions(tmp_path:
         df_two,
         client=fake_r2_two,  # type: ignore[arg-type]
         stage_dir=stage_t2,
+        source_catalog={},
+        allow_empty_catalog=True,
+        min_free_gib=0.01,
         engine="tesseract",
         max_pages=1,
         workers=1,
@@ -641,6 +657,9 @@ def test_tesseract_normal_run_persists_checkpoint_and_pii_dispositions(tmp_path:
         df_two,
         client=fake_r2_two,  # type: ignore[arg-type]
         stage_dir=stage_t2,
+        source_catalog={},
+        allow_empty_catalog=True,
+        min_free_gib=0.01,
         engine="tesseract",
         max_pages=1,
         workers=1,
@@ -670,6 +689,8 @@ def test_p1_3_and_p2_unreadable_siblings_null_page_idx_precheck_and_nan_sha(
     )
     cands, _ = select_ocr_candidates(
         nan_df,
+        source_catalog={},
+        allow_empty_catalog=True,
         completed_resume_keys={("other", "x", "e", "v", 180)},
         ocr_engine="e",
         ocr_version="v",
@@ -762,6 +783,8 @@ sys.exit(2)
         df_pre,
         client=fake_pre,  # type: ignore[arg-type]
         stage_dir=stage,
+        source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim,
         fast_ocr_backend="apple-vision",
@@ -782,6 +805,8 @@ sys.exit(2)
         df_pre.loc[df_pre["source_r2_key"] == "raw/co/two.pdf"].copy(),
         client=fake_pre,  # type: ignore[arg-type]
         stage_dir=stage,
+        source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim,
         fast_ocr_backend="apple-vision",
@@ -800,6 +825,8 @@ sys.exit(2)
         df_pre.loc[df_pre["source_r2_key"] == "raw/co/two.pdf"].copy(),
         client=fake_pre,  # type: ignore[arg-type]
         stage_dir=stage,
+        source_catalog={},
+        allow_empty_catalog=True,
         engine="fast-ocr",
         fast_ocr_bin=shim,
         fast_ocr_backend="apple-vision",

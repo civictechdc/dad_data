@@ -39,6 +39,7 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_DOCUMENT_SUMMARY_COLUMNS,
     PDF_TABLE_ROWS_ARROW_SCHEMA,
     PDF_TABLE_ROWS_COLUMNS,
+    build_pdf_summary_frame,
     infer_pdf_doc_category,
     pdf_page_count,
 )
@@ -762,11 +763,7 @@ def ocr_results_to_frames(
     """Assemble a batch of ``(tables_df, summary)`` OCR outputs into canonical Silver frames."""
     summaries = [summary for _, summary in results]
     non_empty_tables = [df for df, _ in results if not df.empty]
-    df_sum = (
-        pd.DataFrame(summaries, columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
-        if summaries
-        else pd.DataFrame(columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
-    )
+    df_sum = build_pdf_summary_frame(summaries)
     df_tables = (
         pd.concat(non_empty_tables, ignore_index=True).loc[:, list(PDF_TABLE_ROWS_COLUMNS)]
         if non_empty_tables

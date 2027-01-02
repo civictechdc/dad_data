@@ -7,6 +7,7 @@ import { StateTileMap } from '../components/Charts';
 import { YearNotice } from '../components/PlaceSections';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink } from '../components/PlaceText';
+import { YearOptions } from '../components/YearOptions';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { searchAddress } from '../zip';
@@ -88,11 +89,7 @@ export function PlacesIndexPage() {
               onChange={(e) => updateParams({ year: Number(e.target.value) })}
               className="dd-select font-mono-data"
             >
-              {data.availableYears.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr}
-                </option>
-              ))}
+              <YearOptions years={data.availableYears} toCome={data.yearToCome} bare />
             </select>
           </div>
         </div>

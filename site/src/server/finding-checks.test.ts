@@ -258,3 +258,12 @@ test('the two numbers of a finding give the "times" of its headline when divided
   }
   assert.ok(checked >= 4, `checked ${checked}`);
 });
+
+test('the front page and the page on laws count the same changed rules, and a court made only some of the changes on record', async () => {
+  const { topics } = await getHomeSummary();
+  const laws = (await getTopicDetail('laws'))!;
+  const [, changed, from, to] = /^(\d+) voting rules changed from (\d{4}) to (\d{4})$/.exec(topics.find((t) => t.slug === 'laws')!.leadsLine)!;
+  assert.ok(laws.plainIntro.startsWith(`Between the ${from} and ${to} elections, ${changed} voting rules changed in `));
+  const [onRecord, byCourt] = ['Rule changes on record', 'Changes made by a court'].map((label) => Number(laws.kpis.find((k) => k.label === label)!.value.replaceAll(',', '')));
+  assert.ok(byCourt! > 0 && byCourt! < onRecord!);
+});

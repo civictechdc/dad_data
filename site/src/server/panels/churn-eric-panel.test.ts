@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CoreStore } from '../core-store.js';
-import { churnEricPanels, computeLeaveOneOutLeverage, summarizeUtahCohorts, type ChurnEricTableLoader } from './churn-eric-panel.js';
+import { churnEricPanels, computeLeaveOneOutLeverage, type ChurnEricTableLoader } from './churn-eric-panel.js';
 import type { Row } from '../topic-panels.js';
 
 function makeStore(countyYearOverrides: Record<string, Record<string, unknown>> = {}): CoreStore {
@@ -31,7 +31,7 @@ test('churnEricPanels returns empty cleanly without hitting network when catalog
   assert.deepEqual(await churnEricPanels(makeStore(), loaderFor({})), []);
 });
 
-test('churn panel enforces CoreStore corrections, D.C. counting, separate missing obs/exp notes, and Utah k>=11 guard', async () => {
+test('churn panel enforces CoreStore corrections, D.C. counting and separate missing obs/exp notes', async () => {
   const store = makeStore({
     '2024:06085': { heldBack: { counts: ['removed'], official: {} }, rates: {} },
     '2024:06069': { heldBack: null, rates: { purge_rate: { missing: 'inconsistent' } } },
@@ -107,73 +107,24 @@ test('churn panel enforces CoreStore corrections, D.C. counting, separate missin
       sentinel_churn_anomaly_z: 3.4, sentinel_churn_anomaly_flag: true,
     },
   ];
-  const utRows: Row[] = [
-    {
-      Year: 2026, State_Abbr: 'UT', snapshot_date: '2026-07-01', is_all_suppressed: false,
-      removal_reason: 'voters_removed_public', panel_removal_records: 150, k_suppressed: false,
-      gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-    },
-    {
-      Year: 2026, State_Abbr: 'UT', snapshot_date: 'bad-date', is_all_suppressed: false,
-      removal_reason: 'voters_removed_public', panel_removal_records: 500, k_suppressed: false,
-      gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-    },
-    {
-      Year: 2026, State_Abbr: 'UT', snapshot_date: '2026-07-01', is_all_suppressed: false,
-      removal_reason: 'voters_removed_private', panel_removal_records: 5, k_suppressed: false,
-      gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-    },
-    {
-      Year: 2026, State_Abbr: 'UT', snapshot_date: null, is_all_suppressed: true,
-      removal_reason: 'ALL_SUPPRESSED', panel_removal_records: null, k_suppressed: true,
-      gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-    },
-    {
-      Year: 2026, State_Abbr: 'UT', snapshot_date: '2026-07-01', is_all_suppressed: false,
-      removal_reason: 'voters_removed_public', panel_removal_records: 9999, k_suppressed: false,
-      gold_overlap_guard: 'WRONG_GUARD',
-    },
-  ];
-
-  const [panel] = await churnEricPanels(store, loaderFor({ 'mart-3-list-maintenance-policy': martRows, 'ut-nvra-panel-cohorts': utRows }));
+  const [panel] = await churnEricPanels(store, loaderFor({ 'mart-3-list-maintenance-policy': martRows }));
   assert.ok(panel);
   assert.equal(panel.id, 'expected-churn-vs-removals');
-  assert.equal(panel.table?.columns.length, 5);
+  assert.equal(panel.table?.columns.length, 4);
   assert.equal(panel.table?.rows.length, 1);
   assert.equal(panel.table?.rows[0]?.[0]?.text, 'Madera County, California');
-  assert.equal(panel.table?.rows[0]?.[4]?.text, 'Unusual, not proven wrong');
+  assert.doesNotMatch(JSON.stringify(panel), /not proven wrong/i, 'that mark is for numbers we doubt');
   for (const row of panel.table?.rows ?? []) {
     for (const cell of row) assert.notEqual(cell.sort, null);
   }
   assert.doesNotMatch(JSON.stringify(panel), /Massac|06085|06069|purge|fraud|\bNaN\b|\bundefined\b/i);
   assert.match(panel.text, /in 2 states and D\.C\./);
-  assert.match(panel.text, /1 county stood out well above expected, including 1 county above twice that mark/i);
-  assert.match(panel.note ?? '', /3 other flagged county records were left out because of any known survey error or partial reporting/i);
-  assert.match(panel.note ?? '', /1 flagged county lacked a usable observed removal rate/i);
-  assert.match(panel.note ?? '', /1 flagged county lacked a matching expected rate from moves and deaths/i);
-  assert.match(panel.note ?? '', /1 flagged county sat at or below its expected rate/i);
-  assert.match(panel.note ?? '', /Utah’s Jul 2026 snapshots \(150 public\)/);
-  assert.match(panel.note ?? '', /privacy class, not removal reason/i);
-  assert.match(panel.note ?? '', /2 cells are hidden under privacy rules for groups under 11 \(including 1 pooled row\)/i);
-  assert.doesNotMatch(panel.note ?? '', /9,999|500/);
-});
-
-test('summarizeUtahCohorts returns null when only suppressed or undated rows exist', () => {
-  assert.equal(
-    summarizeUtahCohorts([
-      {
-        State_Abbr: 'UT', snapshot_date: '2026-07-01', is_all_suppressed: false,
-        removal_reason: 'voters_removed_public', panel_removal_records: 4,
-        k_suppressed: false, gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-      },
-      {
-        State_Abbr: 'UT', snapshot_date: '', is_all_suppressed: false,
-        removal_reason: 'voters_removed_public', panel_removal_records: 40,
-        k_suppressed: false, gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
-      },
-    ]),
-    null,
-  );
+  assert.match(panel.text, /A statistical model marks 1 county as far above theirs, 1 of them with more than twice as many\./);
+  assert.match(panel.note ?? '', /left out 3 more marked counties where a number is known to be wrong/);
+  assert.match(panel.note ?? '', /For 1 marked county we have no usable number of removals/);
+  assert.match(panel.note ?? '', /For 1 marked county we have no estimate/);
+  assert.match(panel.note ?? '', /In 1 marked county removals weren’t above the estimate/);
+  assert.match(panel.text, /In 2 of the counties, removals were below this estimate, so read it as an upper limit\./);
 });
 
 test('ERIC panel computes annualized shifts, singular control phrasing, leave-one-out leverage, and excludes MD county double counts', async () => {
@@ -248,8 +199,8 @@ test('ERIC panel computes annualized shifts, singular control phrasing, leave-on
   assert.equal(panel.table?.rows[1]?.[4]?.text, '+120.0%');
   assert.equal(panel.table?.rows[2]?.[2]?.text, '240,000');
   assert.match(panel.text, /alongside 1 state that stayed\./);
-  assert.match(panel.text, /Virginia accounts for 100\.0% of the combined yearly change\./);
-  assert.match(panel.text, /Without Virginia, the other state averaged 60,000/);
+  assert.match(panel.text, /100\.0% of the combined change is in one state, Virginia\./);
+  assert.match(panel.text, /Without it, the other state averaged 60,000/);
   assert.match(panel.note ?? '', /exit year is kept out/i);
   assert.match(panel.note ?? '', /Colorado has voter counts only/i);
   assert.match(panel.note ?? '', /0 of 1 member year and 1 of 1 after leaving/i);

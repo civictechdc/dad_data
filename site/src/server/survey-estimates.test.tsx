@@ -168,7 +168,7 @@ test('Equal Access topic page omits ranked choropleth and replaces widest-gap le
   assert.doesNotMatch(page.plainIntro, /states we can compare/);
 
   const panel = page.panels.find((p) => p.id === 'disability-gap')!;
-  assert.equal(panel.heading, 'Turnout by disability, state by state');
+  assert.equal(panel.heading, 'How large is the turnout gap for people with disabilities in each state?');
   assert.doesNotMatch(panel.heading, /widest/i);
   assert.deepEqual(panel.table!.columns, ['State', 'With a disability', 'Without one', '2024 gap', '2020 gap']);
   const stateNames = panel.table!.rows.map((r) => r[0]!.text);
@@ -207,7 +207,7 @@ test('A state’s turnout gap comes with its margin, and says when there may be 
   assert.equal(shown('Vermont')[4], 'No number');
   assert.match(
     panel.note!,
-    /“Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number\. In 2 of the 3 states with a margin, counting D\.C\., the margin is as large as the gap or larger, so there may be no gap\. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider\. Alaska isn't listed, because it reports as one office for the whole state\./,
+    /“Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number\. In 2 of the 3 states with a margin, counting D\.C\., the margin is as large as the gap or larger, so there may be no gap\. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider\. Alaska isn't listed\. The survey covers it, but our table goes by county, and elections there aren't run by county\./,
   );
   assert.doesNotMatch(panel.note!, /the survey’s 95% margin/);
 });
@@ -312,7 +312,7 @@ test('HomeMap never headlines Highest: Utah on wait_minutes and skips level-0 st
         initialMeasure="wait_minutes"
         initialData={{
           year: 2024,
-          availableYears: [2024],
+          availableYears: [2024], yearToCome: null,
           measureKey: 'wait_minutes',
           measureOptions: [
             { key: 'wait_minutes', label: 'Average wait to vote in person', description: '', unit: 'minutes', topicSlug: 'polling-places', levelSupport: 'both', years: [2024] },

@@ -85,12 +85,12 @@ export function groupSum<T>(
 }
 
 const DRE_STATUS_LABELS: ReadonlyArray<[key: string, label: string]> = [
-  ['agree_no_paperless_dre', 'Both say paper record used'],
-  ['agree_paperless_dre', 'Both say no paper record'],
-  ['eavs_missing', 'Left blank in federal survey'],
-  ['verifier_unmatched', 'No Verified Voting match'],
-  ['verifier_only_paperless_dre', 'Verified Voting only (no paper)'],
-  ['eavs_only_paperless_dre', 'Federal survey only (no paper)'],
+  ['agree_no_paperless_dre', 'Both say there’s a paper record'],
+  ['agree_paperless_dre', 'Both say there’s none'],
+  ['eavs_missing', 'No answer in the survey'],
+  ['verifier_unmatched', 'Not on Verified Voting’s list'],
+  ['verifier_only_paperless_dre', 'Only Verified Voting says there’s none'],
+  ['eavs_only_paperless_dre', 'Only the survey says there’s none'],
 ];
 
 /** Washoe County's three ways of counting the same ballots, and the groups of each, in the order to show them. */
@@ -559,8 +559,8 @@ export async function darkGoldMailPanels(
       panels.push({
         id: 'mail-lifecycle-7state',
         eyebrow: 'State ballot files',
-        heading: 'What the available mail-ballot records show',
-        text: `Latest general election tracked for ${places}, showing returned ballots and rejected ballots.`,
+        heading: 'What do the states’ own files say about mail ballots?',
+        text: `These counts come from the files of ${places}, not from the federal survey. Each row is the latest general election we have for that place.`,
         table: {
           columns: ['Place', 'Year', 'Returned', 'Rejected', 'Rejected share', 'What is counted'],
           rows: rows.map((s) => {
@@ -782,7 +782,7 @@ export async function darkGoldMailPanels(
       panels.push({
         id: 'nv-washoe-mail-cure-transit',
         eyebrow: `Washoe County, Nevada, ${plainWashoeElectionLabel(latestElection, latestYear)}`,
-        heading: 'Mail ballots in Washoe County: signature problems and days to come back',
+        heading: 'How many mail ballots in Washoe County had signature problems, and how long did they take?',
         text: 'The same ballots, counted in three ways.',
         table: {
           columns: ['Counted by', 'Group', 'Ballots'],
@@ -876,14 +876,18 @@ export async function darkGoldDreOfficePanel(store: CoreStore): Promise<DataPane
     return { label, value: count, formatted: countOf(count, 'office') };
   }).filter((b) => b.value > 0);
   if (bars.length === 0) return [];
+  const paperless = groupSum(scoped.filter((r) => str(r.dre_agreement_status) === 'agree_paperless_dre'), (r) => str(r.State_Abbr), () => 1);
+  const inBoth = paperless.length > 0
+    ? ` Both say that voters in ${countOf(paperless.reduce((sum, s) => sum + s.sum, 0), 'office')} use machines without a paper record: ${joinWords(paperless.map((s) => `${n(s.sum)} in ${nameOf(store, s.key)}`))}.`
+    : '';
   return [
     {
       id: 'dre-audit-offices',
       eyebrow: 'Verified Voting and federal survey, 2024',
-      heading: 'Office-by-office check of paperless voting machines',
-      text: `Compares ${n(scoped.length)} local election offices between the federal survey and Verified Voting's independent list.`,
+      heading: 'Do two lists agree on where voting machines leave no paper record?',
+      text: `We compare what ${n(scoped.length)} election offices told the federal survey with the list of Verified Voting, a nonprofit that keeps track of voting machines.${inBoth}`,
       bars,
-      note: 'Machines used mainly for accessibility alongside paper ballots are kept separate from primary voting machines without paper records.',
+      note: 'Where the two disagree, we can’t tell which one is right. Some scanners for paper ballots also have a part that takes votes without paper, mainly for voters with disabilities. We don’t count those.',
       link: { label: 'Open office-by-office equipment checks', to: '/data/verified-voting-dre-audit-2024-jurisdiction' },
     },
   ];

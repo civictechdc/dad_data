@@ -363,6 +363,20 @@ def load_ocr_resume_state(
     )
 
 
+def align_table_to_schema(tbl: pa.Table, schema: pa.Schema) -> pa.Table:
+    """Align a Parquet batch table to ``schema``, filling missing nullable fields with nulls."""
+    existing = set(tbl.schema.names)
+    for field in schema:
+        if field.name not in existing:
+            if not field.nullable or field.name in {"source_r2_key", "source_sha256"}:
+                raise KeyError(f"Missing required column: {field.name!r}")
+            tbl = tbl.append_column(field, pa.nulls(tbl.num_rows, type=field.type))
+    tbl = tbl.select(schema.names)
+    if tbl.schema != schema:
+        tbl = tbl.cast(schema)
+    return tbl
+
+
 def _stream_deduped_parquet_sources(
     *,
     sources: Sequence[Path],
@@ -415,9 +429,9 @@ def _stream_deduped_parquet_sources(
             for batch in pf.iter_batches(batch_size=row_group_size):
                 if batch.num_rows == 0:
                     continue
-                tbl = pa.Table.from_batches([batch], schema=pf.schema_arrow).select(schema.names)
-                if tbl.schema != schema:
-                    tbl = tbl.cast(schema)
+                tbl = align_table_to_schema(
+                    pa.Table.from_batches([batch], schema=pf.schema_arrow), schema
+                )
                 if drop_keys or keep_only is not None:
                     keys_col = tbl.column("source_r2_key").to_pylist()
                     keep_idx = [

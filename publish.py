@@ -500,6 +500,48 @@ def _checked_files(
     return digests
 
 
+def _check_tombstones_absent(
+    storage: ObjectStoragePort,
+    tombstones: Sequence[PrivacyTombstone],
+    settings: Mapping[str, Any],
+    inputs: PublishInputs,
+) -> None:
+    if inputs.verify_tombstones is not None:
+        errors = inputs.verify_tombstones(tombstones)
+    elif not isinstance(storage, LocalFilesystemStorageAdapter):
+        dest = (settings.get("destination") or {}).get("properties") or {}
+        errors = verify_tombstones_absent(tombstones, base_url=dest.get("public_base_url", SITE))
+    else:
+        return
+    if errors:
+        sys.exit("\n".join(["Privacy tombstone check failed before upload:", *errors]))
+
+
+def _tables_with_contracts(
+    manifest_tables: Sequence[Mapping[str, Any]], catalog: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """Shallow-copy manifest tables with matching ODCS contracts from catalog.ddk.json."""
+    defs = (catalog.get("extensions") or {}).get(ASSEMBLY, {}).get("datasetDefinitions", {})
+    by_alias = {
+        ds["alias"]: (
+            (ds.get("definition") or {}).get("object"),
+            carried_contract(ds, sdef) if isinstance(sdef := defs.get(ds["alias"]), dict) else None,
+        )
+        for ds in catalog.get("datasets", ())
+        if isinstance(ds.get("alias"), str)
+    }
+    out = []
+    for entry in manifest_tables:
+        obj, ct = by_alias.get(entry.get("table_name"), (None, None))
+        extra = {
+            k: v
+            for k, v in (("contract_object", obj), ("contract", ct))
+            if v is not None and k not in entry
+        }
+        out.append({**entry, **extra})
+    return out
+
+
 def publish_copies(
     storage: ObjectStoragePort,
     folder: Path,
@@ -611,6 +653,7 @@ def publish_copies(
             f"{POINTER} changed before upload. Rebuild from the live release.",
         )
     check_disclosure(bundle.catalog_dir, descriptor)
+    _check_tombstones_absent(storage, tombstones, settings, inputs)
     for key, file in new.items():
         put_once(storage, key, file.read_bytes(), "application/vnd.apache.parquet")
     put_once(storage, saved_pointer(live["release_id"]), pointer, "application/json")
@@ -620,17 +663,6 @@ def publish_copies(
         expected_prior_release_id=live["release_id"],
         anonymous_fetch=reader(storage),
     )
-    if inputs.verify_tombstones is not None:
-        tombstone_errors = inputs.verify_tombstones(tombstones)
-    elif isinstance(storage, R2S3StorageAdapter):
-        dest_props = (settings.get("destination") or {}).get("properties") or {}
-        tombstone_errors = verify_tombstones_absent(
-            tombstones, base_url=dest_props.get("public_base_url", SITE), transport=whole_answer
-        )
-    else:
-        tombstone_errors = []
-    if tombstone_errors:
-        sys.exit("\n".join(["Post-publish privacy tombstone check failed:", *tombstone_errors]))
     print(f"{len(new)} new files. Release {bundle.release_id} replaces {live['release_id']}.")
     return live["release_id"]
 
@@ -656,7 +688,8 @@ def restore(
     prior = verify_http_consumer_readback(
         fetch, destination, staged_pointer_bytes=pointer, **checks
     )
-    check_mail_disparities(prior["manifest"]["logical_tables"], {}, storage.get_bytes)
+    tables = _tables_with_contracts(prior["manifest"]["logical_tables"], prior["catalog"])
+    check_mail_disparities(tables, {}, storage.get_bytes)
     tombstones = load_tombstones(tombstones_path or TOMBSTONES_PATH)
     if found := check_no_tombstoned_members(prior["manifest"]["logical_tables"], tombstones):
         sys.exit(

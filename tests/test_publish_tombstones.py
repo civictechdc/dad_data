@@ -175,6 +175,8 @@ def test_check_no_tombstoned_members_blocks_key_and_sha_matches() -> None:
         (404, 404, 0),
         (200, 404, 1),
         (404, 200, 1),
+        (404, 206, 1),
+        (404, 416, 1),
         (403, 404, 1),
         (404, 403, 1),
         (301, 404, 1),
@@ -197,10 +199,66 @@ def test_verify_tombstones_absent_requires_404_on_both_head_and_get(
     )
     assert len(errors) == expect_errors
     assert [method for method, _, _ in seen] == ["HEAD", "GET"]
-    for _, url, headers in seen:
+    for method, url, headers in seen:
         assert url == f"https://dad.spicygov.ai/{_KEY_A}"
         assert headers["Cache-Control"] == "no-cache"
         assert headers["User-Agent"] == pt.USER_AGENT
+        if method == "GET":
+            assert headers["Range"] == "bytes=0-15"
+        else:
+            assert "Range" not in headers
+
+
+def test_verify_tombstones_absent_default_probe_streams_range_without_body_read() -> None:
+    seen: list[tuple[str, str | None]] = []
+    status = {"get": 206}
+
+    class RangeHandler(BaseHTTPRequestHandler):
+        def do_HEAD(self) -> None:
+            seen.append(("HEAD", self.headers.get("Range")))
+            self.send_response(404)
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            seen.append(("GET", self.headers.get("Range")))
+            code = status["get"]
+            self.send_response(code)
+            if code == 206:
+                self.send_header("Content-Range", "bytes 0-15/1000")
+                self.send_header("Content-Length", "16")
+                self.end_headers()
+                self.wfile.write(b"0123456789abcdef")
+            elif code == 200:
+                self.send_header("Content-Length", str(64 * 1024 * 1024))
+                self.end_headers()
+            else:
+                self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    item = (pt.PrivacyTombstone(**_entry()),)
+    with ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            errs_206 = pt.verify_tombstones_absent(item, base_url=url)
+            assert len(errs_206) == 1 and "HTTP 206 != 404" in errs_206[0]
+            status["get"] = 200
+            errs_200 = pt.verify_tombstones_absent(item, base_url=url)
+            assert len(errs_200) == 1 and "HTTP 200 != 404" in errs_200[0]
+            status["get"] = 404
+            assert pt.verify_tombstones_absent(item, base_url=url) == []
+        finally:
+            server.shutdown()
+    assert seen == [
+        ("HEAD", None),
+        ("GET", "bytes=0-15"),
+        ("HEAD", None),
+        ("GET", "bytes=0-15"),
+        ("HEAD", None),
+        ("GET", "bytes=0-15"),
+    ]
 
 
 def test_verify_tombstones_absent_fails_closed_on_transport_error() -> None:
@@ -349,17 +407,25 @@ def test_publish_copies_blocks_tombstoned_live_member_and_runs_post_publish_hook
             )
     assert not list(storage.root.iterdir())
 
-    # 2. Disjoint registry triggers post-publish DI hook and fails closed on non-empty errors.
+    # 2. Disjoint registry triggers pre-upload DI hook and fails closed with zero writes.
     clean_reg = _write_registry(tmp_path / "clean.json", [_entry()])
     hook_calls: list[tuple[pt.PrivacyTombstone, ...]] = []
+    writes: list[str] = []
+
+    class SpyRehearsal(publish.Rehearsal):
+        def put_bytes(self, key, data, **options):
+            writes.append(key)
+            return super().put_bytes(key, data, **options)
+
+    spy_storage = SpyRehearsal(storage.root, online=storage.online)
 
     def failing_hook(items):
         hook_calls.append(tuple(items))
-        return [f"HEAD {_KEY_A} returned HTTP 200"]
+        return [f"GET {_KEY_A} HTTP 206 != 404"]
 
-    with pytest.raises(SystemExit, match="Post-publish privacy tombstone check failed"):
+    with pytest.raises(SystemExit, match="Privacy tombstone check failed before upload"):
         publish.publish_copies(
-            storage,
+            spy_storage,
             built,
             tmp_path / "out_fail_hook",
             [],
@@ -367,8 +433,9 @@ def test_publish_copies_blocks_tombstoned_live_member_and_runs_post_publish_hook
             inputs=replace(inputs, tombstones_path=clean_reg, verify_tombstones=failing_hook),
         )
     assert len(hook_calls) == 1 and hook_calls[0][0].remote_key == _KEY_A
+    assert writes == [] and not list(spy_storage.root.iterdir())
 
-    # 3. Clean post-publish hook succeeds on a fresh rehearsal.
+    # 3. Clean pre-upload hook succeeds on a fresh rehearsal.
     fresh_storage, fresh_built, fresh_inputs = stage_release(tmp_path / "ok")
     ok_calls: list[int] = []
     publish.publish_copies(
@@ -384,6 +451,103 @@ def test_publish_copies_blocks_tombstoned_live_member_and_runs_post_publish_hook
         ),
     )
     assert ok_calls == [1]
+
+
+def test_publish_copies_runs_tombstone_probe_for_non_r2s3_remote_adapter_before_write(
+    tmp_path: Path,
+) -> None:
+    storage, built, inputs = stage_release(tmp_path)
+    clean_reg = _write_registry(tmp_path / "remote.json", [_entry()])
+    seen: list[tuple[str, str | None]] = []
+    get_status = {"code": 206}
+
+    class TombstoneServer(BaseHTTPRequestHandler):
+        def do_HEAD(self) -> None:
+            seen.append(("HEAD", self.headers.get("Range")))
+            self.send_response(404)
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            seen.append(("GET", self.headers.get("Range")))
+            self.send_response(get_status["code"])
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    class CustomRemoteStorage:
+        """Remote-shaped ObjectStoragePort not subclassing LocalFilesystem or R2S3."""
+
+        thread_safe = True
+
+        def __init__(self, backing) -> None:
+            self._backing = backing
+            self.bucket = "test-remote"
+            self.endpoint_url = "https://remote.example.invalid"
+            self.writes: list[str] = []
+
+        def get_bytes(self, key: str, **options: object) -> bytes:
+            return self._backing.get_bytes(key, **options)
+
+        def head_object(self, key: str) -> dict[str, object]:
+            return self._backing.head_object(key)
+
+        def put_bytes(self, key: str, data: bytes, **options: object) -> dict[str, object]:
+            self.writes.append(key)
+            return self._backing.put_bytes(key, data, **options)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), TombstoneServer) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            settings = inputs.settings | {"destination": {"properties": {"public_base_url": url}}}
+            # Local/offline rehearsal skips HTTP probing when verify_tombstones is None.
+            publish.publish_copies(
+                storage,
+                built,
+                tmp_path / "local_out",
+                [],
+                {},
+                inputs=replace(inputs, settings=settings, tombstones_path=clean_reg),
+            )
+            assert seen == []
+
+            # Custom non-R2S3 remote adapter MUST run pre-upload probe and stop before writing.
+            remote_root = tmp_path / "remote_store"
+            remote_storage, remote_built, remote_inputs = stage_release(remote_root)
+            remote = CustomRemoteStorage(remote_storage)
+            remote_settings = remote_inputs.settings | {
+                "destination": {"properties": {"public_base_url": url}}
+            }
+            with pytest.raises(SystemExit, match="Privacy tombstone check failed before upload"):
+                publish.publish_copies(
+                    remote,
+                    remote_built,
+                    remote_root / "out_fail",
+                    [],
+                    {},
+                    inputs=replace(
+                        remote_inputs, settings=remote_settings, tombstones_path=clean_reg
+                    ),
+                )
+            assert remote.writes == []
+            assert seen == [("HEAD", None), ("GET", "bytes=0-15")]
+
+            # Once HEAD and ranged GET both return 404, upload proceeds.
+            seen.clear()
+            get_status["code"] = 404
+            publish.publish_copies(
+                remote,
+                remote_built,
+                remote_root / "out_ok",
+                [],
+                {},
+                inputs=replace(remote_inputs, settings=remote_settings, tombstones_path=clean_reg),
+            )
+            assert seen == [("HEAD", None), ("GET", "bytes=0-15")]
+            assert len(remote.writes) > 0
+        finally:
+            server.shutdown()
 
 
 def test_restore_blocks_rollback_to_tombstoned_release(tmp_path: Path) -> None:
@@ -430,6 +594,113 @@ def test_restore_blocks_rollback_to_tombstoned_release(tmp_path: Path) -> None:
     # Disjoint registry allows rollback normally.
     publish.restore(storage, first_id, tombstones_path=clean_reg)
     assert json.loads(storage.get_bytes(publish.POINTER))["release_id"] == first_id
+
+
+def test_restore_forwards_catalog_contracts_to_check_mail_disparities(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    import publish_gates
+
+    storage, built, inputs = stage_release(tmp_path)
+    clean_reg = _write_registry(tmp_path / "clean.json", [_entry()])
+    publish.publish_copies(
+        storage,
+        built,
+        tmp_path / "out_1",
+        [],
+        {},
+        inputs=replace(inputs, tombstones_path=clean_reg),
+    )
+    prior_id = json.loads(storage.get_bytes(publish.POINTER))["release_id"]
+    pointer_before = storage.get_bytes(publish.POINTER)
+    storage.put_bytes(publish.saved_pointer(prior_id), pointer_before)
+
+    # Plant a non-_k11-named table whose catalog contract declares *_k11 columns with count < 11.
+    out = pa.BufferOutputStream()
+    pq.write_table(
+        pa.Table.from_pylist(
+            [
+                {
+                    "county_fips_2022": "12001",
+                    "election_year": 2024,
+                    "voting_date": "2024-11-05",
+                    "bucket_hour_local": 8,
+                    "total_checkins": 5,
+                    "group_a_k11": 5,
+                    "group_b_k11": 0,
+                }
+            ]
+        ),
+        out,
+    )
+    raw = out.getvalue().to_pybytes()
+    digest = sha256(raw).hexdigest()
+    key = f"data/objects/{digest}/county_hourly_activity.parquet"
+    storage.put_bytes(key, raw)
+
+    manifest_entry = {
+        "table_name": "county-hourly-activity",
+        "partition_keys": [],
+        "members": [{"remote_key": key, "sha256": digest, "size": len(raw), "rows": 1}],
+    }
+    # Without contract forwarding, check_mail_disparities skips this non-_k11-named table.
+    publish_gates.check_mail_disparities([manifest_entry], {}, storage.get_bytes)
+
+    schema_def = {
+        "name": "county_hourly_activity",
+        "properties": [
+            {"name": "total_checkins", "physicalType": "integer"},
+            {"name": "group_a_k11", "physicalType": "integer"},
+            {"name": "group_b_k11", "physicalType": "integer"},
+        ],
+    }
+    prior = {
+        "manifest": {"logical_tables": [manifest_entry]},
+        "catalog": {
+            "datasets": [
+                {
+                    "alias": "county-hourly-activity",
+                    "status": "active",
+                    "title": "County hourly activity",
+                    "definition": {
+                        "object": "county_hourly_activity",
+                        "contractId": "urn:test:contract:county-hourly-activity",
+                        "version": "1.0.0",
+                    },
+                    "contract": {"description": {"purpose": "Test wide table."}},
+                }
+            ],
+            "extensions": {
+                publish.ASSEMBLY: {"datasetDefinitions": {"county-hourly-activity": schema_def}}
+            },
+        },
+    }
+    seen_tables: list[list[dict]] = []
+    real_check = publish.check_mail_disparities
+
+    def spy_check(tables, replacements, read):
+        seen_tables.append(tables)
+        return real_check(tables, replacements, read)
+
+    monkeypatch.setattr(publish, "verify_http_consumer_readback", lambda *a, **kw: prior)
+    monkeypatch.setattr(publish, "check_mail_disparities", spy_check)
+    with pytest.raises(SystemExit, match="wide_k11_small_count_below_k11"):
+        publish.restore(storage, prior_id, tombstones_path=clean_reg)
+
+    # Prior manifest was not mutated, pointer was not swapped, and contract schema was forwarded.
+    assert "contract" not in manifest_entry and "contract_object" not in manifest_entry
+    assert storage.get_bytes(publish.POINTER) == pointer_before
+    assert len(seen_tables) == 1
+    forwarded = seen_tables[0][0]
+    assert forwarded["contract_object"] == "county_hourly_activity"
+    assert [p["name"] for p in forwarded["contract"]["schema"][0]["properties"]] == [
+        "total_checkins",
+        "group_a_k11",
+        "group_b_k11",
+    ]
 
 
 def test_fetch_live_member_sets_validates_pointer_digest_and_non_empty() -> None:

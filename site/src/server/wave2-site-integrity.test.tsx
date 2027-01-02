@@ -355,7 +355,7 @@ test('M6, M9, M10, M12, T4, N3, N4: active-only propagation, mail_count share, v
 
   const aiText = aiMessage(countyFacts({
     fips: '06001', countyName: 'Alameda County', stateAbbr: 'CA', stateName: 'California', year: 2012,
-    availableYears: [2012], missingYear: null, waitYear: 2024, peerGroupLabel: null, peerCount: 0,
+    availableYears: [2012], yearToCome: null, missingYear: null, waitYear: 2024, peerGroupLabel: null, peerCount: 0,
     similarCounties: [], districts: [], districtCongress: 119, registeredVoters: 100_000, turnoutTotal: 80_000,
     ruralPct: 0.01, formattedRuralPct: '1%', heldBack: null, inconsistent: null, changed: null,
     unusual: { note: 'One number is unusual.', counts: ['removed'], numbers: [{ label: 'Removed', filed: '10,000', others: [] }], reasons: [], places: [], files: [] },
@@ -507,7 +507,7 @@ test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, Abo
       ? [{ Year: 2026, election_id: '2026_general', State_Abbr: 'GA', county_fips_2022: '13001', mail_channel: 'electronic_accessible_other', stage_4_returned: 400, stage_7_counted: 396, stage_8_rejected_total: 4, funnel_identity_ok: true }]
       : [],
   );
-  assert.equal(mailPanel!.heading, 'What the available mail-ballot records show');
+  assert.equal(mailPanel!.heading, 'What do the states’ own files say about mail ballots?');
   assert.doesNotMatch(mailPanel!.note!, /understate lost votes/);
   assert.match(mailPanel!.note!, /Key: Hidden = hidden for privacy/);
   assert.match(mailPanel!.table!.rows[0]![5]!.text, /statutory subset, not all mail/);

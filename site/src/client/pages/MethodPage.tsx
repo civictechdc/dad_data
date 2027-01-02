@@ -4,7 +4,7 @@ import { api } from '../api';
 import { ApiLink } from '../components/ApiLink';
 import { newerExplanations } from '../components/Inconsistent';
 import { IS_STATIC } from '../transport';
-import { ErrorState, LoadingState, UnknownsBox } from '../components/UiPrimitives';
+import { ErrorState, LoadingState, NewTabLink, UnknownsBox } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
 import { MIN_PEERS, PEER_SETTING_WORDS, PEER_SIZE_WORDS, UNUSUAL_SPREAD } from '../../server/analytics';
 import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
@@ -655,6 +655,22 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             From {data.datasetCount} tables, all free to download. The data library lists every one, says what it holds and
             what to watch for, and lets you download it.
           </p>
+          {data.surveyToCome && (
+            <>
+              <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-2 max-w-[70ch]">
+                {data.surveyToCome.text}{' '}
+                <Link to="/topics/laws" className="text-[var(--blue)] underline underline-offset-2">
+                  {data.surveyToCome.year} voting rules
+                </Link>{' '}
+                and some state and postal records are already on the topic pages.
+              </p>
+              <p className="m-0 mb-4 flex flex-wrap gap-x-4">
+                {data.surveyToCome.sources.map((s) => (
+                  <NewTabLink key={s.href} href={s.href} className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline underline-offset-2">{s.label}</NewTabLink>
+                ))}
+              </p>
+            </>
+          )}
           <div className="flex flex-wrap gap-3">
             <Link to="/data" className="dd-btn dd-btn-secondary">
               Open the data library

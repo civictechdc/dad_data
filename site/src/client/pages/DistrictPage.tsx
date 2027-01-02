@@ -10,6 +10,7 @@ import { MeasureRangeBar } from '../components/Charts';
 import { CountyBroadsheet } from '../components/CountyBroadsheet';
 import { CompanionDatasets } from '../components/DataPanels';
 import { ErrorState, LoadingState, ShowNumbersToggle, StatusChip, UnknownsBox } from '../components/UiPrimitives';
+import { YearOptions } from '../components/YearOptions';
 import { formatMeasureValue } from '../../server/analytics';
 import { TOPIC_BY_SLUG } from '../../server/topics';
 import { usePageTitle } from '../site';
@@ -132,11 +133,7 @@ export function DistrictPage({
                     onChange={(e) => setParams({ year: e.target.value })}
                     className="dd-select font-mono-data"
                   >
-                    {data.availableYears.map((y) => (
-                      <option key={y} value={y}>
-                        {y} election
-                      </option>
-                    ))}
+                    <YearOptions years={data.availableYears} />
                   </select>
                 </div>
               )}

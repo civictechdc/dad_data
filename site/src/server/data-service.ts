@@ -16,12 +16,13 @@ import { MOST_VOTERS, officeCoverageSize, partialShare, provisionalOutcomes, uns
 import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
 import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type OtherYears } from './compared.js';
-import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
+import { loadExploreCsv, loadExploreData, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, peerGroupFields, peerWords, similarCounties } from './peers.js';
 import { applyUnanswered, boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredByReason } from './changed-numbers.js';
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
 import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
 import { mailReasonsContradict } from './site-integrity.js';
+import { surveyToCome, yearToCome } from './survey-to-come.js';
 import { officialCountExample } from './official-count-example.js';
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
@@ -29,7 +30,7 @@ import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { loadMailReasonRows, partitionMailReasonsByCounty } from './mail-reasons.js';
-import { amongStates, tellRepeats } from './repeat-ballots.js';
+import { amongStates, tellRepeats, withRepeatMapNote } from './repeat-ballots.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES, MUNICIPALITY_EAVS_STATES,
@@ -407,7 +408,6 @@ export const PARQUET_TABLE_COLUMNS = {
     'date_filed',
     'status',
     'topics',
-    'purcell_mentioned_flag',
     'emergency_relief_flag',
     'summary_excerpt',
   ],
@@ -1531,6 +1531,7 @@ export async function getHomeSummary(): Promise<HomeSummaryResponse> {
     activeReleaseId: store.catalog.activeReleaseId,
     datasetCount: store.catalog.datasets.length,
     latestYear: yr,
+    surveyToCome: surveyToCome(yr),
     yearSpan: yearSpan(store.availableYears),
     jurisdictionCount: getNonTerritoryCountyCount(store),
     stateCount: bars.length,
@@ -1652,11 +1653,12 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
     })
     .sort((a, b) => a.stateName.localeCompare(b.stateName));
 
-  const tileMap = buildStateTileMap(store, year, measureKey, await exploreUnusualSet(store, 'state', measureKey, year));
+  const tileMap = await withRepeatMapNote(buildStateTileMap(store, year, measureKey, await exploreUnusualSet(store, 'state', measureKey, year)), store, year, measureKey);
 
   return {
     year,
     availableYears: store.availableYears,
+    yearToCome: yearToCome(store.latestYear),
     measureKey,
     measureOptions: buildMeasureOptions(store),
     yearSpan: yearSpan(store.availableYears),
@@ -2009,6 +2011,7 @@ export async function getStateDetail(
     stateFips: st.fips,
     year,
     availableYears: store.availableYears,
+    yearToCome: yearToCome(store.latestYear),
     measureKey,
     measureLabel: spec.label,
     measureOptions: buildMeasureOptions(
@@ -2272,6 +2275,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     stateName: st?.name ?? rec.stateAbbr,
     year: rec.year,
     availableYears,
+    yearToCome: yearToCome(store.latestYear),
     missingYear,
     waitYear: store.waitYear,
     ...peerGroupFields(rec),
@@ -2443,6 +2447,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
       : null,
     year,
     availableYears,
+    yearToCome: yearToCome(store.latestYear),
     missingYear: yearParam && yearParam !== year ? yearParam : null,
     officeCount: offices.length,
     canCompare,
@@ -2499,16 +2504,12 @@ async function exploreUnusualSet(
 
 export async function getExploreData(params: ExploreQueryParams): Promise<ExploreResponse> {
   const store = await getCoreStore();
-  const { level, measureKey, year } = resolveExploreTarget(store, params);
-  const unusual = await exploreUnusualSet(store, level, measureKey, year);
-  const stateUnusual = level === 'state' ? unusual : await exploreUnusualSet(store, 'state', measureKey, year);
-  return exploreData(store, params, unusual, stateUnusual);
+  return loadExploreData(store, params, (level, measureKey, year) => exploreUnusualSet(store, level, measureKey, year));
 }
 
 export async function exportExploreCsv(params: ExploreQueryParams): Promise<{ filename: string; csv: string }> {
   const store = await getCoreStore();
-  const { level, measureKey, year } = resolveExploreTarget(store, params);
-  return exploreCsv(store, params, await exploreUnusualSet(store, level, measureKey, year));
+  return loadExploreCsv(store, params, (level, measureKey, year) => exploreUnusualSet(store, level, measureKey, year));
 }
 
 export { exportPostReleaseReviewsCsv, getPostReleaseReviews } from './post-release-reviews.js';
@@ -2648,6 +2649,7 @@ export async function getMethodPayload() {
     measures: Object.values(MEASURE_SPECS),
     yearSpan: yearSpan(store.availableYears),
     latestYear: store.latestYear,
+    surveyToCome: surveyToCome(store.latestYear),
     equipmentYear: store.equipmentYear,
     waitYear: store.waitYear,
     rules: {

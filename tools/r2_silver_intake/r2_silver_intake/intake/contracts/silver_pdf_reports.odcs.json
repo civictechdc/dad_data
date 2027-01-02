@@ -189,6 +189,108 @@
             "minLength": 1
           },
           "description": "Identifier of the Poppler or OCR extractor used."
+        },
+        {
+          "name": "complete",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": false,
+          "description": "True when all pages were processed without truncation, incomplete pages, or timeouts."
+        },
+        {
+          "name": "truncated",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": false,
+          "description": "True when total pages exceeded max_pages or fewer pages were processed than total."
+        },
+        {
+          "name": "pages_total",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64",
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "required": false,
+          "description": "Total page count assessed for completeness checks."
+        },
+        {
+          "name": "pages_processed",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64",
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "required": false,
+          "description": "Number of pages processed during completeness checks."
+        },
+        {
+          "name": "incomplete_pages",
+          "logicalType": "array",
+          "items": {
+            "logicalType": "integer",
+            "logicalTypeOptions": {
+              "format": "i64"
+            },
+            "physicalType": "Int64"
+          },
+          "required": false,
+          "description": "Sorted 1-based page numbers that were missing or incomplete."
+        },
+        {
+          "name": "timed_out_pages",
+          "logicalType": "array",
+          "items": {
+            "logicalType": "integer",
+            "logicalTypeOptions": {
+              "format": "i64"
+            },
+            "physicalType": "Int64"
+          },
+          "required": false,
+          "description": "Sorted 1-based page numbers that timed out during processing."
+        },
+        {
+          "name": "unreadable_pages",
+          "logicalType": "array",
+          "items": {
+            "logicalType": "integer",
+            "logicalTypeOptions": {
+              "format": "i64"
+            },
+            "physicalType": "Int64"
+          },
+          "required": false,
+          "description": "Sorted 1-based page numbers marked unreadable (blank or unparseable image)."
+        },
+        {
+          "name": "page_failure_status",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "enum": [
+            {
+              "value": "none"
+            },
+            {
+              "value": "truncated"
+            },
+            {
+              "value": "incomplete"
+            },
+            {
+              "value": "timed_out"
+            },
+            {
+              "value": "incomplete_and_timed_out"
+            },
+            {
+              "value": "unreadable"
+            }
+          ],
+          "description": "Coarse page-completeness failure status emitted by assess_pdf_page_completeness."
         }
       ],
       "quality": [

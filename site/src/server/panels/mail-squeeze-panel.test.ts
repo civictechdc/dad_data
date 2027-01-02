@@ -89,6 +89,7 @@ test('identifies strict triple-squeeze counties and excludes postmark-grace, cur
     countyRec('01071', 'AL', { ret: null, rej: null, late: null, rate: null }),
     countyRec('06001', 'CA', { ret: 5000, rej: 100, late: 40 }),
     countyRec('12001', 'FL', { ret: 5000, rej: 100, late: 40 }),
+    countyRec('55063', 'WI', { ret: 4000, rej: 90, late: 40 }),
   ]);
   const panels = await mailSqueezePanel(store, loaderFor({
     'usps-rto-county-exposure-2026': [
@@ -117,26 +118,28 @@ test('identifies strict triple-squeeze counties and excludes postmark-grace, cur
   const [panel] = panels;
   assert.ok(panel);
   assert.equal(panel.id, 'mail-squeeze-2026');
-  assert.match(panel.text, /3 of 6 counties across 3 states sit where/);
-  assert.match(panel.text, /1 of those counties also sits where within-state first-class mail standards are three days or longer/);
-  assert.match(panel.text, /66 late out of 12,000 returned, 0\.55%/);
-  assert.match(panel.note!, /Alabama \(1 of 1 not reported\)/);
-  assert.match(panel.note!, /Across all 6 compared counties, 1 county allows later arrival with a timely postmark under 2026 rules and 1 county lets voters fix a ballot problem\./);
-  assert.match(panel.note!, /2026 postal scores are averaged by three-digit ZIP area, so neighboring counties sharing one three-digit ZIP area show the same delivery score\./);
-  assert.match(panel.note!, /State rules are summarized for reference, not legal advice\./);
+  assert.match(panel.text, /3 of 6 counties, in 3 states, had all three on Election Day 2026/);
+  assert.match(panel.text, /In 1 of these counties, letters from the same state should take three days or more/);
+  // La Crosse County has the same rules, but its plant is near. California and Florida have other rules, so they aren't compared.
+  assert.match(panel.text, /But in 2024, a smaller share of mail ballots came too late there \(0\.55%\) than in the same states’ counties closer to a plant \(1\.0%\)\./);
+  assert.match(panel.note!, /66 of 12,000 returned ballots in 2 counties with usable numbers, and 40 of 4,000 in 1 county closer to a plant\./);
+  assert.match(panel.note!, /Alabama has no usable number of late ballots for 2024\./);
+  assert.match(panel.note!, /Of the 6 counties compared, 1 is in states that also count ballots mailed in time that come later, and 1 in states that let voters fix a mistake\./);
+  assert.match(panel.note!, /around Election Day 2026, by the first three digits of the ZIP code, so neighboring counties can show the same\./);
+  assert.match(panel.note!, /This isn’t legal advice\./);
   assert.doesNotMatch(`${panel.text} ${panel.note}`, /\bcaused\b|\brisk score\b/i);
   assert.doesNotMatch(JSON.stringify(panels), /\bNaN\b|\bundefined\b|\bnull\b|No years/);
 
-  assert.equal(panel.table!.columns[1], 'Over 50 miles from plant');
+  assert.equal(panel.table!.columns[1], 'People over 50 miles from their plant');
   const rows = panel.table!.rows;
   assert.deepEqual(rows.map((r) => r[0]!.text), ['Erie County, PA', 'Teton County, WY', 'Jackson County, AL']);
   assert.equal(rows[0]![0]!.to, '/places/pa/42049');
   assert.equal(rows[0]![2]!.text, '2.6 days · 85.4% on time');
-  assert.equal(rows[0]![4]!.text, 'Notice only, no fix');
+  assert.equal(rows[0]![4]!.text, 'Voters are told, with no set way to fix it');
   assert.equal(rows[0]![5]!.text, '50 of 10,000 (0.50%)');
-  assert.equal(rows[1]![1]!.text, '100% (192 miles avg.) · 3+ day mail standard · sorted in Utah');
-  assert.equal(rows[1]![4]!.text, 'No notice or fix');
-  assert.equal(rows[2]![5]!.text, 'Not reported');
+  assert.equal(rows[1]![1]!.text, '100% (192 miles on average) · mail should take 3 days or more · sorted in Utah');
+  assert.equal(rows[1]![4]!.text, 'No statewide rule to tell voters');
+  assert.equal(rows[2]![5]!.text, 'No usable number');
   assert.equal(rows[2]![5]!.missing, true);
 });
 
@@ -165,16 +168,16 @@ test('never coerces NULL, heldBack, missing postal/law/SPM, or contradicted coun
   const [panel] = panels;
   assert.ok(panel);
   assert.equal(panel.table!.rows.length, 2);
-  assert.match(panel.note!, /3 counties lacked complete distance or rule records and are excluded/);
+  assert.match(panel.note!, /3 counties aren’t compared, because the distance or a rule is missing/);
   assert.doesNotMatch(JSON.stringify(panels), /\bNaN\b|\bundefined\b|\bnull\b|No years/);
   const wiRow = panel.table!.rows.find((r) => r[0]!.text === 'La Crosse County, WI')!;
   const paRow = panel.table!.rows.find((r) => r[0]!.text === 'Erie County, PA')!;
   assert.equal(wiRow[2]!.text, 'Not recorded');
   assert.equal(wiRow[2]!.missing, true);
-  assert.equal(wiRow[5]!.text, 'Not reported');
-  assert.equal(paRow[5]!.text, 'Not reported');
+  assert.equal(wiRow[5]!.text, 'No usable number');
+  assert.equal(paRow[5]!.text, 'No usable number');
   assert.equal(paRow[5]!.missing, true);
-  assert.doesNotMatch(panel.note!, /postal scores (?:cover|are weighted|are averaged)/i);
+  assert.doesNotMatch(panel.note!, /delivery times are the Postal Service/);
 });
 
 test('adapts postal granularity note for district-only, mixed fallback, and single D.C. critical county', async () => {
@@ -188,18 +191,18 @@ test('adapts postal granularity note for district-only, mixed fallback, and sing
     'usps-spm-county-rollup': [spm('11001', 2.4, 88.0, 2024, 'election_mail', 0)],
   }));
   assert.ok(dcDistrict);
-  assert.match(dcDistrict.text, /1 of 1 county across D\.C\. sits where/);
-  assert.match(dcDistrict.text, /That county also sits where within-state first-class mail standards are three days or longer\./);
-  assert.match(dcDistrict.text, /That county had no consistent 2024 returned and late-arrival counts\./);
-  assert.match(dcDistrict.note!, /^Showing the 1 qualifying county\./);
-  assert.match(dcDistrict.note!, /2024 postal scores cover whole postal districts, so counties in the same district show the same delivery score\./);
+  assert.match(dcDistrict.text, /^1 of 1 county, in D\.C\., had all three/);
+  assert.match(dcDistrict.text, /letters from the same state should take three days or more/);
+  assert.match(dcDistrict.text, /There is no usable number of late ballots there for 2024\./);
+  assert.match(dcDistrict.note!, /^D\.C\. has no usable number|^District of Columbia has no usable number/);
+  assert.match(dcDistrict.note!, /around Election Day 2024, by postal district, so/);
 
   const [dcMixed] = await mailSqueezePanel(store, loaderFor({
     ...baseTables,
     'usps-spm-county-rollup': [spm('11001', 2.1, 90.0, 2026, 'election_mail', 0.5)],
   }));
   assert.ok(dcMixed);
-  assert.match(dcMixed.note!, /2026 postal scores are weighted mainly by three-digit ZIP area \(falling back to the wider postal district where a ZIP area has no score\), so neighboring counties sharing an area can show the same delivery score\./);
+  assert.match(dcMixed.note!, /around Election Day 2026, mostly by the first three digits of the ZIP code, so/);
   assert.doesNotMatch(JSON.stringify([dcDistrict, dcMixed]), /\bNaN\b|\bundefined\b|\bnull\b|No years/);
 });
 
@@ -230,7 +233,7 @@ test('guards against Washoe 32031 all-NULL funnel rows with funnel_identity_ok =
     'mail-lifecycle-funnel-7state': [washoeNull],
   }));
   assert.ok(panel);
-  assert.equal(panel.table!.rows[0]![5]!.text, 'Not reported');
+  assert.equal(panel.table!.rows[0]![5]!.text, 'No usable number');
   assert.equal(panel.table!.rows[0]![5]!.missing, true);
 });
 

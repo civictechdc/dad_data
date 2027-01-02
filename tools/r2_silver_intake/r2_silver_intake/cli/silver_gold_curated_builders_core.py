@@ -229,7 +229,14 @@ def build_fl_evid_hourly_checkins(
         by_day.setdefault((int(row[0]), str(row[2]), str(row[5])), []).append(idx)
         by_cy.setdefault((int(row[0]), str(row[2])), []).append(idx)
 
-    suppressed = [0 < int(r[9]) < min_k for r in hourly_rows]
+    def _a7_safe(raw_tot: int, raw_a7: int) -> bool:
+        return raw_a7 == 0 or (
+            raw_a7 >= min_k and (raw_tot - raw_a7 == 0 or raw_tot - raw_a7 >= min_k)
+        )
+
+    suppressed = [
+        (0 < int(r[9]) < min_k) or not _a7_safe(int(r[9]), int(r[10])) for r in hourly_rows
+    ]
     # Pass 1: county-day complementary suppression (no multi-hour day left with n_sup == 1).
     for idxs in by_day.values():
         if len(idxs) > 1 and sum(suppressed[i] for i in idxs) == 1:
@@ -241,34 +248,38 @@ def build_fl_evid_hourly_checkins(
             if cands:
                 suppressed[min(cands)[1]] = True
 
-    # Pass 2: county-year complementary suppression (no county-year left with n_sup == 1,
-    # e.g., when a single 1-hour day is the sole suppressed hour in that county-year).
+    # Pass 2: county-year complementary suppression (no county-year left with n_sup == 1
+    # or exact-pin / small residual slack rem_cy - (n_sup - 1) <= min_k).
     for idxs in by_cy.values():
-        if len(idxs) > 1 and sum(suppressed[i] for i in idxs) == 1:
+        while len(idxs) > 1:
+            n_sup = sum(suppressed[i] for i in idxs)
+            rem_cy = sum(int(hourly_rows[i][9]) for i in idxs if suppressed[i])
+            if n_sup == 0 or (n_sup >= 2 and rem_cy >= min_k and rem_cy - (n_sup - 1) > min_k):
+                break
             cands = [
                 (int(hourly_rows[i][9]), i)
                 for i in idxs
                 if int(hourly_rows[i][9]) > 0 and not suppressed[i]
             ]
-            if cands:
-                pick = min(cands)[1]
-                suppressed[pick] = True
-                # If the chosen complementary hour sits on a multi-hour day that now has n_sup == 1,
-                # suppress one more hour on that day so multi-hour day marginals also stay safe.
-                pick_day = (
-                    int(hourly_rows[pick][0]),
-                    str(hourly_rows[pick][2]),
-                    str(hourly_rows[pick][5]),
-                )
-                day_idxs = by_day[pick_day]
-                if len(day_idxs) > 1 and sum(suppressed[i] for i in day_idxs) == 1:
-                    day_cands = [
-                        (int(hourly_rows[i][9]), i)
-                        for i in day_idxs
-                        if int(hourly_rows[i][9]) > 0 and not suppressed[i]
-                    ]
-                    if day_cands:
-                        suppressed[min(day_cands)[1]] = True
+            if not cands:
+                break
+            pick = min(cands)[1]
+            suppressed[pick] = True
+            # Keep multi-hour day marginals safe if the picked hour now leaves n_sup == 1.
+            pick_day = (
+                int(hourly_rows[pick][0]),
+                str(hourly_rows[pick][2]),
+                str(hourly_rows[pick][5]),
+            )
+            day_idxs = by_day[pick_day]
+            if len(day_idxs) > 1 and sum(suppressed[i] for i in day_idxs) == 1:
+                day_cands = [
+                    (int(hourly_rows[i][9]), i)
+                    for i in day_idxs
+                    if int(hourly_rows[i][9]) > 0 and not suppressed[i]
+                ]
+                if day_cands:
+                    suppressed[min(day_cands)[1]] = True
 
     out_rows: list[dict[str, Any]] = []
     for r, is_sup in zip(hourly_rows, suppressed, strict=True):
@@ -289,22 +300,25 @@ def build_fl_evid_hourly_checkins(
             pub_n5m, pub_tot, pub_a7, demo_sup = None, None, None, True
             pub_demos: list[int | None] = [None, None, None, None]
         else:
-            pub_n5m = n_5m
             pub_tot = raw_tot
-            a7_ok = raw_a7 == 0 or (
-                raw_a7 >= min_k and (raw_tot - raw_a7 == 0 or raw_tot - raw_a7 >= min_k)
-            )
-            pub_a7 = raw_a7 if a7_ok else None
-            demo_ok = not any_demo_sup and all(
-                v is not None
-                and (
-                    int(v) == 0
-                    or (int(v) >= min_k and (raw_tot - int(v) == 0 or raw_tot - int(v) >= min_k))
-                )
-                for v in raw_demos
+            pub_a7 = raw_a7
+            demo_ints = [int(v) for v in raw_demos if v is not None]
+            demo_ok = (
+                not any_demo_sup
+                and len(demo_ints) == len(raw_demos)
+                and sum(v >= min_k for v in demo_ints) >= 2
+                and sum(demo_ints) <= raw_tot
+                and not (0 < raw_tot - sum(demo_ints) < min_k)
+                and all(v == 0 or (v >= min_k and raw_tot - v >= min_k) for v in demo_ints)
             )
             demo_sup = not demo_ok
-            pub_demos = [int(v) for v in raw_demos] if demo_ok else [None, None, None, None]
+            pub_demos = demo_ints if demo_ok else [None, None, None, None]
+            is_pigeonhole = n_5m >= 2 and (
+                raw_tot - (n_5m - 1) <= min_k
+                or (raw_a7 > 0 and raw_a7 - (n_5m - 1) <= min_k)
+                or (demo_ok and any(v > 0 and v - (n_5m - 1) <= min_k for v in demo_ints))
+            )
+            pub_n5m = None if is_pigeonhole else n_5m
 
         sq_tot = sqlite_by_cy.get((yr, ccode))
         out_rows.append(
