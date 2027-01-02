@@ -67,6 +67,13 @@ function buildBlankRacesPanel(store: CoreStore, rows: readonly Row[]): DataPanel
   let fromOthers = 0, candidateOnly = 0, suppressed = 0, otherOfficial = 0, inconsistent = 0;
   const otherTopRace: string[] = [];
   const byState = new Map<string, StateCvrAgg>();
+  interface EligibleCvrRow {
+    abbr: string; year: number; geo: string; grain: string; label: string; fips: string;
+    races: number; blank: number; tooMany: number;
+    topName: string; ballots: number | null; noVote: number | null;
+  }
+  const eligible: EligibleCvrRow[] = [];
+  const countyStateYears = new Set<string>();
 
   for (const r of rows) {
     if (str(r.trust_lane) !== 'official') { fromOthers += 1; continue; }
@@ -90,25 +97,37 @@ function buildBlankRacesPanel(store: CoreStore, rows: readonly Row[]): DataPanel
     }
     if (Math.abs(blank + tooMany - uncounted) > 0.5 || uncounted > races) { inconsistent += 1; continue; }
 
-    const label = expandGeoLabel(store, abbr, str(r.canonical_geo_label) || nameOf(store, abbr));
-    const g: StateCvrAgg = byState.get(abbr) ?? {
-      abbr, records: 0, years: new Set(), places: new Set(),
-      onlyLabel: label, onlyFips: str(r.county_fips_2022), onlyGrain: str(r.geo_grain),
+    const grain = str(r.geo_grain).toLowerCase();
+    if (grain === 'county') countyStateYears.add(`${abbr}:${year}`);
+    eligible.push({
+      abbr, year, geo, grain,
+      label: expandGeoLabel(store, abbr, str(r.canonical_geo_label) || nameOf(store, abbr)),
+      fips: str(r.county_fips_2022), races, blank, tooMany,
+      topName: str(r.top_contest_name),
+      ballots: cleanNumeric(r.top_contest_ballots_evaluated),
+      noVote: cleanNumeric(r.top_contest_residual_votes),
+    });
+  }
+
+  // Prevent double-counting if both `state` and `county` summary rows exist for the same (State_Abbr, Year).
+  for (const r of eligible) {
+    if (r.grain === 'state' && countyStateYears.has(`${r.abbr}:${r.year}`)) continue;
+    const g: StateCvrAgg = byState.get(r.abbr) ?? {
+      abbr: r.abbr, records: 0, years: new Set(), places: new Set(),
+      onlyLabel: r.label, onlyFips: r.fips, onlyGrain: r.grain,
       races: 0, blank: 0, tooMany: 0, president: null,
     };
-    g.records += 1; g.years.add(year); g.places.add(geo);
-    g.races += races; g.blank += blank; g.tooMany += tooMany;
+    g.records += 1; g.years.add(r.year); g.places.add(r.geo);
+    g.races += r.races; g.blank += r.blank; g.tooMany += r.tooMany;
 
     // The table has the votes of one race for each place: the one on the most ballots.
-    const topName = str(r.top_contest_name);
-    const ballots = cleanNumeric(r.top_contest_ballots_evaluated), noVote = cleanNumeric(r.top_contest_residual_votes);
-    if (topName && !isPresidentialRace(topName)) otherTopRace.push(`${label} (${year})`);
-    else if (topName && ballots !== null && noVote !== null && noVote <= ballots) {
+    if (r.topName && !isPresidentialRace(r.topName)) otherTopRace.push(`${r.label} (${r.year})`);
+    else if (r.topName && r.ballots !== null && r.noVote !== null && r.noVote <= r.ballots) {
       g.president ??= { ballots: 0, uncounted: 0, hidden: false };
-      if (isSmall(noVote) || ballots < K_SUPPRESSION_THRESHOLD || isSmall(ballots - noVote)) g.president.hidden = true;
-      else { g.president.ballots += ballots; g.president.uncounted += noVote; }
+      if (isSmall(r.noVote) || r.ballots < K_SUPPRESSION_THRESHOLD || isSmall(r.ballots - r.noVote)) g.president.hidden = true;
+      else { g.president.ballots += r.ballots; g.president.uncounted += r.noVote; }
     }
-    byState.set(abbr, g);
+    byState.set(r.abbr, g);
   }
 
   const states = [...byState.values()].sort((a, b) => b.races - a.races || a.abbr.localeCompare(b.abbr));

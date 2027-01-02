@@ -232,8 +232,8 @@ export async function mailSqueezePanel(
   if (lawYear === null) return [];
 
   const { spmYear, byFips: spmByFips } = selectSpmScores(spmRows, lawYear);
-  const funnelLateByFips = extractUsableFunnelLateCounts(funnelRows, lawYear);
   const histYear = store.latestYear;
+  const funnelLateByFips = extractUsableFunnelLateCounts(funnelRows, histYear);
   const contradicted = contradictedMailFips(store, histYear);
 
   let compared = 0;
@@ -242,7 +242,7 @@ export async function mailSqueezePanel(
   let bothExcluded = 0;
   let unknownExposureOrLaw = 0;
   const triple: MailSqueezeCounty[] = [];
-  const closer: LateCount[] = [];
+  const closer: Array<{ stateAbbr: string; hist: LateCount }> = [];
 
   for (const r of rtoRows) {
     const abbr = str(r.State_Abbr).toUpperCase();
@@ -268,7 +268,7 @@ export async function mailSqueezePanel(
     if (rules.deadlineKind !== 'strict_receipt' || rules.cureKind !== 'no_cure') continue;
     const hist = surveyLateCount(store, histYear, fips, contradicted);
     if (!isMajority) {
-      if (hist) closer.push(hist);
+      if (hist) closer.push({ stateAbbr: abbr, hist });
       continue;
     }
 
@@ -292,9 +292,11 @@ export async function mailSqueezePanel(
   if (triple.length === 0) return [];
 
   const tripleStates = [...new Set(triple.map((c) => c.stateAbbr))].sort();
+  const tripleStateSet = new Set(tripleStates);
+  const nearList = closer.filter((c) => tripleStateSet.has(c.stateAbbr));
   const criticalCount = triple.filter((c) => c.tier === 'critical').length;
   const withLate = triple.filter((c) => c.hist !== null);
-  const [here, near] = [addUp(withLate.map((c) => c.hist!)), addUp(closer)];
+  const [here, near] = [addUp(withLate.map((c) => c.hist!)), addUp(nearList.map((c) => c.hist))];
   const noNumberStates = tripleStates
     .filter((abbr) => !withLate.some((c) => c.stateAbbr === abbr))
     .map((abbr) => store.statesByAbbr.get(abbr)?.name ?? abbr);
@@ -311,7 +313,7 @@ export async function mailSqueezePanel(
           : 'by the first three digits of the ZIP code';
   const shown = [...triple]
     .sort((a, b) =>
-      (b.hist?.late ?? -1) - (a.hist?.late ?? -1) ||
+      (b.hist?.late ?? b.funnelFallback?.late ?? -1) - (a.hist?.late ?? a.funnelFallback?.late ?? -1) ||
       (b.spm?.avgDays ?? -1) - (a.spm?.avgDays ?? -1) ||
       b.rtoShare - a.rtoShare || a.fips.localeCompare(b.fips),
     )
@@ -322,7 +324,7 @@ export async function mailSqueezePanel(
       ? `The table has ${shown.length} of the ${fmtInt(triple.length)} counties${withLate.length > 0 ? `, those with the most ballots rejected as late in ${histYear}` : ''}.`
       : '',
     here.returned > 0
-      ? `Rejected as late in ${histYear}: ${fmtInt(here.late)} of ${fmtInt(here.returned)} returned ballots in ${countOf(withLate.length, 'county', 'counties')} with usable numbers${near.returned > 0 ? `, and ${fmtInt(near.late)} of ${fmtInt(near.returned)} in ${countOf(closer.length, 'county', 'counties')} closer to a plant` : ''}.`
+      ? `Rejected as late in ${histYear}: ${fmtInt(here.late)} of ${fmtInt(here.returned)} returned ballots in ${countOf(withLate.length, 'county', 'counties')} with usable numbers${near.returned > 0 ? `, and ${fmtInt(near.late)} of ${fmtInt(near.returned)} in ${countOf(nearList.length, 'county', 'counties')} closer to a plant` : ''}.`
       : '',
     noNumberStates.length > 0 ? `${joinWords(noNumberStates)} ${noNumberStates.length === 1 ? 'has' : 'have'} no usable number of late ballots for ${histYear}.` : '',
     `Of the ${countOf(compared, 'county', 'counties')} compared, ${fmtInt(postmarkExcluded)} ${postmarkExcluded === 1 ? 'is' : 'are'} in states that also count ballots mailed in time that come later, and ${fmtInt(cureExcluded)} in states that let voters fix a mistake${bothExcluded > 0 ? ` (${fmtInt(bothExcluded)} in both)` : ''}.`,
@@ -353,7 +355,7 @@ export async function mailSqueezePanel(
         const lateCell = c.hist !== null
           ? { text: `${fmtInt(c.hist.late)} of ${fmtInt(c.hist.returned)} (${fmtLatePct(c.hist.late, c.hist.returned)})`, sort: c.hist.late }
           : c.funnelFallback !== null
-            ? { text: `${fmtInt(c.funnelFallback.late)} of ${fmtInt(c.funnelFallback.returned)} (${fmtLatePct(c.funnelFallback.late, c.funnelFallback.returned)}, ${c.funnelFallback.year} file)`, missing: true as const }
+            ? { text: `${fmtInt(c.funnelFallback.late)} of ${fmtInt(c.funnelFallback.returned)} (${fmtLatePct(c.funnelFallback.late, c.funnelFallback.returned)}, ${c.funnelFallback.year} state file)`, sort: c.funnelFallback.late }
             : { text: 'No usable number', missing: true as const };
         return [
           { text: `${c.name}, ${c.stateAbbr}`, to: countyPath(c.stateAbbr, c.fips) },

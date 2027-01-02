@@ -62,3 +62,38 @@ test('dots of small shares say how small, and nothing is cut off at the right ed
   assert.deepEqual(labels([0.031, 0.045]), ['3.1% start', '4.5% middle']);
   assert.deepEqual(labels([0.88, 0.0003]), ['88% start', 'under 1% end']);
 });
+
+test('non-finite point values never poison highest or SVG coordinates, and wide under-1% labels expand spacing (#354)', () => {
+  const nanLines: TrendLine[] = [
+    {
+      label: 'Series A',
+      points: [
+        { year: 2020, value: 0.42, detail: 'valid' },
+        { year: 2022, value: Number.NaN, detail: 'bad' },
+        { year: 2024, value: Number.POSITIVE_INFINITY, detail: 'overflow' },
+      ],
+    },
+  ];
+  const nanHtml = renderToStaticMarkup(
+    <TrendChart lines={nanLines} reference={{ label: 'Bad ref', value: Number.NaN }} years={[2020, 2022, 2024]} label="Resilience" showTable={true} />,
+  );
+  assert.doesNotMatch(nanHtml, /NaN|Infinity/);
+  assert.match(nanHtml, /42%/);
+  assert.match(nanHtml, /No usable number/);
+
+  // 10 points where highest is 88% ("88%", 3 chars) and last is 0.0003 ("under 1%", 8 chars):
+  // labelWidth must use maxChars=8 (71.5px -> 715px > 606px plotWidth -> every 2nd label), never colliding horizontally.
+  const mixedValues = [0.88, 0.87, 0.86, 0.85, 0.84, 0.83, 0.82, 0.81, 0.8, 0.0003];
+  const mixedYears = mixedValues.map((_, i) => 2006 + 2 * i);
+  const mixedHtml = renderToStaticMarkup(
+    <TrendChart
+      lines={[{ label: 'Mixed', points: mixedValues.map((value, i) => ({ year: mixedYears[i]!, value, detail: 'test' })) }]}
+      years={mixedYears}
+      label="Mixed width"
+      showTable={false}
+    />,
+  );
+  const renderedLabels = [...mixedHtml.matchAll(/text-anchor="(\w+)" font-size="12.5"[^>]*>([^<]+)</g)].map((m) => m[2]);
+  assert.equal(renderedLabels.length, 5);
+  assert.equal(renderedLabels.at(-1), 'under 1%');
+});

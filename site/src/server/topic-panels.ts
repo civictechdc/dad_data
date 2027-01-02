@@ -264,32 +264,61 @@ function emptyMailCounts(): MailCounts {
   };
 }
 
+const FUNNEL_STAGE_ARRIVAL_KEYS = [
+  'stage_1_requested', 'stage_2_issued', 'stage_3_mailed', 'stage_4_returned',
+  'stage_5_flagged_defect', 'stage_6_cured_or_substituted', 'stage_6a_cured_accepted',
+  'stage_6b_substituted_in_person', 'stage_7_counted', 'stage_8_rejected_total',
+  'arrival_share_by_t7', 'arrival_share_by_t3', 'arrival_share_by_t1',
+  'arrival_share_by_t0', 'arrival_share_post_t0',
+] as const;
+
 function addFunnelRow(target: MailCounts, r: Row): void {
+  const fips = str(r.county_fips_2022);
+  if (fips) target.counties.add(fips);
+  const rawIdOk = r.funnel_identity_ok;
+  const idOk = boolVal(rawIdOk);
+  if (idOk === false || (idOk === null && rawIdOk !== null && rawIdOk !== undefined && str(rawIdOk) !== '')) {
+    target.badIdentity += 1;
+    return;
+  }
   const returned = cleanNumeric(r.stage_4_returned, { allowNegative: true });
   const counted = cleanNumeric(r.stage_7_counted, { allowNegative: true });
   const rej = cleanNumeric(r.stage_8_rejected_total, { allowNegative: true });
+  if (idOk === null) {
+    const hasAnyCount = FUNNEL_STAGE_ARRIVAL_KEYS.some((k) => {
+      const v = r[k];
+      return v !== null && v !== undefined && str(v) !== '';
+    });
+    if (hasAnyCount) {
+      target.badIdentity += 1;
+      return;
+    }
+    if (returnedBlankIsHidden(r)) target.hiddenReturned = true;
+    else target.missingReturned = true;
+    target.missingCounted = true;
+    if (rejectedBlankIsHidden(r, null)) target.hiddenRejected = true;
+    else target.missingRejected = true;
+    return;
+  }
   const invalid =
-    boolVal(r.funnel_identity_ok) !== true ||
     (returned !== null && returned < 0) ||
     (counted !== null && counted < 0) ||
     (rej !== null && rej < 0) ||
     (returned !== null && (counted ?? 0) + (rej ?? 0) > returned);
   if (invalid) {
     target.badIdentity += 1;
-  } else {
-    if (returned === null) {
-      if (returnedBlankIsHidden(r)) target.hiddenReturned = true;
-      else target.missingReturned = true;
-    } else target.returned += returned;
-    if (counted === null) target.missingCounted = true;
-    else target.counted += counted;
-    if (rej === null) {
-      if (rejectedBlankIsHidden(r, returned)) target.hiddenRejected = true;
-      else target.missingRejected = true;
-    } else target.rejected += rej;
+    return;
   }
-  const fips = str(r.county_fips_2022);
-  if (fips) target.counties.add(fips);
+  if (returned === null) {
+    if (returnedBlankIsHidden(r)) target.hiddenReturned = true;
+    else target.missingReturned = true;
+  } else target.returned += returned;
+  if (counted === null) target.missingCounted = true;
+  else target.counted += counted;
+  if (rej === null) {
+    if (rejectedBlankIsHidden(r, returned)) target.hiddenRejected = true;
+    else target.missingRejected = true;
+  } else target.rejected += rej;
 }
 
 function isBadStateTotal(t: Row): boolean {

@@ -233,3 +233,40 @@ test('empty top_contest_name is omitted from otherTopRace, long lists cap at 4, 
   assert.equal(twoSheetRow[5]!.text, '2 (1 town)');
   assert.match(scannerPanel.note ?? '', /All the towns with two sheets or two languages are in Kent County and Providence County, so we can't tell/);
 });
+
+test('per-(State_Abbr, Year) grain overlap guard keeps county rows over overlapping state rollups without double-counting (V5-11-M4)', async () => {
+  const rows: Row[] = [
+    // Overlapping state + county rows for CO 2024: county rows must win, state row must NOT double-count.
+    cvrRow({
+      Year: 2024, State_Abbr: 'CO', geo_code: 'STATE:CO', geo_grain: 'state', county_fips_2022: null,
+      canonical_geo_label: 'Colorado (Statewide)',
+      all_contests_ballot_evaluations: 2_000_000, all_contests_undervotes: 400_000,
+      all_contests_overvotes: 4000, all_contests_residual_votes: 404_000,
+      top_contest_ballots_evaluated: 200_000, top_contest_residual_votes: 10_000,
+    }),
+    cvrRow({
+      Year: 2024, State_Abbr: 'CO', geo_code: '08041', geo_grain: 'county', county_fips_2022: '08041',
+      canonical_geo_label: 'El Paso County, CO',
+      all_contests_ballot_evaluations: 1_000_000, all_contests_undervotes: 100_000,
+      all_contests_overvotes: 1000, all_contests_residual_votes: 101_000,
+      top_contest_ballots_evaluated: 100_000, top_contest_residual_votes: 1000,
+    }),
+    // State-only row for AK 2024 (no county rows exist for AK:2024) must still be kept.
+    cvrRow({
+      Year: 2024, State_Abbr: 'AK', geo_code: 'STATE:AK', geo_grain: 'state', county_fips_2022: null,
+      canonical_geo_label: 'Alaska (Statewide)',
+      all_contests_ballot_evaluations: 1_000_000, all_contests_undervotes: 50_000,
+      all_contests_overvotes: 500, all_contests_residual_votes: 50_500,
+      top_contest_ballots_evaluated: 100_000, top_contest_residual_votes: 2000,
+    }),
+  ];
+  const [panel] = await residualCvrScannersPanels(makeStore(), makeLoader({ 'cvr-county-forensics-summary': rows }));
+  assert.ok(panel?.table);
+  // Total records = 2 (CO county + AK state), NOT 3; blank rate = (100k + 50k) / 2M = 7.5%, NOT polluted by 400k state row.
+  assert.match(panel.text, /^In 2 sets of ballot records from 2 states, voters left 7\.5% of the races on their ballots blank\./);
+  assert.match(panel.text, /In the race for president, blanks and too many marks together were 1\.5%\./);
+  const byPlace = new Map(panel.table.rows.map((r) => [r[0]!.text, r]));
+  assert.equal(byPlace.get('El Paso County, Colorado')![1]!.text, '10.0%');
+  assert.equal(byPlace.get('El Paso County, Colorado')![3]!.text, '1.0%');
+  assert.equal(byPlace.get('Alaska (statewide)')![1]!.text, '5.0%');
+});

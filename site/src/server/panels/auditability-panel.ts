@@ -265,45 +265,94 @@ function reportsCheckedCell(scope: string, count: number): PanelCell {
   return { text: 'Statewide', sort: count };
 }
 
+const GA_COUNTY_COUNT = 159;
+const GA_COMPLETE_SHARE = 0.95;
+
+interface GaScopeAgg {
+  contest: string;
+  scope: string;
+  places: Set<string>;
+  batches: number;
+  original: number;
+  audit: number;
+  absDiff: number;
+  netDiff: number;
+  allNet: boolean;
+  ballotsOrig: number;
+  hasBallotsOrig: boolean;
+}
+
+function isCompleteSubScope(sub: GaScopeAgg, statewide: GaScopeAgg): boolean {
+  if (sub.places.size < GA_COUNTY_COUNT) return false;
+  if (statewide.original > 0 && sub.original < statewide.original * GA_COMPLETE_SHARE) return false;
+  if (statewide.hasBallotsOrig && sub.hasBallotsOrig && statewide.ballotsOrig > 0 && sub.ballotsOrig < statewide.ballotsOrig * GA_COMPLETE_SHARE) {
+    return false;
+  }
+  if (statewide.batches > 0 && sub.batches > 0 && sub.batches < statewide.batches * GA_COMPLETE_SHARE) return false;
+  return true;
+}
+
 function buildGaRlaPanel(gaRows: Row[]): DataPanel | null {
-  const valid = gaRows.filter((r) =>
-    str(r.State_Abbr).toUpperCase() === 'GA' && cleanNumeric(r.Year) !== null &&
-    str(r.contest_name).length > 0 && str(r.report_scope).toLowerCase() in SCOPE_RANK &&
-    cleanNumeric(r.sum_original) !== null && cleanNumeric(r.sum_audit) !== null && cleanNumeric(r.abs_diff) !== null,
-  );
+  const valid = gaRows.filter((r) => {
+    if (str(r.State_Abbr).toUpperCase() !== 'GA' || cleanNumeric(r.Year) === null) return false;
+    if (str(r.contest_name).length === 0 || !(str(r.report_scope).toLowerCase() in SCOPE_RANK)) return false;
+    const orig = cleanNumeric(r.sum_original);
+    const audit = cleanNumeric(r.sum_audit);
+    const absDiff = cleanNumeric(r.abs_diff);
+    if (orig === null || audit === null || absDiff === null) return false;
+    const net = cleanNumeric(r.net_diff, { allowNegative: true });
+    if (net !== null && absDiff < Math.abs(net)) return false;
+    if (absDiff < Math.abs(audit - orig)) return false;
+    return true;
+  });
   if (valid.length === 0) return null;
   const latestYear = Math.max(...valid.map((r) => cleanNumeric(r.Year)!));
   const yearRows = valid.filter((r) => cleanNumeric(r.Year) === latestYear);
-  // Pick one disjoint scope per contest (county > jurisdiction > statewide) so votes never double-count.
-  const bestScope = new Map<string, string>();
-  for (const r of yearRows) {
-    const [contest, scope] = [str(r.contest_name), str(r.report_scope).toLowerCase()];
-    const cur = bestScope.get(contest);
-    if (!cur || SCOPE_RANK[scope]! < SCOPE_RANK[cur]!) bestScope.set(contest, scope);
-  }
-  const byContest = new Map<string, { contest: string; scope: string; places: Set<string>; original: number; audit: number; absDiff: number; netDiff: number; allNet: boolean }>();
+  const byContestScope = new Map<string, Map<string, GaScopeAgg>>();
   let hasBallotsCast = false;
   for (const r of yearRows) {
     const [contest, scope] = [str(r.contest_name), str(r.report_scope).toLowerCase()];
-    if (scope !== bestScope.get(contest)) continue;
-    const agg = byContest.get(contest) ?? { contest, scope, places: new Set<string>(), original: 0, audit: 0, absDiff: 0, netDiff: 0, allNet: true };
+    const scopes = byContestScope.get(contest) ?? new Map<string, GaScopeAgg>();
+    const agg = scopes.get(scope) ?? {
+      contest, scope, places: new Set<string>(), batches: 0,
+      original: 0, audit: 0, absDiff: 0, netDiff: 0, allNet: true, ballotsOrig: 0, hasBallotsOrig: false,
+    };
     const placeKey = str(r.county_fips_2022) || str(r.geo_code);
     if (placeKey) agg.places.add(placeKey);
+    agg.batches += cleanNumeric(r.n_batches) ?? 0;
     agg.original += cleanNumeric(r.sum_original) ?? 0;
     agg.audit += cleanNumeric(r.sum_audit) ?? 0;
     agg.absDiff += cleanNumeric(r.abs_diff) ?? 0;
     const net = cleanNumeric(r.net_diff, { allowNegative: true });
     if (net === null) agg.allNet = false;
     else agg.netDiff += net;
-    if (cleanNumeric(r.ballots_cast_original) !== null || cleanNumeric(r.ballots_cast_audit) !== null) hasBallotsCast = true;
-    byContest.set(contest, agg);
+    const ballotsOrig = cleanNumeric(r.ballots_cast_original);
+    if (ballotsOrig !== null) {
+      agg.ballotsOrig += ballotsOrig;
+      agg.hasBallotsOrig = true;
+      hasBallotsCast = true;
+    } else if (cleanNumeric(r.ballots_cast_audit) !== null) {
+      hasBallotsCast = true;
+    }
+    scopes.set(scope, agg);
+    byContestScope.set(contest, scopes);
   }
-  const contests = [...byContest.values()].sort((a, b) => b.original - a.original || a.contest.localeCompare(b.contest));
+  // Prefer complete county/jurisdiction reports over statewide; fall back to statewide when sub-scope is partial.
+  const contests = [...byContestScope.values()]
+    .map((scopes) => {
+      const statewide = scopes.get('statewide');
+      const finer = [scopes.get('county'), scopes.get('jurisdiction')].filter((s): s is GaScopeAgg => s !== undefined);
+      if (statewide) {
+        return finer.find((sub) => isCompleteSubScope(sub, statewide)) ?? statewide;
+      }
+      return finer[0]!;
+    })
+    .sort((a, b) => b.original - a.original || a.contest.localeCompare(b.contest));
   if (contests.length === 0) return null;
   const shown = contests.slice(0, MAX_ROWS);
   const agreed = contests.filter((c) => c.absDiff === 0).length;
   const notes = [
-    'Each contest is counted at one reporting level (county reports first, then jurisdiction or statewide) so no votes are counted twice.',
+    'Each contest is counted at one reporting level (complete county reports when all 159 counties are present, otherwise statewide or jurisdiction) so no votes are counted twice.',
     hasBallotsCast ? 'Ballots-cast counts are kept separate from candidate vote totals.' : '',
     contests.length > MAX_ROWS ? `Showing the ${MAX_ROWS} largest contests by original votes. Open the full table for all ${n(contests.length)}.` : '',
   ].filter(Boolean);
