@@ -372,3 +372,134 @@ def test_town_votes_rule_fails_closed_without_town_vote_states() -> None:
     assert any(tbl == "survey_town_votes" for tbl, _ in with_ri)
     assert len(no_town) == 27 and sum(len(r) for _, r in no_town) == 36
     assert len(with_ri) == 28 and sum(len(r) for _, r in with_ri) == 37
+
+
+def test_state_files_rule_gated_by_state_file_states() -> None:
+    """P0 #1: `survey_state_files` only activates when at least one of the 14 state-file states is loaded."""
+    from scripts.survey_check_engine import STATE_FILE_STATES, active_detection_rules
+
+    assert STATE_FILE_STATES == frozenset(
+        {"AL", "CA", "CO", "CT", "ID", "IN", "MD", "MN", "NC", "NE", "NJ", "TX", "UT", "WA"}
+    )
+    ri_only = active_detection_rules({"RI"}, include_external=True)
+    assert all(tbl != "survey_state_files" for tbl, _ in ri_only)
+    assert any(tbl == "survey_town_votes" for tbl, _ in ri_only)
+    assert len(ri_only) == 27 and sum(len(r) for _, r in ri_only) == 36
+
+    non_ext_states = active_detection_rules({"OH", "PA"}, include_external=True)
+    assert all(tbl not in {"survey_state_files", "survey_town_votes"} for tbl, _ in non_ext_states)
+    assert len(non_ext_states) == 26 and sum(len(r) for _, r in non_ext_states) == 35
+
+
+def _build_single_state_ri_db(con: Any, *, populate_ri_votes: bool) -> None:
+    """Construct an offline RI-only synthetic EAVS database (no `STATE_FILE_STATES` tables)."""
+    from scripts.survey_check_engine import build_synthetic_eavs_db
+
+    build_synthetic_eavs_db(con, seed=20270101)
+    for tbl in ("survey_numbers", "survey_numbers_clean", "survey_place_codes"):
+        con.execute(f"DELETE FROM {tbl} WHERE split_part(eavs_row_id, '|', 2) != 'AL'")
+        con.execute(f"UPDATE {tbl} SET eavs_row_id = replace(eavs_row_id, '|AL|', '|RI|')")
+    for tbl in (
+        "survey_spine",
+        "counties",
+        "census_places",
+        "presidential_votes",
+        "midterm_votes",
+        "uf_vep_turnout",
+    ):
+        con.execute(f"DELETE FROM {tbl} WHERE \"State_Abbr\" != 'AL'")
+        con.execute(f"UPDATE {tbl} SET \"State_Abbr\" = 'RI'")
+    con.execute("UPDATE survey_spine SET eavs_row_id = replace(eavs_row_id, '|AL|', '|RI|')")
+
+    con.execute(
+        'CREATE TABLE ri_votes_by_town ("Year" BIGINT, town_name VARCHAR, votes BIGINT, '
+        "election_day_votes BIGINT, early_votes BIGINT, mail_votes BIGINT)"
+    )
+    con.execute(
+        'CREATE TABLE town_votes_2022 ("State_Abbr" VARCHAR, town_fips VARCHAR, votes BIGINT, blank_votes BIGINT)'
+    )
+    con.execute(
+        'CREATE TABLE medsl_2024_official_precinct ("State_Abbr" VARCHAR, jurisdiction_fips VARCHAR, votes BIGINT)'
+    )
+    if populate_ri_votes:
+        con.execute(
+            """
+            INSERT INTO ri_votes_by_town
+            SELECT CAST(split_part(eavs_row_id, '|', 1) AS BIGINT) AS "Year",
+              upper(split_part(eavs_row_id, '|', 4)) AS town_name,
+              CAST(max(CASE WHEN question = 'turnout_tot' THEN number END) AS BIGINT) AS votes,
+              CAST(max(CASE WHEN question = 'turnout_ed' THEN number END) AS BIGINT) AS election_day_votes,
+              CAST(max(CASE WHEN question = 'turnout_ev' THEN number END) AS BIGINT) AS early_votes,
+              CAST(max(CASE WHEN question = 'turnout_mail' THEN number END) AS BIGINT) AS mail_votes
+            FROM survey_numbers
+            GROUP BY 1, 2
+            """
+        )
+
+
+def test_single_state_ri_gates_state_files_and_witnesses_town_votes() -> None:
+    """RI-only positive control passes with `survey_state_files` gated off; empty `ri_votes_by_town` fails closed."""
+    import pytest
+
+    from scripts.survey_check_engine import open_bounded_duckdb, run_real_survey_checks
+
+    con = open_bounded_duckdb()
+    try:
+        _build_single_state_ri_db(con, populate_ri_votes=True)
+        _, rule_tables, rules_checked = run_real_survey_checks(con, include_external=True)
+        assert rule_tables == 27
+        assert rules_checked == 36
+    finally:
+        con.close()
+
+    con_empty = open_bounded_duckdb()
+    try:
+        _build_single_state_ri_db(con_empty, populate_ri_votes=False)
+        with pytest.raises(
+            RuntimeError, match=r"Vacuous check table survey_town_votes: evaluated 0 rows"
+        ):
+            run_real_survey_checks(con_empty, include_external=True)
+    finally:
+        con_empty.close()
+
+
+def test_vacuous_base_inputs_and_touched_states_fail_closed() -> None:
+    """Planted 0-row base inputs and empty/unmatched `touched_states` fail closed."""
+    import pytest
+
+    from scripts.survey_check_engine import (
+        build_synthetic_eavs_db,
+        open_bounded_duckdb,
+        run_real_survey_checks,
+    )
+
+    for empty_tbl, expected_vacuous in (
+        ("survey_numbers", "survey_numbers"),
+        ("survey_spine", "survey_counts"),
+        ("survey_place_codes", "survey_place_codes"),
+    ):
+        con = open_bounded_duckdb()
+        try:
+            build_synthetic_eavs_db(con, seed=20270101)
+            con.execute(f"DELETE FROM {empty_tbl}")
+            with pytest.raises(
+                RuntimeError, match=rf"Vacuous input table {expected_vacuous}: 0 rows"
+            ):
+                run_real_survey_checks(con, include_external=False)
+        finally:
+            con.close()
+
+    con = open_bounded_duckdb()
+    try:
+        build_synthetic_eavs_db(con, seed=20270101)
+        for bad_states in (set(), {"ZZ"}):
+            with pytest.raises(RuntimeError, match=r"Vacuous touched_states.*matched 0 loaded"):
+                run_real_survey_checks(con, include_external=False, touched_states=bad_states)
+
+        _, rule_tables, rules_checked = run_real_survey_checks(
+            con, include_external=False, touched_states={"OH"}
+        )
+        assert rule_tables == 26
+        assert rules_checked == 35
+    finally:
+        con.close()
