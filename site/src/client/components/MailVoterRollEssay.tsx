@@ -443,7 +443,7 @@ export function EricEssayAct2({ input }: EricEssayAct2Props) {
         <h2 id={id} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">{model.heading}</h2>
         <p data-lead-insight="voter-roll-essay-act2" className={lead} aria-live="polite" aria-atomic="true">{model.leadInsight}</p>
         {model.excludedExitStates.length > 0 && (
-          <p className={detail}>We lack comparable notice counts for both years in {model.excludedExitStates.join(', ')}.</p>
+          <p className={detail}>We lack comparable notice counts for both years in {joinWords(model.excludedExitStates)}.</p>
         )}
       </header>
       {input.rows.some(r => r.stateAbbr === 'OH') && (

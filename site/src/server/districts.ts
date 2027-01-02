@@ -456,7 +456,7 @@ export async function buildDistrictDetail(
           ? `${pct(value)} of ${m.said}. ${kind === 'whole' ? 'The district is the whole state' : `No ${place} here is split`}, so this is a count, not an estimate. ${partial}`.trim()
           : value !== null
             ? `About ${pct(value)} of ${m.said}.${same ? '' : ` It could be ${between}.`}`
-            : `${capitalize(between)} of ${m.said}. ${noSplits ? `We have no full count from some ${places} here` : `Some ${places} here are split between districts`}, so we can't say it more closely.`,
+            : `${capitalize(between)} of ${m.said}. ${noSplits ? `We have no full count from some ${places} here` : (now[0]?.counties === 1 ? `The ${place} here is split between districts` : `Some ${places} here are split between districts`)}, so we can't say it more closely.`,
     };
   });
 

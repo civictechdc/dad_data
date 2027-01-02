@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type CountyOption } from '../api';
+import { joinWords } from '../../server/narrative';
 import { TERRITORIES, TOPICS } from '../../server/topics';
 import { isWithinState } from '../../within-state';
 import { CompareTable, onOneBasis, sortMeasures, type Group, type Place } from '../components/CompareTable';
@@ -180,7 +181,7 @@ export function ComparePage() {
 
         <section aria-labelledby="pick-heading" className="dd-card p-5">
           <h2 id="pick-heading" ref={heading} tabIndex={-1} className="font-serif text-[20px] font-semibold m-0 mb-3">
-            {places.length > 0 && <span className="sr-only">Now comparing {places.map((p) => p.name).join(', ')}. </span>}
+            {places.length > 0 && <span className="sr-only">Now comparing {joinWords(places.map((p) => p.name))}. </span>}
             {isFull ? `That's all ${MAX_PLACES}. Remove one to add another.` : 'Add a place'}
           </h2>
           {!isFull && (
