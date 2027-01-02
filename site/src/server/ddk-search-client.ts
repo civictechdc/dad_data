@@ -2,6 +2,10 @@
 // and bounded graph neighbor queries with fail-open fallback to the static search index.
 
 import { DDK_CATALOG_ID, DDK_VIEWER_ORIGIN } from './catalog.js';
+import {
+  evaluateFacetCohortGuard,
+  sanitizeCohortSearchResponse,
+} from './k11-facet-cohort-guard.js';
 import type { SearchResponse } from './types.js';
 
 export const DDK_SEARCH_SCHEMA_VERSION = 'ddk-search-graph-v2';
@@ -680,6 +684,15 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     });
 
     if (!enabled) return baseFallback('disabled', false);
+    const guard = evaluateFacetCohortGuard({
+      dataset: req.dataset,
+      query: req.query,
+      filters: req.filters,
+      dateRange: req.dateRange,
+      matching: req.matching,
+      page: req.page,
+    });
+    if (!guard.allowed) return baseFallback(guard.reason, false, guard.status);
     const query = req.query.trim();
     if (!query) return baseFallback('empty_query', false);
     if (query.length > MAX_QUERY_LENGTH) return baseFallback('query_too_long', false);
@@ -734,10 +747,11 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     }
 
     if (!resp.ok) return baseFallback(resp.reason, true, resp.status);
-    const rawItems = Array.isArray(resp.data.results)
-      ? resp.data.results
-      : Array.isArray(resp.data.rows)
-        ? resp.data.rows
+    const safeData = sanitizeCohortSearchResponse(resp.data, req.dataset);
+    const rawItems = Array.isArray(safeData.results)
+      ? safeData.results
+      : Array.isArray(safeData.rows)
+        ? safeData.rows
         : null;
     if (rawItems === null) return baseFallback('invalid_results_field', true);
     const rows: DdkSearchRowHit[] = [];

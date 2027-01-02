@@ -8,6 +8,19 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from ._k11_geo_sliver import (
+    GeoSliverAuditResult,
+    GeoSliverWitness,
+    audit_cross_table_geo_slivers,
+    format_sliver_witness,
+)
+from ._k11_maxflow_2d import (
+    CellBoundCertificate,
+    MaxFlow2DAuditResult,
+    audit_2d_maxflow_disclosure,
+    audit_2d_table_maxflow_disclosure,
+    solve_2d_suppression_bounds,
+)
 from ._k11_strata_margins import (
     _check_county_t0_total_margin_slack,
     _check_grouped_base_counts,
@@ -97,13 +110,22 @@ _OPAQUE_SUPPRESSION_REASONS: frozenset[str] = frozenset(
     {"k11_suppressed", "birdie_kill_gate_tripped"}
 )
 __all__ = [
+    "CellBoundCertificate",
     "DEFAULT_K11_THRESHOLD",
+    "GeoSliverAuditResult",
+    "GeoSliverWitness",
     "MAX_RELATIONAL_AUDIT_ROWS",
+    "MaxFlow2DAuditResult",
     "RETURNED_DENOM_UNION_METRICS",
     "SHARED_REJECTION_BREAKDOWN_METRICS",
+    "audit_2d_maxflow_disclosure",
+    "audit_2d_table_maxflow_disclosure",
+    "audit_cross_table_geo_slivers",
     "check_birdie_sibling_nc_race",
     "check_flagged_suppression_margins",
     "check_grouped_disclosure",
+    "format_sliver_witness",
+    "solve_2d_suppression_bounds",
 ]
 
 

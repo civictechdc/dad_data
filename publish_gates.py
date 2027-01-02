@@ -17,9 +17,13 @@ import pyarrow.parquet as pq
 
 from answers_io import file_sha256
 from tools.r2_silver_intake.r2_silver_intake.k11_strata import (
+    DEFAULT_K11_THRESHOLD,
+    audit_2d_table_maxflow_disclosure,
+    audit_cross_table_geo_slivers,
     check_birdie_sibling_nc_race,
     check_flagged_suppression_margins,
     check_grouped_disclosure,
+    format_sliver_witness,
 )
 from tools.r2_silver_intake.r2_silver_intake.k11_wide_gate import (
     check_wide_k11_disclosure,
@@ -547,3 +551,63 @@ def check_survey_freshness(
         elif table.stat().st_mtime_ns < record_mtime_ns:
             issues.append(f"{name} is older than {record.name} (stale parquet from an earlier run)")
     return issues
+
+
+def check_2d_maxflow_disclosure(
+    table_or_pf: Any,
+    *,
+    name: str,
+    row_col: str,
+    col_col: str,
+    value_col: str,
+    flag_cols: tuple[str, ...] = (),
+    row_totals: Mapping[Any, int] | None = None,
+    col_totals: Mapping[Any, int] | None = None,
+    k_min: int = DEFAULT_K11_THRESHOLD,
+    positive_hidden: bool = True,
+    require_marginals: bool = False,
+) -> None:
+    """Fail closed if 2D Dinic max-flow bounds expose any cell in ``[1, k_min]``."""
+    res = audit_2d_table_maxflow_disclosure(
+        table_or_pf,
+        row_col=row_col,
+        col_col=col_col,
+        value_col=value_col,
+        flag_cols=flag_cols,
+        row_totals=row_totals,
+        col_totals=col_totals,
+        k_min=k_min,
+        positive_hidden=positive_hidden,
+        require_marginals=require_marginals,
+    )
+    if res.ok:
+        return
+    cert = ""
+    if res.violations:
+        v = res.violations[0]
+        cert = (
+            f" cell=({v.row_key!r},{v.col_key!r}) bounds=[{v.lower_bound},{v.upper_bound}]"
+            f" cut_rows={v.min_cut_rows!r} cut_cols={v.min_cut_cols!r}"
+        )
+    raise SystemExit(
+        f"{name} failed {res.reason}{cert} {res.detail}. "
+        "Add 2D complementary suppression or collapse the stratum before publishing."
+    )
+
+
+def check_cross_table_geo_slivers(
+    published_totals: Mapping[str, Any],
+    incidence: Mapping[str, Mapping[str, Any]],
+    *,
+    name: str = "cross_table_pack",
+    k_min: int = DEFAULT_K11_THRESHOLD,
+) -> None:
+    """Fail closed when cross-table geography totals expose an atomic sliver ``0 < c < k_min``."""
+    res = audit_cross_table_geo_slivers(published_totals, incidence, k_min=k_min)
+    if res.ok:
+        return
+    witness = f" {format_sliver_witness(res.witnesses[0])}" if res.witnesses else ""
+    raise SystemExit(
+        f"{name} failed {res.reason}{witness} {res.detail}. "
+        "Suppress or coarsen overlapping geographies before publishing."
+    )
