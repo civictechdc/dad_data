@@ -61,21 +61,23 @@ export const plainEvidence = (value: string) => value
   .replace(/\bE[1-5]\b/g, 'survey question')
   .replace(/\bcatch-up purge\b/g, 'catch-up on voter list updates');
 
-const MAIL = 'First-time voters can face additional identity checks. Where voters can fix a missing signature, some ballots that initially have a problem can still be counted.';
-const DEATHS = 'An office can take voters off the list several years after they died. The Census estimate covers deaths during a two-year period.';
-const COUNTING = 'State rules affect when officials can start processing mail ballots. Early results can include a different mix of ballots than the final count.';
+// Each of these stands under "What don't we know?". So it starts with what the numbers leave open, then says what could be behind it.
+const REJECTED = 'How many rejected mail ballots came from first-time voters, who can face extra identity checks. The survey doesn\'t ask.';
+const NOT_BACK = "Why some mail ballots never came back. The survey doesn't ask. Some of those voters may have voted in person.";
+const DEATHS = "Why the number of voters taken off the list after they died doesn't fit the Census estimate of deaths. An office can take a voter off several years after they died, and the estimate covers only two years.";
+const TURNOUT = "Why people did or didn't vote. These numbers count ballots. Nobody asked the voters.";
 
-/** Add a mechanism only where the page is already discussing the corresponding measure. */
+/** Add an open question only where the page is already discussing the corresponding measure. */
 export function possibleExplanations(measure: string, anchor?: CorroborationAnchor): string[] {
   if (measure === 'remov_death' && anchor === 'census_deaths') return [DEATHS];
-  if (['mail_rejection_rate', 'mail_return_rate', 'mailRejected', 'mailReturned', 'mailSent', 'mailCounted'].includes(measure)) return [MAIL];
-  if (['turnout_rate', 'turnout_of_registered', 'ballots'].includes(measure)) return [COUNTING];
+  if (['mail_rejection_rate', 'mailRejected', 'mailCounted'].includes(measure)) return [REJECTED];
+  if (['mail_return_rate', 'mailReturned', 'mailSent'].includes(measure)) return [NOT_BACK];
+  if (['turnout_rate', 'turnout_of_registered', 'ballots'].includes(measure)) return [TURNOUT];
   return [];
 }
 
 export function voteCountExplanation(auditability?: AuditabilityDetails): string[] {
   const difference = auditability?.voteCountDifference;
   if (!difference) return [];
-  const scope = auditability?.county ? 'statewide ' : '';
-  return [`A scanner and a person can read a faint mark differently. The published ${scope}check reports a total difference of ${difference.toLocaleString('en-US')} ${difference === 1 ? 'vote' : 'votes'}.`];
+  return [`Why people and machines counted ${difference.toLocaleString('en-US')} ${difference === 1 ? 'vote' : 'votes'} differently in the state's check after the election. A person and a scanner can read a faint mark differently, for example.`];
 }
