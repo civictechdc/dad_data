@@ -3,7 +3,7 @@ import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
-import { formatMeasureValue, formatWilsonCI } from '../../server/analytics';
+import { formatMeasureValue, formatWilsonCI, RANGE_NOTE } from '../../server/analytics';
 import { countyPath } from '../../places';
 import { countyOfFinding, OffTheList } from '../components/OffTheList';
 import { PlaceText } from '../components/PlaceText';
@@ -177,8 +177,8 @@ export function FindingDetailPage({
                 <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
                   {finding.wilsonCI
                     ? finding.zScore !== null
-                      ? `95% Wilson interval (sampling range only; does not measure reporting error), robust z = ${finding.zScore.toFixed(2)}`
-                      : '95% Wilson interval (sampling range only; does not measure reporting error)'
+                      ? `95% Wilson interval (${RANGE_NOTE}), robust z = ${finding.zScore.toFixed(2)}`
+                      : `95% Wilson interval (${RANGE_NOTE})`
                     : finding.zScore !== null
                       ? 'Robust z score vs. peer group'
                       : finding.groupComparison

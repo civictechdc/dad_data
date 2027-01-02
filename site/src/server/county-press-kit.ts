@@ -40,6 +40,11 @@ export const COUNTY_PRESS_KIT_SOURCE_ALIASES = [...new Set(COUNTY_MEASURE_TABLES
 export const PRESS_KIT_SOURCE_NOTE =
   'Each SHA-256 identifies the table that supplied the numbers. For survey rates, we add up both counts from the same offices in the timeseries table. We leave out rates that fail our checks.';
 
+export const PRESS_KIT_RANGE_LABEL = 'Range by chance alone (95%)';
+/** A reporter may take a range next to a share for a poll's margin of error. */
+export const PRESS_KIT_RANGE_NOTE =
+  'The range shows how far chance alone could move a rate from this many ballots (95% Wilson interval). These are full counts, not a sample, so please don’t report it as a margin of error. It doesn’t cover mistakes in what an office reported.';
+
 export const PRESS_KIT_FALLBACK_MANIFEST_NOTE =
   'See active release manifest at https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json';
 
@@ -492,8 +497,8 @@ export function formatPressKitMarkdown(packet: CountyPressKitPacket): string {
   }
   if (!packet.notices.length && !packet.errata.length) lines.push(NO_NOTICES);
 
-  lines.push('', '## Measures', '', PRESS_KIT_SOURCE_NOTE, '',
-    '| Measure | Value | Count (out of total) | 95% margin (Wilson) | Typical peer | Standing | Filing status | Source | Source table | SHA-256 |',
+  lines.push('', '## Measures', '', PRESS_KIT_SOURCE_NOTE, '', ...(packet.measures.some((m) => m.formattedWilsonCI) ? [PRESS_KIT_RANGE_NOTE, ''] : []),
+    `| Measure | Value | Count (out of total) | ${PRESS_KIT_RANGE_LABEL} | Typical peer | Standing | Filing status | Source | Source table | SHA-256 |`,
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   );
   for (const m of packet.measures) {

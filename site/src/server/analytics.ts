@@ -666,6 +666,9 @@ export const isShareUnit = (unit: MeasureUnit): boolean => unit === 'percent' ||
 export const formatCounts = (numerator: number | null, denominator: number | null, unit: MeasureUnit): string =>
   numerator === null || denominator === null ? 'No number' : [numerator, denominator].map((n) => n.toLocaleString('en-US')).join(isShareUnit(unit) ? ' of ' : ' ÷ ');
 
+/** What the likely range of a rate is. Election offices count every ballot, so nothing here is a sample. */
+export const RANGE_NOTE = 'by chance alone; these are full counts, not a sample, and mistakes in the report aren’t covered';
+
 /**
  * Formats a 95% Wilson confidence interval using the measure's display unit so
  * per-1,000 measures render in "/ 1,000" instead of mismatched "%" units.

@@ -304,7 +304,8 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(pressKitHtml, /<th scope="col">Measure<\/th>/);
   assert.match(pressKitHtml, /1,500 \/ 100,000/);
   assert.match(pressKitHtml, /Count \(out of total\)/);
-  assert.match(pressKitHtml, /95% margin \(Wilson\)/);
+  assert.match(pressKitHtml, /Range by chance alone \(95%\)/);
+  assert.match(pressKitHtml, /full counts, not a sample, so please don’t report it as a margin of error/);
   assert.match(pressKitHtml, /Typical peer/);
   assert.match(pressKitHtml, /What don&#x27;t we know\?/);
   assert.match(pressKitHtml, /<textarea[^>]*border-\[var\(--ink-muted\)\]/);
