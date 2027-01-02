@@ -19,21 +19,28 @@ EXPECTED_CATALOG_LINK_OVERRIDES = frozenset(
 )
 
 
-def test_links_and_places_get_plain_words():
+def test_links_places_and_groups_get_plain_words():
     plain = json.loads((publish.ROOT / "plain_words.json").read_text(encoding="utf-8"))["catalog"]
     for text in plain.values():
         assert not re.search(
-            r"foreign key|NULL|[Nn]ullable|FIPS|\bPK\b|EAVS|dim_|PASS|cycle", text
+            r"foreign key|NULL|[Nn]ullable|FIPS|\bPK\b|EAVS|dim_|PASS|cycle|\bPII\b|SHA-256|k>=",
+            text,
         ), text
     assert plain.keys().isdisjoint(plain.values())
     old, place = "Foreign key to single-PK dim_state.", next(key for key in plain if "PASS" in key)
     links = [{"meaning": old}, {"meaning": "The state's audit laws."}]
     records = [{"coverage": {"geography": place}}, {"coverage": {"geography": "Utah"}}, {}]
+    jargon = next(key for key in plain if "Bucket 1" in key)
+    description = {"purpose": "Mail ballots.", "limitations": jargon}
+    group = {"name": "Analytical Marts (Flagship Answers)", "description": description}
     descriptor = {
         "relationships": links,
+        "products": {"answers": group},
         "extensions": {publish_catalog.DISCOVERY: {"records": records}},
     }
     publish_catalog.use_plain_catalog(descriptor, plain)
+    assert group["name"] == "Answers made from many sources"
+    assert group["description"] == description | {"limitations": plain[jargon]}
     assert [link["meaning"] for link in links] == [plain[old], "The state's audit laws."]
     assert [record.get("coverage") for record in records] == [
         {"geography": plain[place]},
@@ -60,6 +67,7 @@ def test_use_plain_catalog_handles_missing_meaning_and_null_coverage():
     ]
     descriptor = {
         "relationships": links,
+        "products": {},
         "extensions": {publish_catalog.DISCOVERY: {"records": records}},
     }
     publish_catalog.use_plain_catalog(descriptor, plain)

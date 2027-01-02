@@ -1551,6 +1551,25 @@
     "1:1 geographic crosswalk bridge for each EAVS jurisdiction-cycle row.": "The office's county and the code that we use for it in every year.",
     "1:1 jurisdiction-cycle row anchor joining Core EAVS timeseries.": "The same office's answers to the federal survey of that year.",
     "Foreign key to single-PK dim_county_2022.": "The row's county, from the 2022 list of counties.",
-    "50 U.S. states and District of Columbia (51 jurisdictions; 45 PASS, 5 WARN_DRIFT, 1 GATED)": "50 states and the District of Columbia"
+    "50 U.S. states and District of Columbia (51 jurisdictions; 45 PASS, 5 WARN_DRIFT, 1 GATED)": "50 states and the District of Columbia",
+    "Analytical Marts (Flagship Answers)": "Answers made from many sources",
+    "Ready-to-query flagship analytical marts (mart_1-mart_9) joining EAVS with federal, postal, legal, financial, and redistricting evidence at state, county, sub-county VCU/town, and congressional-district grains.": "Tables that put the federal election survey next to mail delivery, laws, spending, lawsuits and census figures, by state, county, town and congressional district.",
+    "Excludes Bucket 1 raw upstream files (pinned via SHA-256 receipts) and restricted voter-level PII panels.": "No table has a row for each voter. The publishers' original files aren't in the catalog, but each table names its sources.",
+    "Core EAVS Survey & Data Transparency": "The federal election survey",
+    "Cleaned EAC EAVS 2004-2024 jurisdiction timeseries, Policy Survey with ERIC membership, bitemporal EAVS geo bridge, and reporting transparency scorecards.": "What local election offices have told the federal Election Administration and Voting Survey since 2004, the election rules that each state reported, which county each office belongs to, and how many questions each office answered.",
+    "Election Finance, Budgets, Grants & Vendors": "Election budgets, grants and vendors",
+    "Unified COA county election budgets (incl. MI/WA/VA actuals), unified 15-portal election vendor checkbooks with per-voter pricing, Census ALFIN fiscal benchmarks, state comptrollers, academic panels, and IRS Form 990 election grants.": "What counties spend on elections, what governments pay election companies, and private grants for election offices. Also has Census Bureau figures on all local and state government spending, for context.",
+    "Geographic Dimensions, Demographics & Equipment": "Places, people and voting equipment",
+    "Single-PK geographic dimension anchors (dim_state, dim_county_2020/2022, dim_cd_118/119/120, dim_vcu_jurisdiction), bitemporal county bridge, ACS CVAP, USDA ERS, OpenFEMA, VRA Sec 203, MEDSL returns, and Verified Voting equipment & DRE audits.": "Codes for states, counties, congressional districts and local election offices, used to connect the other tables. Also has census estimates, presidential results, disasters, language help and voting equipment.",
+    "Election Laws, Purcell & Judicial Docket": "Election laws and lawsuits",
+    "Harmonized election-day Law-in-Force master panel, statutory/judicial event history, COVI 1996-2024, Verified Voting audit/recount statutes, Purcell litigation corpus, CourtListener citation graph, and SCOTUS shadow docket.": "State voting laws on each Election Day and when they changed, laws on audits and recounts, the rules behind the Cost of Voting Index, election lawsuits, and emergency orders of the Supreme Court.",
+    "Mail Voting Lifecycle & USPS Delivery": "Mail voting and mail delivery",
+    "7-state mail ballot lifecycle funnels, late-arrival risk, BIRDiE/NC k>=11 race disparities, multi-state rejection archives, and USPS SPM/FAST/RTO service performance datasets.": "What happened to mail ballots in some states, how many were rejected or arrived late, and how often the Postal Service delivered on time.",
+    "Polling Place Access & Wait Times": "Polling places and wait times",
+    "County polling consolidation shocks, kill-gate-enforced SPAE MRP wait estimates, Chen 2016 smartphone dwell calibrations, and FL/NC/RI/Socrata/Tenex site and check-in telemetry.": "Where people voted, which polling places opened or closed, and how long people waited. Some wait times are estimates from a voter survey or from smartphone locations.",
+    "Precinct Crosswalks, Block Weights & Redistricting": "Voting precincts and districts",
+    "Unified 51-state 2024 and 8-state 2026 precinct-to-2020-Census-block crosswalks (DatasetSeries), NLCD dasymetric block weights, Census RDO 2027 CD120/SLD26 BEF, and Monotone EI ecological inference diagnostics.": "Voting precincts in 2024 and some for 2026, the census blocks in each precinct and in the newest congressional and state legislative districts, and the limits on estimating how a group voted from precinct totals.",
+    "Voter Roll Maintenance, Churn & ERIC": "Voter lists and how they change",
+    "Longitudinal k>=11 sentinel voter-roll churn transitions, empirical-Bayes/NMF churn anomaly scores, multi-state ERIC exit panel, Jansa DORI index, and McDonald ERIC EBU RCT summary.": "How many voters were added to or taken off the lists of some counties, what changed in states that left the voter list sharing group ERIC, how easy it is to register in each state, and a study of mailings to people who weren't registered."
   }
 }

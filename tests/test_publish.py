@@ -215,6 +215,7 @@ def test_a_question_gets_plain_words_and_its_tables_own_names():
     questions = json.loads((publish.ROOT / "questions.json").read_text())
     assert not re.search(r"\bMart\b|kill-gate|Manski|\w_\w", json.dumps(list(questions.values())))
     old = {"id": "guide-polling-access-waits", "question": "Old?", "reviewedOn": "2026-12-23"}
+    old["author"] = {"name": "The old project", "url": "https://example.org"}
     links = [
         {"label": "Mart 4", "purpose": "Mart.", "target": {"datasetId": name}}
         for name in ("waits", "elsewhere")
@@ -227,7 +228,8 @@ def test_a_question_gets_plain_words_and_its_tables_own_names():
         "extensions": {"urn:ddk:publisher:discovery": discovery},
     }
     publish.ask_plainly(descriptor, questions)
-    assert guide == old | questions[old["id"]] | {"links": links}
+    author = {"name": "Civic Tech DC", "url": "https://github.com/civictechdc/dad_data"}
+    assert guide == old | questions[old["id"]] | {"links": links, "author": author}
     assert [link["label"] for link in links] == ["Waits", "Mart 4"]
     assert links[0]["purpose"] == "How long people waited."
     guide["id"] = "guide-new"
