@@ -35,6 +35,9 @@ export const BASIS_WORDS: Record<DenominatorBasis, { label: string; description:
   },
 };
 
+/** The UF Election Lab estimates the ballots of states that don't report them all. Those are round numbers, and its files up to 2024 don't say which they are. */
+export const isEstimatedCount = (ballots: number): boolean => ballots % 1000 === 0;
+
 export interface TurnoutFacts {
   /** The UF Election Lab's rate, and the two numbers behind it. The answer table leaves out ballots that can't be right. */
   uf: { rate: number | null; ballots: number | null; eligible: number | null };
@@ -54,6 +57,9 @@ function rateOn(basis: DenominatorBasis, { uf, survey, surveyTotal, official, is
   if (isWrong && !(basis === 'uf_vep' && isUfApart)) return noMetric('inconsistent');
   const ballots = official ?? survey.ballots;
   if (basis === 'acs_cvap') return published(survey.rate, ballots, survey.votingAge);
+  // A count is better than UF's estimate: the state's own, or the survey's where that covers the state.
+  const counted = official ?? (isWrong || survey.rate === null ? null : survey.ballots);
+  if (uf.ballots !== null && isEstimatedCount(uf.ballots) && counted && uf.eligible) return published(counted / uf.eligible, counted, uf.eligible);
   if (uf.rate !== null && (isUfApart || !official || !uf.eligible)) return published(uf.rate, uf.ballots, uf.eligible);
   // The state's own count, or the survey's where UF has no usable one, as for Virginia in 2022. It still divides by UF's citizens.
   const isUsable = uf.rate !== null || survey.rate !== null;

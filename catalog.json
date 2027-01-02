@@ -152,6 +152,12 @@
       "topics": ["turnout-benchmarks"],
       "links": {"State_Abbr": "dim_state"},
       "made_from": ["dim_state"]
+    },
+    "state_turnout": {
+      "like": "mart_1_turnout_residual_votes",
+      "topics": ["turnout-benchmarks"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["dim_state"]
     }
   },
   "concepts": {

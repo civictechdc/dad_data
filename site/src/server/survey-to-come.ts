@@ -5,6 +5,8 @@ export interface SurveyToCome {
   year: number;
   text: string;
   sources: Array<{ label: string; href: string }>;
+  /** Whether the votes page already has its turnout. */
+  hasTurnout?: boolean;
 }
 
 /** Its paragraph (a)(3) sets the date: June 30 of each odd-numbered year, for the two years before. */

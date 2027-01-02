@@ -1,9 +1,26 @@
 // Corrections to a town's row: the code to match its office by, numbers whose mark was taken back, and wrong counts.
 
-import { MIN_TOWN_BASE, townCounts, TOWN_RATES } from './core-store.js';
+import { MIN_TOWN_BASE, townCounts, TOWN_RATES, type CoreStore } from './core-store.js';
 import { wrongCounts, type OfficialCounts } from './held-back.js';
 import { addUp, kindOf, RATES, whyUnusable, type Office, type RateKey } from './offices.js';
 import type { VcuJurisdictionRow } from './types.js';
+
+const townHistoryCache = new WeakMap<CoreStore, Map<string, VcuJurisdictionRow[]>>();
+
+/** Every year on record for each city, town or other local election office, newest first. */
+export function townHistories(store: CoreStore): Map<string, VcuJurisdictionRow[]> {
+  let byId = townHistoryCache.get(store);
+  if (!byId) {
+    byId = new Map();
+    for (const v of store.vcuRows) {
+      const id = v.canonicalGeoId.toUpperCase();
+      byId.set(id, [...(byId.get(id) ?? []), v]);
+    }
+    for (const rows of byId.values()) rows.sort((a, b) => b.year - a.year);
+    townHistoryCache.set(store, byId);
+  }
+  return byId;
+}
 
 /** Two towns of Maine have each other's codes in the survey. By name, their codes from the Census Bureau's 2020 list of county subdivisions. */
 const OWN_CODE: Record<string, string> = { 'ME:OLD TOWN': '2301955225', 'ME:OLD ORCHARD BEACH': '2303155085' };

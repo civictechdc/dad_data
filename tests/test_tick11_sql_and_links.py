@@ -425,7 +425,7 @@ def test_state_errors_and_mart_1_flag_state_total_turnout_blank() -> None:
             regist_coverage, turnout_coverage, is_turnout_all_zero, is_regist_all_zero, is_overseas_wrong,
             cvap_est, registration_rate, turnout_rate, turnout_rate_coverage_share,
             turnout_rate_cvap, turnout_rate_cvap_coverage_share, active_registration_rate, has_state_rates);
-        CREATE TABLE uf_vep ("Year" INT, "State_Abbr" VARCHAR, vep DOUBLE, vap DOUBLE, total_ballots_counted DOUBLE, highest_office_votes DOUBLE, vep_turnout_rate DOUBLE, vap_turnout_rate DOUBLE, ineligible_felons_total DOUBLE);
+        CREATE TABLE state_turnout ("Year" INT, "State_Abbr" VARCHAR, ballots_counted DOUBLE, is_count_doubtful BOOLEAN, eligible_citizens DOUBLE, turnout_rate DOUBLE, voting_age_people DOUBLE, voting_age_turnout_rate DOUBLE, barred_by_felony DOUBLE, top_office_votes DOUBLE);
         CREATE TABLE mit_epi ("Year" INT, "State_Abbr" VARCHAR, epi_index DOUBLE, epi_release_year INT);
         CREATE TABLE fec_president ("Year" INT, "State_Abbr" VARCHAR, fec_pres_total_votes DOUBLE, margin_pct DOUBLE);
         CREATE TABLE fec_congress ("Year" INT, "State_Abbr" VARCHAR, fec_senate_total_votes DOUBLE, fec_house_total_votes DOUBLE, fec_highest_office_votes DOUBLE);

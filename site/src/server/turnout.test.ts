@@ -69,6 +69,16 @@ test("the survey's ballots stand in for a count that UF lacks, over UF's eligibl
   assert.equal(turnoutOn('uf_vep', { ...facts, uf, surveyTotal: 500, official: 480 }).value, 0.48);
 });
 
+test("a count of ballots is better than UF's estimate, which is a round number", () => {
+  const facts: TurnoutFacts = { uf: { rate: 0.587, ballots: 2_270_000, eligible: 3_867_406 }, survey: { rate: 0.58, ballots: 2_272_911, votingAge: 3_900_000 }, surveyTotal: 2_272_911, official: null, isWrong: false };
+  assert.equal(turnoutOn('uf_vep', facts).numerator, 2_272_911);
+  assert.equal(turnoutOn('uf_vep', { ...facts, uf: { ...facts.uf, ballots: 2_270_001 } }).numerator, 2_270_001, "UF's own count stays");
+  // The survey's total is wrong, or offices are missing from it. Then the estimate is the best there is, unless the state has a count.
+  assert.equal(turnoutOn('uf_vep', { ...facts, isWrong: true }).numerator, 2_270_000);
+  assert.equal(turnoutOn('uf_vep', { ...facts, survey: { ...facts.survey, rate: null } }).numerator, 2_270_000);
+  assert.equal(turnoutOn('uf_vep', { ...facts, isWrong: true, official: 2_271_234 }).numerator, 2_271_234);
+});
+
 test('states that are set side by side have one basis', () => {
   // Iowa's 90% of voting-age citizens would lead a ranking of rates that divide by eligible citizens.
   assert.deepEqual(rates(metricsByState(store, 2022, 'turnout_rate')), { AL: 0.4, GA: 0.5, OH: 0.6, VA: 0.45 });

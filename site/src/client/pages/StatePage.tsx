@@ -12,6 +12,7 @@ import {
   ErrorState,
   FindingCard,
   LoadingState,
+  NewTabLink,
   ShowNumbersToggle,
   StatusChip,
   UnknownsBox,
@@ -100,6 +101,21 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
               <p className="text-[17px] text-[var(--ink-soft)] m-0 max-w-[66ch]">
                 {data.summarySentence}
               </p>
+              {data.newestTurnout && (
+                <>
+                  <p className="text-[15px] text-[var(--ink-soft)] mt-3 mb-0 max-w-[66ch]">
+                    {data.newestTurnout.text}
+                  </p>
+                  <p className="text-[15px] mt-1 mb-0 flex flex-wrap gap-x-4">
+                    <Link to="/topics/votes#panel-newest-turnout-heading" className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline underline-offset-2">
+                      Every state
+                    </Link>
+                    <NewTabLink href={data.newestTurnout.source.href} className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline underline-offset-2">
+                      {data.newestTurnout.source.label}
+                    </NewTabLink>
+                  </p>
+                </>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-3">

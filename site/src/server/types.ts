@@ -4,12 +4,13 @@ import type { KnownError } from './known-errors.js';
 import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance, PressKitMeasureSource } from './county-press-kit.js';
+import type { StateRule } from './state-rules.js';
 import type { SurveyToCome } from './survey-to-come.js';
 import type { TrendView } from './survey-series.js';
 import type { TurnoutKpis, WithBasis } from './turnout.js';
 import type { DistrictSummary, QuestionOverview } from './types-companions.js';
 
-export type { SurveyToCome };
+export type { StateRule, SurveyToCome };
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -309,8 +310,8 @@ export interface DataPanel {
   heading: string;
   text: string;
   bars?: Array<{ label: string; value: number; formatted: string; to?: string }>;
-  /** `sort` is the number behind a cell's text. `missing` marks a cell that says there is no value, so it sorts last. */
-  table?: { columns: string[]; rows: Array<Array<{ text: string; to?: string; sort?: number | null; missing?: true }>> };
+  /** `href` is a page on another site. `sort` is the number behind a cell's text. `missing` marks a cell that says there is no value, so it sorts last. */
+  table?: { columns: string[]; rows: Array<Array<{ text: string; to?: string; href?: string; sort?: number | null; missing?: true }>>; firstRows?: number };
   /** Lines over the years, and the ways to count that the reader can switch between. */
   trend?: TrendView[];
   /** What the numbers leave out. */
@@ -796,16 +797,6 @@ export interface VcuListResponse {
   rows: VcuJurisdictionRow[];
 }
 
-/** A state's rule at one election. `since` says what replaced it, where something has. */
-export interface StateRule {
-  label: string;
-  value: string;
-  law?: { name: string; url: string };
-  source: string;
-  table?: string;
-  since?: string;
-}
-
 export interface StateDetailResponse {
   auditability?: AuditabilityDetails;
   stateAbbr: string;
@@ -820,6 +811,8 @@ export interface StateDetailResponse {
   /** What was found for the chosen measure, against similar counties. */
   gridSentence: string;
   summarySentence: string;
+  /** Turnout in an election the federal survey hasn't reported on yet, on the newest year's page. */
+  newestTurnout?: { text: string; source: { label: string; href: string } } | null;
   eavsReportingGrain?: string;
   adminAuthorityGrain?: string;
   hasCountyElectionAdmin?: boolean;

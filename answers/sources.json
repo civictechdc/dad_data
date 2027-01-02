@@ -173,9 +173,12 @@
           "state"
         ]
       },
+      "noncitizen_pct": {"rule": "number", "missing": "NULL"},
       "vep": "number",
       "vap": "number",
       "total_ballots_counted": "number",
+      "ballots_status": {"rule": "text", "missing": "NULL"},
+      "ballots_source": {"rule": "text", "missing": "NULL"},
       "highest_office_votes": "number",
       "vep_turnout_rate": "number",
       "vap_turnout_rate": "number",
