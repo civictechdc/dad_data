@@ -117,7 +117,7 @@
           "name": "not_available",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "Answers that say the number isn't available (code -99).",
+          "description": "Answers that say the number isn't available (code -99), without those in filled_in.",
           "logicalTypeOptions": {
             "minimum": 0
           },
@@ -127,7 +127,7 @@
           "name": "not_applicable",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "Answers that say the question doesn't apply (code -88).",
+          "description": "Answers that say the question doesn't apply (code -88), and those in filled_in.",
           "logicalTypeOptions": {
             "minimum": 0
           },
@@ -178,6 +178,16 @@
           "logicalType": "integer",
           "physicalType": "Int64",
           "description": "The part of the blank answers in rows for \"other\" kinds, which an office leaves empty when it has none. The federal file marks such a row as skipped in 2020 and leaves it blank from 2022 on, so it doesn't count as missing here. To count it as missing, add it to applicable_cells.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "filled_in",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The part of not_applicable that the survey's own form filled in with \"not available\" (code -99), because another office gives those numbers. Examples are Kalawao County in Hawaii, whose elections Maui County runs, and the questions on military and overseas ballots in Maine's towns, which the state answers.",
           "logicalTypeOptions": {
             "minimum": 0
           },
@@ -351,7 +361,7 @@
         {
           "id": "trend-parts-fit",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"blank_other\" <= \"blank\" AND \"main_questions\" <= \"questions\" AND \"main_applicable_cells\" <= \"applicable_cells\" AND \"main_reported\" <= least(\"reported\", \"main_applicable_cells\") AND \"not_available_after_number\" + \"not_available_after_zero\" <= \"not_available\" AND (\"Year\" > 2020 OR \"not_available_after_number\" + \"not_available_after_zero\" = 0)) IS NOT TRUE",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"blank_other\" <= \"blank\" AND \"filled_in\" <= \"not_applicable\" AND \"main_questions\" <= \"questions\" AND \"main_applicable_cells\" <= \"applicable_cells\" AND \"main_reported\" <= least(\"reported\", \"main_applicable_cells\") AND \"not_available_after_number\" + \"not_available_after_zero\" <= \"not_available\" AND (\"Year\" > 2020 OR \"not_available_after_number\" + \"not_available_after_zero\" = 0)) IS NOT TRUE",
           "mustBe": 0,
           "description": "A part is never more than the whole, and 2020 has no earlier survey to compare with."
         },

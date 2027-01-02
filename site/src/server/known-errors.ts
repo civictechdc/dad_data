@@ -6,6 +6,7 @@ import { sayYears } from './place-words.js';
 
 export interface KnownError {
   basis: string | null;
+  marks?: string;
   year: string;
   item: string;
   issue: string;
@@ -47,6 +48,7 @@ export function activeErrata<T extends Record<string, string>>(errata: readonly 
 
 const tell = (e: Erratum, issue: string, heldBack: HeldBack | null = null): KnownError => ({
   basis: e.basis || null,
+  ...(e.marks ? { marks: e.marks } : {}),
   year: sayYears(e.years),
   item: e.affected_columns || e.erratum_id || 'Survey item',
   issue,

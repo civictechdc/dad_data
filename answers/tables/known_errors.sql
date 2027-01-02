@@ -1,10 +1,12 @@
 -- What each known error in the survey marks, in each of its years: a town, a county, or a whole
--- state (`is_statewide`). Answers that the file lost are in `lost_answer_errors`.
+-- state (`is_statewide`). Answers that the file lost are in `lost_answer_errors`, and those that the survey's own form
+-- filled in are in `filled_in_answers`.
 WITH errors AS (
   SELECT erratum_id, state_abbr, (code(scope) = 'statewide') IS TRUE AS is_statewide, places, marks,
          CAST(unnest(string_to_array(years, ';')) AS BIGINT) AS "Year"
   FROM upstream_errata
   WHERE marks IS NOT NULL AND NOT array_has(string_to_array(marks, ';'), 'answers_lost')
+    AND NOT array_has(string_to_array(marks, ';'), 'filled_in')
 ), local_corrections AS (
   SELECT erratum_id, "Year", "State_Abbr" AS state_abbr, canonical_geo_id,
          bool_or(level = 'row' AND regexp_like(canonical_geo_id, '^\d{5}$')) AS is_county_row

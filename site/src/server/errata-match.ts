@@ -27,6 +27,16 @@ export const MEASURE_ERRATA_PATTERNS: Readonly<Record<string, RegExp>> = {
 /** Whether an entry in a list of columns means this one. An entry is one column, or the start of several with a star after it. */
 export const covers = (pattern: string, column: string): boolean => (pattern.endsWith('*') ? column.startsWith(pattern.slice(0, -1)) : pattern === column);
 
+/**
+ * Whether an `upstream_errata.csv` row represents a reporting error or data issue rather than
+ * a non-error form pre-fill (`marks` containing `filled_in`, where the survey's own form filled
+ * in "not available" because another office reports those numbers).
+ */
+export function isDataError(erratum: { readonly marks?: string | null }): boolean {
+  const marks = (erratum.marks ?? '').split(';').map((m) => m.trim().toLowerCase());
+  return !marks.includes('filled_in');
+}
+
 function yearMatches(yearsStr: string, targetYear: number): boolean {
   const normalized = yearsStr.replace(/(\d{4})\s*[-–—]\s*(\d{4})/g, '$1-$2');
   const tokens = normalized.split(/[;,\s]+/).filter(Boolean);

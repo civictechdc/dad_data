@@ -21,7 +21,7 @@ SCORES, AUDITS = (
     "verified_voting_dre_audit_2024_jurisdiction",
 )
 PLACES = """CREATE TABLE {} AS SELECT 2024 AS "Year", 'WY' AS "State_Abbr", 5 AS n_reported,
-  1 AS n_not_available, 6 AS n_applicable, 1 AS n_blank_other FROM range(2)"""
+  1 AS n_not_available, 6 AS n_applicable, 1 AS n_blank_other, 1 AS n_filled_in FROM range(2)"""
 TABLES = {
     "bridge_county_2020_2022.connecticut_towns": (
         "SELECT 169 AS ct_town_count",
@@ -72,7 +72,7 @@ TABLES = {
     ),
     "transparency_scorecard_state.adds_up_jurisdictions": (
         """SELECT 2024 AS "Year", 'WY' AS "State_Abbr", 2 AS jurisdictions, 10 AS reported,
-           2 AS not_available, 12 AS applicable_cells, 2 AS blank_other""",
+           2 AS not_available, 12 AS applicable_cells, 2 AS blank_other, 2 AS filled_in""",
         [
             f"SELECT * REPLACE (3 AS {column}) FROM right_rows"
             for column in (
@@ -81,6 +81,7 @@ TABLES = {
                 "not_available",
                 "applicable_cells",
                 "blank_other",
+                "filled_in",
             )
         ],
     ),
