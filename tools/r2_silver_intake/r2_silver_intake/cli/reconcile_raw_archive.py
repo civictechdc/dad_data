@@ -35,6 +35,7 @@ from r2_silver_intake.cli import (
 )
 from r2_silver_intake.cli._ring0_clearance import (
     expand_parts_slice_entries,
+    parent_manifest_license_state,
     resolve_part_license_class,
 )
 from r2_silver_intake.cli.raw_disposition_taxonomy import (
@@ -535,6 +536,14 @@ def reconcile_raw_archive(
                     or 0
                 )
                 part_count = int(parts_doc.get("part_count") or len(parts_doc.get("parts") or []))
+                parent_report = report_items.get(k)
+                parent_lic_info = parent_manifest_license_state(
+                    k,
+                    existing_manifest_by_key.get(k),
+                    parent_report,
+                    parts_doc,
+                    fallback_license=classify_license(k),
+                )
                 parts_meta_by_key[k] = {
                     "bytes": res.size,
                     "sha256": res.sha256,
@@ -546,8 +555,8 @@ def reconcile_raw_archive(
                     "part_count": part_count,
                     "original_sha256": orig_sha,
                     "parts_doc": parts_doc,
+                    "license_info": parent_lic_info,
                 }
-                parent_report = report_items.get(k)
                 parent_lkeys = list((parent_report or {}).get("lineage_keys") or []) or (
                     _infer_fetched_lineage_fallback(k)
                 )
@@ -560,6 +569,7 @@ def reconcile_raw_archive(
                         parent_report,
                         parent_lineage_keys=parent_lkeys,
                         fallback_license=classify_license(k),
+                        parent_lic_info=parent_lic_info,
                     )
                 )
 
@@ -684,11 +694,17 @@ def reconcile_raw_archive(
     for rk in sorted(data_objects):
         old_obj = existing_manifest_by_key.get(rk)
         rep_obj = report_items.get(rk)
-        sinfo = parts_slice_info.get(rk)
+        pmeta = parts_meta_by_key.get(rk)
+        pmeta_doc = pmeta.get("parts_doc") if pmeta else None
+        sinfo = parts_slice_info.get(rk) or (pmeta.get("license_info") if pmeta else None)
         res = resolved[rk]
         category, source_group = derive_category_and_source_group(rk, old_obj)
 
         disp = classify_raw_object_disposition(rk, entry_metadata=old_obj, report_metadata=rep_obj)
+        if isinstance(pmeta_doc, dict) and disp.allow_public_silver:
+            doc_disp = classify_raw_object_disposition(rk, entry_metadata=pmeta_doc)
+            if not doc_disp.allow_public_silver:
+                disp = doc_disp
         lic = resolve_part_license_class(
             old_obj,
             rep_obj,

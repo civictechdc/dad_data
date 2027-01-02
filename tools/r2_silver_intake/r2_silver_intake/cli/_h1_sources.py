@@ -20,7 +20,11 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     sha256_and_md5_file,
 )
-from r2_silver_intake.cli._ring0_clearance import catalog_by_key, referenced_keys
+from r2_silver_intake.cli._ring0_clearance import (
+    catalog_by_key,
+    referenced_keys,
+    resolve_source_catalog_entry,
+)
 from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
@@ -252,7 +256,7 @@ def _infer_source_group(
                 return sg
     for rk in raw_r2_keys:
         try:
-            row = schema_lookup.get(source_id(rk))
+            row = resolve_source_catalog_entry(schema_lookup, source_id(rk))
         except InvalidSourceKey:
             continue
         if row is not None:

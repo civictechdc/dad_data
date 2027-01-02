@@ -58,8 +58,10 @@ PUBLIC_LICENSE_CLASSES = frozenset(
 )
 
 
-_PART_INDEX_RE = re.compile(r"\d+$")
-_MULTIPART_KEY_RE = re.compile(r"(?:\.parts\.json|\.part\d+)$", re.IGNORECASE)
+_PART_INDEX_RE = re.compile(r"[0-9]+$", re.ASCII)
+_MULTIPART_KEY_RE = re.compile(
+    r"(?:\.(?:parts|manifest)\.json|\.part[0-9]+)$", re.IGNORECASE | re.ASCII
+)
 _BLOCK_SEVERITY: dict[str, int] = {
     "ring1_enclave_permanent": 5,
     "individual_pii_detected": 4,
@@ -68,10 +70,20 @@ _BLOCK_SEVERITY: dict[str, int] = {
     "unreviewed_license": 1,
 }
 _EMPTY_JSON_SENTINELS = frozenset({"", "[]", "null", "none", "nan"})
+_FAIL_CLOSED_ENTRY: dict[str, str] = {"disposition": "quarantine_unreviewed"}
+
+
+def _clean_scalar_str(value: Any) -> str:
+    """Safely normalize nullable/pandas scalars to stripped lowercase strings."""
+    if value is None:
+        return ""
+    if pd.api.types.is_scalar(value) and pd.isna(value):
+        return ""
+    return str(value).strip().lower()
 
 
 def _is_blocked_status(value: Any) -> bool:
-    status = str(value or "").strip().lower()
+    status = _clean_scalar_str(value)
     return status in {"permanent_rind_skip", "hold", "ring1"} or status.startswith(
         ("quarantine", "ring1_", "hold_", "skip_permanent")
     )
@@ -79,12 +91,12 @@ def _is_blocked_status(value: Any) -> bool:
 
 def _has_detected_pii_columns(entry: Mapping[str, Any]) -> bool:
     """Return True when catalog or manifest metadata lists detected PII columns."""
-    raw_json = str(entry.get("pii_columns_json") or "").strip().lower()
+    raw_json = _clean_scalar_str(entry.get("pii_columns_json"))
     if raw_json not in _EMPTY_JSON_SENTINELS:
         return True
     detected = entry.get("pii_columns_detected")
     if isinstance(detected, str):
-        return detected.strip().lower() not in _EMPTY_JSON_SENTINELS
+        return _clean_scalar_str(detected) not in _EMPTY_JSON_SENTINELS
     if isinstance(detected, (list, tuple, set, frozenset, np.ndarray)):
         return len(detected) > 0
     return False
@@ -110,69 +122,191 @@ def has_explicit_pii_or_quarantine(entry: Mapping[str, Any] | None) -> bool:
     return bool(signals.enclave_marker or signals.unreviewed)
 
 
+def _extract_expected_part_index(item: Any, part_prefix_folded: str) -> int | None:
+    if isinstance(item, Mapping):
+        if "part_index" in item:
+            raw_idx = item["part_index"]
+            if isinstance(raw_idx, bool) or not isinstance(raw_idx, (int, np.integer)):
+                return None
+            return int(raw_idx) if int(raw_idx) >= 0 else None
+        raw_key = item.get("r2_key") or item.get("key")
+    else:
+        raw_key = item
+    if not isinstance(raw_key, str):
+        return None
+    folded = fold_security_text(raw_key)
+    if not folded.startswith(part_prefix_folded):
+        return None
+    suffix = folded[len(part_prefix_folded) :]
+    return int(suffix) if _PART_INDEX_RE.fullmatch(suffix) else None
+
+
+def _manifest_parts_complete(
+    manifest_entry: Mapping[str, Any],
+    part_prefix_folded: str,
+    actual_indices: set[int],
+) -> bool:
+    """Verify declared ``part_count`` / ``expected_parts`` / ``parts`` match catalog slices."""
+    for count_field in ("part_count", "expected_parts"):
+        if count_field not in manifest_entry:
+            continue
+        raw_val = manifest_entry[count_field]
+        if raw_val is None or (pd.api.types.is_scalar(raw_val) and pd.isna(raw_val)):
+            continue
+        if isinstance(raw_val, (list, tuple, set, frozenset, np.ndarray)):
+            if count_field == "part_count" or len(raw_val) == 0:
+                return False
+            declared: set[int] = set()
+            for item in raw_val:
+                if isinstance(item, (int, np.integer)) and not isinstance(item, bool):
+                    if int(item) < 0:
+                        return False
+                    declared.add(int(item))
+                else:
+                    parsed = _extract_expected_part_index(item, part_prefix_folded)
+                    if parsed is None:
+                        return False
+                    declared.add(parsed)
+            if not declared.issubset(actual_indices):
+                return False
+            continue
+        if isinstance(raw_val, bool):
+            return False
+        if isinstance(raw_val, str):
+            raw_s = raw_val.strip()
+            if not raw_s:
+                continue
+            if not _PART_INDEX_RE.fullmatch(raw_s):
+                return False
+            expected_count = int(raw_s)
+        elif isinstance(raw_val, (int, np.integer)):
+            expected_count = int(raw_val)
+        else:
+            return False
+        if expected_count <= 0 or len(actual_indices) != expected_count:
+            return False
+
+    if "parts" in manifest_entry:
+        raw_parts = manifest_entry["parts"]
+        if raw_parts is None or (pd.api.types.is_scalar(raw_parts) and pd.isna(raw_parts)):
+            return True
+        if not isinstance(raw_parts, (list, tuple, np.ndarray)) or len(raw_parts) == 0:
+            return False
+        declared_parts: set[int] = set()
+        for item in raw_parts:
+            parsed = _extract_expected_part_index(item, part_prefix_folded)
+            if parsed is None:
+                return False
+            declared_parts.add(parsed)
+        if not declared_parts.issubset(actual_indices):
+            return False
+    return True
+
+
+def _screen_sibling_entry(
+    parent_key: str,
+    cand_key: str,
+    cand_entry: Mapping[str, Any],
+) -> tuple[int, Mapping[str, Any]]:
+    reason = promotion_block(cand_key, cand_entry)
+    effective_entry: Mapping[str, Any] = cand_entry
+    if _flag(cand_entry.get("ring1_enclave_permanent"), default=False):
+        reason = "ring1_enclave_permanent"
+        effective_entry = {**cand_entry, "disposition": "ring1_enclave_permanent"}
+    elif (
+        _has_detected_pii_columns(cand_entry)
+        and _BLOCK_SEVERITY.get(reason or "", 0) < _BLOCK_SEVERITY["individual_pii_detected"]
+    ):
+        reason = "individual_pii_detected"
+        effective_entry = {**cand_entry, "pii_status": "confirmed"}
+    elif reason in {"ring1_enclave_permanent", "individual_pii_detected"}:
+        # Propagate part-key path/PII blocks so parent-key callers cannot miss them.
+        parent_reason = promotion_block(parent_key, effective_entry)
+        if _BLOCK_SEVERITY.get(parent_reason or "", 0) < _BLOCK_SEVERITY[reason]:
+            marker = (
+                {"disposition": "ring1_enclave_permanent"}
+                if reason == "ring1_enclave_permanent"
+                else {"pii_status": "confirmed"}
+            )
+            effective_entry = {**effective_entry, **marker}
+    return _BLOCK_SEVERITY.get(reason or "", 0), effective_entry
+
+
 def resolve_source_catalog_entry(
     source_catalog: Mapping[str, Mapping[str, Any]] | None,
     key: str,
 ) -> Mapping[str, Any] | None:
     """Resolve an exact catalog entry or fail-closed virtual parent from multipart siblings.
 
-    Looks up ``key`` directly first. When absent (and ``key`` is not itself a ``.parts.json``
-    or ``.partNNN`` key), inspects ``<key>.parts.json`` and every ``<key>.part<digits>`` entry
-    in ``source_catalog``. Returns the most restrictive failing sibling whenever any part or
-    manifest fails ``promotion_block`` or reports detected PII columns; returns ``None`` if no
-    multipart sibling exists.
+    Looks up ``key`` directly first. When absent (and ``key`` is not itself a ``.parts.json``,
+    ``.manifest.json``, or ``.part<digits>`` key), matches case-insensitive siblings via
+    ``fold_security_text``. Returns the strictest failing sibling if any sibling is restricted,
+    PII-flagged, or unreviewed; returns a quarantine sentinel for corrupt non-Mapping entries;
+    and requires a manifest plus contiguous ``0..N-1`` part indices matching any declared
+    ``part_count`` / ``expected_parts`` / ``parts`` before returning the manifest entry.
     """
-    if not source_catalog or not key:
+    if not isinstance(source_catalog, Mapping) or not isinstance(key, str) or not key:
         return None
-    if (exact := source_catalog.get(key)) is not None:
-        return exact
-    if _MULTIPART_KEY_RE.search(key):
-        return None
-    manifest_key = f"{key}.parts.json"
-    part_prefix = f"{key}.part"
-    candidates: list[tuple[str, Mapping[str, Any]]] = []
-    if (manifest_entry := source_catalog.get(manifest_key)) is not None:
-        candidates.append((manifest_key, manifest_entry))
-    for cand_key, cand_entry in source_catalog.items():
-        if cand_key.startswith(part_prefix) and _PART_INDEX_RE.fullmatch(
-            cand_key[len(part_prefix) :]
-        ):
-            candidates.append((cand_key, cand_entry))
-    if not candidates:
+    if key in source_catalog:
+        exact = source_catalog[key]
+        return exact if isinstance(exact, Mapping) else dict(_FAIL_CLOSED_ENTRY)
+    target_folded = fold_security_text(key)
+    if _MULTIPART_KEY_RE.search(target_folded):
         return None
 
-    ordered = sorted(candidates, key=lambda item: item[0])
+    manifest_keys = {f"{target_folded}.parts.json", f"{target_folded}.manifest.json"}
+    part_prefix = f"{target_folded}.part"
+    manifest_candidates: list[tuple[str, Mapping[str, Any]]] = []
+    part_candidates: list[tuple[str, Mapping[str, Any], int]] = []
+    for cand_key, cand_entry in source_catalog.items():
+        if not isinstance(cand_key, str):
+            continue
+        cand_folded = fold_security_text(cand_key)
+        is_manifest = cand_folded in manifest_keys
+        part_idx: int | None = None
+        if not is_manifest and cand_folded.startswith(part_prefix):
+            suffix = cand_folded[len(part_prefix) :]
+            if _PART_INDEX_RE.fullmatch(suffix):
+                part_idx = int(suffix)
+        if not is_manifest and part_idx is None:
+            continue
+        if not isinstance(cand_entry, Mapping):
+            return dict(_FAIL_CLOSED_ENTRY)
+        if is_manifest:
+            manifest_candidates.append((cand_key, cand_entry))
+        else:
+            part_candidates.append((cand_key, cand_entry, part_idx))
+
+    all_siblings = sorted(
+        [*manifest_candidates, *((k, e) for k, e, _ in part_candidates)],
+        key=lambda item: item[0],
+    )
+    if not all_siblings:
+        return None
+
     worst_rank = 0
     worst_entry: Mapping[str, Any] | None = None
-    for cand_key, cand_entry in ordered:
-        reason = promotion_block(cand_key, cand_entry)
-        effective_entry: Mapping[str, Any] = cand_entry
-        if _flag(cand_entry.get("ring1_enclave_permanent"), default=False):
-            reason = "ring1_enclave_permanent"
-            effective_entry = {**cand_entry, "disposition": "ring1_enclave_permanent"}
-        elif (
-            _has_detected_pii_columns(cand_entry)
-            and _BLOCK_SEVERITY.get(reason or "", 0) < _BLOCK_SEVERITY["individual_pii_detected"]
-        ):
-            reason = "individual_pii_detected"
-            effective_entry = {**cand_entry, "pii_status": "confirmed"}
-        elif reason in {"ring1_enclave_permanent", "individual_pii_detected"}:
-            # Propagate part-key path/PII blocks so parent-key callers cannot miss them.
-            parent_reason = promotion_block(key, effective_entry)
-            if _BLOCK_SEVERITY.get(parent_reason or "", 0) < _BLOCK_SEVERITY[reason]:
-                marker = (
-                    {"disposition": "ring1_enclave_permanent"}
-                    if reason == "ring1_enclave_permanent"
-                    else {"pii_status": "confirmed"}
-                )
-                effective_entry = {**effective_entry, **marker}
-        rank = _BLOCK_SEVERITY.get(reason or "", 0)
+    for cand_key, cand_entry in all_siblings:
+        rank, effective_entry = _screen_sibling_entry(key, cand_key, cand_entry)
         if rank > worst_rank:
             worst_rank = rank
             worst_entry = effective_entry
     if worst_entry is not None:
         return worst_entry
-    return manifest_entry if manifest_entry is not None else ordered[0][1]
+
+    if not manifest_candidates or not part_candidates:
+        return None
+    indices = [idx for _, _, idx in part_candidates]
+    unique_indices = set(indices)
+    if len(indices) != len(unique_indices) or unique_indices != set(range(max(unique_indices) + 1)):
+        return None
+    manifest_candidates.sort(key=lambda item: item[0])
+    if any(
+        not _manifest_parts_complete(entry, part_prefix, unique_indices)
+        for _, entry in manifest_candidates
+    ):
+        return None
+    return manifest_candidates[0][1]
 
 
 def parent_manifest_license_state(
@@ -181,23 +315,39 @@ def parent_manifest_license_state(
     fallback_license: str = "",
 ) -> dict[str, Any]:
     """Compute authoritative ``.parts.json`` license inheritance metadata (fail-closed)."""
-    explicit_lics = [
-        str(src.get("license_class") or "").strip().lower()
-        for src in sources
-        if isinstance(src, Mapping) and str(src.get("license_class") or "").strip()
-    ]
+    explicit_lics: list[str] = []
+    for src in sources:
+        if not isinstance(src, Mapping):
+            continue
+        for field in ("license_class", "license_tag"):
+            lic = _clean_scalar_str(src.get(field))
+            if lic:
+                explicit_lics.append(lic)
     restricted = next((lic for lic in explicit_lics if is_license_restricted(lic)), None)
-    parent_lic = restricted or (explicit_lics[0] if explicit_lics else fallback_license)
+    non_public = next((lic for lic in explicit_lics if lic not in PUBLIC_LICENSE_CLASSES), None)
+    parent_lic = (
+        restricted
+        or non_public
+        or (explicit_lics[0] if explicit_lics else _clean_scalar_str(fallback_license))
+    )
     parent_lic_explicit = bool(explicit_lics)
-    disp = classify_raw_object_disposition(
+    combined_disp = classify_raw_object_disposition(
         parent_key,
-        entry_metadata=sources[0] if len(sources) > 0 else None,
-        report_metadata=sources[1] if len(sources) > 1 else None,
+        entry_metadata=sources[0] if len(sources) > 0 and isinstance(sources[0], Mapping) else None,
+        report_metadata=(
+            sources[1] if len(sources) > 1 and isinstance(sources[1], Mapping) else None
+        ),
+    )
+    all_allow_public = combined_disp.allow_public_silver and all(
+        classify_raw_object_disposition(parent_key, entry_metadata=src).allow_public_silver
+        for src in sources[2:]
+        if isinstance(src, Mapping)
     )
     can_inherit = (
         parent_lic_explicit
+        and all(lic in PUBLIC_LICENSE_CLASSES for lic in explicit_lics)
         and parent_lic in PUBLIC_LICENSE_CLASSES
-        and disp.allow_public_silver
+        and all_allow_public
         and not any(has_explicit_pii_or_quarantine(src) for src in sources)
     )
     return {
@@ -216,14 +366,19 @@ def expand_parts_slice_entries(
     *,
     parent_lineage_keys: list[str],
     fallback_license: str = "",
+    parent_lic_info: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build per-slice manifest metadata with fail-closed license inheritance."""
-    parent_lic_info = parent_manifest_license_state(
-        manifest_key,
-        parent_manifest,
-        parent_report,
-        parts_doc,
-        fallback_license=fallback_license,
+    resolved_lic_info = (
+        dict(parent_lic_info)
+        if parent_lic_info is not None
+        else parent_manifest_license_state(
+            manifest_key,
+            parent_manifest,
+            parent_report,
+            parts_doc,
+            fallback_license=fallback_license,
+        )
     )
     parent_url = str((parent_report or {}).get("url") or "")
     parent_artifact = str((parent_report or {}).get("parquet_artifact") or "")
@@ -244,7 +399,7 @@ def expand_parts_slice_entries(
             "sha256": str(part.get("sha256") or "").lower(),
             "etag": live_part.etag,
             "parent_parts_key": manifest_key,
-            **parent_lic_info,
+            **resolved_lic_info,
             "lineage_keys": parent_lineage_keys,
             "url": parent_url,
             "parquet_artifact": parent_artifact,
@@ -261,18 +416,20 @@ def resolve_part_license_class(
     allow_public_silver: bool,
     fallback_license: str,
 ) -> str:
-    """Resolve a slice's license class, inheriting verified public ``.parts.json`` safely."""
-    base_lic = str(
-        (old_obj or {}).get("license_class")
-        or (rep_obj or {}).get("license_class")
-        or (sinfo or {}).get("license_class")
-        or fallback_license
+    """Resolve a slice/manifest license class, inheriting verified public manifests safely."""
+    base_lic = (
+        _clean_scalar_str((old_obj or {}).get("license_class"))
+        or _clean_scalar_str((rep_obj or {}).get("license_class"))
+        or _clean_scalar_str((sinfo or {}).get("license_class"))
+        or _clean_scalar_str(fallback_license)
     )
     if not sinfo:
         return base_lic
-    parent_lic = str(sinfo.get("license_class") or "").strip().lower()
-    if sinfo.get("license_class_explicit") and is_license_restricted(parent_lic):
-        return parent_lic
+    parent_lic = _clean_scalar_str(sinfo.get("license_class"))
+    if sinfo.get("license_class_explicit") and parent_lic not in PUBLIC_LICENSE_CLASSES:
+        if is_license_restricted(parent_lic) or not is_license_restricted(base_lic):
+            return parent_lic
+        return base_lic
     if (
         sinfo.get("parent_can_inherit")
         and parent_lic in PUBLIC_LICENSE_CLASSES

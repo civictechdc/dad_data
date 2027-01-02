@@ -15,6 +15,7 @@ from r2_silver_intake.cli._ring0_clearance import (
     referenced_keys,
     referenced_keys_with_origin,
     referenced_urls,
+    resolve_source_catalog_entry,
     screen_url_info,
 )
 from r2_silver_intake.cli._source_keys import (
@@ -268,7 +269,7 @@ def _screen_candidate_parts(
             return "quarantine_unreviewed"
         if skip_sid is not None and part_sid == skip_sid:
             continue
-        part_row = schema_lookup.get(part_sid)
+        part_row = resolve_source_catalog_entry(schema_lookup, part_sid)
         part_is_r2 = is_r2_storage_key(
             part_key,
             has_bucket_scheme=(is_bucket_uri and part_key == cand),
@@ -345,7 +346,9 @@ def _screen_pre_normalized_url(
                         part_sid = source_id(part_key)
                     except InvalidSourceKey:
                         return "quarantine_unreviewed"
-                    if (part_row := schema_lookup.get(part_sid)) is not None:
+                    if (
+                        part_row := resolve_source_catalog_entry(schema_lookup, part_sid)
+                    ) is not None:
                         if reason := promotion_block(part_key, part_row):
                             return reason
 
@@ -412,7 +415,7 @@ def pre_normalized_entry_denial(
     excluded_silver_ids = frozenset(excluded_silver_ids_set)
 
     item_is_pre_agg = _is_pre_agg_public_summary(item_key)
-    item_schema_row = schema_lookup.get(item_sid)
+    item_schema_row = resolve_source_catalog_entry(schema_lookup, item_sid)
     if combined_catalog is None:
         if manifest_lookup:
             merged: dict[str, Mapping[str, Any]] = dict(schema_lookup)
@@ -461,7 +464,9 @@ def pre_normalized_entry_denial(
         if src_sid == item_sid:
             continue
         if reason := public_raw_denial(
-            source, schema_lookup.get(src_sid), source_catalog=combined_catalog
+            source,
+            resolve_source_catalog_entry(schema_lookup, src_sid),
+            source_catalog=combined_catalog,
         ):
             return reason
         if reason := _screen_candidate_parts(

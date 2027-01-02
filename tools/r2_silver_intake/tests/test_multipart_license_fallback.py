@@ -9,15 +9,20 @@ from typing import Any
 
 from h1_fixtures import _MockR2Client, _stage_enclave_object, _write_schema_catalog
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from r2_silver_intake.cli import R2ObjectInfo, StreamVerificationResult
 from r2_silver_intake.cli._h1_enclave import _evaluate_one_enclave_artifact
+from r2_silver_intake.cli._h1_sources import _infer_source_group
+from r2_silver_intake.cli._release_clearance import pre_normalized_entry_denial
 from r2_silver_intake.cli._ring0_clearance import (
     catalog_by_key,
+    parent_manifest_license_state,
     promotion_block,
     public_raw_denial,
+    resolve_part_license_class,
     resolve_source_catalog_entry,
 )
 from r2_silver_intake.cli._source_keys import source_id
@@ -255,16 +260,241 @@ def test_virtual_parent_resolves_clean_across_all_three_gates(tmp_path: Path) ->
     assert enclave_res["status"] != "excluded", enclave_res
 
 
-def test_virtual_parent_resolves_when_only_part_slices_exist(tmp_path: Path) -> None:
-    rows = [_part_row(TRAVIS_PART0), _part_row(TRAVIS_PART1)]
-    sc_path = _write_schema_catalog(tmp_path / "sc.parquet", rows)
-    catalog = catalog_by_key(pd.read_parquet(sc_path).to_dict("records"))
+def test_manifest_less_parts_and_incomplete_sets_fail_closed(tmp_path: Path) -> None:
+    # Manifest-less .part000 + .part001 (all public) fails closed to None -> unreviewed_license.
+    no_man = catalog_by_key([_part_row(TRAVIS_PART0), _part_row(TRAVIS_PART1)])
+    assert resolve_source_catalog_entry(no_man, source_id(TRAVIS_PARENT)) is None
+    assert promotion_block(TRAVIS_PARENT, None) == "unreviewed_license"
 
-    resolved = resolve_source_catalog_entry(catalog, source_id(TRAVIS_PARENT))
-    assert resolved is not None
-    assert resolved["license_class"] == PUBLIC_LIC
-    assert promotion_block(TRAVIS_PARENT, resolved) is None
-    assert public_raw_denial(TRAVIS_PARENT, source_catalog=catalog) is None
+    # Manifest-less parts where one part is restricted STILL surfaces restricted_license.
+    no_man_bad = catalog_by_key(
+        [
+            _part_row(TRAVIS_PART0),
+            _part_row(TRAVIS_PART1, license_class=PRIVATE_RESTRICTED_LICENSE),
+        ]
+    )
+    resolved_bad = resolve_source_catalog_entry(no_man_bad, source_id(TRAVIS_PARENT))
+    assert resolved_bad is not None
+    assert promotion_block(TRAVIS_PARENT, resolved_bad) == "restricted_license"
+
+    # Manifest-only (0 parts) fails closed to None -> unreviewed_license.
+    man_only = catalog_by_key([_part_row(TRAVIS_MANIFEST)])
+    assert resolve_source_catalog_entry(man_only, source_id(TRAVIS_PARENT)) is None
+
+    # Gap: part000 + part002 without part001 fails closed.
+    gapped = catalog_by_key(
+        [_part_row(TRAVIS_MANIFEST), _part_row(TRAVIS_PART0), _part_row(f"{TRAVIS_PARENT}.part002")]
+    )
+    assert resolve_source_catalog_entry(gapped, source_id(TRAVIS_PARENT)) is None
+
+    # Gap with restricted surviving part still surfaces restricted_license.
+    gapped_bad = catalog_by_key(
+        [
+            _part_row(TRAVIS_MANIFEST),
+            _part_row(TRAVIS_PART0),
+            _part_row(f"{TRAVIS_PARENT}.part002", license_class=PRIVATE_RESTRICTED_LICENSE),
+        ]
+    )
+    assert (
+        promotion_block(
+            TRAVIS_PARENT, resolve_source_catalog_entry(gapped_bad, source_id(TRAVIS_PARENT))
+        )
+        == "restricted_license"
+    )
+
+    # Declared part_count=3 with only part000/part001 fails closed.
+    short_count = {
+        source_id(TRAVIS_MANIFEST): {**_part_row(TRAVIS_MANIFEST), "part_count": 3},
+        source_id(TRAVIS_PART0): _part_row(TRAVIS_PART0),
+        source_id(TRAVIS_PART1): _part_row(TRAVIS_PART1),
+    }
+    assert resolve_source_catalog_entry(short_count, source_id(TRAVIS_PARENT)) is None
+
+    # Declared parts list missing part002 fails closed.
+    short_parts = {
+        source_id(TRAVIS_MANIFEST): {
+            **_part_row(TRAVIS_MANIFEST),
+            "parts": [
+                {"part_index": 0, "r2_key": TRAVIS_PART0},
+                {"part_index": 1, "r2_key": TRAVIS_PART1},
+                {"part_index": 2, "r2_key": f"{TRAVIS_PARENT}.part002"},
+            ],
+        },
+        source_id(TRAVIS_PART0): _part_row(TRAVIS_PART0),
+        source_id(TRAVIS_PART1): _part_row(TRAVIS_PART1),
+    }
+    assert resolve_source_catalog_entry(short_parts, source_id(TRAVIS_PARENT)) is None
+
+    # .manifest.json restricted sibling blocks parent (and clean .manifest.json + parts passes).
+    alt_manifest = f"{TRAVIS_PARENT}.manifest.json"
+    bad_alt = catalog_by_key(
+        [
+            _part_row(alt_manifest, license_class=PRIVATE_RESTRICTED_LICENSE),
+            _part_row(TRAVIS_PART0),
+        ]
+    )
+    assert (
+        promotion_block(
+            TRAVIS_PARENT, resolve_source_catalog_entry(bad_alt, source_id(TRAVIS_PARENT))
+        )
+        == "restricted_license"
+    )
+    good_alt = catalog_by_key([_part_row(alt_manifest), _part_row(TRAVIS_PART0)])
+    assert (
+        promotion_block(
+            TRAVIS_PARENT, resolve_source_catalog_entry(good_alt, source_id(TRAVIS_PARENT))
+        )
+        is None
+    )
+
+    # Mixed-case .PART001 restricted sibling is caught; prefix collisions are ignored.
+    mixed_case = {
+        TRAVIS_MANIFEST: _part_row(TRAVIS_MANIFEST),
+        TRAVIS_PART0: _part_row(TRAVIS_PART0),
+        f"{TRAVIS_PARENT}.PART001": _part_row(
+            f"{TRAVIS_PARENT}.PART001", license_class=PRIVATE_RESTRICTED_LICENSE
+        ),
+        f"{TRAVIS_PARENT}.part000.extra": _part_row(
+            f"{TRAVIS_PARENT}.part000.extra", license_class=PRIVATE_RESTRICTED_LICENSE
+        ),
+    }
+    assert (
+        promotion_block(
+            TRAVIS_PARENT, resolve_source_catalog_entry(mixed_case, source_id(TRAVIS_PARENT))
+        )
+        == "restricted_license"
+    )
+
+    prefix_only = {
+        TRAVIS_MANIFEST: _part_row(TRAVIS_MANIFEST),
+        TRAVIS_PART0: _part_row(TRAVIS_PART0),
+        f"{TRAVIS_PARENT}.part000.extra": _part_row(
+            f"{TRAVIS_PARENT}.part000.extra", license_class=PRIVATE_RESTRICTED_LICENSE
+        ),
+        f"{TRAVIS_PARENT}2.part000": _part_row(
+            f"{TRAVIS_PARENT}2.part000", license_class=PRIVATE_RESTRICTED_LICENSE
+        ),
+    }
+    resolved_clean = resolve_source_catalog_entry(prefix_only, source_id(TRAVIS_PARENT))
+    assert resolved_clean is not None
+    assert promotion_block(TRAVIS_PARENT, resolved_clean) is None
+    # Key already ending in .manifest.json never falls back.
+    assert resolve_source_catalog_entry(good_alt, f"{source_id(TRAVIS_PARENT)}.parts.json") is None
+    # Non-ASCII digits in suffix are NOT matched as part indices.
+    unicode_part = {
+        TRAVIS_MANIFEST: _part_row(TRAVIS_MANIFEST),
+        f"{TRAVIS_PARENT}.part٠": _part_row(f"{TRAVIS_PARENT}.part٠"),
+    }
+    assert resolve_source_catalog_entry(unicode_part, source_id(TRAVIS_PARENT)) is None
+    # _infer_source_group and pre_normalized_entry_denial honor multipart fallback.
+    sc_path = _write_schema_catalog(
+        tmp_path / "sc_sg.parquet",
+        [
+            _part_row(TRAVIS_MANIFEST, source_group="tier7_hcr_gov_cvr_tx"),
+            _part_row(TRAVIS_PART0, source_group="tier7_hcr_gov_cvr_tx"),
+        ],
+    )
+    sg_lookup = catalog_by_key(pd.read_parquet(sc_path).to_dict("records"))
+    assert _infer_source_group("silver/t.parquet", [TRAVIS_PARENT], None, sg_lookup) == (
+        "tier7_hcr_gov_cvr_tx"
+    )
+    bad_lookup = catalog_by_key(
+        [
+            _part_row(TRAVIS_MANIFEST),
+            _part_row(TRAVIS_PART0),
+            _part_row(TRAVIS_PART1, license_class=PRIVATE_RESTRICTED_LICENSE),
+        ]
+    )
+    assert (
+        pre_normalized_entry_denial(
+            {"r2_key": TRAVIS_PARENT, "license_class": PUBLIC_LIC},
+            schema_lookup=bad_lookup,
+            manifest_lookup=None,
+            excluded_silver_keys=(),
+        )
+        == "restricted_license"
+    )
+
+
+def test_license_conflicts_non_mapping_and_pd_na_fail_closed() -> None:
+    # Non-PRIVATE_RESTRICTED_LICENSE conflicts (cc_by_nc_4_0 / unknown) NEVER inherit public.
+    for conflict_lic in ("cc_by_nc_4_0", "unknown", "all_rights_reserved"):
+        state = parent_manifest_license_state(
+            TRAVIS_MANIFEST,
+            {"license_class": PUBLIC_LIC},
+            {"license_class": conflict_lic},
+            {"license_class": PUBLIC_LIC},
+        )
+        assert state["parent_can_inherit"] is False
+        assert state["license_class"] == conflict_lic
+        assert (
+            resolve_part_license_class(
+                {"license_class": PUBLIC_LIC},
+                None,
+                state,
+                allow_public_silver=True,
+                fallback_license=PUBLIC_LIC,
+            )
+            == conflict_lic
+        )
+        # Restricted slice stays strictly restricted instead of downgrading to unknown/NC.
+        assert (
+            resolve_part_license_class(
+                {"license_class": PRIVATE_RESTRICTED_LICENSE},
+                None,
+                state,
+                allow_public_silver=True,
+                fallback_license=PUBLIC_LIC,
+            )
+            == PRIVATE_RESTRICTED_LICENSE
+        )
+
+    # parts_doc (sources[2]) disposition hold blocks inheritance even when sources[0..1] are clean.
+    doc_hold = parent_manifest_license_state(
+        TRAVIS_MANIFEST,
+        {"license_class": PUBLIC_LIC},
+        {"license_class": PUBLIC_LIC},
+        {"license_class": PUBLIC_LIC, "disposition": "quarantine_unreviewed"},
+    )
+    assert doc_hold["parent_can_inherit"] is False
+
+    # pd.NA scalars never crash or masquerade as "nan"/"<na>" licenses/PII.
+    na_state = parent_manifest_license_state(
+        TRAVIS_MANIFEST,
+        {"license_class": pd.NA, "pii_columns_json": pd.NA},
+        {"license_class": PUBLIC_LIC, "route": pd.NA, "quarantine_reason": pd.NA},
+    )
+    assert na_state["license_class"] == PUBLIC_LIC
+    assert na_state["parent_can_inherit"] is True
+    assert (
+        resolve_part_license_class(
+            {"license_class": pd.NA, "pii_columns_json": pd.NA},
+            {"license_class": PRIVATE_RESTRICTED_LICENSE},
+            na_state,
+            allow_public_silver=True,
+            fallback_license="",
+        )
+        == PUBLIC_LIC
+    )
+
+    # Corrupt None / non-Mapping entries in source_catalog fail closed (never crash or skip).
+    corrupt_exact: dict[str, Any] = {source_id(TRAVIS_PARENT): None}
+    assert resolve_source_catalog_entry(corrupt_exact, source_id(TRAVIS_PARENT)) == {
+        "disposition": "quarantine_unreviewed"
+    }
+    corrupt_sibling: dict[str, Any] = {
+        source_id(TRAVIS_MANIFEST): _part_row(TRAVIS_MANIFEST),
+        source_id(TRAVIS_PART0): _part_row(TRAVIS_PART0),
+        source_id(TRAVIS_PART1): "not-a-mapping",
+        123: _part_row(TRAVIS_PART0),  # type: ignore[dict-item]
+    }
+    assert (
+        promotion_block(
+            TRAVIS_PARENT, resolve_source_catalog_entry(corrupt_sibling, source_id(TRAVIS_PARENT))
+        )
+        == "quarantine_unreviewed"
+    )
+    assert resolve_source_catalog_entry(None, source_id(TRAVIS_PARENT)) is None
 
 
 @pytest.mark.parametrize(
@@ -492,6 +722,46 @@ def test_reconcile_inherits_public_parts_json_and_blocks_unsafe_parts(tmp_path: 
     by_key5 = {o["r2_key"]: o for o in manifest5["objects"]}
     assert by_key5[TRAVIS_PART0]["license_class"] == PRIVATE_RESTRICTED_LICENSE
 
+    # 6. Restricted live parts_doc upgrades BOTH stale public .parts.json AND its slices.
+    manifest6, report6 = _run_reconcile_case(
+        tmp_path,
+        "restricted_live_parts_doc",
+        parent_manifest_doc={"license_class": PRIVATE_RESTRICTED_LICENSE},
+        manifest_objects=[
+            {"r2_key": TRAVIS_MANIFEST, "license_class": PUBLIC_LIC},
+            {"r2_key": TRAVIS_PART0, "license_class": PUBLIC_LIC},
+            {"r2_key": TRAVIS_PART1, "license_class": PUBLIC_LIC},
+        ],
+        report_items=[
+            {"r2_key": TRAVIS_MANIFEST, "license_class": PUBLIC_LIC},
+            {"r2_key": TRAVIS_PART0, "license_class": PUBLIC_LIC},
+        ],
+    )
+    by_key6 = {o["r2_key"]: o for o in manifest6["objects"]}
+    assert by_key6[TRAVIS_MANIFEST]["license_class"] == PRIVATE_RESTRICTED_LICENSE
+    assert by_key6[TRAVIS_PART0]["license_class"] == PRIVATE_RESTRICTED_LICENSE
+    assert by_key6[TRAVIS_PART1]["license_class"] == PRIVATE_RESTRICTED_LICENSE
+    assert report6["items"][TRAVIS_MANIFEST]["license_class"] == PRIVATE_RESTRICTED_LICENSE
+    assert report6["items"][TRAVIS_PART0]["license_class"] == PRIVATE_RESTRICTED_LICENSE
+
+    # 7. Restricted disposition in live parts_doc propagates onto .parts.json record too.
+    manifest7, _ = _run_reconcile_case(
+        tmp_path,
+        "restricted_doc_disposition",
+        parent_manifest_doc={
+            "license_class": PUBLIC_LIC,
+            "disposition": "quarantine_unreviewed",
+        },
+        manifest_objects=[
+            {"r2_key": TRAVIS_MANIFEST, "license_class": PUBLIC_LIC},
+            {"r2_key": TRAVIS_PART0, "license_class": PRIVATE_RESTRICTED_LICENSE},
+        ],
+        report_items=[{"r2_key": TRAVIS_MANIFEST, "license_class": PUBLIC_LIC}],
+    )
+    by_key7 = {o["r2_key"]: o for o in manifest7["objects"]}
+    assert by_key7[TRAVIS_MANIFEST]["disposition"] == "quarantine_unreviewed"
+    assert by_key7[TRAVIS_PART0]["license_class"] == PRIVATE_RESTRICTED_LICENSE
+
 
 def test_write_schema_catalog_preserves_23_and_25_column_contracts(tmp_path: Path) -> None:
     base_row: dict[str, Any] = {col: "" for col in SCHEMA_CATALOG_COLUMNS}
@@ -510,17 +780,24 @@ def test_write_schema_catalog_preserves_23_and_25_column_contracts(tmp_path: Pat
     out_23 = write_schema_catalog(pd.DataFrame([base_row]), tmp_path / "sc23.parquet")
     assert pq.read_table(out_23).column_names == list(SCHEMA_CATALOG_COLUMNS)
 
-    row_25 = {
-        **base_row,
-        "data_validity_status": "valid",
-        "invalid_data_reason": "",
-    }
-    out_25 = write_schema_catalog(pd.DataFrame([row_25]), tmp_path / "sc25.parquet")
+    rows_25 = [
+        {**base_row, "data_validity_status": "valid", "invalid_data_reason": ""},
+        {
+            **base_row,
+            "r2_key": TRAVIS_PART1,
+            "data_validity_status": None,
+            "invalid_data_reason": None,
+        },
+    ]
+    out_25 = write_schema_catalog(pd.DataFrame(rows_25), tmp_path / "sc25.parquet")
     t25 = pq.read_table(out_25)
     assert t25.column_names == list(
         SCHEMA_CATALOG_COLUMNS + SCHEMA_CATALOG_OPTIONAL_VALIDITY_COLUMNS
     )
-    assert t25.column("data_validity_status").to_pylist() == ["valid"]
+    assert pa.types.is_string(t25.schema.field("data_validity_status").type)
+    assert pa.types.is_string(t25.schema.field("invalid_data_reason").type)
+    assert t25.column("data_validity_status").to_pylist() == ["valid", None]
+    assert t25.column("invalid_data_reason").to_pylist() == ["", None]
 
     with pytest.raises(ValueError, match="Column contract violation"):
         write_schema_catalog(
