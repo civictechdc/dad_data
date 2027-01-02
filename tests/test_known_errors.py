@@ -550,7 +550,6 @@ def test_live_assets_no_bogus_counties_or_false_statewide_escalations() -> None:
 def test_office_errors_joins_mart_9_on_canonical_geo_id() -> None:
     con = _new_duckdb_conn()
     for stmt in (
-        "CREATE MACRO vcu_admin_grain(st, nm, res) AS res",
         "CREATE MACRO impossible_mail(a, b, c, d, e) AS false",
         "CREATE MACRO counted_as_sent(y, s, a, b, c, d) AS false",
         "CREATE MACRO mail_rejections_unsure(y, s, a, b, c, d, e) AS false",
@@ -589,6 +588,7 @@ def test_office_errors_joins_mart_9_on_canonical_geo_id() -> None:
         CREATE TABLE towns ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
             code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, canonical_geo_id VARCHAR);
         CREATE TABLE language_coverage (eavs_row_id VARCHAR, level VARCHAR, language VARCHAR);
+        CREATE TABLE dim_vcu_jurisdiction (canonical_geo_id VARCHAR, vcu_admin_grain VARCHAR);
         CREATE TABLE timeseries_codes (eavs_row_id VARCHAR, turnout_ed DOUBLE, turnout_ev DOUBLE);
         CREATE TABLE verified_voting_dre_audit_2024_jurisdiction (
             eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,

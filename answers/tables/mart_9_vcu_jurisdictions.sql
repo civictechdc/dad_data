@@ -59,8 +59,10 @@ WITH reports AS (
          nullif(coalesce(eavs_turnout_ed, CASE WHEN a.turnout_ed IN (-88, -77) THEN 0.0 END)
                 + coalesce(eavs_turnout_ev, CASE WHEN a.turnout_ev IN (-88, -77) THEN 0.0 END), 0.0) AS in_person,
          coalesce(v.verifier_has_paperless_dre, w.verifier_has_paperless_dre) AS vv_has_paperless_dre,
-         coalesce(v.dre_agreement_status, w.dre_agreement_status) AS vv_dre_agreement_status
+         coalesce(v.dre_agreement_status, w.dre_agreement_status) AS vv_dre_agreement_status,
+         p.vcu_admin_grain
   FROM town_offices o
+  LEFT JOIN dim_vcu_jurisdiction p ON p.canonical_geo_id = o.canonical_geo_id
   LEFT JOIN state_errors e ON e."Year" = o."Year" AND e."State_Abbr" = o."State_Abbr"
   LEFT JOIN office_errors f ON f."Year" = o."Year" AND f."State_Abbr" = o."State_Abbr" AND f.canonical_geo_id = o.canonical_geo_id
   LEFT JOIN county_errors c ON c."Year" = o."Year" AND c."State_Abbr" = o."State_Abbr" AND c.county_fips_2022 = o.county_fips_2022
@@ -74,7 +76,6 @@ WITH reports AS (
   FROM joined
 )
 SELECT * EXCEPT (voters, turnout_error, mail_swap, zero_mail_rejections, zero_removals, zero_pollworkers, voters_per_worker),
-       vcu_admin_grain("State_Abbr", "Jurisdiction_Name", geo_resolution) AS vcu_admin_grain,
        geo_resolution = 'multi_county' AS is_multi_county_vcu,
        pollworker_floor AS eavs_pworker_statutory_floor_flag,
        eavs_remov_novote AS eavs_remov_novote_a12e,

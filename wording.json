@@ -914,6 +914,7 @@
     ],
     "publishers": [
       "eavs",
+      "census_places",
       "census_languages",
       "mit_precincts",
       "nyt",

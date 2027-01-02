@@ -1,9 +1,9 @@
 {
   "name": "vcu_admin_grain",
   "version": "1",
-  "description": "Kind of election office, such as town, city or county, from a jurisdiction's state, name and geography.",
+  "description": "Kind of election office, such as town, city or county, from a jurisdiction's state, name and geography. Where its own name doesn't say, the Census Bureau's name for the place does.",
   "kind": "scalar",
-  "expression": "CASE WHEN resolution IN ('county', 'statewide', 'territory_statewide', 'municipal_board') THEN resolution WHEN state = 'NH' AND regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\s(0*[1-9]\\d*|WARD\\s+0*[1-9]\\d*)$') THEN 'ward' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '^(CHARTER )?(CITY|TOWN|VILLAGE|TOWNSHIP) OF ') THEN lower(regexp_match(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '^(?:CHARTER )?(CITY|TOWNSHIP|TOWN|VILLAGE) OF ')[1]) WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), ' (CITY|VILLAGE)$') THEN lower(regexp_match(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), ' (CITY|VILLAGE)$')[1]) WHEN state = 'NH' THEN 'town' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\b(TOWNSHIP|TWP)\\b') THEN 'township' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\bWARD\\b|\\s0*[1-9]\\d*$') THEN 'ward' ELSE 'town' END",
+  "expression": "CASE WHEN resolution IN ('county', 'statewide', 'territory_statewide', 'municipal_board') THEN resolution WHEN state = 'NH' AND regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\s(0*[1-9]\\d*|WARD\\s+0*[1-9]\\d*)$') THEN 'ward' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '^(CHARTER )?(CITY|TOWN|VILLAGE|TOWNSHIP) OF ') THEN lower(regexp_match(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '^(?:CHARTER )?(CITY|TOWNSHIP|TOWN|VILLAGE) OF ')[1]) WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), ' (CITY|VILLAGE)$') THEN lower(regexp_match(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), ' (CITY|VILLAGE)$')[1]) WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\b(TOWNSHIP|TWP)\\b') THEN 'township' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\b(PLANTATION|PLT)$') THEN 'plantation' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\bVOTING( D\\w*)?$') THEN 'voting_district' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\bWARD\\b|\\s0*[1-9]\\d*$') THEN 'ward' WHEN regexp_like(census_name, ' (city|town|township|village|plantation)$') THEN regexp_match(census_name, ' (city|township|town|village|plantation)$')[1] WHEN regexp_like(census_name, ' Reservation$') THEN 'reservation' WHEN regexp_like(census_name, ' (UT|gore|grant|location|purchase)$') THEN 'unincorporated_place' ELSE 'town' END",
   "arguments": [
     {
       "name": "state",
@@ -16,6 +16,10 @@
     {
       "name": "resolution",
       "type": "Utf8"
+    },
+    {
+      "name": "census_name",
+      "type": "Utf8"
     }
   ],
   "returns": "Utf8",
@@ -26,24 +30,29 @@
         [
           "NH",
           "CONCORD WARD 05",
-          "municipality_single_county"
+          "municipality_single_county",
+          null
         ],
         [
           "WI",
           "VILLAGE OF ADELL",
-          "municipality_single_county"
+          "municipality_single_county",
+          null
         ],
         [
           "OH",
           "FRANKLIN COUNTY",
-          "county"
+          "county",
+          null
         ],
         [
           "VT",
           "ADDISON",
-          "municipality_single_county"
+          "municipality_single_county",
+          "Addison town"
         ],
         [
+          null,
           null,
           null,
           null
@@ -51,22 +60,86 @@
         [
           "WI",
           "VILLAGE OF BAY CITY - PIERCE COUNTY",
-          "municipality_single_county"
+          "municipality_single_county",
+          null
         ],
         [
           "WI",
           "TOWN OF CITY POINT - JACKSON COUNTY",
-          "municipality_single_county"
+          "municipality_single_county",
+          null
         ],
         [
           "ME",
           "PRENTISS TWP T7 R3 NBPP",
-          "municipality_single_county"
+          "municipality_single_county",
+          null
         ],
         [
           "IL",
           "CITY OF CHICAGO",
-          "municipal_board"
+          "municipal_board",
+          null
+        ],
+        [
+          "ME",
+          "PORTLAND",
+          "municipality_single_county",
+          "Portland city"
+        ],
+        [
+          "VT",
+          "SOUTH BURLINGTO",
+          "municipality_single_county",
+          "South Burlington city"
+        ],
+        [
+          "NH",
+          "BERLIN 00",
+          "municipality_single_county",
+          "Berlin city"
+        ],
+        [
+          "ME",
+          "OLD TOWN",
+          "municipality_single_county",
+          "Old Town city"
+        ],
+        [
+          "ME",
+          "BARING PLT",
+          "municipality_single_county",
+          null
+        ],
+        [
+          "ME",
+          "CENTRAL HANCOCK UT",
+          "municipality_single_county",
+          "Central Hancock UT"
+        ],
+        [
+          "NH",
+          "BEAN'S PURCHASE 00",
+          "municipality_single_county",
+          "Beans purchase"
+        ],
+        [
+          "ME",
+          "PLEASANT POINT VOTING D",
+          "municipality_single_county",
+          "Passamaquoddy Pleasant Point Reservation"
+        ],
+        [
+          "ME",
+          "PASSAMAQUODDY INDIANSHIP RESERVATI",
+          "municipality_single_county",
+          "Passamaquoddy Indian Township Reservation"
+        ],
+        [
+          "ME",
+          "VERONA ISLAND",
+          "municipality_single_county",
+          null
         ]
       ],
       "expected": [
@@ -78,7 +151,17 @@
         "village",
         "town",
         "township",
-        "municipal_board"
+        "municipal_board",
+        "city",
+        "city",
+        "city",
+        "city",
+        "plantation",
+        "unincorporated_place",
+        "unincorporated_place",
+        "voting_district",
+        "reservation",
+        "town"
       ]
     }
   ]

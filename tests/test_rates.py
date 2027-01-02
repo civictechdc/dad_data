@@ -565,7 +565,6 @@ def town_provisional(*towns: tuple) -> list[tuple]:
         "mail_rejections_unsure",
         "provisional_outcomes",
     )
-    con.execute("CREATE MACRO vcu_admin_grain(state, name, kind) AS kind")
     columns = "eavs_regist_tot eavs_turnout_tot eavs_mail_trans_tot eavs_mail_ret eavs_mail_count eavs_mail_rej_tot eavs_turnout_mail"
     columns += " eavs_turnout_ed eavs_turnout_ev eavs_prov_tot eavs_prov_countfull eavs_prov_countpart eavs_prov_rej eavs_prov_oth"
     columns += " eavs_remov_tot eavs_remov_novote eavs_pworker_tot"
@@ -576,6 +575,7 @@ def town_provisional(*towns: tuple) -> list[tuple]:
         CREATE TABLE town_reports ({place}, code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, measure VARCHAR, value DOUBLE);
         CREATE TABLE towns ({place}, code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, canonical_geo_id VARCHAR);
         CREATE TABLE language_coverage (eavs_row_id VARCHAR, level VARCHAR, language VARCHAR);
+        CREATE TABLE dim_vcu_jurisdiction (canonical_geo_id VARCHAR, vcu_admin_grain VARCHAR);
         CREATE TABLE timeseries_codes (eavs_row_id VARCHAR, turnout_ed DOUBLE, turnout_ev DOUBLE);
         CREATE TABLE state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, any_error BOOLEAN, turnout_error BOOLEAN,
           mail_swap BOOLEAN, zero_mail_rejections BOOLEAN, zero_removals BOOLEAN, pollworker_floor BOOLEAN,
