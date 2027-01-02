@@ -143,7 +143,8 @@
       "The change in distance to vote is estimated from the size of a county and its number of polling places. It isn't measured from voters' homes.",
       "An empty cell means nothing was recorded. It doesn't mean nothing changed.",
       "More voters per polling place doesn't prove longer lines.",
-      "Some offices gave their number of precincts as their number of polling places, as nearly all of Pennsylvania did in 2020. Where only the larger of the two numbers from 2020 and 2024 is the number of precincts, maybe only the way of counting changed. There we don't compare the two years. Earlier releases did.",
+      "Some offices gave their number of precincts as their number of polling places, as nearly all of Pennsylvania did in 2020.",
+      "Where only the larger of the two numbers from 2020 and 2024 is the number of precincts, maybe only the way of counting changed. There we don't compare the two years. Earlier releases did.",
       "Connecticut's survey figures were moved from its old counties to the new planning regions, so they are estimates."
     ],
     "publishers": [
