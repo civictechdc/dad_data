@@ -1,0 +1,469 @@
+"""Planted negative controls and schema-driven publish gate tests for wide k>=11 tables."""
+
+from __future__ import annotations
+
+from hashlib import sha256
+import io
+from typing import Any
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+import publish_gates
+from tools.r2_silver_intake.r2_silver_intake.k11_wide_gate import (
+    check_wide_k11_disclosure,
+    has_wide_k11_columns,
+)
+
+
+def _parquet_bytes(rows: list[dict[str, Any]], *, row_group_size: int | None = None) -> bytes:
+    table = pa.Table.from_pylist(rows)
+    buf = io.BytesIO()
+    pq.write_table(table, buf, row_group_size=row_group_size)
+    return buf.getvalue()
+
+
+def _open_pf(raw: bytes) -> pq.ParquetFile:
+    return pq.ParquetFile(pa.BufferReader(raw))
+
+
+def _evid_row(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "county_fips_2022": "12086",
+        "state_abbr": "FL",
+        "county_code": "DAD",
+        "county_name": "Miami-Dade",
+        "election_year": 2016,
+        "voting_date": "2016-11-04",
+        "polling_location": "Site A",
+        "bucket_5min_local": "10:00",
+        "bucket_hour_local": 10,
+        "after_7pm_flag": False,
+        "total_checkins": 24,
+        "after_7pm_checkins": 0,
+        "white_checkins_k11": None,
+        "black_checkins_k11": None,
+        "hispanic_checkins_k11": None,
+        "asian_other_unknown_checkins_k11": None,
+        "demographic_suppressed_flag": True,
+    }
+    return base | overrides
+
+
+def _hourly_row(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "election_year": 2016,
+        "state_abbr": "FL",
+        "county_fips_2022": "12086",
+        "county_code": "DAD",
+        "county_name": "Miami-Dade",
+        "voting_date": "2016-11-04",
+        "bucket_hour_local": 10,
+        "n_polling_locations": 3,
+        "n_5min_buckets": 3,
+        "total_checkins": 36,
+        "after_7pm_checkins": 0,
+        "k_suppressed": False,
+        "suppression_kind": "none",
+        "demographic_suppressed": True,
+        "white_checkins_k11": None,
+        "black_checkins_k11": None,
+        "hispanic_checkins_k11": None,
+        "asian_other_unknown_checkins_k11": None,
+        "sqlite_county_year_total": 50000,
+    }
+    return base | overrides
+
+
+def _table_entry(
+    obj: str,
+    raw: bytes,
+    *,
+    table_name: str | None = None,
+    schema_cols: list[str] | None = None,
+) -> tuple[dict[str, Any], str, bytes]:
+    rk = f"data/{obj}.parquet"
+    entry: dict[str, Any] = {
+        "contract_object": obj,
+        "table_name": table_name or obj.replace("_", "-"),
+        "members": [{"remote_key": rk, "sha256": sha256(raw).hexdigest()}],
+    }
+    if schema_cols is not None:
+        entry["contract"] = {"schema": [{"properties": [{"name": col} for col in schema_cols]}]}
+    return entry, rk, raw
+
+
+def _run_gate(entries: list[tuple[dict[str, Any], str, bytes]]) -> None:
+    tables = [e[0] for e in entries]
+    blobs = {e[1]: e[2] for e in entries}
+    publish_gates.check_mail_disparities(tables, {}, blobs.__getitem__)
+
+
+def test_has_wide_k11_columns_ignores_flag_names() -> None:
+    assert has_wide_k11_columns(["total_checkins", "white_checkins_k11"])
+    assert not has_wide_k11_columns(["is_k11_suppressed", "denominator_n"])
+    assert not has_wide_k11_columns(["county_fips_2022", "total_checkins"])
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_reason"),
+    [
+        ({"total_checkins": 7}, "wide_k11_small_count_below_k11"),
+        (
+            {
+                "after_7pm_flag": True,
+                "bucket_hour_local": 19,
+                "total_checkins": 20,
+                "after_7pm_checkins": 5,
+            },
+            "wide_k11_small_count_below_k11",
+        ),
+        (
+            {"total_checkins": 20, "after_7pm_checkins": 15},
+            "wide_k11_small_after7pm_complement",
+        ),
+        (
+            {"total_checkins": 20, "after_7pm_checkins": 25},
+            "wide_k11_after7pm_inconsistent",
+        ),
+        (
+            {
+                "total_checkins": 14,
+                "white_checkins_k11": 14,
+                "black_checkins_k11": 0,
+                "hispanic_checkins_k11": 0,
+                "asian_other_unknown_checkins_k11": 0,
+                "demographic_suppressed_flag": False,
+            },
+            "wide_k11_single_group_disclosure",
+        ),
+        (
+            {"white_checkins_k11": 12, "demographic_suppressed_flag": True},
+            "wide_k11_suppressed_non_null_demographic",
+        ),
+        (
+            {
+                "total_checkins": 30,
+                "white_checkins_k11": 15,
+                "black_checkins_k11": None,
+                "hispanic_checkins_k11": 15,
+                "asian_other_unknown_checkins_k11": 0,
+                "demographic_suppressed_flag": False,
+            },
+            "wide_k11_incomplete_demographic_split",
+        ),
+        (
+            {
+                "total_checkins": 32,
+                "white_checkins_k11": 11,
+                "black_checkins_k11": 11,
+                "hispanic_checkins_k11": 0,
+                "asian_other_unknown_checkins_k11": 0,
+                "demographic_suppressed_flag": False,
+            },
+            "wide_k11_small_demo_residual",
+        ),
+        (
+            {
+                "total_checkins": 25,
+                "white_checkins_k11": 15,
+                "black_checkins_k11": 5,
+                "hispanic_checkins_k11": 5,
+                "asian_other_unknown_checkins_k11": 0,
+                "demographic_suppressed_flag": False,
+            },
+            "wide_k11_small_count_below_k11",
+        ),
+        (
+            {
+                "total_checkins": 25,
+                "white_checkins_k11": 15,
+                "black_checkins_k11": 12,
+                "hispanic_checkins_k11": 0,
+                "asian_other_unknown_checkins_k11": 0,
+                "demographic_suppressed_flag": False,
+            },
+            "wide_k11_demo_exceeds_total",
+        ),
+        (
+            {"total_checkins": None, "after_7pm_flag": True, "after_7pm_checkins": 14},
+            "wide_k11_hidden_total_leak",
+        ),
+        (
+            {
+                "total_checkins": None,
+                "after_7pm_checkins": None,
+                "white_checkins_k11": 12,
+                "black_checkins_k11": 12,
+                "hispanic_checkins_k11": 0,
+                "asian_other_unknown_checkins_k11": 0,
+                "demographic_suppressed_flag": False,
+            },
+            "wide_k11_hidden_total_leak",
+        ),
+        ({"total_checkins": -1}, "wide_k11_invalid_count"),
+        ({"demographic_suppressed_flag": None}, "wide_k11_invalid_flag_type"),
+    ],
+)
+def test_wide_k11_gate_rejects_planted_row_leaks(
+    overrides: dict[str, Any], expected_reason: str
+) -> None:
+    raw = _parquet_bytes([_evid_row(**overrides)])
+    with _open_pf(raw) as pf:
+        ok, reason, _ = check_wide_k11_disclosure(pf, require_wide_columns=True)
+    assert not ok
+    assert reason == expected_reason
+
+
+def test_wide_k11_gate_rejects_null_flag_value_in_bool_column() -> None:
+    raw = _parquet_bytes([_evid_row(), _evid_row(demographic_suppressed_flag=None)])
+    with _open_pf(raw) as pf:
+        ok, reason, _ = check_wide_k11_disclosure(pf, require_wide_columns=True)
+    assert not ok
+    assert reason == "wide_k11_invalid_flag_value"
+
+
+def test_wide_k11_gate_scans_all_row_groups_and_accepts_safe_multi_race() -> None:
+    safe_rows = [
+        _evid_row(
+            total_checkins=24,
+            white_checkins_k11=13,
+            black_checkins_k11=0,
+            hispanic_checkins_k11=11,
+            asian_other_unknown_checkins_k11=0,
+            demographic_suppressed_flag=False,
+        ),
+        _evid_row(polling_location="Site B", total_checkins=None, after_7pm_checkins=None),
+    ]
+    with _open_pf(_parquet_bytes(safe_rows, row_group_size=1)) as pf:
+        assert pf.num_row_groups == 2
+        assert check_wide_k11_disclosure(pf, require_wide_columns=True) == (True, "", "")
+
+    leaked_rg2 = [safe_rows[0], _evid_row(polling_location="Site B", total_checkins=3)]
+    with _open_pf(_parquet_bytes(leaked_rg2, row_group_size=1)) as pf:
+        assert pf.num_row_groups == 2
+        ok, reason, _ = check_wide_k11_disclosure(pf, require_wide_columns=True)
+    assert not ok
+    assert reason == "wide_k11_small_count_below_k11"
+
+
+@pytest.mark.parametrize(
+    ("five_min_rows", "hourly_rows", "expect_ok"),
+    [
+        # n_hidden=1 with residual=15 leaks the single hidden bucket.
+        (
+            [
+                _evid_row(polling_location="A", total_checkins=20),
+                _evid_row(polling_location="B", total_checkins=None, after_7pm_checkins=None),
+            ],
+            [_hourly_row(n_5min_buckets=2, total_checkins=35)],
+            False,
+        ),
+        # residual=5 < 11 across 2 hidden buckets fails.
+        (
+            [
+                _evid_row(polling_location="A", total_checkins=20),
+                _evid_row(polling_location="B", total_checkins=None, after_7pm_checkins=None),
+                _evid_row(polling_location="C", total_checkins=None, after_7pm_checkins=None),
+            ],
+            [_hourly_row(n_5min_buckets=3, total_checkins=25)],
+            False,
+        ),
+        # residual=11 with n_hidden=2 gives residual - (n_hidden - 1) = 10 < 11 -> fails.
+        (
+            [
+                _evid_row(polling_location="A", total_checkins=20),
+                _evid_row(polling_location="B", total_checkins=None, after_7pm_checkins=None),
+                _evid_row(polling_location="C", total_checkins=None, after_7pm_checkins=None),
+            ],
+            [_hourly_row(n_5min_buckets=3, total_checkins=31)],
+            False,
+        ),
+        # residual=12 with n_hidden=2 gives residual - (n_hidden - 1) = 11 >= 11 -> passes.
+        (
+            [
+                _evid_row(polling_location="A", total_checkins=20),
+                _evid_row(polling_location="B", total_checkins=None, after_7pm_checkins=None),
+                _evid_row(polling_location="C", total_checkins=None, after_7pm_checkins=None),
+            ],
+            [_hourly_row(n_5min_buckets=3, total_checkins=32)],
+            True,
+        ),
+        # Row-dropping attack: hourly n_5min_buckets=3 vs 2 rows present leaks 15.
+        (
+            [
+                _evid_row(polling_location="A", total_checkins=20),
+                _evid_row(polling_location="B", total_checkins=15),
+            ],
+            [_hourly_row(n_5min_buckets=3, total_checkins=50)],
+            False,
+        ),
+        # Mixed hour after_7pm leak: 2 total hidden rows, only 1 after_7pm hidden row.
+        (
+            [
+                _evid_row(
+                    polling_location="A",
+                    after_7pm_flag=False,
+                    total_checkins=None,
+                    after_7pm_checkins=None,
+                ),
+                _evid_row(
+                    polling_location="B",
+                    after_7pm_flag=True,
+                    total_checkins=None,
+                    after_7pm_checkins=None,
+                ),
+                _evid_row(
+                    polling_location="C",
+                    after_7pm_flag=True,
+                    total_checkins=20,
+                    after_7pm_checkins=20,
+                ),
+            ],
+            [_hourly_row(n_5min_buckets=3, total_checkins=40, after_7pm_checkins=35)],
+            False,
+        ),
+        # Upstream k_suppressed=True hourly row is skipped cleanly.
+        (
+            [_evid_row(polling_location="A", total_checkins=None, after_7pm_checkins=None)],
+            [
+                _hourly_row(
+                    n_5min_buckets=None,
+                    total_checkins=None,
+                    after_7pm_checkins=None,
+                    k_suppressed=True,
+                    suppression_kind="k11_suppressed",
+                )
+            ],
+            True,
+        ),
+    ],
+)
+def test_wide_k11_gate_hourly_cross_table_closure(
+    five_min_rows: list[dict[str, Any]],
+    hourly_rows: list[dict[str, Any]],
+    expect_ok: bool,
+) -> None:
+    with (
+        _open_pf(_parquet_bytes(five_min_rows)) as pf,
+        _open_pf(_parquet_bytes(hourly_rows)) as hpf,
+    ):
+        ok, reason, _ = check_wide_k11_disclosure(pf, hourly_pf=hpf, require_wide_columns=True)
+    assert ok is expect_ok
+    if not expect_ok:
+        assert reason == "wide_k11_hourly_subtraction_leak"
+
+
+def test_wide_k11_gate_rejects_unverifiable_hourly_join() -> None:
+    raw5 = _parquet_bytes([_evid_row()])
+    bad_hourly = _parquet_bytes([{"county_fips_2022": "12086", "total_checkins": 24}])
+    with _open_pf(raw5) as pf, _open_pf(bad_hourly) as hpf:
+        ok, reason, _ = check_wide_k11_disclosure(pf, hourly_pf=hpf)
+    assert not ok
+    assert reason == "wide_k11_unverifiable_hourly_join"
+
+
+def test_publish_gates_schema_driven_auto_detects_unlisted_wide_k11_table() -> None:
+    assert "mystery_site_checkins" not in {n for n, _ in publish_gates.K11_GATED_TABLES}
+    assert "mystery_site_checkins" not in publish_gates.WIDE_K11_GATED_TABLES
+    bad = _parquet_bytes(
+        [
+            _evid_row(
+                total_checkins=14,
+                white_checkins_k11=14,
+                black_checkins_k11=0,
+                hispanic_checkins_k11=0,
+                asian_other_unknown_checkins_k11=0,
+                demographic_suppressed_flag=False,
+            )
+        ]
+    )
+    cols = list(_evid_row().keys())
+    with pytest.raises(SystemExit, match="wide_k11_single_group_disclosure"):
+        _run_gate([_table_entry("mystery_site_checkins", bad, schema_cols=cols)])
+
+    # Schema-stripping bypass (contract declares *_k11, parquet drops them) fails closed.
+    stripped = _parquet_bytes([{"county_fips_2022": "12086", "total_checkins": 20}])
+    with pytest.raises(SystemExit, match="wide_k11_missing_columns"):
+        _run_gate([_table_entry("mystery_site_checkins", stripped, schema_cols=cols)])
+
+    # Non-wide flag column `is_k11_suppressed` must not trigger wide gating.
+    flag_only = _parquet_bytes(
+        [{"county_fips_2022": "12086", "voters": 5, "is_k11_suppressed": False}]
+    )
+    _run_gate(
+        [
+            _table_entry(
+                "summary_with_flag",
+                flag_only,
+                schema_cols=["county_fips_2022", "voters", "is_k11_suppressed"],
+            )
+        ]
+    )
+
+
+def test_publish_gates_blocks_fl_evid_and_pairs_hourly_regardless_of_order() -> None:
+    # Live-like leak rejected via explicit WIDE_K11_GATED_TABLES (both publish and rollback).
+    leaked = _parquet_bytes([_evid_row(total_checkins=4)])
+    with pytest.raises(SystemExit, match="wide_k11_small_count_below_k11"):
+        _run_gate([_table_entry("fl_2012_2016_evid_5min_checkins", leaked)])
+    rollback_entry = {
+        "table_name": "fl-2012-2016-evid-5min-checkins",
+        "members": [{"remote_key": "r", "sha256": sha256(leaked).hexdigest()}],
+    }
+    with pytest.raises(SystemExit, match="wide_k11_small_count_below_k11"):
+        publish_gates.check_mail_disparities([rollback_entry], {}, {"r": leaked}.__getitem__)
+
+    # Row-safe 5min table still fails when paired with hourly revealing single hidden bucket.
+    row_safe = _parquet_bytes(
+        [
+            _evid_row(polling_location="A", total_checkins=20),
+            _evid_row(polling_location="B", total_checkins=None, after_7pm_checkins=None),
+        ]
+    )
+    hourly = _parquet_bytes([_hourly_row(n_5min_buckets=2, total_checkins=35)])
+    with pytest.raises(SystemExit, match="wide_k11_hourly_subtraction_leak"):
+        _run_gate(
+            [
+                _table_entry("fl_2012_2016_evid_5min_checkins", row_safe),
+                _table_entry("silver_fl_evid_hourly_checkins", hourly),
+            ]
+        )
+
+    # Safe sanitized 5min + hourly passes in either table order.
+    closed = _parquet_bytes(
+        [
+            _evid_row(polling_location="A", total_checkins=20),
+            _evid_row(polling_location="B", total_checkins=None, after_7pm_checkins=None),
+            _evid_row(polling_location="C", total_checkins=None, after_7pm_checkins=None),
+        ]
+    )
+    hourly_ok = _parquet_bytes([_hourly_row(n_5min_buckets=3, total_checkins=35)])
+    _run_gate(
+        [
+            _table_entry("fl_2012_2016_evid_5min_checkins", closed),
+            _table_entry("silver_fl_evid_hourly_checkins", hourly_ok),
+        ]
+    )
+    _run_gate(
+        [
+            _table_entry("silver_fl_evid_hourly_checkins", hourly_ok),
+            _table_entry("fl_2012_2016_evid_5min_checkins", closed),
+        ]
+    )
+
+
+def test_publish_gates_auto_detects_unlisted_grouped_k11_suffix() -> None:
+    single = _parquet_bytes(
+        [
+            {
+                "geo_id": "37001",
+                "Year": 2024,
+                "race_group": "white_nh",
+                "is_k11_suppressed": True,
+            }
+        ]
+    )
+    with pytest.raises(SystemExit, match="single_group_stratum_disclosure"):
+        _run_gate([_table_entry("future_grouped_counts_k11", single)])

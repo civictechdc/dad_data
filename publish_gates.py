@@ -20,6 +20,10 @@ from tools.r2_silver_intake.r2_silver_intake.k11_strata import (
     check_birdie_sibling_nc_race,
     check_grouped_disclosure,
 )
+from tools.r2_silver_intake.r2_silver_intake.k11_wide_gate import (
+    check_wide_k11_disclosure,
+    has_wide_k11_columns,
+)
 
 SURVEY_FILE_TABLE = "survey_filed"
 # The survey tables to publish. `ddk run` makes all of them from the government's file.
@@ -108,71 +112,147 @@ K11_GATED_TABLES: tuple[tuple[str, bool], ...] = (
     ("nc_mail_arrival_county_race_k11", False),
     ("sentinel_voter_churn_k11", False),
 )
+WIDE_K11_GATED_TABLES: tuple[str, ...] = (
+    "fl_2012_2016_evid_5min_checkins",
+    "silver_fl_evid_hourly_checkins",
+)
+_FL_HOURLY_NAMES = frozenset({"silver_fl_evid_hourly_checkins", "silver-fl-evid-hourly-checkins"})
 
 
-def check_mail_disparities(
-    tables: list[dict], replacements: dict[str, Path], read: Callable[[str], bytes]
-) -> None:
-    """Verify carried-forward and new k>=11 tables pass all privacy gates before upload.
+def _contract_schema_names(table: dict) -> list[str]:
+    contract = table.get("contract")
+    schemas = contract.get("schema") if isinstance(contract, dict) else None
+    if not isinstance(schemas, list):
+        return []
+    return [
+        p["name"]
+        for s in schemas
+        if isinstance(s, dict)
+        for p in s.get("properties", [])
+        if isinstance(p, dict) and isinstance(p.get("name"), str)
+    ]
 
-    Checks ``mail_lifecycle_birdie_disparities_k11`` (full disparity contract + B1/B2a/white-ref/
-    opaque-reason/margin checks) as well as ``nc_mail_arrival_county_race_k11`` and
-    ``sentinel_voter_churn_k11`` when present in the candidate or rollback manifest.
-    """
-    gated = {
-        key: (name, require_disparities)
-        for name, require_disparities in K11_GATED_TABLES
-        for key in (name, name.replace("_", "-"))
-    }
-    loaded_bytes: dict[str, bytes] = {}
+
+def _load_single_member(
+    table: dict, name: str, replacements: dict[str, Path], read: Callable[[str], bytes]
+) -> bytes:
+    if len(table["members"]) != 1:
+        raise SystemExit(f"{name} needs one complete file to check all race groups.")
+    [member] = table["members"]
+    key = member["remote_key"]
+    data = replacements[key].read_bytes() if key in replacements else read(key)
+    if hashlib.sha256(data).hexdigest() != member["sha256"]:
+        raise SystemExit(f"{name} digest differs from the candidate release.")
+    return data
+
+
+def _find_table_bytes(
+    tables: list[dict],
+    names: frozenset[str],
+    display_name: str,
+    replacements: dict[str, Path],
+    read: Callable[[str], bytes],
+) -> bytes | None:
     for table in tables:
-        # Rollback reads the verified manifest, which identifies tables by catalog name.
-        match = gated.get(table.get("contract_object")) or gated.get(table.get("table_name"))
-        if match is None:
-            continue
-        name, require_disparities = match
-        if len(table["members"]) != 1:
-            raise SystemExit(f"{name} needs one complete file to check all race groups.")
-        [member] = table["members"]
-        key = member["remote_key"]
-        data = replacements[key].read_bytes() if key in replacements else read(key)
-        if hashlib.sha256(data).hexdigest() != member["sha256"]:
-            raise SystemExit(f"{name} digest differs from the candidate release.")
-        with pq.ParquetFile(pa.BufferReader(data)) as pf:
-            ok, reason, detail = check_grouped_disclosure(
-                pf, require_disparities=require_disparities
-            )
+        if table.get("contract_object") in names or table.get("table_name") in names:
+            if len(table["members"]) != 1:
+                raise SystemExit(
+                    f"{display_name} needs one complete file to verify cross-table k>=11 privacy."
+                )
+            return _load_single_member(table, display_name, replacements, read)
+    return None
+
+
+def _check_wide_k11_tables(
+    tables: list[dict],
+    wide_bytes: dict[str, bytes],
+    replacements: dict[str, Path],
+    read: Callable[[str], bytes],
+) -> None:
+    hourly_raw = wide_bytes.get("silver_fl_evid_hourly_checkins")
+    if hourly_raw is None and "fl_2012_2016_evid_5min_checkins" in wide_bytes:
+        hourly_raw = _find_table_bytes(
+            tables, _FL_HOURLY_NAMES, "silver_fl_evid_hourly_checkins", replacements, read
+        )
+    for name, raw in wide_bytes.items():
+        use_hourly = name == "fl_2012_2016_evid_5min_checkins" and hourly_raw is not None
+        with pq.ParquetFile(pa.BufferReader(raw)) as pf:
+            if use_hourly:
+                assert hourly_raw is not None
+                with pq.ParquetFile(pa.BufferReader(hourly_raw)) as hourly_pf:
+                    ok, reason, detail = check_wide_k11_disclosure(
+                        pf, hourly_pf=hourly_pf, require_wide_columns=True
+                    )
+            else:
+                ok, reason, detail = check_wide_k11_disclosure(pf, require_wide_columns=True)
         if not ok:
             raise SystemExit(
                 f"{name} failed {reason} {detail}. Rebuild {name} with "
                 "all k>=11 privacy gates satisfied before publishing."
             )
-        loaded_bytes[name] = data
 
-    funnel_names = {"mail_lifecycle_funnel_7state", "mail-lifecycle-funnel-7state"}
+
+def check_mail_disparities(
+    tables: list[dict], replacements: dict[str, Path], read: Callable[[str], bytes]
+) -> None:
+    """Verify explicit, wide, and schema-discovered k>=11 tables pass privacy gates before upload."""
+    gated = {k: (n, req) for n, req in K11_GATED_TABLES for k in (n, n.replace("_", "-"))}
+    wide_gated = {k: n for n in WIDE_K11_GATED_TABLES for k in (n, n.replace("_", "-"))}
+    loaded_bytes: dict[str, bytes] = {}
+    wide_bytes: dict[str, bytes] = {}
+    for table in tables:
+        obj, tname = table.get("contract_object"), table.get("table_name")
+        # Rollback reads the verified manifest, which identifies tables by catalog name.
+        match = gated.get(obj) or gated.get(tname)
+        if match is not None:
+            name, require_disparities = match
+            data = _load_single_member(table, name, replacements, read)
+            with pq.ParquetFile(pa.BufferReader(data)) as pf:
+                ok, reason, detail = check_grouped_disclosure(
+                    pf, require_disparities=require_disparities
+                )
+            if not ok:
+                raise SystemExit(
+                    f"{name} failed {reason} {detail}. Rebuild {name} with "
+                    "all k>=11 privacy gates satisfied before publishing."
+                )
+            loaded_bytes[name] = data
+            continue
+
+        wide_name = wide_gated.get(obj) or wide_gated.get(tname)
+        contract_is_wide = has_wide_k11_columns(_contract_schema_names(table))
+        suffix_is_k11 = any(
+            isinstance(n, str) and n.casefold().endswith(("_k11", "-k11")) for n in (obj, tname)
+        )
+        if wide_name is None and not contract_is_wide and not suffix_is_k11:
+            continue
+        name = wide_name or str(obj or tname).replace("-", "_")
+        data = _load_single_member(table, name, replacements, read)
+        with pq.ParquetFile(pa.BufferReader(data)) as pf:
+            if (
+                wide_name is not None
+                or contract_is_wide
+                or has_wide_k11_columns(pf.schema_arrow.names)
+            ):
+                wide_bytes[name] = data
+            else:
+                ok, reason, detail = check_grouped_disclosure(pf, require_disparities=False)
+                if not ok:
+                    raise SystemExit(
+                        f"{name} failed {reason} {detail}. Rebuild {name} with "
+                        "all k>=11 privacy gates satisfied before publishing."
+                    )
+
+    if wide_bytes:
+        _check_wide_k11_tables(tables, wide_bytes, replacements, read)
+
+    funnel_names = frozenset({"mail_lifecycle_funnel_7state", "mail-lifecycle-funnel-7state"})
     birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
     nc_race_raw = loaded_bytes.get("nc_mail_arrival_county_race_k11")
     if birdie_raw is not None:
-        funnel_raw: bytes | None = None
-        for table in tables:
-            if (
-                table.get("contract_object") in funnel_names
-                or table.get("table_name") in funnel_names
-            ):
-                if len(table["members"]) != 1:
-                    raise SystemExit(
-                        "mail_lifecycle_funnel_7state needs one complete file to verify "
-                        "cross-table k>=11 privacy."
-                    )
-                [f_member] = table["members"]
-                f_key = f_member["remote_key"]
-                f_bytes = replacements[f_key].read_bytes() if f_key in replacements else read(f_key)
-                if hashlib.sha256(f_bytes).hexdigest() != f_member["sha256"]:
-                    raise SystemExit(
-                        "mail_lifecycle_funnel_7state digest differs from the candidate release."
-                    )
-                funnel_raw = f_bytes
-                break
+        funnel_raw = _find_table_bytes(
+            tables, funnel_names, "mail_lifecycle_funnel_7state", replacements, read
+        )
         if nc_race_raw is not None or funnel_raw is not None:
             with pq.ParquetFile(pa.BufferReader(birdie_raw)) as birdie_pf:
                 nc_race_pf = (
