@@ -858,7 +858,7 @@ export async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]>
           { text: n(s.preferred), sort: s.preferred },
         ]),
       },
-      note: 'Dollars are not adjusted for inflation. Some older budgets bundle elections with other clerk work and are excluded from comparable totals; partial and full county tiers are never added together.',
+      note: 'Some older budgets mix elections with other work of the county clerk. We don’t compare those.',
       link: { label: 'Open the full county-budget table', to: '/data/county-election-budgets-harmonized' },
     },
   ];
