@@ -39,6 +39,7 @@ import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrati
 import { buildStateReportingSummary } from './reporting.js';
 import { registryAdaLimitation, registrySources } from './registry-context.js';
 import { equipmentGapPanels, missingForStatesPanels } from './records-panels.js';
+import { reconciliationPanels } from './panels/reconciliation-panel.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
@@ -751,7 +752,12 @@ async function panelsFor(
       return darkGoldDreOfficePanel(store);
 
     case 'records':
-      return [...missingForStatesPanels(store), ...reportingTrendPanels(store), ...(await equipmentGapPanels(store))];
+      return [
+        ...missingForStatesPanels(store),
+        ...reportingTrendPanels(store),
+        ...(await equipmentGapPanels(store)),
+        ...(await reconciliationPanels(store)),
+      ];
 
     case 'equal-access':
       return equalAccessPanels(store, t.yr, t.counties);
