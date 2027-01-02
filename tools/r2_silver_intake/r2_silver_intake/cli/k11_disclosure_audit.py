@@ -338,7 +338,7 @@ def _check_stratum_residual(
     if rem < -1e-6:
         return True, "", {}
     sup_cnt = len(missing)
-    if sup_cnt == 1 and (0.0 < rem < float(threshold) or (has_explicit_sup and rem > 0.0)):
+    if sup_cnt == 1 and (1e-9 < rem < float(threshold) - 1e-9 or (has_explicit_sup and rem > 1e-9)):
         return (
             False,
             "k11_complementary_suppression_leak",
@@ -352,7 +352,7 @@ def _check_stratum_residual(
                 "reconstructed_value": round(rem, 6),
             },
         )
-    if sup_cnt >= 2 and rem > 0.0 and (rem - (sup_cnt - 1)) <= float(threshold):
+    if sup_cnt >= 2 and rem > 1e-9 and (rem - (sup_cnt - 1)) <= float(threshold) + 1e-9:
         return (
             False,
             "k11_residual_slack_below_k11",

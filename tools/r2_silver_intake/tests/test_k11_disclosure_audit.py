@@ -642,3 +642,29 @@ def test_stratum_residual_closes_zero_visible_fail_open_without_optional_null_fp
     )
     pf_m2o, sz_m2o = _write_pq(tmp_path, "m2_optional_all_null.parquet", tbl_m2_opt)
     assert audit_k11_small_cell_disclosure(pf_m2o, parquet_bytes=sz_m2o)[:2] == (True, "")
+
+
+def test_stratum_residual_float64_epsilon_exact_pin_and_zero_residual(tmp_path: Path) -> None:
+    # IEEE-754 drift above 12.0: 100.7 - (50.3 + 38.4) == 12.000000000000014 -> FAIL (slack 11).
+    tbl_exact_pin = pa.table(
+        {
+            "county": ["Wake"] * 5,
+            "party": ["ALL", "DEM", "REP", "LIB", "GRN"],
+            "ballots_count": [100.7, 50.3, 38.4, None, None],
+        }
+    )
+    pf_ep, sz_ep = _write_pq(tmp_path, "float_exact_pin_12.parquet", tbl_exact_pin)
+    ok_ep, reason_ep, detail_ep = audit_k11_small_cell_disclosure(pf_ep, parquet_bytes=sz_ep)
+    assert not ok_ep and reason_ep == "k11_residual_slack_below_k11"
+    assert detail_ep["residual_slack"] == 11.0
+
+    # IEEE-754 drift above 0.0: 100.7 - (50.3 + 50.4) == 1.42e-14 -> PASS (true zero residual).
+    tbl_zero = pa.table(
+        {
+            "county": ["Wake"] * 5,
+            "party": ["ALL", "DEM", "REP", "LIB", "GRN"],
+            "ballots_count": [100.7, 50.3, 50.4, None, None],
+        }
+    )
+    pf_z, sz_z = _write_pq(tmp_path, "float_zero_residual.parquet", tbl_zero)
+    assert audit_k11_small_cell_disclosure(pf_z, parquet_bytes=sz_z)[:2] == (True, "")

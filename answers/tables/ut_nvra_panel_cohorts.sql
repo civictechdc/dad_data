@@ -28,12 +28,11 @@ WITH base AS (
   -- Re-check raw-count slack after pass1 hides a companion (e.g., [1, 11] or [1, 1, 11]).
   SELECT *, count(*) FILTER (WHERE hide1) OVER cohort AS n_hide1,
          sum(CASE WHEN hide1 AND records IS NOT NULL THEN records - 1 END) OVER cohort AS excess1,
-         min(CASE WHEN NOT hide1 THEN records END) OVER cohort AS next_visible,
-         bool_or(hidden AND records IS NULL) OVER cohort AS has_upstream_null
+         min(CASE WHEN NOT hide1 THEN records END) OVER cohort AS next_visible
   FROM pass1
   WINDOW cohort AS (PARTITION BY "Year", "State_Abbr", county_fips_2022, snapshot_date)
 ), protected AS (
-  SELECT *, hide1 OR (NOT has_upstream_null AND records = next_visible
+  SELECT *, hide1 OR (records = next_visible
                       AND (n_hide1 = 1 OR (excess1 + 1 <= 11) IS TRUE)) AS hide
   FROM pass2_stats
 )
