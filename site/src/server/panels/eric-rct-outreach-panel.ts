@@ -241,7 +241,7 @@ function buildRctPanel(store: CoreStore, rows: Row[]): DataPanel | null {
         'Registration lift (95% CI)', 'Voted of all studied (95% CI)', 'Rep. share of new D+R reg. (95% CI)',
       ],
       rows: paired.map((p) => [
-        { text: p.label, to: is50StateOrDc(store, p.stateAbbr) ? statePath(p.stateAbbr) : undefined },
+        { text: p.label, ...(is50StateOrDc(store, p.stateAbbr) ? { to: statePath(p.stateAbbr) } : {}) },
         { text: `${fmtInt(p.treatment.eligible)} / ${fmtInt(p.control.eligible)}`, sort: p.totalEligible },
         p.regDiff ? { text: `${percent(p.regDiff.p1, 1)} vs. ${percent(p.regDiff.p0, 1)}`, sort: p.regDiff.p1 } : missingCell,
         fmtDiffCell(p.regDiff, false),
@@ -303,7 +303,7 @@ function buildRitterTolbertPanel(store: CoreStore, rows: Row[]): DataPanel | nul
       'This is the researchers’ own index, not a Civic Tech DC grade. Higher numbers reflect what those researchers scored as stronger administration.',
     table: {
       columns: ['Group', `Rows in ${latestYear}`, ...years.map((yr) => `${yr} median (0–100)`)],
-      rows: groups.map((g) => [{ text: g.label, to: g.to }, countCell(g.match), ...years.map((yr) => medianCell(yr, g.match))]),
+      rows: groups.map((g) => [{ text: g.label, ...(g.to ? { to: g.to } : {}) }, countCell(g.match), ...years.map((yr) => medianCell(yr, g.match))]),
     },
     note: [
       'Ritter and Tolbert include ERIC membership as one of the 19 measures inside this index, so higher medians in ERIC-member states cannot be read as proof that ERIC improved administration.',
@@ -325,10 +325,11 @@ export async function ericRctOutreachPanels(
   store: CoreStore,
   loadOptional: OptionalTableLoader = loadOptionalParquetTable,
 ): Promise<DataPanel[]> {
-  const [rctRows, ceaRows] = await Promise.all([
-    loadOptional(RCT_TABLE, [...RCT_COLUMNS]),
-    loadOptional(CEA_TABLE, [...CEA_COLUMNS]),
-  ]);
+  const loadTable = (alias: string, columns: readonly string[]): Promise<Row[]> =>
+    loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias)
+      ? Promise.resolve([])
+      : loadOptional(alias, [...columns]);
+  const [rctRows, ceaRows] = await Promise.all([loadTable(RCT_TABLE, RCT_COLUMNS), loadTable(CEA_TABLE, CEA_COLUMNS)]);
   return [buildRctPanel(store, rctRows), buildRitterTolbertPanel(store, ceaRows)].filter(
     (p): p is DataPanel => p !== null,
   );

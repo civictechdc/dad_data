@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildCoreStoreFromTables } from '../data-service.js';
+import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
 import {
   CEA_DOI_URL,
   CEA_TABLE,
@@ -35,91 +36,23 @@ function makeLoader(tables: Record<string, Array<Record<string, unknown>>>): Opt
   return async (name) => tables[name] ?? [];
 }
 
+const rctRow = (
+  State_Abbr: string, stratum_name: string, treatment_arm: string, eligible_n: number,
+  registered_n: number, turnout_n: number, dem_registered_n: number, rep_registered_n: number,
+  other_registered_n = 0, turnout_among_registered_denom_n = registered_n, is_k11_suppressed = false,
+): Record<string, unknown> => ({
+  State_Abbr, stratum_name, treatment_arm, eligible_n, registered_n, turnout_n,
+  turnout_among_registered_denom_n, turnout_among_registered_n: turnout_n,
+  dem_registered_n, rep_registered_n, other_registered_n, is_k11_suppressed,
+});
+
 const SAMPLE_RCT_ROWS: Array<Record<string, unknown>> = [
-  {
-    State_Abbr: 'NV',
-    stratum_name: 'statewide',
-    treatment_arm: 'control',
-    eligible_n: 9784,
-    registered_n: 429,
-    turnout_n: 588,
-    turnout_among_registered_denom_n: 804,
-    turnout_among_registered_n: 588,
-    dem_registered_n: 158,
-    rep_registered_n: 110,
-    other_registered_n: 161,
-    is_k11_suppressed: false,
-  },
-  {
-    State_Abbr: 'NV',
-    stratum_name: 'statewide',
-    treatment_arm: 'treatment',
-    eligible_n: 185609,
-    registered_n: 9728,
-    turnout_n: 12663,
-    turnout_among_registered_denom_n: 16609,
-    turnout_among_registered_n: 12663,
-    dem_registered_n: 3621,
-    rep_registered_n: 2226,
-    other_registered_n: 3881,
-    is_k11_suppressed: false,
-  },
-  {
-    State_Abbr: 'PA',
-    stratum_name: 'all_pa',
-    treatment_arm: 'control',
-    eligible_n: 119891,
-    registered_n: 8741,
-    turnout_n: 6420,
-    turnout_among_registered_denom_n: 8741,
-    turnout_among_registered_n: 6420,
-    dem_registered_n: 2972,
-    rep_registered_n: 3625,
-    other_registered_n: 2144,
-    is_k11_suppressed: false,
-  },
-  {
-    State_Abbr: 'PA',
-    stratum_name: 'all_pa',
-    treatment_arm: 'treatment',
-    eligible_n: 2277493,
-    registered_n: 189785,
-    turnout_n: 142150,
-    turnout_among_registered_denom_n: 189785,
-    turnout_among_registered_n: 142150,
-    dem_registered_n: 64672,
-    rep_registered_n: 80440,
-    other_registered_n: 44673,
-    is_k11_suppressed: false,
-  },
-  {
-    State_Abbr: 'PA',
-    stratum_name: 'philly',
-    treatment_arm: 'control',
-    eligible_n: 14125,
-    registered_n: 899,
-    turnout_n: 615,
-    turnout_among_registered_denom_n: 899,
-    turnout_among_registered_n: 615,
-    dem_registered_n: 575,
-    rep_registered_n: 121,
-    other_registered_n: 203,
-    is_k11_suppressed: false,
-  },
-  {
-    State_Abbr: 'PA',
-    stratum_name: 'philly',
-    treatment_arm: 'treatment',
-    eligible_n: 262985,
-    registered_n: 19249,
-    turnout_n: 13273,
-    turnout_among_registered_denom_n: 19249,
-    turnout_among_registered_n: 13273,
-    dem_registered_n: 12599,
-    rep_registered_n: 2734,
-    other_registered_n: 3916,
-    is_k11_suppressed: false,
-  },
+  rctRow('NV', 'statewide', 'control', 9784, 429, 588, 158, 110, 161, 804),
+  rctRow('NV', 'statewide', 'treatment', 185609, 9728, 12663, 3621, 2226, 3881, 16609),
+  rctRow('PA', 'all_pa', 'control', 119891, 8741, 6420, 2972, 3625, 2144),
+  rctRow('PA', 'all_pa', 'treatment', 2277493, 189785, 142150, 64672, 80440, 44673),
+  rctRow('PA', 'philly', 'control', 14125, 899, 615, 575, 121, 203),
+  rctRow('PA', 'philly', 'treatment', 262985, 19249, 13273, 12599, 2734, 3916),
 ];
 
 const SAMPLE_CEA_ROWS: Array<Record<string, unknown>> = [
@@ -184,8 +117,7 @@ test('RCT panel reports exact treatment-vs-control sample sizes, lifts, 95% CIs,
   assert.match(rows[1]![5]!.text, /^55\.4% vs\. 54\.9% \(\+0\.5 pp, \u22120\.7 to \+1\.7\)$/);
 
   assert.equal(rows[2]![0]!.text, 'Philadelphia');
-  assert.ok(!JSON.stringify(rct).includes('NaN'));
-  assert.ok(!JSON.stringify(rct).includes('undefined'));
+  assert.doesNotMatch(JSON.stringify(panels), /NaN|undefined|null|No years/);
 });
 
 test('RCT panel excludes suppressed and sentinel rows and handles unpaired strata safely', async () => {
@@ -241,6 +173,7 @@ test('RCT panel excludes suppressed and sentinel rows and handles unpaired strat
   assert.equal(row[4]!.missing, true);
   assert.equal(row[5]!.missing, true);
   assert.match(rct.note ?? '', /1 group row was hidden because fewer than 11 people/i);
+  assert.doesNotMatch(JSON.stringify([rct]), /NaN|undefined|null|No years/);
 });
 
 test('Ritter-Tolbert panel attributes researchers, preserves NULL eric_score, filters sentinels, and notes circularity', async () => {
@@ -265,6 +198,23 @@ test('Ritter-Tolbert panel attributes researchers, preserves NULL eric_score, fi
   assert.equal(byLabel.get('Pennsylvania')?.[2]?.text, '60.0');
   assert.equal(byLabel.get('Pennsylvania')?.[3]?.text, '58.0');
   assert.equal(byLabel.get('Nevada')?.[3]?.text, '68.0');
+  assert.doesNotMatch(JSON.stringify([cea]), /NaN|undefined|null|No years/);
+});
+
+test('default loader performs 0 HTTP fetches when store.catalog.tableMap omits both aliases', async (t) => {
+  clearDdkCacheForTest();
+  let fetches = 0;
+  configureDdkClientForTest({
+    fetchFn: async () => {
+      fetches += 1;
+      throw new Error('Unexpected network fetch in offline unit test');
+    },
+  });
+  t.after(() => clearDdkCacheForTest());
+
+  const panels = await ericRctOutreachPanels(makeStore());
+  assert.deepEqual(panels, []);
+  assert.equal(fetches, 0);
 });
 
 test('ericRctOutreachPanels falls back cleanly to [] when optional tables are absent or empty', async () => {
