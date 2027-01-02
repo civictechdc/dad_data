@@ -394,13 +394,32 @@ test('DataTablePage renders BigInt cells cleanly and numeric sort preserves nega
   const rawBigInts = [-99n, -88n, -1n, 0n, 2n, 10n];
   const initialRows = rawBigInts.map((delta, i) => ({ label: `R${i}`, delta }));
   const html = renderAt(
-    <DataTablePage initialData={detail} initialRows={initialRows} />,
+    <DataTablePage initialData={detail} initialRows={{ end: 'last', rows: initialRows }} />,
     '/data/sample-int64',
     '/data/:alias',
   );
+  assert.match(html, /The last 6 of 6 rows\./);
   assert.match(html, /-99/);
   assert.match(html, /-88/);
   assert.match(html, /10/);
+
+  const multiFileDetail: TableDetailResponse = {
+    ...detail,
+    rows: 8_279_632,
+    fileCount: 2,
+    parquetUrl: null,
+    files: [
+      { name: 'part-0.parquet', url: 'https://example.invalid/part-0.parquet', rows: 4_100_000, sizeBytes: 1000 },
+      { name: 'part-1.parquet', url: 'https://example.invalid/part-1.parquet', rows: 4_179_632, sizeBytes: 1000 },
+    ],
+  };
+  const multiHtml = renderAt(
+    <DataTablePage initialData={multiFileDetail} initialRows={{ end: 'first', rows: initialRows.slice(0, 5) }} />,
+    '/data/sample-int64',
+    '/data/:alias',
+  );
+  assert.match(multiHtml, /The first 5 of 4,100,000 rows in the first file \(8,279,632 in the whole table\)\./);
+  assert.doesNotMatch(multiHtml, /The last 5 of 8,279,632 rows\./);
 
   const toSortable = (v: unknown) =>
     typeof v === 'bigint' && v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER)
