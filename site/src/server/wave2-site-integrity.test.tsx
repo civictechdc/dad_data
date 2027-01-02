@@ -467,6 +467,9 @@ test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, Abo
   );
   const arith = mismatchArithmeticSentence('mail_rejection_rate', 2024, 'Adams County', [badMailOffice!]);
   assert.match(arith!, /8,841 returned mail ballots and 8,855 counted/);
+  // Counts that are off by under 1% aren't why a rate is missing. Here the county gave more reasons than rejected ballots.
+  assert.equal(mismatchArithmeticSentence('mail_rejection_rate', 2024, 'Butler County', [{ ...badMailOffice!, mailReturned: 2760, mailCounted: 2760, mailRejected: 7 }]), null);
+  assert.match(mismatchArithmeticSentence('mail_rejection_rate', 2024, 'Butler County', [{ ...badMailOffice!, mailReturned: 2760, mailCounted: 2760, mailRejected: 28 }])!, /2,760 counted, and 28 rejected \(2,788 together\)/);
 
   // AboutPage honest definitions + list_does_not_balance epistemic signal
   const aboutSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../client/pages/AboutPage.tsx'), 'utf8');

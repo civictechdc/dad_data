@@ -55,7 +55,7 @@ export function mailGapNote(key: string, metric: Metric, offices: readonly Offic
   const [{ mailReturned, mailCounted, mailRejected }] = off as [Office];
   const what =
     used.length === 1
-      ? `The counts behind this number don't quite add up: ${say(mailCounted!)} counted and ${say(mailRejected!)} rejected ballots make ${say(mailCounted! + mailRejected!)}, but only ${say(mailReturned!)} came back.`
+      ? `The counts behind this number don't quite add up: ${say(mailCounted!)} counted and ${say(mailRejected!)} rejected ${mailRejected === 1 ? 'ballot' : 'ballots'} make ${say(mailCounted! + mailRejected!)}, but only ${say(mailReturned!)} came back.`
       : `In ${say(off.length)} of the ${say(used.length)} election offices behind this number, the counted and rejected ballots add up to more than came back, by ${say(ballots)} ${ballots === 1 ? 'ballot' : 'ballots'}${off.length === 1 ? '' : ' in all'}.`;
   // If rejected ballots are too many or returned ones too few, the share rejected is too high. If returned ones are too few, the share sent back is too low.
   const points = (ballots / metric.denominator) * 100;
