@@ -3,7 +3,7 @@
 
 import { expandSearchQuery } from './analytics.js';
 import { checksWords } from '../checks-words.js';
-import { MEASURE_SPECS } from './core-store.js';
+import { MEASURE_SPECS } from './measure-specs.js';
 import { formatVcuAdminGrain, STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR, townPath } from '../places.js';
 import { LAYER_LABELS, safeQuestionPath, safeTopicOfQuestion, type LayerKey } from './topics.js';
 import type { FindingCardSummary, QuestionOverview, SearchResponse } from './types.js';

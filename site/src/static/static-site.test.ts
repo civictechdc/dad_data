@@ -167,6 +167,19 @@ test('Every place, topic, finding and table has a page and an answer', () => {
   has('/.nojekyll');
 });
 
+test('A page asks for its own answer early, unless that is a large one', () => {
+  const early = (page: string) => /<link rel="preload" as="fetch" href="([^"]+)" crossorigin/.exec(fs.readFileSync(path.join(SITE, page), 'utf-8'))?.[1];
+  const county = read('/api/search-index.json').counties[0];
+  const place = `/places/${county.stateAbbr.toLowerCase()}`;
+  assert.equal(early('/index.html'), '/api/ddk/summary.json');
+  assert.equal(early(`${place}/index.html`), `/api${place.replace('places', 'places/state')}.json`);
+  assert.equal(early(`${place}/${county.fips}.html`), `/api/places/county/${county.fips}.json`);
+  for (const t of read('/api/ddk/summary.json').topics) {
+    const answer = `/api/topics/${t.slug}.json`;
+    assert.equal(early(`/topics/${t.slug}.html`), fs.statSync(path.join(SITE, answer)).size > 500_000 ? undefined : answer, t.slug);
+  }
+});
+
 test('A shared link shows the page it leads to, with a picture', { skip: !process.env.SITE_URL && 'needs a build with SITE_URL' }, () => {
   const base = process.env.SITE_URL!.replace(/\/+$/, '');
   const picture = fs.readFileSync(path.join(SITE, 'link-preview.png'));

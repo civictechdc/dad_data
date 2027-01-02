@@ -651,3 +651,25 @@ test('sesw4dd-iqwt: underscore-delimited EAVS columns and erratum IDs match jarg
     assert.equal(res.bestMatch, null, partial);
   }
 });
+
+test('Search downloads its own code only, not the data and lists of corrections behind the numbers', () => {
+  const from = path.resolve(import.meta.dirname, 'search.ts');
+  const reachedFrom = new Map<string, string | null>([[from, null]]);
+  for (const file of reachedFrom.keys()) {
+    if (!/\.tsx?$/.test(file)) continue;
+    for (const [, names, source] of fs.readFileSync(file, 'utf-8').matchAll(/^(?:import|export) ([^;]*?) from '(\.[^']+)';/gms)) {
+      if (names!.startsWith('type ')) continue;
+      const target = path.resolve(path.dirname(file), source!);
+      const found = [target.replace(/\.js$/, '.ts'), target.replace(/\.js$/, '.tsx'), `${target}.ts`, target].find((f) => fs.existsSync(f));
+      assert.ok(found, `${source} in ${file}`);
+      if (!reachedFrom.has(found)) reachedFrom.set(found, file);
+    }
+  }
+  const chain = (file: string): string => [reachedFrom.get(file) && chain(reachedFrom.get(file)!), path.basename(file)].filter(Boolean).join(' > ');
+  const files = [...reachedFrom.keys()];
+  assert.ok(files.some((f) => f.endsWith('measure-specs.ts')), 'the imports were followed');
+  const sources = files.find((f) => path.basename(f) === 'sources.ts');
+  assert.equal(sources && chain(sources), undefined, 'this import brings all data files into the search');
+  const size = files.reduce((sum, f) => sum + fs.statSync(f).size, 0);
+  assert.ok(size < 400_000, `the source files that search needs add up to ${size} bytes`);
+});
