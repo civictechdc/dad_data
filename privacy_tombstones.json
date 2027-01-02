@@ -122,6 +122,22 @@
       "issue_ref": "V4-11-B1",
       "reason": "Superseded sentinel churn anomaly Parquet (644,346 B, 12,677 rows) exposing 1 suppressed row (observed_removal_rate, excess_churn_zscore, eb_posterior_churn_rate, nmf_reconstruction_residual, is_churn_anomaly_flag) that is NULL in live release 2310f20b8e9d.",
       "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/06428b8f29795808bb970df09448a42fa179761ea14fa73adbd1adf61f0c7efb/cvr_county_forensics_summary.parquet",
+      "sha256": "06428b8f29795808bb970df09448a42fa179761ea14fa73adbd1adf61f0c7efb",
+      "table": "cvr_county_forensics_summary",
+      "issue_ref": "dd-9l5y",
+      "reason": "Superseded non-live CVR county forensics Parquet (77,180 B, 1,549 rows, 32 cols lacking is_suppressed) exposing 47 all_contests_overvotes (1..10) + all_contests_undervotes pairs and 7 top_contest_residual_votes (1..10) + rate pairs suppressed as NULL in live release 2310f20b8e9d (fdaf9fb9b257, 33 cols); also predates 5 live benchmark rows.",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
+    },
+    {
+      "remote_key": "data/objects/90e9ec9d7761bc4260c700079ab825845ba30503d10a0bf8602b5b72cdc1932e/cvr_county_forensics_summary.parquet",
+      "sha256": "90e9ec9d7761bc4260c700079ab825845ba30503d10a0bf8602b5b72cdc1932e",
+      "table": "cvr_county_forensics_summary",
+      "issue_ref": "dd-9l5y",
+      "reason": "Superseded non-live CVR county forensics Parquet (77,210 B, 1,549 rows, 32 cols lacking is_suppressed) exposing 47 all_contests_overvotes (1..10) + all_contests_undervotes pairs and 7 top_contest_residual_votes (1..10) + rate pairs suppressed as NULL in live release 2310f20b8e9d (fdaf9fb9b257, 33 cols).",
+      "superseded_by_release": "2310f20b8e9df5c15bcd20b47aa5cf6a7ed7f6b11ca2cb055fbf51f42cbefac8"
     }
   ]
 }
