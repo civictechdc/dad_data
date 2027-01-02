@@ -12,6 +12,8 @@ DISCOVERY = "urn:ddk:publisher:discovery"
 ASSEMBLY = "urn:ddk:catalog:assembly"
 TECHNICAL = "Publisher technical notes, part "
 EARLIER_TECHNICAL = "Earlier " + TECHNICAL
+EARLIER_NOTES = "Notes from earlier releases. They may no longer hold."
+LONG_NOTE = "Read the full publisher warning about these figures."
 MAX_DISCOVERY_BYTES = 512 * 1024
 WARNING_RATIO = 0.85
 
@@ -74,7 +76,7 @@ def _public_record(record: dict) -> dict:
             if "details" in warning:
                 raise ValueError("Review the long election warning before publishing")
             warning = warning | {
-                "summary": "Read the full publisher warning about these figures.",
+                "summary": LONG_NOTE,
                 "details": warning["summary"],
             }
         cautions.append(warning)
@@ -109,14 +111,35 @@ def _carry_forward(record: dict, previous: dict) -> None:
             record["publishers"].append(publisher)
     cautions = record.setdefault("cautions", [])
     has_current_notes = bool(technical_notes(record).strip())
+    earlier = []
     for item in old.get("cautions", []):
         summary = item.get("summary", "")
         # Replace superseded technical notes instead of stacking prior releases' copies
         # against the 512 KiB D1 viewer metadata cap; earlier releases stay archived in R2.
         if has_current_notes and summary.startswith((TECHNICAL, EARLIER_TECHNICAL)):
             continue
-        if item not in cautions:
+        if item in cautions:
+            continue
+        # Replaced notes can contradict the current ones, so they stand together and say so.
+        if summary == EARLIER_NOTES:
+            earlier += item.get("details", "").splitlines()
+        elif item.keys() == {"summary"} or (
+            summary == LONG_NOTE and item.keys() == {"summary", "details"}
+        ):
+            earlier.append(item.get("details", summary))
+        else:
             cautions.append(item)
+    now = " ".join(
+        item.get("details", item["summary"])
+        for item in cautions
+        if item.keys() == {"summary"}
+        or (item.get("summary") == LONG_NOTE and item.keys() == {"summary", "details"})
+    )
+    earlier = [note for note in dict.fromkeys(earlier) if note.strip() and note not in now]
+    while len("\n".join(earlier)) > 3900:
+        earlier.pop()  # the oldest; each release's own catalog keeps them
+    if earlier:
+        cautions.append({"summary": EARLIER_NOTES, "details": "\n".join(earlier)})
     if old.get("citation") and old["citation"] != record.get("citation"):
         note = {"summary": "Earlier publisher citation.", "details": old["citation"]["text"]}
         if note not in cautions:
