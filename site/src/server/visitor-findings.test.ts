@@ -266,6 +266,34 @@ test('only a real license column is called one', async () => {
   assert.equal((await getTableDetail('timeseries'))?.hasLicenseColumn, false);
 });
 
+test('the tribal land list says how small the land can be and which states have no number', async () => {
+  const page = (await getTopicDetail('equal-access'))!;
+  const panel = page.panels.find((p) => p.id === 'tribal-land')!;
+  const counts = panel.table!.rows.map((r) => r.slice(1).map((cell) => Number(cell.sort)));
+  const total = counts.reduce((sum, [any]) => sum + any!, 0);
+  for (const [any, atLeastOne, half] of counts) assert.ok(any! >= atLeastOne! && atLeastOne! >= half!);
+  const tile = page.kpis.find((k) => k.label === 'Counties with tribal land')!;
+  assert.equal(tile.value, total.toLocaleString('en-US'));
+  const underOnePct = total - counts.reduce((sum, [, atLeastOne]) => sum + atLeastOne!, 0);
+  assert.match(
+    panel.text!,
+    new RegExp(`In ${underOnePct.toLocaleString('en-US')} of the ${total.toLocaleString('en-US')} counties`),
+  );
+  // Alaska is one office in the survey, so none of its boroughs is in the county records.
+  assert.match(panel.note!, /States with no tribal land aren't shown\./);
+  assert.match(panel.note!, /Alaska isn't listed, because it reports as one office for the whole state\./);
+
+  const langKpi = page.kpis.find((k) => k.label === 'Named languages covered')!;
+  const langPanel = page.panels.find((p) => p.id === 'languages')!;
+  const langMatch = langPanel.note!.match(/^(\d+) of the (\d+) named languages appear below.*The other (\d+) named languages?/);
+  assert.ok(langMatch, `unexpected language note: ${langPanel.note}`);
+  assert.equal(langMatch![2], langKpi.value);
+  assert.equal(Number(langMatch![1]) + Number(langMatch![3]), Number(langKpi.value));
+
+  const county = (await getCountyDetail('06073', 2024))!;
+  assert.match(county.localContext.find((f) => f.label === 'Tribal land')!.value, /^\d+% of the land$/);
+});
+
 test('the voter list headline does not suggest that leaving ERIC came first', async () => {
   const eric = (await getFindingsList()).find((f) => f.id.startsWith('pattern-eric'));
   if (eric) assert.match(eric.title, /already taking more|about as many|fewer/);

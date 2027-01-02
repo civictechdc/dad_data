@@ -37,8 +37,8 @@ import { loadCorrections, loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { registryAdaLimitation, registrySources } from './registry-context.js';
-import { earlierGapYears, howRoughTheGapIs } from './survey-estimates.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
+import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { darkGoldLawsPanels } from './bench-context.js';
@@ -362,13 +362,7 @@ export async function waysPeopleVoted(
   };
 }
 
-/** The Census names language groups in legal terms. This keeps the name a reader would use. */
-export function plainLanguage(label: string): string {
-  return label
-    .replace(/ alone or in combination/gi, '')
-    .replace(/^Hispanic$/i, 'Spanish')
-    .replace(/^All other American Indian tribes$/i, 'Other American Indian languages');
-}
+export { plainLanguage };
 
 const loadSupremeCourt = () => loadParquetTable<Row>('scotus-shadow-docket-elections');
 /** An "A" in the docket number marks an urgent request. Newest first, each one once, without requests about filing papers. */
@@ -544,47 +538,8 @@ async function newTopicSpec(
       };
     }
 
-    case 'equal-access': {
-      const gaps = stateValues(store, 'disability_turnout_gap');
-      const typical = computeQuantiles(gaps.map((s) => s.value))?.median ?? null;
-      const lower = gaps.filter((s) => s.value > 0).length;
-      const help = store.languageHelp;
-      const places = new Set(help.map((r) => `${r.LEVEL}|${r.ST}|${r.NAMELSAD}`)).size;
-      const tribal = t.counties.filter((c) => c.hasTribalLand).length;
-      return {
-        ...base,
-        intro:
-          typical !== null
-            ? `In ${t.yr}, turnout was lower for people with disabilities in ${lower} of the ${gaps.length} states with a number, counting D.C. In the typical state, the gap was ${formatMeasureValue(typical, 'points')}. ${howRoughTheGapIs(store, t.yr)}`.trim()
-            : 'See where some groups of voters had a harder time than others.',
-        kpis: [
-          {
-            label: 'Turnout gap, disability',
-            value: formatMeasureValue(typical, 'points'),
-            detail: `Lower for people with disabilities, in the typical state, ${t.yr}`,
-            technical: `Median of ${gaps.length}, counting D.C. as a state; CPS raked to official turnout`,
-          },
-          {
-            label: 'Places that must offer language help',
-            value: n(places),
-            detail: `Counties, towns and states on the Census list from ${yearSpan(help.map((r) => Number(r.determination_year)))}`,
-            technical: 'Voting Rights Act Section 203 determinations',
-          },
-          {
-            label: 'Languages covered',
-            value: n(new Set(help.map((r) => str(r.LANGUAGE))).size),
-            detail: 'On the same Census list',
-            technical: 'Distinct LANGUAGE values',
-          },
-          {
-            label: 'Counties with tribal land',
-            value: n(tribal),
-            detail: `Of the ${n(t.counties.length)} counties in the ${t.yr} records`,
-            technical: 'has_aiannh_overlap = true',
-          },
-        ],
-      };
-    }
+    case 'equal-access':
+      return { ...base, ...equalAccessOverview(store, t.yr, t.counties) };
 
     default: {
       const urgent = urgentRequests(await loadSupremeCourt());
@@ -840,49 +795,8 @@ async function panelsFor(
     case 'records':
       return [...reportingTrendPanels(store), ...(await darkGoldDreOfficePanel(store, 'records'))];
 
-    case 'equal-access': {
-      const gaps = stateValues(store, 'disability_turnout_gap').sort((a, b) => a.name.localeCompare(b.name));
-      const priorYear = earlierGapYears(store, t.yr).at(-1);
-      const languages = groupSum(store.languageHelp, (r) => str(r.LANGUAGE), () => 1).slice(0, MAX_ROWS);
-      const tribal = groupSum(t.counties.filter((c) => c.hasTribalLand), (c) => c.stateAbbr, () => 1).slice(0, MAX_ROWS);
-      return [
-        {
-          id: 'disability-gap',
-          eyebrow: `Census voting survey, ${priorYear ? `${priorYear} and ${t.yr}` : t.yr}`,
-          heading: 'Turnout by disability, state by state',
-          text: 'Estimated turnout for people with and without a disability, listed alphabetically rather than ranked.',
-          table: {
-            columns: ['State', 'With a disability', 'Without one', priorYear ? `${t.yr} gap` : 'Gap', ...(priorYear ? [`${priorYear} gap`] : [])],
-            rows: gaps.map((s) => {
-              const d = store.disabilityByStateYear.get(`${t.yr}:${s.abbr}`)!;
-              const prev = priorYear ? (store.disabilityByStateYear.get(`${priorYear}:${s.abbr}`)?.gap ?? null) : null;
-              return [
-                { text: s.name, to: statePath(s.abbr) },
-                { text: pct(d.withDisability), sort: d.withDisability },
-                { text: pct(d.without), sort: d.without },
-                { text: formatMeasureValue(s.value, 'points'), sort: s.value },
-                ...(priorYear ? [prev !== null ? { text: formatMeasureValue(prev, 'points'), sort: prev } : { text: 'No number', missing: true as const }] : []),
-              ];
-            }),
-          },
-          note: 'These are rough survey estimates from a small sample in each state, so a state’s gap often swings several points from one election to the next.',
-        },
-        {
-          id: 'languages',
-          eyebrow: `Census list, ${yearSpan(store.languageHelp.map((r) => Number(r.determination_year)))}`,
-          heading: 'Where must voters get help in another language?',
-          text: 'Federal law makes some places offer ballots and help in a second language. This is how many places must do so for each one.',
-          bars: languages.map((l) => ({ label: plainLanguage(l.key), value: l.sum, formatted: countOf(l.sum, 'place') })),
-        },
-        {
-          id: 'tribal-land',
-          eyebrow: 'Census maps',
-          heading: 'Which states have the most counties with tribal land?',
-          text: 'Voters on tribal land can face long drives and homes without a street address.',
-          bars: tribal.map((s) => ({ label: nameOf(store, s.key), value: s.sum, formatted: countOf(s.sum, 'county', 'counties'), to: statePath(s.key) })),
-        },
-      ];
-    }
+    case 'equal-access':
+      return equalAccessPanels(store, t.yr, t.counties);
 
     case 'laws': {
       const rules = stateRules(t);
