@@ -14,6 +14,7 @@ import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
 import { handleApi } from '../server/api-routes.js';
 import { SHOW_LIVE_WAIT_TIMES } from '../server/topics.js';
+import { SITE_PAGES } from '../site-pages.js';
 import type { HomeSummaryResponse, StateDetailResponse, DataLibraryResponse, DistrictSummary, TopicDetailResponse } from '../server/types.js';
 import { townPath } from '../places.js';
 import { loadChanges } from '../server/changed-numbers.js';
@@ -130,20 +131,7 @@ async function saveAnswers(): Promise<Page[]> {
   await save('/api/background/president');
   pages.push(
     { path: '/', title: '' },
-    { path: '/findings', title: 'Findings' },
-    { path: '/topics', title: 'Topics' },
-    { path: '/places', title: 'Places' },
-    { path: '/places/zip', title: 'Find your ZIP code' },
-    { path: '/places/compare', title: 'Compare places' },
-    { path: '/data', title: 'Data library' },
-    { path: '/explore', title: 'Chart and compare' },
-    { path: '/wait-times', title: 'Live wait times' },
-    { path: '/how-we-know', title: 'How we know' },
-    {
-      path: '/about',
-      title: 'About this site and how to use it',
-      description: 'Who this site is for, how to look up your county, and how to ask an AI assistant about it, step by step. No experience needed.',
-    },
+    ...SITE_PAGES.map(({ path, title, description }) => ({ path, title, ...(description && { description }) })),
     { path: '/search', title: 'Search' },
   );
 

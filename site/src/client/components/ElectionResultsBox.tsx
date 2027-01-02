@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { SortableTable } from './SortableTable';
+import { ELECTION_RESULTS_BOX } from '../../server/topics';
 import type { ElectionResultsResponse } from '../../server/types';
 import { percent } from '../../percent';
 
@@ -32,11 +33,10 @@ export function ElectionResultsBox() {
     <section aria-labelledby="results-heading" className="bg-[var(--paper-sunk)] rounded-[6px] p-5 sm:p-6">
       <p className="eyebrow m-0 mb-1">Background</p>
       <h2 id="results-heading" className="font-serif text-[22px] font-semibold m-0 mb-1.5">
-        How did people vote for president?
+        {ELECTION_RESULTS_BOX.title}
       </h2>
       <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4 max-w-[70ch]">
-        This site is about how elections are run, not who won. Results are here to help you read the
-        other numbers. We never use them to pick or rank a finding.
+        {ELECTION_RESULTS_BOX.text}
       </p>
       <button
         type="button"

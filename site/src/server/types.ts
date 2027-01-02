@@ -961,6 +961,10 @@ export interface SearchResponse {
   jargonNote: string | null;
   /** Set where the places only match by name, and none is clearly the one meant. */
   placesNote?: string | null;
+  /** Set where nothing has all the words of the search. */
+  wordsNote?: string | null;
+  /** Where to ask about one's own vote, for a search such as "where do I vote". */
+  ownVote?: { label: string; href: string } | null;
   bestMatch: {
     kind: string;
     title: string;
@@ -970,6 +974,8 @@ export interface SearchResponse {
   } | null;
   groups: {
     places: Array<{ title: string; subtitle: string; to: string; badge: string }>;
+    /** Charts, rules and pages that answer the search, best first. `from` is the page they are on. */
+    answers?: Array<{ title: string; from: string; text: string; to: string }>;
     topics: Array<{ slug: string; name: string; title: string; shortDesc: string; sources: string; to: string }>;
     findings: FindingCardSummary[];
     questions: QuestionOverview[];
