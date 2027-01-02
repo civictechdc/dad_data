@@ -202,7 +202,7 @@ export function mismatchArithmeticSentence(
       if (ret !== null && rej !== null && rej > ret) {
         return `The federal survey lists ${fmt(ret)} returned mail ballots and ${fmt(rej)} rejected. We can't reconcile those figures, so we don't calculate either mail rate.`;
       }
-      if (ret !== null && counted !== null && rej !== null && counted + rej > ret) {
+      if (ret !== null && counted !== null && rej !== null && counted + rej > ret && impossibleMail({ sent, returned: ret, counted, rejected: rej, voters })) {
         return `The federal survey lists ${fmt(ret)} returned mail ballots, ${fmt(counted)} counted, and ${fmt(rej)} rejected (${fmt(counted + rej)} together). We can't reconcile those figures, so we don't calculate either mail rate.`;
       }
       if (sent !== null && ret !== null && ret > sent) {

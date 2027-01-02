@@ -121,9 +121,9 @@
         {
           "id": "mail_rates_need_counts_that_agree",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"eavs_mail_return_rate\" IS NOT NULL OR \"eavs_mail_rejection_rate\" IS NOT NULL) AND (\"eavs_mail_rej_tot\" > \"eavs_mail_ret\" OR \"eavs_mail_count\" > \"eavs_mail_ret\" OR \"eavs_mail_count\" + \"eavs_mail_rej_tot\" > \"eavs_mail_ret\")",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"eavs_mail_return_rate\" IS NOT NULL OR \"eavs_mail_rejection_rate\" IS NOT NULL) AND (\"eavs_mail_rej_tot\" > \"eavs_mail_ret\" OR \"eavs_mail_count\" > \"eavs_mail_ret\" OR (\"eavs_mail_count\" + \"eavs_mail_rej_tot\" > \"eavs_mail_ret\" AND \"eavs_mail_count\" + \"eavs_mail_rej_tot\" >= 1.01 * \"eavs_mail_ret\"))",
           "mustBe": 0,
-          "description": "No mail rate is given where a place counted and rejected more mail ballots than came back."
+          "description": "No mail rate is given where a place counted and rejected at least 1% more mail ballots than came back. Less than 1% too many is let through, because it moves a rate by less than one percentage point."
         },
         {
           "id": "mart9-pworker-floor-masked",

@@ -663,6 +663,7 @@
       "California, Pennsylvania and Florida count drop box ballots with mailed ones. The others leave drop boxes out where they can.",
       "The time from sending to return includes the days the ballot lay at the voter's home. It doesn't measure the mail.",
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
+      "Unlike federal survey mail rates that keep places whose counted and rejected ballots are less than 1% more than came back, rates here stay empty whenever a state file reports more ballots counted or rejected than returned.",
       "For Nevada, the table has Washoe County only. The county's file for 2026 gives no number of rejected ballots, though some that came back weren't counted. We also hide its 2026 totals because they could reveal groups of 1 to 10 ballots."
     ],
     "publishers": [
@@ -702,7 +703,7 @@
   "mart_2_mail_rejection_lost_votes": {
     "limitations": [
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
-      "Some counties' mail numbers contradict each other, such as more ballots accepted than returned. Rates are left out there.",
+      "Some counties' mail numbers contradict each other, such as more ballots counted than returned. Rates are left out there, unless counted and rejected ballots are under 1% over returned; derived unreturned and lost-ballot counts stay empty.",
       "Where one of a county's offices gave such numbers, or a number that we mark as wrong, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
       "In some counties, the counts from the state's own files are empty because they could reveal a group of 1 to 10 ballots.",
       "The late mail risk and the county mail scores are estimates.",
@@ -772,6 +773,7 @@
       "In some cities the list of polling places covers only the city, not the whole county.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence.",
       "Where one of a county's offices gave a number that we mark as wrong, the county's rate is worked out without it. It can then differ from the counts in the same row.",
+      "Drop-box shares of returned mail leave out counties and offices whose mail numbers contradict each other, unless counted and rejected ballots are less than 1% more than came back.",
       "2020-to-2024 polling-place comparisons are left blank where only the larger count equals precincts, because the office may have changed how it counted."
     ],
     "publishers": [
@@ -896,7 +898,7 @@
   "mart_8_cd_rollups_cvr_forensics": {
     "limitations": [
       "Counties don't follow district lines, so most figures are shared out by population. Use the low and high estimates, not only the middle one.",
-      "Offices whose mail numbers contradict each other aren't in the mail rates.",
+      "Offices whose mail numbers contradict each other aren't in the mail rates, unless counted and rejected ballots are less than 1% more than came back.",
       "Ballot records come from a few places that publish them. They don't represent the country.",
       "A ballot record counts each contest on a ballot, so its totals are higher than the number of voters.",
       "Non-voting delegate districts in the territories are included where the federal survey has usable counts.",
@@ -924,7 +926,7 @@
   "mart_9_vcu_jurisdictions": {
     "limitations": [
       "Only states where cities or towns run elections, or report them, appear in full. Elsewhere, use the county tables.",
-      "Rates are left out for offices with fewer than 30 voters or ballots. Mail rates are also left out where an office's mail numbers contradict each other.",
+      "Rates are left out for offices with fewer than 30 voters or ballots. Mail rates are also left out where an office's mail numbers contradict each other, unless they are off by less than 1%.",
       "Votes for president by precinct come from two sources. A column says which one each row uses.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],

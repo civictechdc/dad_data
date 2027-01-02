@@ -1,9 +1,9 @@
 {
   "name": "impossible_mail",
   "version": "1",
-  "description": "Whether mail ballot counts contradict each other, such as more rejected than returned, more counted than returned, votes cast by mail when none were sent or returned, or counted plus rejected ballots exceeding returned ballots (strict conservation with zero tolerance).",
+  "description": "Whether mail ballot counts contradict each other, such as more rejected than returned, more counted than returned, votes cast by mail when none were sent or returned, or counted and rejected ballots that add up to at least 1% more than came back. Less than 1% too many moves a rate by less than one percentage point, so the rate stays, and the website says by how many ballots the counts are off. In 2018, Los Angeles County's were off by 1 ballot in 1,346,022.",
   "kind": "scalar",
-  "expression": "(rejected > returned) IS TRUE OR (returned < counted) IS TRUE OR (sent = 0 AND returned = 0 AND voted > 0) IS TRUE OR (counted + rejected > returned) IS TRUE",
+  "expression": "(rejected > returned) IS TRUE OR (returned < counted) IS TRUE OR (sent = 0 AND returned = 0 AND voted > 0) IS TRUE OR (counted + rejected > returned AND counted + rejected >= 1.01 * returned) IS TRUE",
   "arguments": [
     {
       "name": "sent",
@@ -121,6 +121,13 @@
           979
         ],
         [
+          1600000,
+          1346022,
+          1330611,
+          15412,
+          1330611
+        ],
+        [
           100,
           0,
           0,
@@ -138,10 +145,11 @@
       "expected": [
         true,
         false,
+        false,
         true,
-        true,
-        true,
-        true,
+        false,
+        false,
+        false,
         false,
         false
       ]

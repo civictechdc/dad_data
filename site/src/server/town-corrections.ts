@@ -2,7 +2,7 @@
 
 import { MIN_TOWN_BASE, townCounts, TOWN_RATES } from './core-store.js';
 import { wrongCounts, type OfficialCounts } from './held-back.js';
-import { kindOf, RATES, whyUnusable, type Office, type RateKey } from './offices.js';
+import { addUp, kindOf, RATES, whyUnusable, type Office, type RateKey } from './offices.js';
 import type { VcuJurisdictionRow } from './types.js';
 
 /** Two towns of Maine have each other's codes in the survey. By name, their codes from the Census Bureau's 2020 list of county subdivisions. */
@@ -80,4 +80,26 @@ export function finishTown(
   if (held.has('mail_rejected')) v.mailRej = null;
   if (held.has('provisional_cast')) v.provTot = null;
   if (held.has('election_day') || held.has('early_voting') || held.has('poll_workers')) v.votersPerPollworker = null;
+}
+
+export type TableRates = Partial<Record<RateKey, number | null>>;
+
+/**
+ * The answer tables leave out rates that these counts alone don't show to be wrong, such as a state whose offices all
+ * wrote zero. Marks those offices, so that no page counts them. In a county with several offices, the tables also leave
+ * a rate out where one with a tenth of the voters has no usable number, which says nothing about the others. `isElsewhere`
+ * tells whether they have the rate for any county of the state. Where they don't, the gap is about all of its offices.
+ */
+export function rejectWithTables(offices: readonly Office[], rates: TableRates | undefined, isElsewhere: (key: RateKey) => boolean = () => false): void {
+  // The town table has no rate for people removed for not voting. A wrong count of all removals spoils it too.
+  if (rates && !('nonvoting_removal_rate' in rates) && rates.purge_rate === null && offices.every((o) => whyUnusable(o, 'purge_rate', o.held) === null)) {
+    rates.nonvoting_removal_rate = null;
+  }
+  for (const [key, rate] of Object.entries(rates ?? {}) as Array<[RateKey, number | null]>) {
+    if (rate !== null || (isElsewhere(key) && addUp(offices, key).coverage < 0.9)) continue;
+    for (const o of offices) {
+      // The tables may not have the state's own count yet.
+      if (!RATES[key].uses.some((count) => o.official.has(count)) && whyUnusable(o, key, o.held) === null) o.rejected.add(key);
+    }
+  }
 }

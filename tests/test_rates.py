@@ -258,14 +258,18 @@ def test_mail_counts_that_contradict_each_other_give_no_rate_and_move_no_other_c
     [
         ("a few ballots counted twice, as in Oregon in 2022", 990, 19),
         ("rejected ballots left out of the returned ones, as in Vermont in 2024", 1000, 9),
-        ("all returned counted plus rejected, as in Hardee FL 2024", 979, 7),
+        ("one ballot too many, as in Los Angeles County in 2018", 950, 51),
     ],
 )
-def test_counts_that_are_under_1_percent_too_many_have_no_mail_rates(place, counted, rejected):
-    """Strict mail conservation: counted + rejected > returned withholds all derived mail rates."""
-    returned = 979 if counted == 979 else 1000
-    rates = mail_rates([*ORDINARY, (place, 2024, 1200, returned, counted, rejected)])[place]
-    assert set(rates.values()) == {None}
+def test_counts_that_are_under_1_percent_too_many_keep_their_rates(place, counted, rejected):
+    """Whichever count is wrong, the rate is within a percentage point. The lost ballots can't be added up."""
+    rates = mail_rates([*ORDINARY, (place, 2024, 1200, 1000, counted, rejected)])[place]
+    assert rates["eavs_mail_rejection_rate"] == rejected / 1000
+    assert rates["eavs_mail_return_rate"] == pytest.approx(1000 / 1200)
+    assert rates["eavs_unreturned_mail_rate"] == pytest.approx(200 / 1200)
+    assert rates["eavs_mail_rejection_rate_adjusted"] is not None
+    assert rates["eavs_unreturned_mail_count"] is None
+    assert rates["estimated_unreturned_plus_rejected_mail"] is None
 
 
 def test_an_office_whose_mail_counts_contradict_each_other_is_left_out_of_its_countys_rate():

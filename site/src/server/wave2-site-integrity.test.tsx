@@ -70,14 +70,14 @@ test('B8: shared mail-reasons predicate blocks Butler KS (7/12) and inconsistent
   const rows = [
     // Butler County KS: 7 rejected total, 12 late (reason > total -> blocked!)
     { Year: 2024, State_Abbr: 'KS', county_fips: '20015', mail_trans_tot: 1000, mail_ret: 500, mail_count: 493, mail_rej_tot: 7, mail_rej_late: 12 },
-    // Contradictory mail county: 1000 returned, 995 counted + 10 rejected = 1005 > 1000 -> blocked!
-    { Year: 2024, State_Abbr: 'KS', county_fips: '20017', mail_trans_tot: 1200, mail_ret: 1000, mail_count: 995, mail_rej_tot: 10, mail_rej_late: 6 },
+    // Contradictory mail county: 1000 returned, 995 counted + 15 rejected = 1010, 1% too many -> blocked!
+    { Year: 2024, State_Abbr: 'KS', county_fips: '20017', mail_trans_tot: 1200, mail_ret: 1000, mail_count: 995, mail_rej_tot: 15, mail_rej_late: 6 },
     // Clean county: 1000 returned, 950 counted + 50 rejected = 1000, 30 late + 10 unsigned = 40 <= 50 -> included!
     { Year: 2024, State_Abbr: 'KS', county_fips: '20019', mail_trans_tot: 1200, mail_ret: 1000, mail_count: 950, mail_rej_tot: 50, mail_rej_late: 30, mail_rej_novotersign: 10 },
   ];
   const byCounty = mailReasonsByCounty(rows);
   assert.equal(byCounty.has('20015'), false, 'Butler KS (12 > 7) must be excluded');
-  assert.equal(byCounty.has('20017'), false, 'contradictory mail county (995+10>1000) must be excluded');
+  assert.equal(byCounty.has('20017'), false, 'contradictory mail county (995+15 is 1% more than 1000) must be excluded');
   assert.equal(byCounty.has('20019'), true, 'clean county must remain');
 
   const store = buildCoreStoreFromTables({
@@ -170,9 +170,9 @@ test('B9: prov_rej > prov_tot rejects Clayton County IA (8/10) while held-back p
   assert.equal(whyUnusable(maconCounts, 'provisional_rejection_per_1k', new Set(['provisional_cast'] as const)), null);
 });
 
-test('A3: strict impossibleMail & state mail coverage display + county cross-link', () => {
-  assert.equal(impossibleMail({ sent: 1200, returned: 979, counted: 979, rejected: 7, voters: 979 }), true, 'Hardee FL');
-  assert.equal(impossibleMail({ sent: 1200, returned: 1000, counted: 995, rejected: 6, voters: 995 }), true, 'zero tolerance');
+test('A3: impossibleMail from 1% too many on & state mail coverage display + county cross-link', () => {
+  assert.equal(impossibleMail({ sent: 1200, returned: 979, counted: 979, rejected: 7, voters: 979 }), false, 'Hardee FL');
+  assert.equal(impossibleMail({ sent: 1200, returned: 1000, counted: 995, rejected: 15, voters: 995 }), true, '1% too many');
   assert.equal(impossibleMail({ sent: 1200, returned: 1000, counted: 950, rejected: 50, voters: 950 }), false, 'clean');
 
   const flMail: StateMeasureCompare = {
@@ -467,6 +467,9 @@ test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, Abo
   );
   const arith = mismatchArithmeticSentence('mail_rejection_rate', 2024, 'Adams County', [badMailOffice!]);
   assert.match(arith!, /8,841 returned mail ballots and 8,855 counted/);
+  // Counts that are off by under 1% aren't why a rate is missing. Here the county gave more reasons than rejected ballots.
+  assert.equal(mismatchArithmeticSentence('mail_rejection_rate', 2024, 'Butler County', [{ ...badMailOffice!, mailReturned: 2760, mailCounted: 2760, mailRejected: 7 }]), null);
+  assert.match(mismatchArithmeticSentence('mail_rejection_rate', 2024, 'Butler County', [{ ...badMailOffice!, mailReturned: 2760, mailCounted: 2760, mailRejected: 28 }])!, /2,760 counted, and 28 rejected \(2,788 together\)/);
 
   // AboutPage honest definitions + list_does_not_balance epistemic signal
   const aboutSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../client/pages/AboutPage.tsx'), 'utf8');

@@ -54,6 +54,7 @@ import { ballotsFixedNote, lateTip, mailDeliveryNote, mailReasons, mailTip, reas
 import { provisionalReasons } from './provisional-reasons.js';
 import { countiesWithUnusual, countiesWithUnusualCount, type UnusualByOffice } from './unusual-numbers.js';
 import { UNUSUAL } from '../inconsistent.js';
+import { mailGapContext } from './mail-gap.js';
 import { activeOnlyNote, partialNote } from './missing.js';
 import {
   answeredShare,
@@ -856,7 +857,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule, unusual: UnusualB
       basis,
       checks,
       secondSource: rule.secondSource?.(p) ?? NO_SECOND_SOURCE,
-      context: [...rule.context(p), ...reportingNote(c)],
+      context: [...mailGapContext(rule.measure, m, () => (store.officesByStateYear.get(`${year}:${c.stateAbbr}`) ?? []).filter((o) => o.countyFips === c.fips)), ...rule.context(p), ...reportingNote(c)],
       unknowns: [...notAskedYet(c.fips), ...rule.unknowns(p)],
       action: rule.advice(p),
       glossary: [
