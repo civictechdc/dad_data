@@ -1138,7 +1138,7 @@
       "Mail and early votes are sometimes reported for a whole county, so a precinct's votes can look too low.",
       "A precinct's code belongs to one election. The same code can mean another place in another year.",
       "Population by race comes from the 2020 census and is an estimate for each precinct.",
-      "In California, mail-ballot precinct rows (sub_precinct_token 'A') share their parent precinct's vap_2020_est, so deduplicate by precinct_id_canonical before summing population."
+      "In California, mail-ballot rows (marked 'A') repeat their main precinct's voting-age population. Count each precinct once before adding up population."
     ],
     "publishers": [
       "rdh",
