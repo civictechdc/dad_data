@@ -193,6 +193,7 @@ const CONFIGS: Record<string, PageConfig> = {
       `Census voting survey, adjusted to official turnout, ${years}`,
       'Census list of places that must offer help in another language',
       'Census maps of tribal land',
+      'State voter registration files where race is recorded, where published',
     ],
     limitations: (store) => [
       'Turnout by disability is an estimate from a survey. In small states it can move a lot from one election to the next.',
