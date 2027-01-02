@@ -60,6 +60,7 @@ import {
   type MoneyTables,
   type Row,
 } from './topic-panels.js';
+import { mailSqueezePanel } from './panels/mail-squeeze-panel.js';
 import {
   buildTopicMailEssayInput,
   buildTopicVendorLedgerPayload,
@@ -639,7 +640,10 @@ async function panelsFor(
         })
         .sort((a, b) => b.days - a.days)
         .slice(0, MAX_ROWS);
-      const extraPanels = await darkGoldMailPanels(store);
+      const [extraPanels, squeezePanels] = await Promise.all([
+        darkGoldMailPanels(store),
+        mailSqueezePanel(store),
+      ]);
       return [
         {
           id: 'reasons',
@@ -657,6 +661,7 @@ async function panelsFor(
           bars: onTime.map((s) => ({ label: s.name, value: s.days, formatted: `${s.days.toFixed(1)} days`, to: statePath(s.abbr) })),
         },
         ...extraPanels,
+        ...squeezePanels,
       ];
     }
 
