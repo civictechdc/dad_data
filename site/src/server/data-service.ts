@@ -111,7 +111,7 @@ import { countyLanguageHelp, formatTribalLandValue, LANGUAGE_HELP_COLUMNS, langu
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
 import { POLL_SHOCK_OPTIONAL_COLUMNS, pollingPlaceDropUnknown, precinctNote } from './polling-places.js';
-import { behindEstimate } from './survey-estimates.js';
+import { behindEstimate, GAP_MARGIN_COLUMNS, gapMargin } from './survey-estimates.js';
 import { COUNTY_MEASURE_KEYS, countyMeasureSource, countyPressKitFields } from './county-press-kit.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
@@ -181,7 +181,7 @@ export async function withCoreStoreForTest<T>(
   }
 }
 
-const MART7_OPTIONAL_COLUMNS = [...MART7_FJC_OPTIONAL_COLUMNS, ...CENSUS_MARGIN_COLUMNS, ...LANGUAGE_HELP_COLUMNS];
+const MART7_OPTIONAL_COLUMNS = [...MART7_FJC_OPTIONAL_COLUMNS, ...CENSUS_MARGIN_COLUMNS, ...LANGUAGE_HELP_COLUMNS, ...GAP_MARGIN_COLUMNS];
 
 export const PARQUET_TABLE_COLUMNS = {
   'dim-state': [
@@ -1102,7 +1102,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const withDisability = cleanNumeric(r.cps_raked_disability_turnout_rate, { maxRate: 1 });
     const without = cleanNumeric(r.cps_raked_nondisability_turnout_rate, { maxRate: 1 });
     if (withDisability !== null && without !== null) {
-      disabilityByStateYear.set(`${yr}:${abbr}`, { withDisability, without, gap: without - withDisability });
+      disabilityByStateYear.set(`${yr}:${abbr}`, { withDisability, without, gap: without - withDisability, ...gapMargin(r) });
     }
   }
 

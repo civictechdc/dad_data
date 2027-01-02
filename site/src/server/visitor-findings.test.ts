@@ -365,13 +365,13 @@ test('a number from a survey of few people says so, and no state is ranked on ro
   ]);
   const measure = (s: NonNullable<typeof vt>, key: string) => s.measures.find((m) => m.key === key)!;
 
-  // Disability turnout gap: rough estimate, unranked, IQR cleared, explicit-subject earlier-year phrasing
+  // Disability turnout gap: margin, unranked, IQR cleared, explicit-subject earlier-year phrasing
   const gap = measure(vt!, 'disability_turnout_gap');
   assert.ok(gap.value !== null && gap.peerMedian !== null, 'the number and the typical state stay');
   assert.deepEqual([gap.status, gap.statusLabel, gap.peerP25, gap.peerP75], ['no_comparison', 'Too rough to compare', null, null]);
   assert.match(
     gap.plainSentence,
-    /rough estimate, .* In earlier presidential elections, turnout for people with disabilities was [\d.]+ points (lower|higher) in 2008, .* in 2020\.$/,
+    /^.*answers about 144 people with disabilities, so the real gap is likely within 9\.5 points of this number\. In earlier presidential elections, turnout for people with disabilities was [\d.]+ points (lower|higher) in 2008, .* in 2020\.$/,
   );
 
   // Equal Access topic page: no ranked choropleth, honest intro, alphabetical state-by-state panel with prior year
@@ -386,6 +386,7 @@ test('a number from a survey of few people says so, and no state is ranked on ro
   assert.ok(gapPanel.table!.rows.length >= 45, 'lists all states alphabetically rather than a top-10 leaderboard');
   assert.equal(gapPanel.table!.rows[0]![0]!.text, 'Alabama');
   assert.ok(gapPanel.table!.columns.includes('2020 gap'));
+  assert.match(gapPanel.note!, /In 24 of 50 states the margin is as large as the gap or larger, so there may be no gap\./);
 
   // Explore defaults to alphabetical sort and neutral tiles for disability_turnout_gap
   assert.equal(expGap.sortBy, 'name');

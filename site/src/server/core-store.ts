@@ -19,6 +19,7 @@ import type { MailReason } from './mail-reasons.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { published, ratioOf, weightedRatio, type Place, type Unit } from './state-rate-math.js';
 import { extractRegistryMetrics } from './registry-context.js';
+import type { GapMargin } from './survey-estimates.js';
 import type { ReportingTrend } from './survey-series.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import { BASIS_WORDS, commonBasis, turnoutOn, type DenominatorBasis, type TurnoutFacts, type WithBasis } from './turnout.js';
@@ -410,7 +411,7 @@ export interface CoreStore {
   /** How fully each state answered, old and new questions apart. Empty until a release has the table. */
   reportingTrend: ReportingTrend;
   /** Turnout with and without a disability, and the gap between them, by state and year. */
-  disabilityByStateYear: Map<string, { withDisability: number; without: number; gap: number }>;
+  disabilityByStateYear: Map<string, { withDisability: number; without: number; gap: number } & GapMargin>;
   /** Places that must offer voting help in a language, from the Census. */
   languageHelp: Array<Record<string, any>>;
   lawPanelByStateYear: Map<string, Record<string, any>>;
