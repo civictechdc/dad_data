@@ -309,7 +309,7 @@ test('the provisional ballot counts say what they count, and agree with each oth
 
 test('the reasons for rejected provisional ballots are shown for the country and on a county\'s finding', async () => {
   const panel = (await getTopicDetail('votes'))!.panels.find((p) => p.id === 'provisional-reasons')!;
-  // The survey's own report for 2024 says 52.2%, of the offices that gave reasons.
+  // The survey's own report for 2024 says 52.2%, of the states that gave a number for this reason.
   assert.deepEqual([panel.bars![0]!.label, Math.round(panel.bars![0]!.value * 20) / 20], ['Not registered in the state', 0.5]);
   assert.ok(panel.bars!.reduce((sum, b) => sum + b.value, 0) > 0.97, 'the bars add up to all ballots but the rarest reasons');
   assert.match(panel.note!, /^Covers 9\d% of the rejected ballots, .* It leaves out most or all of .*Mississippi/);
