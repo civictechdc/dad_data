@@ -438,7 +438,7 @@ export function surveyWait(row: Record<string, unknown>, of: SurveyWait['of']): 
 
 /** Whose answers a county's wait time comes from. */
 export const waitSource = (wait: SurveyWait | null | undefined): string =>
-  wait ? `Survey answers from ${wait.answers} voters ${wait.of === 'county' ? 'here' : 'in the whole state'}` : 'Too few survey answers';
+  wait ? `Survey answers from ${wait.answers} in-person voters ${wait.of === 'county' ? 'here' : 'in the whole state'}` : 'Too few survey answers';
 
 /**
  * Classifies an individual state's before-vs-after trajectory for StateMultiple small charts.

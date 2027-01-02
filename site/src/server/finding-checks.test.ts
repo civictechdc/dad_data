@@ -173,7 +173,7 @@ test('topics without a finding say so plainly, and the first lines answer their 
   const topics = (await getHomeSummary()).topics;
   for (const slug of ['money', 'equal-access']) assert.equal(topics.find((t) => t.slug === slug)!.leadsLine, 'See what the records show');
   assert.match((await getTopicDetail('mail-voting'))!.plainIntro, /^Nearly all the ones sent back did\. In 2024, about [\d,]+,000, or 1\.\d in every 100, were rejected in the [\d,]+ counties with usable numbers, plus Alaska's statewide report\./);
-  assert.match((await getTopicDetail('polling-places'))!.plainIntro, /^In the typical state, voters waited about \d+ minutes on average/);
+  assert.match((await getTopicDetail('polling-places'))!.plainIntro, /^In the typical state, people who voted in person waited about \d+ minutes on average/);
 });
 
 test('national KPIs separate territories from conflicting filings and keep polling-place typos out of visible copy', async () => {
@@ -226,7 +226,7 @@ test('two rates in one sentence use the same base', () => {
 test("a county that shows its state's wait says so next to the number", async () => {
   const wait = (await getCountyDetail('48157', 2024))!.measures.find((m) => m.key === 'wait_minutes')!;
   assert.match(wait.formattedValue, /^[\d.]+ min, all of Texas$/);
-  assert.match(wait.plainSentence, /^This is Texas’s average, because too few voters here answered: about \d+ minutes\. .* in the whole state\.$/);
+  assert.match(wait.plainSentence, /^This is Texas’s average, because too few in-person voters here answered: about \d+ minutes\. .* in the whole state\.$/);
 });
 
 test("a county's finding and its own page never disagree about whether a number is unusual", async () => {

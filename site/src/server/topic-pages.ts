@@ -162,7 +162,7 @@ const CONFIGS: Record<string, PageConfig> = {
     limitations: [
       'Polling places come in different sizes. A big one with many check-in tables can serve more voters without a line.',
       'We do not know how far each voter traveled. The records say how many places opened, not who went where.',
-      'Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates). They do not show one busy polling place.',
+      'Wait times are direct weighted averages for people who voted in person, from a survey of about 200 voters per state (not modeled estimates). They do not show one busy polling place.',
     ],
     methodNote:
       'We divide the people who voted in person on Election Day by the polling places open that day. Then we compare each county with similar counties, its own state and its own past.',
@@ -453,7 +453,7 @@ export async function newTopicSpec(
         {
           label: 'Typical wait to vote',
           value: wait !== null ? `${wait.toFixed(1)} min` : none,
-          detail: `Average in the typical state, ${store.waitYear}`,
+          detail: `Average for people who voted in person, typical state, ${store.waitYear}`,
           technical: `Median of the states' weighted SPAE means, where n ≥ ${MIN_WAIT_ANSWERS}`,
         },
       ];
@@ -462,7 +462,7 @@ export async function newTopicSpec(
         kpis,
         intro:
           load !== null
-            ? `${wait !== null ? `In the typical state, voters waited about ${Math.round(wait)} minutes on average in ${store.waitYear}, according to a national voter survey. ` : ''}On Election Day ${t.yr}, the typical county had one polling place for every ${n(load)} people who voted in person.`
+            ? `${wait !== null ? `In the typical state, people who voted in person waited about ${Math.round(wait)} minutes on average in ${store.waitYear}, according to a national voter survey. ` : ''}On Election Day ${t.yr}, the typical county had one polling place for every ${n(load)} people who voted in person.`
             : `See how many polling places each county opened in ${t.yr}.`,
       };
     }
