@@ -1,7 +1,7 @@
 -- Mail ballots sent, returned, counted and rejected in a whole state, for the states in mail_lifecycle_funnel_7state.
 -- That table hides counts that could show a group of 1 to 10 ballots, so its counties don't add up to the state. Here we
 -- add up the state before anything is hidden, and leave totals out where county counts conflict or where subtracting
--- visible counties could reveal or bound a hidden count below 11 ballots of residual slack.
+-- visible counties could reveal or bound a hidden count at or below 11 ballots of residual slack.
 WITH whole_states AS (
   SELECT "State_Abbr", "Year", election_id, mail_channel,
          max(state_mailed) AS mailed, max(state_returned) AS returned,
@@ -60,7 +60,7 @@ WITH whole_states AS (
   HAVING count(DISTINCT county_fips_2022) > 1
 ), checked AS (
   -- Subtracting visible counties from a state total leaves the hidden counties together. Every hidden residual must span
-  -- at least 2 counties with R - (|S| - 1) >= 11 (enough_left_over), never allowing 0 to unmask hidden pairs (M_B - R_B,
+  -- at least 2 counties with R - (|S| - 1) > 11 (enough_left_over), never allowing 0 to unmask hidden pairs (M_B - R_B,
   -- M_C - R_C, not_back) or stages. Zero unexplained residual is allowed only when returned, counted and rejected are all
   -- hidden in the exact same >= 2 counties (exact accounting identity r_i = c_i + j_i).
   SELECT s.*, w.mailed AS all_mailed, w.returned AS all_returned, w.counted AS all_counted, w.rejected AS all_rejected,

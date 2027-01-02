@@ -18,6 +18,7 @@ if str(TOOLS_SRC) not in sys.path:
     sys.path.insert(0, str(TOOLS_SRC))
 
 from r2_silver_intake.k11_birdie_gate import (
+    _bucket_sibling_bad,
     _needs_margin_slack,
     _sibling_diff_leaks,
     _three_way_leaks,
@@ -163,3 +164,38 @@ def test_birdie_gate_end_to_end_exact_pin_against_funnel(
     assert ok is expected_ok
     if not expected_ok:
         assert reason == "birdie_funnel_county_total_disclosure"
+
+
+@pytest.mark.parametrize(
+    ("rem_rej", "expected_bad"),
+    [
+        (11.0, True),  # slack 10 < 11
+        (12.0, True),  # exact-pin: slack 11 == 11
+        (13.0, False),  # slack 12 > 11
+    ],
+)
+def test_bucket_sibling_bad_rejects_exact_pin_when_eff_swe_missing(
+    rem_rej: float, expected_bad: bool
+) -> None:
+    metrics = {
+        "rej_postal_late_rate": (False, None, 20.0),
+        "rej_signature_mismatch_rate": (True, None, None),
+        "rej_objective_envelope_rate": (True, None, None),
+    }
+    sib: dict[str, float | int] = {
+        "vis_ret": 0.0,
+        "hid_ret": 0,
+        "vis_late": 0.0,
+        "hid_late": 0,
+        "vis_cured": 0.0,
+        "hid_cured": 0,
+        "vis_swe": 0.0,
+        "hid_swe": 0,
+        "vis_rej": 20.0 + rem_rej,
+        "hid_rej": 0,
+        "vis_t2": 0.0,
+        "hid_t2": 0,
+        "vis_cl": 0.0,
+        "hid_cl": 0,
+    }
+    assert _bucket_sibling_bad(metrics, sib, 11) is expected_bad

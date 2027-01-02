@@ -320,7 +320,7 @@ def _bucket_sibling_bad(
         sup_cnt = sum(1 for t in (late_t, sig_t, env_t) if t is not None and t[0])
         if v_parts and hid_rej == 0 and sup_cnt >= 1 and vis_rej >= sum(v_parts) - 1e-9:
             rem_rej = vis_rej - sum(v_parts)
-            bad |= sup_cnt == 1 or rem_rej <= 1e-9 or rem_rej < float(k_min) - 1e-9
+            bad |= sup_cnt == 1 or rem_rej <= 1e-9 or _needs_margin_slack(rem_rej, sup_cnt, k_min)
     return bad
 
 

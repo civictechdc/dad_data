@@ -863,22 +863,21 @@ def test_normalize_r2_archive_pdfs_ocr_provenance_public_private_and_empty_runs(
         vis = "private" if private_enclave else "public"
         prefix = "silver_private/v1" if private_enclave else "silver/v1"
 
+        common_opts: dict[str, Any] = {
+            "summary_filename": "arch_pdf_ocr_summary.parquet",
+            "tables_filename": "arch_pdf_ocr_tables.parquet",
+            "client": fake_client,
+            "allow_empty_catalog": not private_enclave,
+            "engine": engine,
+            "fast_ocr_bin": _LOCAL_FAST_OCR_BIN,
+            "fast_ocr_backend": "apple-vision",
+            "min_free_gib": 0.01,
+            "private_enclave": private_enclave,
+        }
         # 1. Populated archive run
         root_pop = tmp_path / f"pop_{vis}"
         out_pop = root_pop / prefix / "pdf_reports"
-        cat_pop = run_archive_pdfs_ocr(
-            summary_df,
-            out_dir=out_pop,
-            summary_filename="arch_pdf_ocr_summary.parquet",
-            tables_filename="arch_pdf_ocr_tables.parquet",
-            client=fake_client,  # type: ignore[arg-type]
-            allow_empty_catalog=not private_enclave,
-            engine=engine,
-            fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
-            fast_ocr_backend="apple-vision",
-            min_free_gib=0.01,
-            private_enclave=private_enclave,
-        )
+        cat_pop = run_archive_pdfs_ocr(summary_df, out_dir=out_pop, **common_opts)
         assert cat_pop["summary"]["total_silver_documents"] == 1
         for fname in (
             "arch_pdf_ocr_summary.parquet.sha256.json",
@@ -902,19 +901,7 @@ def test_normalize_r2_archive_pdfs_ocr_provenance_public_private_and_empty_runs(
         # 2. Empty run (total_parents == 0) must still emit valid fallback lineage!
         root_empty = tmp_path / f"empty_{vis}"
         out_empty = root_empty / prefix / "pdf_reports"
-        cat_empty = run_archive_pdfs_ocr(
-            empty_df,
-            out_dir=out_empty,
-            summary_filename="arch_pdf_ocr_summary.parquet",
-            tables_filename="arch_pdf_ocr_tables.parquet",
-            client=fake_client,  # type: ignore[arg-type]
-            allow_empty_catalog=not private_enclave,
-            engine=engine,
-            fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
-            fast_ocr_backend="apple-vision",
-            min_free_gib=0.01,
-            private_enclave=private_enclave,
-        )
+        cat_empty = run_archive_pdfs_ocr(empty_df, out_dir=out_empty, **common_opts)
         assert cat_empty["summary"]["total_silver_documents"] == 0
         for fname in (
             "arch_pdf_ocr_summary.parquet.sha256.json",
