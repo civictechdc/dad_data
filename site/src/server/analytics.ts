@@ -298,55 +298,58 @@ export function classifyVsPeers(
   };
 }
 
+/** Sizes of similar counties, by voters on the list. Each goes up to, and leaves out, the number in `below`. */
+const PEER_SIZES = [
+  { key: 'small', label: 'small', below: 15_000 },
+  { key: 'mid', label: 'mid-sized', below: 75_000 },
+  { key: 'large', label: 'large', below: 250_000 },
+  { key: 'metro', label: 'very large', below: Infinity },
+] as const;
+/** How rural similar counties are, by the percentage of people in rural areas in the 2020 Census (0 to 100). */
+const PEER_SETTINGS = [
+  { key: 'urban', label: 'urban', below: 25 },
+  { key: 'mixed', label: 'suburban and small-town', below: 65 },
+  { key: 'rural', label: 'rural', below: Infinity },
+] as const;
+
+const say = (n: number) => n.toLocaleString('en-US');
+/** "under 15,000", "15,000 to 75,000" or "250,000 or more", for the step at this place in the list. */
+function rangeAt(steps: readonly { below: number }[], at: number, unit = ''): string {
+  const from = steps[at - 1]?.below;
+  const { below } = steps[at]!;
+  if (from === undefined) return `under ${say(below)}${unit}`;
+  return below === Infinity ? `${say(from)}${unit} or more` : `${say(from)}${unit} to ${say(below)}${unit}`;
+}
+
+/** The groups in words, for the page on how we work. */
+export const PEER_SIZE_WORDS = PEER_SIZES.map((s, i) => `${s.label} (${rangeAt(PEER_SIZES, i)})`);
+export const PEER_SETTING_WORDS = PEER_SETTINGS.map((s, i) => `${s.label} (${rangeAt(PEER_SETTINGS, i, '%')})`);
+
 /**
- * Assigns a county to a reproducible size x rural-share peer bucket.
- * Town-grouped statistical county areas (New England & Wisconsin) are isolated
- * into dedicated rollup buckets so they are never compared head-to-head against
- * single-clerk administrative counties. A county of unknown size has no group.
+ * The group of similar counties that a county is compared within: its size and how rural it is. `range` says both in numbers.
+ * County areas that are added up from town reports (New England and Wisconsin) have groups of their own, so they are never
+ * compared with counties that one office runs. A county of unknown size has no group.
  */
 export function computePeerBucket(
   registeredVoters: number | null,
   ruralPct: number | null,
   options?: { isStatisticalCountyRollup?: boolean },
-): { bucketKey: string; label: string } | null {
-  if (registeredVoters === null) return null;
-  const [sizeKey, sizeLabel] =
-    registeredVoters < 15_000
-      ? ['small', 'small']
-      : registeredVoters < 75_000
-        ? ['mid', 'mid-sized']
-        : registeredVoters < 250_000
-          ? ['large', 'large']
-          : ['metro', 'major metro'];
-
-  let ruralKey = 'mixed';
-  let ruralLabel = 'mixed urban-rural';
-  if (ruralPct !== null) {
-    // Census PDB pdb_pct_rural_pop_cen_2020 is strictly on a 0..100 percentage scale.
-    const pct = ruralPct;
-    if (pct >= 65) {
-      ruralKey = 'rural';
-      ruralLabel = 'rural';
-    } else if (pct >= 25) {
-      ruralKey = 'mixed';
-      ruralLabel = 'suburban and small-town';
-    } else {
-      ruralKey = 'urban';
-      ruralLabel = 'urban';
-    }
-  }
-
-  if (options?.isStatisticalCountyRollup) {
-    return {
-      bucketKey: `statistical_rollup_${sizeKey}_${ruralKey}`,
-      label: `${sizeLabel} ${ruralLabel} town-grouped county areas`,
-    };
-  }
-
-  return {
-    bucketKey: `${sizeKey}_${ruralKey}`,
-    label: `${sizeLabel} ${ruralLabel} counties`,
-  };
+): { bucketKey: string; label: string; range: string } | null {
+  if (registeredVoters === null || !Number.isFinite(registeredVoters)) return null;
+  const sizeAt = PEER_SIZES.findIndex((s) => registeredVoters < s.below);
+  const size = PEER_SIZES[sizeAt]!;
+  // Where the Census gives no rural share, a county goes with the middle (25% to 65% rural) group.
+  const hasRural = ruralPct !== null && Number.isFinite(ruralPct);
+  const settingAt = hasRural ? PEER_SETTINGS.findIndex((s) => ruralPct < s.below) : 1;
+  const setting = PEER_SETTINGS[settingAt]!;
+  const settingLabel = hasRural ? setting.label : 'mixed urban-rural';
+  const ruralRange = rangeAt(PEER_SETTINGS, settingAt, '%');
+  const range = hasRural
+    ? `${rangeAt(PEER_SIZES, sizeAt)} voters, and ${ruralRange} of people in rural areas`
+    : `${rangeAt(PEER_SIZES, sizeAt)} voters; no Census rural share here, so grouped with ${ruralRange} rural ${options?.isStatisticalCountyRollup ? 'county areas' : 'counties'}`;
+  return options?.isStatisticalCountyRollup
+    ? { bucketKey: `statistical_rollup_${size.key}_${setting.key}`, label: `${size.label} ${settingLabel} county areas added up from town reports`, range }
+    : { bucketKey: `${size.key}_${setting.key}`, label: `${size.label} ${settingLabel} counties`, range };
 }
 
 /**

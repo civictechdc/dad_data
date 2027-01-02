@@ -230,7 +230,7 @@ test('Invariant 4: Cross-view reporting thresholds, scorecard sums, and catalog 
   assert.equal(method.datasetCount, layerSum);
 });
 
-test('Invariant 5: Statistical town-grouped county rollups are isolated from single-clerk county peer groups and WI includes multi-county cities', async () => {
+test('Invariant 5: County areas added up from town reports are isolated from single-clerk county peer groups and WI includes multi-county cities', async () => {
   const [middlesex, losAngeles, exploreCounties, wi, mke] = await Promise.all([
     getCountyDetail('25017', 2024),
     getCountyDetail('06037', 2024),
@@ -241,9 +241,9 @@ test('Invariant 5: Statistical town-grouped county rollups are isolated from sin
 
   assert.ok(middlesex && losAngeles && wi && mke);
   assert.equal(middlesex.isStatisticalCountyRollup, true);
-  assert.match(middlesex.peerGroupLabel!, /town-grouped county areas/i);
+  assert.match(middlesex.peerGroupLabel!, /county areas added up from town reports/);
   assert.equal(losAngeles.isStatisticalCountyRollup, false);
-  assert.equal(losAngeles.peerGroupLabel, 'major metro urban counties');
+  assert.equal(losAngeles.peerGroupLabel, 'very large urban counties');
   assert.notEqual(middlesex.peerGroupLabel, losAngeles.peerGroupLabel);
 
   // Middlesex peer count must remain bounded inside the NE+WI statistical county areas,

@@ -6,7 +6,7 @@ import { newerExplanations } from '../components/Inconsistent';
 import { IS_STATIC } from '../transport';
 import { ErrorState, LoadingState, UnknownsBox } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
-import { MIN_PEERS, UNUSUAL_SPREAD } from '../../server/analytics';
+import { MIN_PEERS, PEER_SETTING_WORDS, PEER_SIZE_WORDS, UNUSUAL_SPREAD } from '../../server/analytics';
 import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
 import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_COVERAGE, MIN_FULL_STATE_COVERAGE } from '../../server/state-rate-math';
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
@@ -62,7 +62,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     {
       title: 'Compare fairly',
       body: 'Each county is compared with similar counties, with the rest of its state, and with its own past.',
-      detail: `Similar means about as many registered voters and about as rural or urban. “Its own past” is the last ${r.historyElections} elections of the same kind that it reported: presidential years with presidential years, midterms with midterms. A county stands out from its past only if its number is higher than in all of them${r.minPastElections ? `, and only if there are at least ${r.minPastElections}` : ''}. For the share of mail ballots sent back, places that mail every voter a ballot are compared only with each other. For election spending per voter, each state counts different costs, so counties are compared only with the other counties in the same state (and states are not compared with each other).`,
+      detail: `Similar means in the same group by number of voters and by the share of people in rural areas. By voters, a county is ${PEER_SIZE_WORDS.join(', ')}. By share, it is ${PEER_SETTING_WORDS.join(', ')}. Two very large counties can still differ a lot in size. In New England and Wisconsin, where cities and towns run elections, we add up their reports for each county and compare those areas only with each other. A group needs at least ${MIN_PEERS} others with a number. “Its own past” is the last ${r.historyElections} elections of the same kind that it reported: presidential years with presidential years, midterms with midterms. A county stands out from its past only if its number is higher than in all of them${r.minPastElections ? `, and only if there are at least ${r.minPastElections}` : ''}. For the share of mail ballots sent back, places that mail every voter a ballot are compared only with each other. For election spending per voter, each state counts different costs, so counties are compared only with the other counties in the same state (and states are not compared with each other).`,
     },
     {
       title: 'Check it other ways',

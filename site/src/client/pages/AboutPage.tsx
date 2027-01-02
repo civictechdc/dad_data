@@ -36,7 +36,7 @@ const READERS = [
 ];
 
 const WORDS = [
-  { word: 'Similar counties', meaning: 'Counties with about as many registered voters, and about as rural or urban.' },
+  { word: 'Similar counties', meaning: 'Counties in the same group by number of voters, and about as rural or urban. Each county page says which group.' },
   { word: 'Higher than most', meaning: 'The number is well above what similar places have. That is not good or bad by itself.' },
   { word: 'Comparison', meaning: 'One way of testing a finding, such as setting a county against its own past. Standing out in more of them makes a stronger finding.' },
   { word: 'No number', meaning: "We don't have it, most often because nobody reported it. It does not mean zero." },

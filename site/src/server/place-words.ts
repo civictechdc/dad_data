@@ -70,14 +70,25 @@ export function standsOutIn(name: string, year: number, peers: string, measures:
   return [`In ${year}, ${name} ${said}`, caution].filter(Boolean).join(' ');
 }
 
-/** The first sentences of a place's page. `peers` is what it is compared with, such as "similar counties". */
-export function summaryOf(name: string, year: number, peers: string, measures: readonly StateMeasureCompare[], doubtful: ReadonlySet<string>, setAside: string): string {
+/** The first sentences of a place's page. `peers` is what it is compared with, such as "similar counties". `apartFrom` names what has a sentence of its own. */
+export function summaryOf(name: string, year: number, peers: string, measures: readonly StateMeasureCompare[], doubtful: ReadonlySet<string>, setAside: string, apartFrom = ''): string {
   const said = standsOutIn(name, year, peers, measures, doubtful);
   if (said) return [said, setAside].filter(Boolean).join(' ');
-  const compared = measures.filter((m) => m.value !== null && m.peerMedian !== null && !doubtful.has(m.key));
-  const onlyInState = peers !== 'states' && compared.length > 0 && compared.every((m) => isWithinState(m.key));
+  // The ones with the label "Typical" on the page, so that a visitor can count them there.
+  const typical = measures.filter((m) => m.status === 'typical');
+  const onlyInState = peers !== 'states' && typical.length > 0 && typical.every((m) => isWithinState(m.key));
   const peerLabel = onlyInState ? WITHIN_STATE_PEERS : peers === 'states' ? 'other states' : peers;
-  return `In ${year}, ${name} looked typical next to ${peerLabel} on everything ${setAside ? `else. ${setAside}` : 'we could compare.'}`;
+  const apart = apartFrom && `, apart from ${apartFrom}`;
+  const told = typical.length
+    ? `In ${year}, ${name} looked typical next to ${peerLabel} on ${howMany(typical.length, setAside !== '')} we could compare${apart}.`
+    : `We have no number for ${name} in ${year} that we can call typical or not next to ${peerLabel}${apart}.`;
+  return [told, setAside].filter(Boolean).join(' ');
+}
+
+/** "all 8 measures", or "the 2 other measures" where some are set aside. A few of them say less than "everything" would. */
+function howMany(n: number, others: boolean): string {
+  if (others) return n === 1 ? 'the one other measure' : `the ${n} other measures`;
+  return n === 1 ? 'the one measure' : n === 2 ? 'both measures' : `all ${n} measures`;
 }
 
 /**
@@ -106,8 +117,10 @@ export function stateSummary(
     mailCoverage?: { reportingCounties: number; totalCounties: number; voterCoverage: number } | null;
   },
 ): string {
-  // The share answered gets a sentence of its own.
-  const compared = measures.filter((m) => m.key !== 'reporting_score');
+  // The share answered gets a sentence of its own. Where it is typical too, it counts as one of the typical measures.
+  const score = measures.find((m) => m.key === 'reporting_score');
+  const compared = measures.filter((m) => m !== score || m.status === 'typical');
+  const apartFrom = score?.status === 'higher' || score?.status === 'lower' ? 'the share of survey questions it answered' : '';
   const mail = compared.find((m) => m.key === 'mail_rejection_rate');
   const mailGap =
     !mail || mail.value === null
@@ -116,7 +129,7 @@ export function stateSummary(
         : `We have no usable number of rejected mail ballots in ${name} for ${year}.`
       : '';
   return [
-    compared.some((m) => m.value !== null) ? summaryOf(name, year, 'states', compared, doubtful, setAside) : '',
+    compared.some((m) => m !== score && m.value !== null) ? summaryOf(name, year, 'states', compared, doubtful, setAside, apartFrom) : '',
     mailGap,
     more.answered,
     more.moreBallotsThanVoters

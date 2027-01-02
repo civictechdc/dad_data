@@ -95,6 +95,7 @@ interface PlaceContext {
   numerator: number | null;
   denominator: number | null;
   bucketLabel: string;
+  bucketRange: string;
   cmp: PeerComparison;
   stateName: string;
   peersNow: CountyYearRecord[];
@@ -843,6 +844,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule, unusual: UnusualB
         numerator: m.numerator,
         denominator: m.denominator,
         bucketLabel: bucket.label,
+        bucketRange: bucket.range,
         cmp,
         stateName: stateNameOf(store, c.stateAbbr),
         peersNow,
@@ -946,7 +948,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule, unusual: UnusualB
         ...rule.glossary,
         {
           term: 'Similar counties',
-          plain: `Counties about as rural or urban, with about as many voters. Here: ${cmp.peerCount.toLocaleString('en-US')} other ${p.bucketLabel} that reported this.`,
+          plain: `Counties in the same group by number of voters, and about as rural or urban. Here: ${cmp.peerCount.toLocaleString('en-US')} other ${p.bucketLabel} that reported this (${p.bucketRange}).`,
         },
         CHECKS_GLOSSARY,
       ],

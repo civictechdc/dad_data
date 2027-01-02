@@ -130,10 +130,10 @@ test('paperless DRE finding has complete 2016-2024 trend, accurate chart labels,
   assert.ok(csv.csv.includes('eavs_paperless_dre'), 'equipment finding CSV should export paperless DRE columns');
 });
 
-test('Los Angeles County (06037) is bucketed as major metro urban and formats rural share as <1%, not 88%', async () => {
+test('Los Angeles County (06037) is bucketed as very large urban and formats rural share as <1%, not 88%', async () => {
   const la = await getCountyDetail('06037', 2024);
   assert.ok(la);
-  assert.equal(la.peerGroupLabel, 'major metro urban counties');
+  assert.equal(la.peerGroupLabel, 'very large urban counties');
   assert.equal(la.formattedRuralPct, '0.9%');
 });
 
