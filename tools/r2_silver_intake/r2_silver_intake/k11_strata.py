@@ -17,7 +17,15 @@ from .k11_birdie_gate import (
 )
 
 MAX_RELATIONAL_AUDIT_ROWS = 200_000
-_GROUPS = ("race_group", "race", "ethnicity", "ethnicity_group", "demographic_group", "group")
+_GROUPS = (
+    "race_group",
+    "race",
+    "ethnicity",
+    "ethnicity_group",
+    "demographic_group",
+    "group",
+    "stratum_value",
+)
 _FLAGS = ("is_k11_suppressed", "k_suppressed", "is_suppressed")
 # Suppression reasons, rates, provenance and group-specific fields cannot separate strata.
 _KEYS = (
@@ -37,15 +45,21 @@ _KEYS = (
     "election_id",
     "election_type",
     "election_date",
+    "snapshot_t0_date",
+    "snapshot_t1_date",
+    "eric_status",
+    "cohort_group",
+    "status_transition",
     "mail_channel",
     "return_channel_scope",
     "outcome_metric",
     "estimator_method",
     "metric",
+    "stratification_dim",
     "stratum",
     "stratum_id",
 )
-_BASES = ("denominator_n", "denominator", "ballots_sent", "voters", "n")
+_BASES = ("denominator_n", "denominator", "ballots_sent", "voter_count", "voters", "n")
 _NUMERATORS = ("numerator_n", "numerator")
 _PROTECTED_DISPARITY_COLS = (
     "denominator_n",
@@ -111,9 +125,61 @@ def _needs_margin_slack(residual: float, n_hidden: int, k_min: int) -> bool:
         return False
     if residual < float(k_min) - 1e-9:
         return True
-    if n_hidden >= 2 and (residual - float(n_hidden - 1)) < float(k_min) - 1e-9:
+    if n_hidden >= 2 and (residual - float(n_hidden - 1)) <= float(k_min) + 1e-9:
         return True
     return False
+
+
+def _check_overall_dim_margin_slack(
+    table: pa.Table,
+    *,
+    keys: list[str],
+    flags: list[str],
+    bases: list[str],
+    k_min: int,
+) -> tuple[bool, str, dict[str, int]]:
+    """Block exact-pin / small-residual subtraction between ``overall`` and other strata."""
+    dim_col = next((k for k in keys if k.casefold() == "stratification_dim"), None)
+    if dim_col is None or not bases or not flags or table.num_rows == 0:
+        return True, "", {}
+    base_col = bases[0]
+    margin_keys = [k for k in keys if k != dim_col]
+    data = table.select(list(dict.fromkeys([*margin_keys, dim_col, base_col, *flags]))).to_pydict()
+    overall_vals: dict[tuple[Any, ...], float] = {}
+    dim_slices: dict[tuple[tuple[Any, ...], str], list[tuple[bool, float | None]]] = defaultdict(
+        list
+    )
+    for i in range(table.num_rows):
+        mk = tuple(data[k][i] for k in margin_keys)
+        dim = str(data[dim_col][i] or "").strip().casefold()
+        sup = any(bool(data[fc][i]) for fc in flags)
+        val = _finite_float(data[base_col][i])
+        if dim == "overall":
+            if not sup and val is not None:
+                if mk in overall_vals and abs(overall_vals[mk] - val) > 1e-9:
+                    return False, "k11_unverifiable_strata", {}
+                overall_vals[mk] = val
+        elif dim:
+            dim_slices[(mk, dim)].append((sup, val))
+    unsafe = 0
+    for (mk, _), rows in dim_slices.items():
+        if mk not in overall_vals:
+            continue
+        ov_val = overall_vals[mk]
+        n_sup = sum(sup for sup, _ in rows)
+        pub_sum = sum(v for sup, v in rows if not sup and v is not None)
+        rem = ov_val - pub_sum
+        if (
+            rem < -1e-9
+            or (n_sup == 1 and rem >= -1e-9)
+            or (n_sup == 0 and rem > 1e-9)
+            or (abs(rem) <= 1e-9 and n_sup >= 1 and pub_sum > 0.0)
+            or (n_sup >= 2 and _needs_margin_slack(rem, n_sup, k_min))
+        ):
+            unsafe += 1
+    if unsafe:
+        return False, "exact_pin_margin_slack_disclosure", {"unsafe_margin_slices": unsafe}
+    return True, "", {}
 
 
 def _sparse_rows(table: pa.Table, *, before_export: bool) -> tuple[set[int], int]:
@@ -613,6 +679,7 @@ def check_grouped_disclosure(
     pf: pq.ParquetFile,
     *,
     require_disparities: bool = False,
+    require_grouped: bool = False,
     k_min: int = DEFAULT_K11_THRESHOLD,
 ) -> tuple[bool, str, dict[str, int]]:
     """Reject hidden singletons and disparity k>=11, shared-denom, and cross-measure leaks."""
@@ -623,7 +690,11 @@ def check_grouped_disclosure(
     required = {"geo_id", "year", "outcome_metric", "race_group"}
     if require_disparities and not required.issubset(fields):
         return False, "k11_unverifiable_strata", {}
-    if not labels or (not flags and not require_disparities and not disparity):
+    if not labels:
+        if require_grouped or require_disparities or disparity:
+            return False, "k11_unrecognized_grouped_schema", {}
+        return True, "", {}
+    if not flags and not require_disparities and not disparity and not require_grouped:
         return True, "", {}
     rows = pf.metadata.num_rows
     if not flags or not keys or (require_disparities and not rows):
@@ -651,6 +722,11 @@ def check_grouped_disclosure(
     _, failures = _sparse_rows(table, before_export=False)
     if failures:
         return False, "single_group_stratum_disclosure", {"unsafe_strata": failures}
+    ok_margin, m_reason, m_detail = _check_overall_dim_margin_slack(
+        table, keys=keys, flags=flags, bases=bases, k_min=k_min
+    )
+    if not ok_margin:
+        return False, m_reason, m_detail
     if disparity or require_disparities:
         ok_disp, d_reason, d_detail = _check_disparity_k11_invariants(table, k_min=k_min)
         if not ok_disp:

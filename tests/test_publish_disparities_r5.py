@@ -259,15 +259,15 @@ def test_r6_high2_k11_strata_rejects_state_vs_county_eff_swe_residual_slack() ->
     """R6-HIGH-2: state eff_swe=50, cty A sig+env=24, cty B cure_d-cure_n=20, 2 hidden -> rem=6."""
     # Each metric individually has >=2 hidden counties and large per-metric slack,
     # ONLY the combined effective SWE (sig+env on 37001 + cure on 37003) leaves rem=6!
+    # State row: sig=26, env=26 (eff_swe=52), cure suppressed
     rows: list[dict[str, object]] = [
-        # State row: sig=25, env=25 (eff_swe=50), cure suppressed
         _disp_row(
             geo_level="state",
             geo_id="NC",
             race_group="white_nh",
             outcome_metric="rej_signature_mismatch_rate",
             denominator_n=1000,
-            numerator_n=25.0,
+            numerator_n=26.0,
         ),
         _disp_row(
             geo_level="state",
@@ -275,9 +275,9 @@ def test_r6_high2_k11_strata_rejects_state_vs_county_eff_swe_residual_slack() ->
             race_group="white_nh",
             outcome_metric="rej_objective_envelope_rate",
             denominator_n=1000,
-            numerator_n=25.0,
+            numerator_n=26.0,
         ),
-        # County A (37001): sig=12, env=12 -> eff_swe=24 (per-metric rem: sig=13, env=13 across 3 hid)
+        # County A (37001): sig=12, env=12 -> eff_swe=24 (per-metric rem: 14, slack=12 > 11)
         _disp_row(
             geo_id="37001",
             race_group="white_nh",
@@ -292,7 +292,7 @@ def test_r6_high2_k11_strata_rejects_state_vs_county_eff_swe_residual_slack() ->
             denominator_n=300,
             numerator_n=12.0,
         ),
-        # County B (37003): sig/env suppressed, cure_d=35, cure_n=15 -> eff_swe=20!
+        # County B (37003): sig/env suppressed, cure_d=37, cure_n=15 -> eff_swe=22!
         # Plus a visible rej_postal_late_rate so HIGH-1 all-rej-suppressed rule doesn't fire.
         _disp_row(
             geo_id="37003",
@@ -321,7 +321,7 @@ def test_r6_high2_k11_strata_rejects_state_vs_county_eff_swe_residual_slack() ->
             geo_id="37003",
             race_group="white_nh",
             outcome_metric="cure_completion_rate",
-            denominator_n=35,
+            denominator_n=37,
             numerator_n=15.0,
         ),
     ]

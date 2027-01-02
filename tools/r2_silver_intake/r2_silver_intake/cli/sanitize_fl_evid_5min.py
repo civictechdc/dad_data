@@ -17,7 +17,7 @@ import pyarrow.parquet as pq
 from r2_silver_intake.cli import assert_no_private_leaks
 from r2_silver_intake.k11_wide_gate import (
     DEFAULT_K11_THRESHOLD,
-    HourlyPublished,
+    HourlyState,
     _load_hourly_state,
     _no_bucket_residual_leaks,
     _residual_leaks,
@@ -77,21 +77,19 @@ def _demo_row_safe(flag: bool | None, vals: list[int | None], total: int, k_min:
     )
 
 
-def _load_hourly_checked(
-    hourly_parquet: Path, k_min: int
-) -> tuple[HourlyPublished, set[tuple[Any, ...]], dict[tuple[Any, Any], float]]:
+def _load_hourly_checked(hourly_parquet: Path, k_min: int) -> HourlyState:
     with pq.ParquetFile(hourly_parquet) as hpf:
-        published, suppressed, cy_totals, err = _load_hourly_state(hpf, k_min)
-    if published is None:
+        state, err = _load_hourly_state(hpf, k_min)
+    if state is None:
         raise ValueError(_HOURLY_ERRORS.get(err, err.replace("_", " ")))
-    return published, suppressed, cy_totals
+    return state
 
 
 def _close_group(idxs: list[int], hidden: set[int], data: dict[str, list[Any]], k_min: int) -> int:
     """Suppress smallest remaining rows in one county-date-hour until residual slack holds."""
 
     def _need(res: int, n_hid: int) -> bool:
-        return n_hid > 0 and (n_hid == 1 or res < k_min or res - (n_hid - 1) < k_min)
+        return n_hid > 0 and (n_hid == 1 or res < k_min or res - (n_hid - 1) <= k_min)
 
     tot_c, aft_c, flag_c = (
         data["total_checkins"],
@@ -133,24 +131,76 @@ def _close_group(idxs: list[int], hidden: set[int], data: dict[str, list[Any]], 
     return added
 
 
+def _close_demo_group(
+    idxs: list[int],
+    demo_open: set[int],
+    h_demos: dict[str, float],
+    h_bkt: int | None,
+    data: dict[str, list[Any]],
+    k_min: int,
+) -> int:
+    """Suppress smallest demo-open rows in one county-date-hour until demo residuals hold."""
+    shared = [c for c in DEMO_COLS if c.casefold() in h_demos]
+    if not shared or not demo_open:
+        return 0
+    loc_c, bkt_c = data["polling_location"], data["bucket_5min_local"]
+    n_drop = max(0, h_bkt - len(idxs)) if h_bkt is not None else 0
+    ordered = sorted(
+        demo_open,
+        key=lambda i: (
+            sum(int(data[c][i] or 0) for c in DEMO_COLS),
+            str(loc_c[i] or ""),
+            str(bkt_c[i] or ""),
+        ),
+    )
+    removed = 0
+    pos = 0
+    while demo_open:
+        leaking = False
+        n_hid_d = len(idxs) - len(demo_open)
+        for col in shared:
+            pub_d = float(sum(int(data[col][i] or 0) for i in demo_open))
+            rem_d = h_demos[col.casefold()] - pub_d
+            if (
+                _no_bucket_residual_leaks(rem_d, n_hid_d, k_min, pub_d)
+                if h_bkt is None
+                else _residual_leaks(rem_d, n_hid_d + n_drop, k_min, pub_d)
+            ):
+                leaking = True
+                break
+        if not leaking:
+            break
+        while pos < len(ordered) and ordered[pos] not in demo_open:
+            pos += 1
+        if pos >= len(ordered):
+            break
+        demo_open.remove(ordered[pos])
+        pos += 1
+        removed += 1
+    return removed
+
+
 def _audit_hourly(
     by_group: dict[tuple[Any, ...], list[int]],
     hidden: set[int],
-    published: HourlyPublished,
-    suppressed: set[tuple[Any, ...]],
-    cy_totals: dict[tuple[Any, Any], float],
+    demo_kept: set[int],
+    hourly_state: HourlyState,
     data: dict[str, list[Any]],
     k_min: int,
     *,
     dropped: bool,
-) -> tuple[int, int, int, int, int, int]:
-    """Return ``(partial, tot_ph, aft_ph, ph_rows, sup_unmask, cy_leaks)``."""
+) -> tuple[int, int, int, int, int, int, int, int, int]:
+    """Return total, after-7pm, county-year, and demo leak/pigeonhole summary counts."""
+    published = hourly_state.published
+    suppressed = hourly_state.suppressed
+    cy_totals = hourly_state.cy_totals
     tot_c, aft_c, flag_c = (
         data["total_checkins"],
         data["after_7pm_checkins"],
         data["after_7pm_flag"],
     )
     partial = tot_ph = aft_ph = ph_rows = sup_unmask = cy_leaks = 0
+    demo_partial = demo_ph = demo_sup_unmask = 0
     for key, (h_tot, h_aft, h_bkt) in published.items():
         idxs = by_group.get(key, [])
         pub_tot = float(sum(int(tot_c[i] or 0) for i in idxs if i not in hidden))
@@ -175,18 +225,41 @@ def _audit_hourly(
                 or (rem_aft > 1e-9 and _residual_leaks(rem_aft, hid_aft + n_drop, k_min, pub_aft))
                 or (abs(rem_aft) <= 1e-9 and hid_aft >= 1 and pub_aft > 0.0)
             )
-        if not (bad_tot or bad_aft):
-            continue
-        if pub_tot > 0.0 or rem_tot < -1e-9 or (bad_aft and (pub_aft > 0.0 or rem_aft < -1e-9)):
-            partial += 1
-        else:
-            tot_ph, aft_ph, ph_rows = (
-                tot_ph + int(bad_tot),
-                aft_ph + int(bad_aft),
-                ph_rows + len(idxs),
-            )
+        if bad_tot or bad_aft:
+            if pub_tot > 0.0 or rem_tot < -1e-9 or (bad_aft and (pub_aft > 0.0 or rem_aft < -1e-9)):
+                partial += 1
+            else:
+                tot_ph, aft_ph, ph_rows = (
+                    tot_ph + int(bad_tot),
+                    aft_ph + int(bad_aft),
+                    ph_rows + len(idxs),
+                )
+        if key in hourly_state.demo_published:
+            h_demos = hourly_state.demo_published[key]
+            pub_d_idxs = [i for i in idxs if i in demo_kept]
+            hid_d = (pub_rows - len(pub_d_idxs)) if dropped else (len(idxs) - len(pub_d_idxs))
+            for col in DEMO_COLS:
+                cf = col.casefold()
+                if cf not in h_demos:
+                    continue
+                pub_d = float(sum(int(data[col][i] or 0) for i in pub_d_idxs))
+                rem_d = h_demos[cf] - pub_d
+                bad_d = (
+                    _no_bucket_residual_leaks(rem_d, hid_d, k_min, pub_d)
+                    if h_bkt is None
+                    else _residual_leaks(rem_d, hid_d + n_drop, k_min, pub_d)
+                )
+                if bad_d:
+                    if pub_d > 0.0 or rem_d < -1e-9:
+                        demo_partial += 1
+                    else:
+                        demo_ph += 1
     for key in suppressed:
         sup_unmask += int(any(i not in hidden for i in by_group.get(key, [])))
+    for key in hourly_state.demo_suppressed:
+        demo_sup_unmask += int(any(i in demo_kept for i in by_group.get(key, [])))
+    for key, _ in hourly_state.demo_suppressed_cols:
+        demo_sup_unmask += int(any(i in demo_kept for i in by_group.get(key, [])))
     for cy_key, h_cy in cy_totals.items():
         pub_hr = sum(ht for k, (ht, _, _) in published.items() if (k[0], k[1]) == cy_key)
         sup_keys = [k for k in suppressed if (k[0], k[1]) == cy_key]
@@ -197,13 +270,23 @@ def _audit_hourly(
         n_rem, vis_cy = len(sup_keys) - len(unmasked), pub_hr + pub_sup
         rem_cy = h_cy - vis_cy
         bad_pos = rem_cy < k_min - 1e-9 or n_rem == 0 or (n_rem == 1 and vis_cy > 0.0)
-        bad_pos = bad_pos or (n_rem >= 2 and rem_cy - (n_rem - 1) < k_min - 1e-9)
+        bad_pos = bad_pos or (n_rem >= 2 and rem_cy - (n_rem - 1) <= k_min + 1e-9)
         cy_leaks += int(
             rem_cy < -1e-9
             or (abs(rem_cy) <= 1e-9 and n_rem >= 1 and vis_cy > 0.0)
             or (rem_cy > 1e-9 and bad_pos)
         )
-    return partial, tot_ph, aft_ph, ph_rows, sup_unmask, cy_leaks
+    return (
+        partial,
+        tot_ph,
+        aft_ph,
+        ph_rows,
+        sup_unmask,
+        cy_leaks,
+        demo_partial,
+        demo_ph,
+        demo_sup_unmask,
+    )
 
 
 def _write_and_verify(
@@ -213,7 +296,7 @@ def _write_and_verify(
     hourly_parquet: Path | None,
     k_min: int,
     allow_ph: bool,
-    ph: tuple[int, int, int, int, int, int] | None,
+    ph: tuple[int, int, int, int, int, int, int, int, int] | None,
 ) -> tuple[bool, bool, bool, str, str]:
     output_parquet.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output_parquet.parent / f".{output_parquet.name}.{os.getpid()}.tmp"
@@ -232,7 +315,12 @@ def _write_and_verify(
                 ok, reason, detail = check_wide_k11_disclosure(
                     out_pf, k_min=k_min, hourly_pf=h_pf, require_wide_columns=True
                 )
-        expected = f"total_hour_leaks={ph[1]} after7pm_hour_leaks={ph[2]}" if ph is not None else ""
+        expected = ""
+        if ph is not None:
+            parts = [f"total_hour_leaks={ph[1]}", f"after7pm_hour_leaks={ph[2]}"]
+            if ph[7]:
+                parts.append(f"demo_hour_leaks={ph[7]}")
+            expected = " ".join(parts)
         only_ph = (
             allow_ph
             and ph is not None
@@ -240,6 +328,8 @@ def _write_and_verify(
             and ph[0] == 0
             and ph[4] == 0
             and ph[5] == 0
+            and ph[6] == 0
+            and ph[8] == 0
             and detail == expected
         )
         if not ok and not only_ph:
@@ -278,9 +368,9 @@ def sanitize_fl_evid_5min(
     in_small_tot, in_small_aft, in_demo_unsup, in_single = _row_mask_stats(
         n_rows, tot_c, aft_c, demo_fc, demo_data, k_min
     )
-    published, suppressed, cy_totals = (
-        _load_hourly_checked(hourly_parquet, k_min) if hourly_parquet else (None, set(), {})
-    )
+    hourly_state = _load_hourly_checked(hourly_parquet, k_min) if hourly_parquet else None
+    published = hourly_state.published if hourly_state else None
+    suppressed = hourly_state.suppressed if hourly_state else set()
     by_group: dict[tuple[Any, ...], list[int]] = defaultdict(list)
     primary_hidden: set[int] = set()
     sup_hour_rows = 0
@@ -311,18 +401,38 @@ def sanitize_fl_evid_5min(
     new_tot, new_aft = list(tot_c), list(aft_c)
     new_df = [bool(f) if f is not None else True for f in demo_fc]
     new_demo = [list(c) for c in demo_data]
-    comp_demo_sup = out_demo_unsup = 0
+    demo_kept: set[int] = set()
+    demo_sup_keys = hourly_state.demo_suppressed if hourly_state else set()
+    demo_sup_col_keys = {k for k, _ in hourly_state.demo_suppressed_cols} if hourly_state else set()
+    comp_demo_sup = 0
+    for key, idxs in by_group.items():
+        key_demo_blocked = key in demo_sup_keys or key in demo_sup_col_keys
+        demo_open: set[int] = set()
+        for i in idxs:
+            if i in hidden:
+                continue
+            if not key_demo_blocked and _demo_row_safe(
+                demo_fc[i], [c[i] for c in new_demo], int(new_tot[i] or 0), k_min
+            ):
+                demo_open.add(i)
+            else:
+                comp_demo_sup += int(demo_fc[i] is False)
+        if hourly_state is not None and key in hourly_state.demo_published and key in published:
+            comp_demo_sup += _close_demo_group(
+                idxs, demo_open, hourly_state.demo_published[key], published[key][2], data, k_min
+            )
+        demo_kept.update(demo_open)
+
+    out_demo_unsup = len(demo_kept)
     for i in range(n_rows):
         if i in hidden:
             new_tot[i] = new_aft[i] = None
             new_df[i] = True
             for col in new_demo:
                 col[i] = None
-        elif _demo_row_safe(demo_fc[i], [c[i] for c in new_demo], int(new_tot[i] or 0), k_min):
+        elif i in demo_kept:
             new_df[i] = False
-            out_demo_unsup += 1
         else:
-            comp_demo_sup += int(demo_fc[i] is False)
             new_df[i] = True
             for col in new_demo:
                 col[i] = None
@@ -343,14 +453,13 @@ def sanitize_fl_evid_5min(
         _audit_hourly(
             by_group,
             hidden,
-            published,
-            suppressed,
-            cy_totals,
+            demo_kept,
+            hourly_state,
             data,
             k_min,
             dropped=drop_suppressed_rows,
         )
-        if published is not None
+        if hourly_state is not None
         else None
     )
     gate_ok, row_ok, hourly_ok, reason, detail = _write_and_verify(
@@ -361,7 +470,7 @@ def sanitize_fl_evid_5min(
         allow_ph=allow_upstream_pigeonhole,
         ph=ph,
     )
-    ph_vals = ph or (0, 0, 0, 0, 0, 0)
+    ph_vals = ph or (0, 0, 0, 0, 0, 0, 0, 0, 0)
     r: dict[str, Any] = {
         "schema_version": "fl_evid_5min_sanitization_receipt.v1",
         "k_min": k_min,
@@ -400,6 +509,9 @@ def sanitize_fl_evid_5min(
         "upstream_hourly_pigeonhole_5min_rows_suppressed": ph_vals[3],
         "suppressed_hour_unmasking_leaks": ph_vals[4],
         "county_year_leaks": ph_vals[5],
+        "partial_demo_hourly_leaks": ph_vals[6],
+        "upstream_hourly_pigeonhole_demo_hours": ph_vals[7],
+        "suppressed_demo_hour_unmasking_leaks": ph_vals[8],
         "row_gate_passed": row_ok,
         "hourly_gate_passed": hourly_ok,
         "gate_passed": gate_ok,

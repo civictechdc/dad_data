@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 import math
 from typing import Any
 
@@ -56,6 +57,19 @@ _ORDERED_CHECKS = (
     ("small_demo_complement", "wide_k11_small_demo_complement"),
 )
 HourlyPublished = dict[tuple[Any, ...], tuple[float, float | None, int | None]]
+
+
+@dataclass(frozen=True)
+class HourlyState:
+    """Validated hourly state for cross-table total, after-7pm, and demographic closure."""
+
+    published: HourlyPublished
+    suppressed: set[tuple[Any, ...]]
+    cy_totals: dict[tuple[Any, Any], float]
+    demo_cols: tuple[str, ...]
+    demo_published: dict[tuple[Any, ...], dict[str, float]]
+    demo_suppressed: set[tuple[Any, ...]]
+    demo_suppressed_cols: set[tuple[tuple[Any, ...], str]]
 
 
 def wide_k11_columns(schema_names: Sequence[str]) -> tuple[str, ...]:
@@ -112,7 +126,7 @@ def _residual_leaks(residual: float, n_hidden: int, k_min: int, vis_sum: float) 
         return n_hidden >= 1 and vis_sum > 0.0
     if residual < float(k_min) - 1e-9 or n_hidden <= 1:
         return True
-    return (residual - float(n_hidden - 1)) < float(k_min) - 1e-9
+    return (residual - float(n_hidden - 1)) <= float(k_min) + 1e-9
 
 
 def _no_bucket_residual_leaks(residual: float, n_hid: int, k_min: int, vis_sum: float) -> bool:
@@ -125,87 +139,146 @@ def _no_bucket_residual_leaks(residual: float, n_hid: int, k_min: int, vis_sum: 
     return residual < float(k_min) - 1e-9
 
 
-def _load_hourly_state(
-    hourly_pf: pq.ParquetFile, k_min: int
-) -> tuple[HourlyPublished | None, set[tuple[Any, ...]], dict[tuple[Any, Any], float], str]:
-    by_name = {name.casefold(): name for name in hourly_pf.schema_arrow.names}
+def _load_hourly_state(hourly_pf: pq.ParquetFile, k_min: int) -> tuple[HourlyState | None, str]:
+    schema = hourly_pf.schema_arrow
+    by_name = {name.casefold(): name for name in schema.names}
     tot_c = _resolve_total_column(by_name)
     if not all(k in by_name for k in _JOIN_KEYS) or tot_c is None:
-        return None, set(), {}, "missing_join_or_total_column"
+        return None, "missing_join_or_total_column"
     k_cols = [by_name[k] for k in _JOIN_KEYS]
     aft_c, bkt_c = by_name.get("after_7pm_checkins"), by_name.get("n_5min_buckets")
     sup_c, cy_c = by_name.get("k_suppressed"), by_name.get("sqlite_county_year_total")
-    cols = list(dict.fromkeys([*k_cols, tot_c, *(c for c in (aft_c, bkt_c, sup_c, cy_c) if c)]))
+    h_demo_cols = wide_k11_columns(schema.names)
+    h_demo_fc = next((by_name[c] for c in _DEMO_FLAGS if c in by_name), None)
+    if h_demo_fc is not None and not pa.types.is_boolean(schema.field(h_demo_fc).type):
+        return None, "invalid_hourly_demographic_flag_type"
+    cols = list(
+        dict.fromkeys(
+            [
+                *k_cols,
+                tot_c,
+                *(c for c in (aft_c, bkt_c, sup_c, cy_c, h_demo_fc) if c),
+                *h_demo_cols,
+            ]
+        )
+    )
     published: HourlyPublished = {}
     suppressed: set[tuple[Any, ...]] = set()
     cy_totals: dict[tuple[Any, Any], float] = {}
+    demo_published: dict[tuple[Any, ...], dict[str, float]] = {}
+    demo_suppressed: set[tuple[Any, ...]] = set()
+    demo_suppressed_cols: set[tuple[tuple[Any, ...], str]] = set()
     seen_keys: set[tuple[Any, ...]] = set()
     for rg in range(hourly_pf.num_row_groups):
         data = hourly_pf.read_row_group(rg, columns=cols).to_pydict()
         for i in range(len(data[tot_c])):
             key = tuple(data[c][i] for c in k_cols)
             if key in seen_keys:
-                return None, set(), {}, "duplicate_hourly_key"
+                return None, "duplicate_hourly_key"
             seen_keys.add(key)
             if cy_c is not None and data[cy_c][i] is not None:
                 ok_cy, cy_num = _parse_count(data[cy_c][i])
                 if not ok_cy or cy_num is None:
-                    return None, set(), {}, "invalid_hourly_county_year_total"
+                    return None, "invalid_hourly_county_year_total"
                 cy_key = (key[0], key[1])
                 if cy_key in cy_totals and abs(cy_totals[cy_key] - cy_num) > 1e-9:
-                    return None, set(), {}, "conflicting_hourly_county_year_total"
+                    return None, "conflicting_hourly_county_year_total"
                 cy_totals[cy_key] = cy_num
+            if h_demo_fc is not None and not isinstance(data[h_demo_fc][i], bool):
+                return None, "invalid_hourly_demographic_flag"
             if sup_c is not None:
                 if not isinstance(data[sup_c][i], bool):
-                    return None, set(), {}, "invalid_hourly_k_suppressed"
+                    return None, "invalid_hourly_k_suppressed"
                 if data[sup_c][i]:
+                    if any(data[c][i] is not None for c in h_demo_cols):
+                        return None, "suppressed_hourly_non_null_demographic"
                     suppressed.add(key)
+                    if h_demo_cols:
+                        demo_suppressed.add(key)
                     continue
             ok_t, h_tot = _parse_count(data[tot_c][i])
             if not ok_t:
-                return None, set(), {}, "invalid_hourly_total"
+                return None, "invalid_hourly_total"
             if h_tot is None:
                 if sup_c is not None:
-                    return None, set(), {}, "unsuppressed_hourly_null_total"
+                    return None, "unsuppressed_hourly_null_total"
+                if any(data[c][i] is not None for c in h_demo_cols):
+                    return None, "suppressed_hourly_non_null_demographic"
+                if h_demo_cols:
+                    demo_suppressed.add(key)
                 continue
             if _is_small(h_tot, k_min):
-                return None, set(), {}, "unsuppressed_hourly_small_total"
+                return None, "unsuppressed_hourly_small_total"
             ok_a, h_aft = _parse_count(data[aft_c][i]) if aft_c is not None else (True, None)
             if not ok_a:
-                return None, set(), {}, "invalid_hourly_after7pm"
+                return None, "invalid_hourly_after7pm"
             if _is_small(h_aft, k_min):
-                return None, set(), {}, "unsuppressed_hourly_small_after7pm"
+                return None, "unsuppressed_hourly_small_after7pm"
             h_bkt: int | None = None
             if bkt_c is not None and data[bkt_c][i] is not None:
                 ok_b, bkt_num = _parse_count(data[bkt_c][i])
                 if not ok_b or bkt_num is None:
-                    return None, set(), {}, "invalid_hourly_bucket_count"
+                    return None, "invalid_hourly_bucket_count"
                 h_bkt = int(bkt_num)
             published[key] = (h_tot, h_aft, h_bkt)
-    return published, suppressed, cy_totals, ""
+            if h_demo_cols:
+                if h_demo_fc is not None and data[h_demo_fc][i]:
+                    if any(data[c][i] is not None for c in h_demo_cols):
+                        return None, "suppressed_hourly_non_null_demographic"
+                    demo_suppressed.add(key)
+                else:
+                    row_demos: dict[str, float] = {}
+                    for dcol in h_demo_cols:
+                        ok_d, dval = _parse_count(data[dcol][i])
+                        if not ok_d:
+                            return None, "invalid_hourly_demographic"
+                        if dval is None:
+                            if h_demo_fc is not None:
+                                return None, "unsuppressed_hourly_null_demographic"
+                            demo_suppressed_cols.add((key, dcol.casefold()))
+                            continue
+                        if _is_small(dval, k_min):
+                            return None, "unsuppressed_hourly_small_demographic"
+                        row_demos[dcol.casefold()] = dval
+                    if row_demos:
+                        demo_published[key] = row_demos
+    return (
+        HourlyState(
+            published=published,
+            suppressed=suppressed,
+            cy_totals=cy_totals,
+            demo_cols=tuple(c.casefold() for c in h_demo_cols),
+            demo_published=demo_published,
+            demo_suppressed=demo_suppressed,
+            demo_suppressed_cols=demo_suppressed_cols,
+        ),
+        "",
+    )
 
 
 def _check_hourly_closure(
     hourly_pf: pq.ParquetFile,
     groups: dict[tuple[Any, ...], list[float | int]],
+    demo_groups: dict[tuple[Any, ...], dict[str, list[float | int]]],
+    shared_demo_cf: tuple[str, ...],
     *,
     has_after7: bool,
     k_min: int,
 ) -> tuple[bool, str, str]:
-    published, suppressed, cy_totals, err = _load_hourly_state(hourly_pf, k_min)
-    if published is None:
+    state, err = _load_hourly_state(hourly_pf, k_min)
+    if state is None:
         return False, "wide_k11_unverifiable_hourly_join", f"detail={err}"
-    tot_leaks = aft_leaks = sup_unmask = cy_leaks = 0
+    published, suppressed, cy_totals = state.published, state.suppressed, state.cy_totals
+    tot_leaks = aft_leaks = sup_unmask = cy_leaks = demo_leaks = demo_sup_unmask = 0
     for key, (h_tot, h_aft, h_bkt) in published.items():
         n_rows, sum_tot, n_hid_tot, sum_aft, n_hid_aft, _ = groups.get(key, [0, 0.0, 0, 0.0, 0, 0])
         rem_tot = h_tot - float(sum_tot)
+        n_drop = max(0, h_bkt - int(n_rows)) if h_bkt is not None else 0
         if h_bkt is None:
             if _no_bucket_residual_leaks(rem_tot, int(n_hid_tot), k_min, float(sum_tot)):
                 tot_leaks += 1
-        else:
-            n_drop = max(0, h_bkt - int(n_rows))
-            if _residual_leaks(rem_tot, int(n_hid_tot) + n_drop, k_min, float(sum_tot)):
-                tot_leaks += 1
+        elif _residual_leaks(rem_tot, int(n_hid_tot) + n_drop, k_min, float(sum_tot)):
+            tot_leaks += 1
         if has_after7 and h_aft is not None:
             rem_aft = h_aft - float(sum_aft)
             if h_bkt is None:
@@ -215,18 +288,40 @@ def _check_hourly_closure(
                 rem_aft < -1e-9
                 or (
                     rem_aft > 1e-9
-                    and _residual_leaks(
-                        rem_aft, int(n_hid_aft) + max(0, h_bkt - int(n_rows)), k_min, float(sum_aft)
-                    )
+                    and _residual_leaks(rem_aft, int(n_hid_aft) + n_drop, k_min, float(sum_aft))
                 )
                 or (abs(rem_aft) <= 1e-9 and int(n_hid_aft) >= 1 and float(sum_aft) > 0.0)
             ):
                 aft_leaks += 1
+        if shared_demo_cf and key in state.demo_published:
+            h_demos = state.demo_published[key]
+            g_demos = demo_groups.get(key, {})
+            for dcol_cf in shared_demo_cf:
+                if dcol_cf not in h_demos:
+                    continue
+                pub_d, n_hid_d, _ = g_demos.get(dcol_cf, [0.0, 0, 0])
+                rem_d = h_demos[dcol_cf] - float(pub_d)
+                leaks_d = (
+                    _no_bucket_residual_leaks(rem_d, int(n_hid_d), k_min, float(pub_d))
+                    if h_bkt is None
+                    else _residual_leaks(rem_d, int(n_hid_d) + n_drop, k_min, float(pub_d))
+                )
+                if leaks_d:
+                    demo_leaks += 1
 
     for key in suppressed:
         acc = groups.get(key)
         if acc is not None and (int(acc[5]) > 0 or float(acc[1]) > 0.0 or float(acc[3]) > 0.0):
             sup_unmask += 1
+    if shared_demo_cf:
+        for key in state.demo_suppressed:
+            g_demos = demo_groups.get(key, {})
+            if any(int(g_demos.get(dc, [0.0, 0, 0])[2]) > 0 for dc in shared_demo_cf):
+                demo_sup_unmask += 1
+        for key, dcol_cf in state.demo_suppressed_cols:
+            if dcol_cf in shared_demo_cf:
+                if int(demo_groups.get(key, {}).get(dcol_cf, [0.0, 0, 0])[2]) > 0:
+                    demo_sup_unmask += 1
 
     for cy_key, h_cy in cy_totals.items():
         sum_hr = sum(ht for k, (ht, _, _) in published.items() if (k[0], k[1]) == cy_key)
@@ -249,18 +344,22 @@ def _check_hourly_closure(
                     rem_cy < float(k_min) - 1e-9
                     or (n_rem_sup == 0 and rem_cy > 1e-9)
                     or (n_rem_sup == 1 and vis_cy > 0.0)
-                    or (n_rem_sup >= 2 and (rem_cy - float(n_rem_sup - 1)) < float(k_min) - 1e-9)
+                    or (n_rem_sup >= 2 and (rem_cy - float(n_rem_sup - 1)) <= float(k_min) + 1e-9)
                 )
             )
         ):
             cy_leaks += 1
 
-    if tot_leaks or aft_leaks or sup_unmask or cy_leaks:
+    if tot_leaks or aft_leaks or sup_unmask or cy_leaks or demo_leaks or demo_sup_unmask:
         parts = [f"total_hour_leaks={tot_leaks}", f"after7pm_hour_leaks={aft_leaks}"]
         if sup_unmask:
             parts.append(f"suppressed_hour_unmasking={sup_unmask}")
         if cy_leaks:
             parts.append(f"county_year_leaks={cy_leaks}")
+        if demo_sup_unmask:
+            parts.append(f"suppressed_demo_hour_unmasking={demo_sup_unmask}")
+        if demo_leaks:
+            parts.append(f"demo_hour_leaks={demo_leaks}")
         return False, "wide_k11_hourly_subtraction_leak", " ".join(parts)
     return True, "", ""
 
@@ -302,6 +401,12 @@ def check_wide_k11_disclosure(
         return True, "", ""
     counts: dict[str, int] = {k: 0 for k, _ in _ORDERED_CHECKS}
     groups: dict[tuple[Any, ...], list[float | int]] = {}
+    demo_groups: dict[tuple[Any, ...], dict[str, list[float | int]]] = {}
+    shared_demo_pairs: tuple[tuple[str, str], ...] = ()
+    if hourly_pf is not None:
+        h_k11_cf = {c.casefold() for c in wide_k11_columns(hourly_pf.schema_arrow.names)}
+        shared_demo_pairs = tuple((c, c.casefold()) for c in k11_cols if c.casefold() in h_k11_cf)
+    shared_demo_cf = tuple(cf for _, cf in shared_demo_pairs)
     has_after7 = hourly_pf is not None and aft_c is not None
     for rg in range(pf.num_row_groups):
         data = pf.read_row_group(rg, columns=needed).to_pydict()
@@ -358,7 +463,8 @@ def check_wide_k11_disclosure(
                                 any(_is_small(tot - v, k_min) for v in vals)
                             )
             if hourly_pf is not None:
-                acc = groups.setdefault(tuple(data[c][i] for c in j_cols), [0, 0.0, 0, 0.0, 0, 0])
+                key = tuple(data[c][i] for c in j_cols)
+                acc = groups.setdefault(key, [0, 0.0, 0, 0.0, 0, 0])
                 acc[0] += 1
                 if tot is not None:
                     acc[1], acc[5] = acc[1] + tot, acc[5] + 1
@@ -369,12 +475,29 @@ def check_wide_k11_disclosure(
                         acc[3] += aft
                     elif aft_fc is None or bool(data[aft_fc][i]):
                         acc[4] += 1
+                if shared_demo_pairs:
+                    g_d = demo_groups.setdefault(key, {})
+                    for col, cf in shared_demo_pairs:
+                        d_acc = g_d.setdefault(cf, [0.0, 0, 0])
+                        dv = data[col][i]
+                        if dv is not None:
+                            d_acc[0] = float(d_acc[0]) + float(dv)
+                            d_acc[2] = int(d_acc[2]) + 1
+                        else:
+                            d_acc[1] = int(d_acc[1]) + 1
 
     hits = [(k, r) for k, r in _ORDERED_CHECKS if counts[k]]
     if hits:
         return False, hits[0][1], " ".join(f"{k}={counts[k]}" for k, _ in hits)
     return (
-        _check_hourly_closure(hourly_pf, groups, has_after7=has_after7, k_min=k_min)
+        _check_hourly_closure(
+            hourly_pf,
+            groups,
+            demo_groups,
+            shared_demo_cf,
+            has_after7=has_after7,
+            k_min=k_min,
+        )
         if hourly_pf is not None
         else (True, "", "")
     )

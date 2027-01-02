@@ -229,7 +229,14 @@ def build_fl_evid_hourly_checkins(
         by_day.setdefault((int(row[0]), str(row[2]), str(row[5])), []).append(idx)
         by_cy.setdefault((int(row[0]), str(row[2])), []).append(idx)
 
-    suppressed = [0 < int(r[9]) < min_k for r in hourly_rows]
+    def _a7_safe(raw_tot: int, raw_a7: int) -> bool:
+        return raw_a7 == 0 or (
+            raw_a7 >= min_k and (raw_tot - raw_a7 == 0 or raw_tot - raw_a7 >= min_k)
+        )
+
+    suppressed = [
+        (0 < int(r[9]) < min_k) or not _a7_safe(int(r[9]), int(r[10])) for r in hourly_rows
+    ]
     # Pass 1: county-day complementary suppression (no multi-hour day left with n_sup == 1).
     for idxs in by_day.values():
         if len(idxs) > 1 and sum(suppressed[i] for i in idxs) == 1:
@@ -289,22 +296,25 @@ def build_fl_evid_hourly_checkins(
             pub_n5m, pub_tot, pub_a7, demo_sup = None, None, None, True
             pub_demos: list[int | None] = [None, None, None, None]
         else:
-            pub_n5m = n_5m
             pub_tot = raw_tot
-            a7_ok = raw_a7 == 0 or (
-                raw_a7 >= min_k and (raw_tot - raw_a7 == 0 or raw_tot - raw_a7 >= min_k)
-            )
-            pub_a7 = raw_a7 if a7_ok else None
-            demo_ok = not any_demo_sup and all(
-                v is not None
-                and (
-                    int(v) == 0
-                    or (int(v) >= min_k and (raw_tot - int(v) == 0 or raw_tot - int(v) >= min_k))
-                )
-                for v in raw_demos
+            pub_a7 = raw_a7
+            demo_ints = [int(v) for v in raw_demos if v is not None]
+            demo_ok = (
+                not any_demo_sup
+                and len(demo_ints) == len(raw_demos)
+                and sum(v >= min_k for v in demo_ints) >= 2
+                and sum(demo_ints) <= raw_tot
+                and not (0 < raw_tot - sum(demo_ints) < min_k)
+                and all(v == 0 or (v >= min_k and raw_tot - v >= min_k) for v in demo_ints)
             )
             demo_sup = not demo_ok
-            pub_demos = [int(v) for v in raw_demos] if demo_ok else [None, None, None, None]
+            pub_demos = demo_ints if demo_ok else [None, None, None, None]
+            is_pigeonhole = n_5m >= 2 and (
+                raw_tot - (n_5m - 1) <= min_k
+                or (raw_a7 > 0 and raw_a7 - (n_5m - 1) <= min_k)
+                or (demo_ok and any(v > 0 and v - (n_5m - 1) <= min_k for v in demo_ints))
+            )
+            pub_n5m = None if is_pigeonhole else n_5m
 
         sq_tot = sqlite_by_cy.get((yr, ccode))
         out_rows.append(
