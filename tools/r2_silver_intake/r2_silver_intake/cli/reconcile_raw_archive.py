@@ -33,6 +33,10 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
     verify_etag_and_size,
 )
+from r2_silver_intake.cli._ring0_clearance import (
+    expand_parts_slice_entries,
+    resolve_part_license_class,
+)
 from r2_silver_intake.cli.raw_disposition_taxonomy import (
     assert_manifest_pii_dispositions,
     build_etag_duplicate_summary,
@@ -544,37 +548,20 @@ def reconcile_raw_archive(
                     "parts_doc": parts_doc,
                 }
                 parent_report = report_items.get(k)
-                parent_lkeys = list((parent_report or {}).get("lineage_keys") or [])
-                if not parent_lkeys:
-                    parent_lkeys = _infer_fetched_lineage_fallback(k)
-                parent_url = str((parent_report or {}).get("url") or "")
-                parent_artifact = str((parent_report or {}).get("parquet_artifact") or "")
-                parent_slug = str((parent_report or {}).get("source_slug") or "")
-                parent_lic = str((parent_report or {}).get("license_class") or classify_license(k))
-                for part in parts_doc.get("parts") or []:
-                    prk = str(part.get("r2_key") or "")
-                    if not prk:
-                        continue
-                    live_part = data_objects.get(prk)
-                    if live_part is None:
-                        continue
-                    pbytes = int(part.get("bytes") or 0)
-                    if pbytes != live_part.size:
-                        raise ValueError(
-                            f"Slice byte mismatch in {k} for {prk}: {pbytes} != {live_part.size}"
-                        )
-                    psha = str(part.get("sha256") or "").lower()
-                    parts_slice_info[prk] = {
-                        "bytes": live_part.size,
-                        "sha256": psha,
-                        "etag": live_part.etag,
-                        "parent_parts_key": k,
-                        "license_class": parent_lic,
-                        "lineage_keys": parent_lkeys,
-                        "url": parent_url,
-                        "parquet_artifact": parent_artifact,
-                        "source_slug": parent_slug,
-                    }
+                parent_lkeys = list((parent_report or {}).get("lineage_keys") or []) or (
+                    _infer_fetched_lineage_fallback(k)
+                )
+                parts_slice_info.update(
+                    expand_parts_slice_entries(
+                        k,
+                        parts_doc,
+                        data_objects,
+                        existing_manifest_by_key.get(k),
+                        parent_report,
+                        parent_lineage_keys=parent_lkeys,
+                        fallback_license=classify_license(k),
+                    )
+                )
 
     # Resolve trusted SHA-256 or mark live keys needing R2 GET stream verification.
     resolved: dict[str, dict[str, Any]] = {}
@@ -701,14 +688,14 @@ def reconcile_raw_archive(
         res = resolved[rk]
         category, source_group = derive_category_and_source_group(rk, old_obj)
 
-        lic = (
-            (old_obj or {}).get("license_class")
-            or (rep_obj or {}).get("license_class")
-            or (sinfo or {}).get("license_class")
-            or classify_extended_raw_license(rk)
-            or classify_license(rk)
-        )
         disp = classify_raw_object_disposition(rk, entry_metadata=old_obj, report_metadata=rep_obj)
+        lic = resolve_part_license_class(
+            old_obj,
+            rep_obj,
+            sinfo,
+            allow_public_silver=disp.allow_public_silver,
+            fallback_license=classify_extended_raw_license(rk) or classify_license(rk),
+        )
         rec: dict[str, Any] = {
             "r2_key": rk,
             "category": category,

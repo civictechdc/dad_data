@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
+import re
 from typing import Any
 
 import numpy as np
@@ -55,6 +56,233 @@ PUBLIC_LICENSE_CLASSES = frozenset(
         "public_domain_territory",
     }
 )
+
+
+_PART_INDEX_RE = re.compile(r"\d+$")
+_MULTIPART_KEY_RE = re.compile(r"(?:\.parts\.json|\.part\d+)$", re.IGNORECASE)
+_BLOCK_SEVERITY: dict[str, int] = {
+    "ring1_enclave_permanent": 5,
+    "individual_pii_detected": 4,
+    "restricted_license": 3,
+    "quarantine_unreviewed": 2,
+    "unreviewed_license": 1,
+}
+_EMPTY_JSON_SENTINELS = frozenset({"", "[]", "null", "none", "nan"})
+
+
+def _is_blocked_status(value: Any) -> bool:
+    status = str(value or "").strip().lower()
+    return status in {"permanent_rind_skip", "hold", "ring1"} or status.startswith(
+        ("quarantine", "ring1_", "hold_", "skip_permanent")
+    )
+
+
+def _has_detected_pii_columns(entry: Mapping[str, Any]) -> bool:
+    """Return True when catalog or manifest metadata lists detected PII columns."""
+    raw_json = str(entry.get("pii_columns_json") or "").strip().lower()
+    if raw_json not in _EMPTY_JSON_SENTINELS:
+        return True
+    detected = entry.get("pii_columns_detected")
+    if isinstance(detected, str):
+        return detected.strip().lower() not in _EMPTY_JSON_SENTINELS
+    if isinstance(detected, (list, tuple, set, frozenset, np.ndarray)):
+        return len(detected) > 0
+    return False
+
+
+def has_explicit_pii_or_quarantine(entry: Mapping[str, Any] | None) -> bool:
+    """Return True when metadata carries an explicit PII, Ring-1, or quarantine hold."""
+    if not isinstance(entry, Mapping):
+        return False
+    if _has_detected_pii_columns(entry):
+        return True
+    if not _flag(entry.get("allow_public_silver"), default=True):
+        return True
+    if _present(entry.get("quarantine_reason")):
+        return True
+    if _flag(entry.get("quarantined"), default=False) or _flag(
+        entry.get("ring1_enclave_permanent"), default=False
+    ):
+        return True
+    if any(_is_blocked_status(entry.get(field)) for field in ("disposition", "route", "status")):
+        return True
+    signals = scan_raw_pii_markers("", entry)
+    return bool(signals.enclave_marker or signals.unreviewed)
+
+
+def resolve_source_catalog_entry(
+    source_catalog: Mapping[str, Mapping[str, Any]] | None,
+    key: str,
+) -> Mapping[str, Any] | None:
+    """Resolve an exact catalog entry or fail-closed virtual parent from multipart siblings.
+
+    Looks up ``key`` directly first. When absent (and ``key`` is not itself a ``.parts.json``
+    or ``.partNNN`` key), inspects ``<key>.parts.json`` and every ``<key>.part<digits>`` entry
+    in ``source_catalog``. Returns the most restrictive failing sibling whenever any part or
+    manifest fails ``promotion_block`` or reports detected PII columns; returns ``None`` if no
+    multipart sibling exists.
+    """
+    if not source_catalog or not key:
+        return None
+    if (exact := source_catalog.get(key)) is not None:
+        return exact
+    if _MULTIPART_KEY_RE.search(key):
+        return None
+    manifest_key = f"{key}.parts.json"
+    part_prefix = f"{key}.part"
+    candidates: list[tuple[str, Mapping[str, Any]]] = []
+    if (manifest_entry := source_catalog.get(manifest_key)) is not None:
+        candidates.append((manifest_key, manifest_entry))
+    for cand_key, cand_entry in source_catalog.items():
+        if cand_key.startswith(part_prefix) and _PART_INDEX_RE.fullmatch(
+            cand_key[len(part_prefix) :]
+        ):
+            candidates.append((cand_key, cand_entry))
+    if not candidates:
+        return None
+
+    ordered = sorted(candidates, key=lambda item: item[0])
+    worst_rank = 0
+    worst_entry: Mapping[str, Any] | None = None
+    for cand_key, cand_entry in ordered:
+        reason = promotion_block(cand_key, cand_entry)
+        effective_entry: Mapping[str, Any] = cand_entry
+        if _flag(cand_entry.get("ring1_enclave_permanent"), default=False):
+            reason = "ring1_enclave_permanent"
+            effective_entry = {**cand_entry, "disposition": "ring1_enclave_permanent"}
+        elif (
+            _has_detected_pii_columns(cand_entry)
+            and _BLOCK_SEVERITY.get(reason or "", 0) < _BLOCK_SEVERITY["individual_pii_detected"]
+        ):
+            reason = "individual_pii_detected"
+            effective_entry = {**cand_entry, "pii_status": "confirmed"}
+        elif reason in {"ring1_enclave_permanent", "individual_pii_detected"}:
+            # Propagate part-key path/PII blocks so parent-key callers cannot miss them.
+            parent_reason = promotion_block(key, effective_entry)
+            if _BLOCK_SEVERITY.get(parent_reason or "", 0) < _BLOCK_SEVERITY[reason]:
+                marker = (
+                    {"disposition": "ring1_enclave_permanent"}
+                    if reason == "ring1_enclave_permanent"
+                    else {"pii_status": "confirmed"}
+                )
+                effective_entry = {**effective_entry, **marker}
+        rank = _BLOCK_SEVERITY.get(reason or "", 0)
+        if rank > worst_rank:
+            worst_rank = rank
+            worst_entry = effective_entry
+    if worst_entry is not None:
+        return worst_entry
+    return manifest_entry if manifest_entry is not None else ordered[0][1]
+
+
+def parent_manifest_license_state(
+    parent_key: str,
+    *sources: Mapping[str, Any] | None,
+    fallback_license: str = "",
+) -> dict[str, Any]:
+    """Compute authoritative ``.parts.json`` license inheritance metadata (fail-closed)."""
+    explicit_lics = [
+        str(src.get("license_class") or "").strip().lower()
+        for src in sources
+        if isinstance(src, Mapping) and str(src.get("license_class") or "").strip()
+    ]
+    restricted = next((lic for lic in explicit_lics if is_license_restricted(lic)), None)
+    parent_lic = restricted or (explicit_lics[0] if explicit_lics else fallback_license)
+    parent_lic_explicit = bool(explicit_lics)
+    disp = classify_raw_object_disposition(
+        parent_key,
+        entry_metadata=sources[0] if len(sources) > 0 else None,
+        report_metadata=sources[1] if len(sources) > 1 else None,
+    )
+    can_inherit = (
+        parent_lic_explicit
+        and parent_lic in PUBLIC_LICENSE_CLASSES
+        and disp.allow_public_silver
+        and not any(has_explicit_pii_or_quarantine(src) for src in sources)
+    )
+    return {
+        "license_class": parent_lic,
+        "license_class_explicit": parent_lic_explicit,
+        "parent_can_inherit": can_inherit,
+    }
+
+
+def expand_parts_slice_entries(
+    manifest_key: str,
+    parts_doc: Mapping[str, Any],
+    data_objects: Mapping[str, Any],
+    parent_manifest: Mapping[str, Any] | None,
+    parent_report: Mapping[str, Any] | None,
+    *,
+    parent_lineage_keys: list[str],
+    fallback_license: str = "",
+) -> dict[str, dict[str, Any]]:
+    """Build per-slice manifest metadata with fail-closed license inheritance."""
+    parent_lic_info = parent_manifest_license_state(
+        manifest_key,
+        parent_manifest,
+        parent_report,
+        parts_doc,
+        fallback_license=fallback_license,
+    )
+    parent_url = str((parent_report or {}).get("url") or "")
+    parent_artifact = str((parent_report or {}).get("parquet_artifact") or "")
+    parent_slug = str((parent_report or {}).get("source_slug") or "")
+    slices: dict[str, dict[str, Any]] = {}
+    for part in parts_doc.get("parts") or []:
+        prk = str(part.get("r2_key") or "")
+        live_part = data_objects.get(prk) if prk else None
+        if live_part is None:
+            continue
+        pbytes = int(part.get("bytes") or 0)
+        if pbytes != live_part.size:
+            raise ValueError(
+                f"Slice byte mismatch in {manifest_key} for {prk}: {pbytes} != {live_part.size}"
+            )
+        slices[prk] = {
+            "bytes": live_part.size,
+            "sha256": str(part.get("sha256") or "").lower(),
+            "etag": live_part.etag,
+            "parent_parts_key": manifest_key,
+            **parent_lic_info,
+            "lineage_keys": parent_lineage_keys,
+            "url": parent_url,
+            "parquet_artifact": parent_artifact,
+            "source_slug": parent_slug,
+        }
+    return slices
+
+
+def resolve_part_license_class(
+    old_obj: Mapping[str, Any] | None,
+    rep_obj: Mapping[str, Any] | None,
+    sinfo: Mapping[str, Any] | None,
+    *,
+    allow_public_silver: bool,
+    fallback_license: str,
+) -> str:
+    """Resolve a slice's license class, inheriting verified public ``.parts.json`` safely."""
+    base_lic = str(
+        (old_obj or {}).get("license_class")
+        or (rep_obj or {}).get("license_class")
+        or (sinfo or {}).get("license_class")
+        or fallback_license
+    )
+    if not sinfo:
+        return base_lic
+    parent_lic = str(sinfo.get("license_class") or "").strip().lower()
+    if sinfo.get("license_class_explicit") and is_license_restricted(parent_lic):
+        return parent_lic
+    if (
+        sinfo.get("parent_can_inherit")
+        and parent_lic in PUBLIC_LICENSE_CLASSES
+        and is_license_restricted(base_lic)
+        and allow_public_silver
+        and not has_explicit_pii_or_quarantine(old_obj)
+        and not has_explicit_pii_or_quarantine(rep_obj)
+    ):
+        return parent_lic
+    return base_lic
 
 
 def catalog_by_key(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -201,10 +429,7 @@ def public_denial(
         ):
             return "quarantine_unreviewed"
         for field in ("disposition", "route", "status"):
-            status = str(entry.get(field, "")).strip().lower()
-            if status in {"permanent_rind_skip", "hold", "ring1"} or status.startswith(
-                ("quarantine", "ring1_", "hold_", "skip_permanent")
-            ):
+            if _is_blocked_status(entry.get(field)):
                 return "quarantine_unreviewed"
     denial, canonical_key = _key_path_denial(key, allow_hard_blocked_path=allow_hard_blocked_path)
     if denial:
@@ -270,7 +495,11 @@ def public_raw_denial(
             checks[sub] = None
     for source in checks:
         allow_this_hard = allow_hard_blocked_path and source == canonical_full and len(parts) == 1
-        metadata = source_catalog.get(fold_security_text(source)) if source_catalog else None
+        metadata = (
+            resolve_source_catalog_entry(source_catalog, fold_security_text(source))
+            if source_catalog
+            else None
+        )
         decision = classify_raw_object_disposition(
             source,
             entry_metadata=metadata,

@@ -27,7 +27,12 @@ from r2_silver_intake.common import (
     write_parquet_with_receipt as _common_write_parquet_with_receipt,
 )
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
-from r2_silver_intake.intake.registry import SCHEMA_CATALOG_ARROW_SCHEMA, SCHEMA_CATALOG_COLUMNS
+from r2_silver_intake.intake.registry import (
+    SCHEMA_CATALOG_ARROW_SCHEMA,
+    SCHEMA_CATALOG_COLUMNS,
+    SCHEMA_CATALOG_EXTENDED_ARROW_SCHEMA,
+    SCHEMA_CATALOG_OPTIONAL_VALIDITY_COLUMNS,
+)
 from r2_silver_intake.io_utils import apply_arrow_schema, write_parquet_atomic, write_text_atomic
 
 _MAX_EXCLUDED_REASON_CHARS: int = 240
@@ -170,10 +175,23 @@ def validate_table_columns(
 
 
 def write_schema_catalog(df: pd.DataFrame, out_path: Path) -> Path:
-    """Write ``schema_catalog.parquet`` with centralized Arrow schema enforcement."""
-    validate_table_columns(df, SCHEMA_CATALOG_COLUMNS, context=str(out_path))
-    ordered = df.loc[:, list(SCHEMA_CATALOG_COLUMNS)].copy()
-    typed = apply_arrow_schema(ordered, SCHEMA_CATALOG_ARROW_SCHEMA)
+    """Write ``schema_catalog.parquet`` with centralized Arrow schema enforcement.
+
+    Accepts either the canonical 23-column schema or the 25-column enriched schema that adds
+    both ``data_validity_status`` and ``invalid_data_reason``.
+    """
+    has_validity_cols = any(c in df.columns for c in SCHEMA_CATALOG_OPTIONAL_VALIDITY_COLUMNS)
+    expected_cols = (
+        SCHEMA_CATALOG_COLUMNS + SCHEMA_CATALOG_OPTIONAL_VALIDITY_COLUMNS
+        if has_validity_cols
+        else SCHEMA_CATALOG_COLUMNS
+    )
+    target_schema = (
+        SCHEMA_CATALOG_EXTENDED_ARROW_SCHEMA if has_validity_cols else SCHEMA_CATALOG_ARROW_SCHEMA
+    )
+    validate_table_columns(df, expected_cols, context=str(out_path))
+    ordered = df.loc[:, list(expected_cols)].copy()
+    typed = apply_arrow_schema(ordered, target_schema)
     return write_parquet_atomic(typed, Path(out_path), single_row_group=True)
 
 

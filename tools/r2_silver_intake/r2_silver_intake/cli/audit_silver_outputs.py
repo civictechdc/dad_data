@@ -84,6 +84,7 @@ from r2_silver_intake.cli._ring0_clearance import (
     promotion_block,
     public_denial,
     referenced_keys,
+    resolve_source_catalog_entry,
 )
 from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.normalize_r2_silver import _PROVENANCE_COLS
@@ -339,7 +340,11 @@ def _inspect_one_parquet(
     for k_idx, eval_rk in enumerate(keys_to_eval):
         if visibility == "public":
             try:
-                record = source_catalog.get(source_id(eval_rk)) if eval_rk else None
+                record = (
+                    resolve_source_catalog_entry(source_catalog, source_id(eval_rk))
+                    if eval_rk
+                    else None
+                )
             except InvalidSourceKey:
                 record = None
             check = promotion_block if promoted else public_denial

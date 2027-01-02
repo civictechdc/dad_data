@@ -94,6 +94,20 @@ SCHEMA_CATALOG_ARROW_SCHEMA: pa.Schema = pa.schema(
 )
 
 
+SCHEMA_CATALOG_OPTIONAL_VALIDITY_COLUMNS: tuple[str, ...] = (
+    "data_validity_status",
+    "invalid_data_reason",
+)
+
+SCHEMA_CATALOG_EXTENDED_ARROW_SCHEMA: pa.Schema = pa.schema(
+    [
+        *SCHEMA_CATALOG_ARROW_SCHEMA,
+        ("data_validity_status", pa.string()),
+        ("invalid_data_reason", pa.string()),
+    ]
+)
+
+
 def normalize_col_name(raw: str) -> str:
     """Normalize a column header using the shared companions snake_case normalizer."""
     return _normalize_pii_column_name(raw)
