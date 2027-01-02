@@ -4,7 +4,8 @@ import { SITE_NAME } from '../site';
 import { SHOW_LIVE_WAIT_TIMES } from '../../server/topics';
 import { searchAddress } from '../zip';
 import { useDismiss } from '../use-dismiss';
-import { Byline, CatalogLinks, Icon } from './Masthead';
+import { Icon } from './Icon';
+import { Byline, CatalogLinks } from './Masthead';
 
 function BrandMark() {
   return (

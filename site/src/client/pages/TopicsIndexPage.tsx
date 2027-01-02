@@ -7,8 +7,8 @@ import { ErrorState, LoadingState, TopicCard } from '../components/UiPrimitives'
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
-export function TopicsIndexPage() {
-  const [data, setData] = useState<HomeSummaryResponse | null>(null);
+export function TopicsIndexPage({ initialData = null }: { initialData?: HomeSummaryResponse | null } = {}) {
+  const [data, setData] = useState<HomeSummaryResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   usePageTitle('Topics');

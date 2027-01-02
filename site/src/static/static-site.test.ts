@@ -225,6 +225,33 @@ test('A shared link shows the page it leads to, with a picture', { skip: !proces
   }
 });
 
+test('A page without scripts says what the page says, with its tables and a link to its numbers', () => {
+  const plain = (html: string) => fs.readFileSync(path.join(SITE, html), 'utf-8').match(/<noscript>([\s\S]*)<\/noscript>/)![1]!;
+  const titles = (text: string) => Array.from(text.matchAll(/<h1[^>]*>([^<]*)<\/h1>/g), ([, title]) => title);
+
+  const georgia = plain('places/ga/index.html');
+  assert.deepEqual(titles(georgia), ['Georgia']);
+  assert.match(georgia, /How does Georgia compare in 2024\?[\s\S]*Mail ballots rejected[\s\S]*About 1\.8 in every 100 returned mail ballots were rejected/);
+  assert.match(georgia, /<a href="\/places\/ga\/13121\?year=2024">Fulton County/);
+  assert.match(georgia, /<a href="\/api\/places\/state\/ga\.json">The numbers on this page/);
+
+  const mail = read('/api/topics/mail-voting.json');
+  const text = plain('topics/mail-voting.html');
+  for (const panel of mail.panels) assert.ok(text.includes(`id="panel-${panel.id}-heading"`), `"${panel.heading}" is missing`);
+  assert.match(text, /<th scope="col">[^<]+<\/th>/, 'tables need their column headings');
+  assert.match(text, /Where the numbers come from/, "the page's other tabs belong to it");
+
+  // Counties and towns have their title, summary and the notes on their numbers.
+  const fulton = plain('places/ga/13121.html');
+  assert.deepEqual(titles(fulton), ['Fulton County, GA']);
+  assert.match(fulton, /<p>[^<]*Fulton County[^<]*<\/p>/);
+  assert.match(fulton, /<a href="\/api\/places\/county\/13121\.json">The numbers on this page/);
+  for (const html of ['index.html', 'about.html', 'data/index.html', 'how-we-know.html', 'findings/index.html', 'questions/uocava.html']) {
+    assert.equal(titles(plain(html)).length, 1, html);
+    assert.notEqual(titles(plain(html))[0], 'Data and Democracy', html);
+  }
+});
+
 test('static HTML and saved place answers carry the same reviewed figures and explanations', async () => {
   for (const [address, html, field, number, explanation] of [
     ['county/30047', 'mt/30047.html', 'unusual', '46,105', 'The office reported 46,105 notices'],
