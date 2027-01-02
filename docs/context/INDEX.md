@@ -11,7 +11,7 @@
 | Brief | Pod Owner | Scope | Fastest Check |
 | --- | --- | --- | --- |
 | [Ingestion](ingestion.md) | `expert-ingestion` | `read.py`, `sources/*` (non-survey, `203` JSON), `shared/`, `functions/`, `project.ddk.json` (`279` artifacts) | `uv run pytest tests/test_read.py tests/test_read_privacy.py tests/test_contracts.py tests/test_midterm_votes.py` |
-| [Answers](answers.md) | `expert-answers` | `answers.py` (`933L`), `answers/` (`52` contracts), `columns.json`, `plain_words.json`, `wording.json`, `scripts/run_check_tests.py` | `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py tests/test_wave_s2s3_stitch.py` |
+| [Answers](answers.md) | `expert-answers` | `answers.py` (`957L`), `answers/` (`53` contracts), `columns.json`, `plain_words.json`, `wording.json`, `scripts/run_check_tests.py` | `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py tests/test_wave_s2s3_stitch.py` |
 | [Tools & Silver Intake](tools.md) | `expert-silver-tools` | `tools/**` (`r2_silver_intake`, `panel_k11_rollups`, partner kit, NC mail, survey evidence, wait-time poller) | `cd tools/wait_time_poller && npm run typecheck && npm test` (see brief for Python suites) |
 | [Dad Site](site.md) | `expert-site` | `site/**` (React 19, Vite 8, Express 5, static build, Playwright E2E) | `cd site && npm run typecheck && npm test` |
 | [Quality & Publish](quality-publish.md) | `expert-quality-publish` | `publish.py`, `catalog_links.py`, `catalog.json` (`4` peers), `publishers.json`, `sources/survey_*`, `answers/assets/**` | `uv run pytest tests/test_publish.py tests/test_catalog_links.py tests/test_survey_rules.py tests/test_midterm_votes.py` |

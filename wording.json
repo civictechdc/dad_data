@@ -434,6 +434,19 @@
       "refspec"
     ]
   },
+  "disability_turnout_state": {
+    "limitations": [
+      "These are estimates from a survey that asks few people with a disability in each state. Look at the margin before you compare two states, or two elections in one state.",
+      "More people say that they voted than did. So the shares are adjusted until each state's total matches its real turnout. That assumes that people with and without a disability overstate their voting alike.",
+      "The survey leaves out people in nursing homes, prisons and other institutions.",
+      "More people vote when a president is elected, so compare an election with one of the same kind.",
+      "The county table on voting access repeats these numbers on each county's row, without Alaska, or New York in 2008."
+    ],
+    "publishers": [
+      "census_cps",
+      "uf_turnout"
+    ]
+  },
   "federal_voting_judges_summary": {
     "limitations": [
       "Covers federal trial and appeals courts under Article III of the Constitution. American Samoa, Guam, the Northern Mariana Islands and the U.S. Virgin Islands have territorial courts and no district bench rows here.",

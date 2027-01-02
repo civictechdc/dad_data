@@ -396,10 +396,28 @@ test('a number from a survey of few people says so, and no state is ranked on ro
   assert.ok(gapPanel.table!.rows.length >= 45, 'lists all states alphabetically rather than a top-10 leaderboard');
   assert.equal(gapPanel.table!.rows[0]![0]!.text, 'Alabama');
   assert.ok(gapPanel.table!.columns.includes('2020 gap'));
-  assert.match(
-    gapPanel.note!,
-    /“Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number\. In 25 of the 50 states, counting D\.C\., the margin is as large as the gap or larger, so there may be no gap\. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider\. Alaska isn't listed, because it reports as one office for the whole state\./,
-  );
+  const hasStateGapTable = (await getCoreStore()).catalog.tableMap.has('disability-turnout-state');
+  if (hasStateGapTable) {
+    assert.equal(gapPanel.table!.rows.length, 51, 'includes all 50 states and D.C., Alaska included');
+    assert.ok(gapPanel.table!.rows.some((r) => r[0]!.text === 'Alaska'));
+    assert.match(
+      gapPanel.note!,
+      /“Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number\. In 25 of the 51 states, counting D\.C\., the margin is as large as the gap or larger, so there may be no gap\. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider\./,
+    );
+    assert.doesNotMatch(gapPanel.note!, /Alaska/);
+    const ak = (await getStateDetail('AK', 2024))!;
+    const akGap = measure(ak, 'disability_turnout_gap');
+    assert.ok(akGap.value !== null, 'Alaska has a 2024 disability turnout gap');
+    assert.match(
+      akGap.plainSentence,
+      /This state's estimate rests on survey answers about [\d,]+ people with disabilities\. Our 95% margin is [\d.]+ points \(a little wider in practice because the survey picks whole households in sampled neighborhoods\),/,
+    );
+  } else {
+    assert.match(
+      gapPanel.note!,
+      /“Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number\. In 25 of the 50 states, counting D\.C\., the margin is as large as the gap or larger, so there may be no gap\. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider\. Alaska isn't listed, because it reports as one office for the whole state\./,
+    );
+  }
 
   // Explore defaults to alphabetical sort and neutral tiles for disability_turnout_gap
   assert.equal(expGap.sortBy, 'name');

@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:disability_turnout_state",
+  "version": "1.0.0",
+  "name": "Turnout of people with a disability, by state",
+  "status": "active",
+  "description": {
+    "purpose": "Turnout of people with and without a disability in each state's November elections since 2008, from the Census Bureau's survey on voting: the gap between the two, how far off the gap can be, and how many people with a disability were asked.",
+    "limitations": "State estimates from the Current Population Survey's November voting supplement, raked to the University of Florida Election Lab's turnout of eligible voters (Hur and Achen 2013), which assumes that people with and without a disability overstate voting alike. The margin uses Kish effective sample sizes and leaves out household and area clustering. The survey covers the civilian noninstitutional population, so nobody in a nursing home or a prison is in it."
+  },
+  "schema": [
+    {
+      "id": "disability_turnout_state",
+      "name": "disability_turnout_state",
+      "physicalName": "disability_turnout_state.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One state, or D.C., in one election year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "cps_raked_turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "Hur-Achen raked CPS November Supplement overall state-year turnout rate.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "required": true},
+        {"name": "cps_raked_disability_turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "Hur-Achen raked CPS state-year turnout rate among voters with disabilities.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "required": true},
+        {"name": "cps_raked_nondisability_turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "Hur-Achen raked CPS state-year turnout rate among voters without disabilities.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "required": true},
+        {"name": "cps_raked_disability_turnout_gap", "logicalType": "number", "physicalType": "Float64", "description": "Signed Hur-Achen raked CPS disability minus non-disability turnout gap.", "logicalTypeOptions": {"minimum": -1, "maximum": 1}, "required": true},
+        {"name": "cps_raked_disability_turnout_gap_margin", "logicalType": "number", "physicalType": "Float64", "description": "Half-width of the 95% confidence interval of the raked CPS disability turnout gap, from Kish effective sample sizes (household and area clustering left out).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "required": true},
+        {"name": "cps_disability_people", "logicalType": "integer", "physicalType": "Int64", "description": "Unweighted CPS respondents with a disability and a valid turnout answer in the state-year.", "logicalTypeOptions": {"minimum": 0}, "required": true}
+      ],
+      "quality": [
+        {"id": "row_count", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one state and year."},
+        {"id": "disability_gap_fits_rates", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(cps_raked_disability_turnout_gap - (cps_raked_disability_turnout_rate - cps_raked_nondisability_turnout_rate)) > 0.002", "mustBe": 0, "description": "The turnout gap is the rate of voters with a disability less the rate of voters without one."}
+      ]
+    }
+  ]
+}

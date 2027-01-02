@@ -146,6 +146,12 @@
       "topics": ["election-laws-litigation"],
       "links": {"State_Abbr": "dim_state"},
       "made_from": ["purcell_litigation_cases", "dim_state"]
+    },
+    "disability_turnout_state": {
+      "like": "mart_1_turnout_residual_votes",
+      "topics": ["turnout-benchmarks"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["dim_state"]
     }
   },
   "concepts": {
