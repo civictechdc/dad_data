@@ -1,6 +1,7 @@
 // Every read-only address under /api, in one place. The server answers requests with it, the static
 // build saves its answers as files, and the static site runs it in the browser for the rest.
 
+import { flag, int, text } from './query.js';
 import {
   exportExploreCsv,
   exportFindingCsv,
@@ -32,7 +33,6 @@ import {
 import { defaultDdkSearchClient, isLiveDdkSearchEnabled } from './ddk-search-client.js';
 import { exploreParams } from './explore-sheet.js';
 import { evaluateFacetCohortGuard, isVoterPanelK11Dataset } from './k11-facet-cohort-guard.js';
-import { flag, int, text } from './query.js';
 
 export type ApiResult =
   | { status: 200; json: unknown }
