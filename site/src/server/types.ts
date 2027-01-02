@@ -788,7 +788,9 @@ export interface VcuListResponse {
 export interface StateRule {
   label: string;
   value: string;
+  law?: { name: string; url: string };
   source: string;
+  table?: string;
   since?: string;
 }
 

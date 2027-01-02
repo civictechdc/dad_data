@@ -5,6 +5,7 @@ import test from 'node:test';
 import { formatPolicyRuleValue } from './analytics.js';
 import { isSameKindOfElection, kindOfElection } from './election-kind.js';
 import { byChecks } from './finding-rules.js';
+import { indexLaws, lawBehind } from './law-in-force.js';
 import { paperlessThenAndNow } from './question-pages.js';
 import { readLastDaysToFix, rulesOfState, type RuleHistory } from './state-rules.js';
 import { surveyToCome, yearToCome } from './survey-to-come.js';
@@ -40,6 +41,93 @@ test('a rule replaces nothing where it is on hold, has not started, came before,
   for (const [why, more] of cases) assert.equal(sinceOf(history(more), 'Voter ID rule'), undefined, why);
 });
 
+test('a rule names the law that was behind it on that Election Day, and none where the law says something else', () => {
+  const from = (event_id: string, value: string, effective_date: string, more = {}) => ({
+    ...event(event_id, value, effective_date), source_name: `Law ${event_id}`, source_url: `https://law.example/${event_id}`, ...more,
+  });
+  const lawOf = (...events: Array<Record<string, unknown>>) =>
+    rulesOfState(history({ lawsByRule: indexLaws(events) }), 'NH', 2024, '2026-12-29').find((r) => r.label === 'Voter ID rule')!.law?.name;
+  const old = from('old', 'non_strict_photo', '2016-01-01', { effective_precision: 'on_or_before' });
+  assert.deepEqual(
+    rulesOfState(history({ lawsByRule: indexLaws([old]) }), 'NH', 2024, '2026-12-29').find((r) => r.label === 'Voter ID rule')!.law,
+    { name: 'Law old', url: 'https://law.example/old' },
+  );
+  const cases: Array<[string, string | undefined, Array<Record<string, unknown>>]> = [
+    ['the newest law with the same rule', 'Law new', [old, from('new', 'non_strict_photo', '2022-07-01')]],
+    ['a law from Election Day on', 'Law new', [old, from('new', 'non_strict_photo', '2024-11-05')]],
+    ['a law that came later', 'Law old', [old, from('new', 'strict_photo', '2024-11-06')]],
+    ['an order that had ended', 'Law old', [old, from('new', 'strict_photo', '2020-07-01', { end_date: '2024-11-05' })]],
+    ['an order that ended the day after', 'Law new', [old, from('new', 'non_strict_photo', '2020-07-01', { end_date: '2024-11-06' })]],
+    ['an order with a malformed end_date fails closed', 'Law old', [old, from('new', 'non_strict_photo', '2020-07-01', { end_date: '2024' })]],
+    ['the newest law says something else', undefined, [old, from('new', 'strict_photo', '2022-07-01')]],
+    ['two laws of one day', 'Law b', [old, from('a', 'strict_photo', '2022-07-01'), from('b', 'non_strict_photo', '2022-07-01')]],
+    ['another state or rule', undefined, [{ ...old, State_Abbr: 'VT' }, { ...old, policy: 'drop_boxes' }]],
+    ['no date', undefined, [{ ...old, effective_date: '2016' }]],
+  ];
+  for (const [why, name, events] of cases) assert.equal(lawOf(...events), name, why);
+  const unsafe = history({ lawsByRule: indexLaws([{ ...old, source_url: 'javascript:alert(1)' }]) });
+  assert.deepEqual(rulesOfState(unsafe, 'NH', 2024).find((r) => r.label === 'Voter ID rule')!.law, { name: 'Law old', url: '' });
+});
+
+test('lawBehind prefers an active same-day temporary overlay (NJ 2020), guards malformed end_date, and normalizes lowercase abbr', () => {
+  const permanent = {
+    event_id: 'nj-c71', State_Abbr: 'NJ', policy: 'mail_receipt_deadline', value: 'postmark_grace',
+    effective_date: '2020-08-28', is_temporary: false, source_name: 'P.L.2020, c.71', source_url: 'https://law.example/c71',
+  };
+  const temporary = {
+    event_id: 'nj-c72', State_Abbr: 'NJ', policy: 'mail_receipt_deadline', value: 'postmark_grace',
+    effective_date: '2020-08-28', end_date: '2020-11-11', is_temporary: true, source_name: 'P.L.2020, c.72', source_url: 'https://law.example/c72',
+  };
+  const panel = new Map([
+    ['2020:NJ', { ...law, tpm_mail_receipt_deadline: 'postmark_grace', tpm_mail_receipt_deadline_days: 7 }],
+    ['2022:NJ', { ...law, tpm_mail_receipt_deadline: 'postmark_grace', tpm_mail_receipt_deadline_days: 6 }],
+  ]);
+  for (const events of [[permanent, temporary], [temporary, permanent]]) {
+    const lawsByRule = indexLaws(events);
+    // Lowercase 'nj' resolves cleanly in both lawBehind and rulesOfState, picking temporary P.L.2020, c.72 on 2020 Election Day.
+    assert.deepEqual(lawBehind(lawsByRule, 'nj', 2020, 'mail_receipt_deadline', 'postmark_grace'), {
+      name: 'P.L.2020, c.72',
+      url: 'https://law.example/c72',
+    });
+    assert.equal(
+      rulesOfState(history({ lawPanelByStateYear: panel, lawsByRule }), 'nj', 2020, '2026-12-29')
+        .find((r) => r.label === 'Mail ballot deadline')?.law?.name,
+      'P.L.2020, c.72',
+    );
+    // After the temporary overlay ended on 2020-11-11, 2022 falls back to permanent P.L.2020, c.71.
+    assert.equal(lawBehind(lawsByRule, 'nj', 2022, 'mail_receipt_deadline', 'postmark_grace')?.name, 'P.L.2020, c.71');
+  }
+  // Non-empty malformed end_date fails closed (matching rule-changes.ts & state-rules.ts).
+  const malformedEnd = indexLaws([{ ...permanent, end_date: '2024-Q4' }]);
+  assert.equal(lawBehind(malformedEnd, 'nj', 2024, 'mail_receipt_deadline', 'postmark_grace'), undefined);
+});
+
+test('source table links emit only when catalog.tableMap includes each alias, and fall back to plain text when omitted', () => {
+  const fullCatalog = {
+    tableMap: new Map<string, unknown>([
+      ['law-in-force-elections', {}],
+      ['verified-voting-audit-recount-laws', {}],
+      ['policy-survey', {}],
+    ]),
+  };
+  const lastDaysToFix = new Map([['2024:NH', '2024-11-10']]);
+  const withTables = rulesOfState(history({ lastDaysToFix, catalog: fullCatalog }), 'NH', 2024, '2026-12-29');
+  assert.equal(withTables.find((r) => r.label === 'Voter ID rule')?.table, 'law-in-force-elections');
+  assert.equal(withTables.find((r) => r.label === 'Last day to fix a mail ballot')?.table, 'policy-survey');
+  assert.equal(withTables.find((r) => r.label === 'Checking results after the election')?.table, 'verified-voting-audit-recount-laws');
+  assert.equal(withTables.find((r) => r.label === 'Shares voter lists through ERIC')?.table, undefined);
+
+  const partial = rulesOfState(
+    history({ lastDaysToFix, catalog: { tableMap: new Map([['verified-voting-audit-recount-laws', {}]]) } }),
+    'NH',
+    2024,
+    '2026-12-29',
+  );
+  assert.equal(partial.find((r) => r.label === 'Voter ID rule')?.table, undefined);
+  assert.equal(partial.find((r) => r.label === 'Last day to fix a mail ballot')?.table, undefined);
+  assert.equal(partial.find((r) => r.label === 'Checking results after the election')?.table, 'verified-voting-audit-recount-laws');
+});
+
 test('the days to fix a ballot and ERIC membership say what changed, and a later table that has not happened yet does not', () => {
   const panel = new Map([['2024:NH', law], ['2026:NH', { ...law, tpm_mail_cure_days: 6 }]]);
   const lawEvents = [event('a', 'notice_and_cure', '2026-01-01', 'mail_cure')];
@@ -53,11 +141,13 @@ test('the days to fix a ballot and ERIC membership say what changed, and a later
 
 test('the deadline for mail ballots says how late they may arrive, and that it changed', () => {
   const panel = new Map([['2024:NH', { ...law, tpm_mail_receipt_deadline: 'postmark_grace', tpm_mail_receipt_deadline_days: 4 }]]);
-  const rules = rulesOfState(history({ lawPanelByStateYear: panel, lawEvents: [event('a', 'election_day', '2026-03-20', 'mail_receipt_deadline')] }), 'NH', 2024, '2026-12-29');
+  const catalog = { tableMap: new Map<string, unknown>([['law-in-force-elections', {}]]) };
+  const rules = rulesOfState(history({ lawPanelByStateYear: panel, lawEvents: [event('a', 'election_day', '2026-03-20', 'mail_receipt_deadline')], catalog }), 'NH', 2024, '2026-12-29');
   assert.deepEqual(rules.find((r) => r.label === 'Mail ballot deadline'), {
     label: 'Mail ballot deadline',
     value: 'Can arrive up to 4 days after Election Day if mailed on time',
-    source: 'State voting rules',
+    source: 'Times, Places and Manner, a list of state voting laws',
+    table: 'law-in-force-elections',
     since: 'Changed March 20, 2026: Must arrive by Election Day',
   });
 });

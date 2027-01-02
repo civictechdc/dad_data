@@ -7,7 +7,7 @@ import { lawEventSource, safeHttpUrl } from '../safe-url';
 import { buildPage } from '../server/question-pages';
 import type { CoreStore } from '../server/core-store';
 import type { QuestionDetailResponse } from '../server/types';
-import { ChangesCard } from './components/PlaceSections';
+import { ChangesCard, RulesCard } from './components/PlaceSections';
 import { TopicPage } from './pages/TopicPage';
 
 function renderAt(element: React.ReactElement, initialEntry = '/', path = '*') {
@@ -206,4 +206,27 @@ test('TopicPage law table rejects javascript: URLs, falls back to plain name, an
   const { lawsAndCourts } = initialData;
   const lawEvents = lawsAndCourts.lawEvents.map((ev, i) => ({ ...ev, isJudicialOverride: i === 0 }));
   assert.deepEqual(filters({ ...initialData, lawsAndCourts: { ...lawsAndCourts, lawEvents } }), ['All', 'Rules changed by a court']);
+});
+
+test('RulesCard links each rule to its law and each source to its table, and never an unsafe address', () => {
+  const source = { source: 'A list of laws', table: 'law-in-force-elections' };
+  const html = renderAt(
+    <RulesCard
+      stateName="Ohio"
+      year={2024}
+      rules={[
+        { label: 'Voter ID rule', value: 'Photo ID asked for', law: { name: 'H.B. 458 (2022)', url: 'https://law.example.gov/hb458' }, ...source },
+        { label: 'Drop boxes', value: 'Prohibited', law: { name: 'Directive 2', url: 'javascript:alert(1)' }, ...source },
+        { label: 'Shares voter lists through ERIC', value: 'No', source: 'ERIC membership records' },
+      ]}
+    />,
+  );
+  assert.match(html, /<a href="https:\/\/law\.example\.gov\/hb458"[^>]*>H\.B\. 458 \(2022\)/);
+  assert.match(html, />Directive 2<\/div>/);
+  assert.doesNotMatch(html, /javascript:/);
+  assert.match(html, /Each link goes to the law, order or court ruling behind the rule\./);
+  assert.equal(html.match(/href="\/data\/law-in-force-elections"/g)!.length, 1);
+  assert.match(html, /A list of laws<\/a>; ERIC membership records\./);
+  const without = renderAt(<RulesCard stateName="Ohio" year={2024} rules={[{ label: 'Drop boxes', value: 'Prohibited', ...source }]} />);
+  assert.doesNotMatch(without, /Each link goes/);
 });

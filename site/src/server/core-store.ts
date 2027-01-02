@@ -14,6 +14,7 @@ import {
 import type { DdkCatalogState } from './catalog.js';
 import type { CensusShare } from './census-shares.js';
 import type { LanguageTowns } from './equal-access-panels.js';
+import type { LawsByRule } from './law-in-force.js';
 import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
 import type { RejectedFor } from './provisional-reasons.js';
@@ -423,6 +424,8 @@ export interface CoreStore {
   /** Places that must offer voting help in a language, from the Census. */
   languageHelp: Array<Record<string, any>>;
   lawPanelByStateYear: Map<string, Record<string, any>>;
+  /** The laws behind the rules, the ones from before 2016 included. `lawEvents` has only the changes since. */
+  lawsByRule: LawsByRule;
   lawEvents: Array<Record<string, any>>;
   endedRules: Map<string, string>;
   purcellCases: Array<Record<string, any>>;
