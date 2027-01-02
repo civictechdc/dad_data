@@ -231,6 +231,7 @@ test('Latest check_tests.csv recall caveat, honest direct-SPAE wait copy, and Cl
   });
 
   const missingPage = buildQuestionDetail(store, 'missing')!;
+  assert.match(missingPage.about.methodNote, /An empty row for “other” kinds doesn’t/);
   const latest = loadCheckTests().at(-1)!;
   const planted = Number(latest.planted);
   const caught = Number(latest.caught);
@@ -568,13 +569,17 @@ test('Strict -88 (Does not apply) vs -99 (Not available) vs blank vs genuine 0.0
     assert.equal(txDetail.measures.find((m) => m.key === 'mail_rejection_rate')!.formattedValue, 'Not available');
     assert.equal(txDetail.measures.find((m) => m.key === 'voters_per_polling_place')!.formattedValue, 'No number');
 
-    // Missing finding distinguishes -88 exclusion from -99/blank lowering score
+    // Missing finding distinguishes -88/-77/blank_other exclusion from -99/non-other blank lowering score
     const missingFinding = await getFindingById('pattern-missing-reporting-2024');
-    if (missingFinding) {
-      const ctx = missingFinding.context.find((c) => c.id === 'blank-not-zero');
-      assert.ok(ctx);
-      assert.match(ctx.plainSummary, /questions that do not apply are left out/i);
-    }
+    assert.ok(missingFinding);
+    const ctx = missingFinding.context.find((c) => c.id === 'blank-not-zero');
+    assert.ok(ctx);
+    assert.match(ctx.plainSummary, /questions that do not apply are left out/i);
+    // The scorecard keeps empty “other” rows out of the answers an office owes (`blank_other`).
+    assert.match(ctx.plainSummary, /An empty row for “other” kinds doesn’t/);
+    assert.match(ctx.technicalDetail, /non-other blank\/anomaly/);
+    assert.match(ctx.technicalDetail, /-77 \(valid skip\)/);
+    assert.match(ctx.technicalDetail, /blank_other/);
 
     // ReportingBarsChart renders notApplicablePct column separately from notAvailablePct
     const barsHtml = renderInRouter(

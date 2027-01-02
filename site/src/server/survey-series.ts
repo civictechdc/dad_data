@@ -189,7 +189,7 @@ export function reportingTrendPanels(store: CoreStore): DataPanel[] {
       note:
         `This counts all ${now[0]!.questions} questions that every survey since ${first} asked${newRows ? `, and ${sumOf(asked, (r) => r.questions)} newer ones in ${latest}` : ''}. ` +
         `The reporting score counts only the ${now[0]!.mainQuestions + sumOf(asked, (r) => r.mainQuestions)} main ones. ` +
-        "An empty row for “other” kinds isn't missing here, because most offices have nothing to put in it.",
+        "An empty row for “other” kinds isn't missing here or in the score, because most offices have nothing to put in it.",
       link: { label: 'See the numbers for every state', to: `/data/${REPORTING_TABLE}` },
     },
   ];

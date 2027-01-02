@@ -108,6 +108,8 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
   assert.match(html, /Contradiction/);
   assert.match(html, /Judgment call/);
   assert.match(html, /kept separate from both zero/);
+  assert.match(html, /don(?:'|&#x27;)t fit how the voter list grew or shrank/);
+  assert.match(html, /An empty row for “other” kinds doesn’t/);
   assert.match(html, /not modeled estimates/);
   assert.doesNotMatch(html, /What is wrong|correct 117 others using official counts/);
   assert.doesNotMatch(html, /\bNaN\b/);
