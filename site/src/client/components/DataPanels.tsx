@@ -45,6 +45,9 @@ function cellValue(cell: PanelRow[number]): SortValue {
 const CellText = ({ cell }: { cell: PanelRow[number] }) =>
   cell.href ? <NewTabLink href={cell.href} className="text-[var(--blue)] underline">{cell.text}</NewTabLink> : cell.text;
 
+/** A date stays on one line. A sentence gets room, or on a phone its column would be one word wide and a screen tall. */
+const cellClass = (text: string) => (/^\d{4}-\d{2}-\d{2}$/.test(text) ? 'whitespace-nowrap' : text.length > 100 ? 'min-w-[34ch]' : undefined);
+
 function PanelTable({ table, label }: { table: NonNullable<DataPanel['table']>; label: string }) {
   return (
     <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
@@ -58,7 +61,7 @@ function PanelTable({ table, label }: { table: NonNullable<DataPanel['table']>; 
         {(row, i) => (
           <tr key={i}>
             {row.map((cell, j) => (
-              <td key={j} className={/^\d{4}-\d{2}-\d{2}$/.test(cell.text) ? 'whitespace-nowrap' : undefined}>
+              <td key={j} className={cellClass(cell.text)}>
                 {cell.to ? (
                   <Link to={cell.to} className="font-medium text-[var(--blue)] hover:underline">
                     {cell.text}

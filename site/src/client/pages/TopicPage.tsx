@@ -6,6 +6,7 @@ import type { QuestionDetailResponse, TopicDetailResponse } from '../../server/t
 import { TOPICS, topicOfQuestion } from '../../server/topics';
 import { CompanionDatasets, DataPanels, PanelQuestions, TableCards } from '../components/DataPanels';
 import { ElectionResultsBox } from '../components/ElectionResultsBox';
+import { LawListCredit } from '../components/LawListCredit';
 import { EricEssayAct2, MailEssayAct1 } from '../components/MailVoterRollEssay';
 import { VendorLedger } from '../components/CountyPressKit';
 import { isFutureDate } from '../components/PlaceSections';
@@ -588,6 +589,7 @@ export function TopicPage({
                   : `${filteredLawEvents.length.toLocaleString('en-US')} of ${data.lawsAndCourts.lawEventTotal.toLocaleString('en-US')} on record match.`}
                 {shownLawEvents.length < filteredLawEvents.length && ` These are the ${shownLawEvents.length} newest.`}
               </p>
+              <LawListCredit className="text-[14px] text-[var(--ink-soft)] m-0 mb-3" />
               {filteredLawEvents.length === 0 ? (
                 <p className="text-[var(--ink-muted)]">No rule changes match.</p>
               ) : (

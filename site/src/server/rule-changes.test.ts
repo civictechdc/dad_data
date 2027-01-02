@@ -106,6 +106,15 @@ test('rulesChangedBetween supports is_temporary (bool and string), picks latest 
     ],
   );
   assert.doesNotMatch(JSON.stringify(panel), /"sort":null|NaN/);
+  assert.equal(panel.table!.columns.length, 5, 'no column for sentences that the release does not have');
+  assert.doesNotMatch(panel.note!, /AI tools/);
+
+  // With the publisher's sentences, each row has the one of the law that made the rule, not of an earlier one.
+  const said = events.map((e) => ({ ...e, source_summary: `${e.State_Abbr} ${e.effective_date}` }));
+  const withWords = ruleChangesPanel(rulesChangedBetween(rows, said, 2024, 2026), 2024, 2026, (abbr) => ({ name: abbr, to: '/' }));
+  assert.equal(withWords.table!.columns[5], 'What changed');
+  assert.deepEqual(withWords.table!.rows.map((r) => r[5]!.text), ['AZ 2026-02-10', 'ga 2026-09-01', 'Not on our list']);
+  assert.match(withWords.note!, /in the words of Times, Places and Manner, whose authors .* with the help of AI tools\.$/);
 });
 
 test('ruleChangesPanel omits sort on malformed since dates and handles zero changes and Not recorded audits cleanly', () => {
@@ -124,7 +133,7 @@ test('ruleChangesPanel omits sort on malformed since dates and handles zero chan
 
   // Even if a caller passes a malformed since string directly, sort must never serialize as null/NaN.
   const malformedPanel = ruleChangesPanel(
-    [{ abbr: 'WI', rule: 'Early in-person voting', before: 'Not offered', after: 'Available', since: '2025-Q1', isTemporary: false }],
+    [{ abbr: 'WI', rule: 'Early in-person voting', before: 'Not offered', after: 'Available', since: '2025-Q1', isTemporary: false, what: '' }],
     2024,
     2026,
     (abbr) => ({ name: abbr, to: `/places/${abbr.toLowerCase()}` }),

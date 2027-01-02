@@ -177,7 +177,7 @@ const CONFIGS: Record<string, PageConfig> = {
       'Certified results, from MIT Election Lab',
     ],
     limitations: [
-      'Few states publish how many ballots had no countable vote for president, so that measure covers only them.',
+      'We have the ballots with no countable vote for president from only some states. Others count them too.',
       'A blank vote can be a choice. The records do not say who skipped a race on purpose.',
     ],
     methodNote:
@@ -194,8 +194,8 @@ const CONFIGS: Record<string, PageConfig> = {
       'Tax filings of the groups that gave grants (IRS Form 990)',
     ],
     limitations: [
-      'Only some states publish county election budgets that can be compared. The rest are left blank.',
-      'Payments to vendors come only from places with a public checkbook. They are not a national total.',
+      'We have county election budgets that can be compared from only some states. The rest are left blank.',
+      'Payments to vendors come only from the public checkbooks we have. They are not a national total.',
       'Counties pay for elections in different ways. Some costs sit in another office\'s budget.',
       'Smaller counties typically spend more per voter because fixed election costs are spread across fewer voters.',
     ],
@@ -227,13 +227,15 @@ const CONFIGS: Record<string, PageConfig> = {
     lawPattern: /./,
     courtPattern: /./,
     sources: () => [
-      'State voting rules, year by year',
+      'Times, Places and Manner, a list of state voting laws',
       'Lawsuits over voting rules',
       'Supreme Court orders in election cases',
       'Verified Voting audit laws',
     ],
     limitations: [
       'We track the rules most likely to change how people vote. We do not track every election law.',
+      'These are the rules on paper. What voters met at the polls can differ.',
+      'The authors of Times, Places and Manner researched its entries with the help of AI tools. They say that they checked them against the text of the law, order or ruling wherever it could be read.',
       'A court case is listed because of its subject. That does not mean it changed a rule.',
       'A change near an odd number is a clue, not a cause.',
     ],
@@ -508,7 +510,7 @@ export async function newTopicSpec(
           {
             label: 'No countable vote for president',
             value: skipped.length > 0 ? `${pct(skipped.at(-1)!.value)} to ${pct(skipped[0]!.value)}` : none,
-            detail: `Of ballots, in the ${skipped.length} places that publish it`,
+            detail: `Of ballots, in the ${countStates(skipped.map((s) => s.abbr))} we have it for`,
             technical: `MEDSL residual votes ÷ total votes; ${skipped.map((s) => s.abbr).sort().join(', ')}`,
           },
         ],
@@ -541,14 +543,14 @@ export async function newTopicSpec(
           {
             label: 'Counties we can compare',
             value: n(comparableCount),
-            detail: `In ${countOf(comparable.length, 'state')} that publish election budgets, each with others in its state`,
+            detail: `In the ${countOf(comparable.length, 'state')} whose budgets we have for the four years to ${t.yr}, each with others in its state`,
             technical: comparable.map((s) => s.state).sort().join(', '),
           },
           {
             // Each checkbook covers its own years, so their total means nothing.
-            label: 'Offices with a public checkbook',
+            label: 'Public checkbooks we have',
             value: n(payers),
-            detail: `Their payments to election companies are listed below, for budget years ${yearSpan(payments.map((r) => Number(r.Year)))}`,
+            detail: `From offices of states, counties and cities. Their payments to election companies are listed below, for budget years ${yearSpan(payments.map((r) => Number(r.Year)))}`,
             technical: 'award_or_paid_basis = cash_disbursement; contract ceilings left out',
           },
           {
@@ -804,7 +806,7 @@ async function panelsFor(
               { text: groupSum(p.rows, (r) => str(r.vendor_parent_lineage), (r) => cleanNumeric(r.award_or_paid_usd))[0]?.key ?? 'Not recorded' },
             ]),
           },
-          note: 'Few offices post a checkbook, and each covers different years. Do not add these up or rank companies by them.',
+          note: 'We have the checkbooks of only these offices, and each covers different years. Do not add these up or rank companies by them.',
         },
         {
           id: 'grants',

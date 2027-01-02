@@ -51,6 +51,9 @@ export function rulesElection(
   return finite.length > 0 ? Math.min(...finite) : null;
 }
 
+/** What a law, order or ruling did, in its publisher's words. Older releases have only the notes, for a tenth of them. */
+export const whatLawDid = (e: LawEvent): string => [str(e.source_summary), str(e.notes)].filter(Boolean).join(' ');
+
 export interface RuleChange {
   abbr: string;
   rule: string;
@@ -59,6 +62,8 @@ export interface RuleChange {
   /** The day the newer rule took effect, where the list of changes has it. */
   since: string | null;
   isTemporary: boolean;
+  /** What the newer law did, in its publisher's words. */
+  what: string;
 }
 
 /** Each rule that read differently on two election days. A law that leaves the rule as it was isn't one. */
@@ -102,11 +107,12 @@ export function rulesChangedBetween(rows: readonly Row[], events: readonly LawEv
         after: says(after),
         since: started ? str(started.effective_date) : null,
         isTemporary: boolVal(started?.is_temporary) === true,
+        what: str(started?.source_summary),
       });
     }
     const audit = (r: Row) => formatAuditRule(r[AUDIT[0]], r[AUDIT[1]]);
     if (audit(before) !== audit(after) && ![audit(before), audit(after)].includes('Not recorded')) {
-      changes.push({ abbr, rule: 'Checking results after the election', before: audit(before), after: audit(after), since: null, isTemporary: false });
+      changes.push({ abbr, rule: 'Checking results after the election', before: audit(before), after: audit(after), since: null, isTemporary: false, what: '' });
     }
   }
   return changes;
@@ -122,22 +128,26 @@ export function ruleChangesPanel(changes: readonly RuleChange[], from: number, t
       ...(Number.isFinite(ts) ? { sort: ts } : {}),
     };
   };
+  // Releases before 2027 don't have the publisher's sentences.
+  const hasWords = changes.some((c) => c.what);
   return {
     id: 'rule-changes',
     eyebrow: `Times, Places and Manner and Verified Voting, ${from} and ${to}`,
     heading: `Which rules were different in ${to}?`,
     text: `We compared the rules of each state and D.C. on Election Day ${from} with those on Election Day ${to}. ${countOf(changes.length, 'rule')} had changed.`,
     table: {
-      columns: ['State', 'Rule', `In ${from}`, `In ${to}`, 'Since'],
+      columns: ['State', 'Rule', `In ${from}`, `In ${to}`, 'Since', ...(hasWords ? ['What changed'] : [])],
       rows: [...changes].sort((a, b) => state(a.abbr).name.localeCompare(state(b.abbr).name)).map((c) => [
         { text: state(c.abbr).name, to: state(c.abbr).to },
         { text: c.rule },
         { text: c.before },
         { text: c.after },
         sinceCell(c),
+        ...(hasWords ? [c.what ? { text: c.what } : { text: 'Not on our list', missing: true as const }] : []),
       ]),
     },
-    note: "Many laws change only the details of a rule, or write a rule that already applied into law. Those aren't here. This isn't legal advice, so check with your election office before you vote.",
+    note: "Many laws change only the details of a rule, or write a rule that already applied into law. Those aren't here. This isn't legal advice, so check with your election office before you vote." +
+      (hasWords ? ' “What changed” is in the words of Times, Places and Manner, whose authors researched their list with the help of AI tools.' : ''),
     source: { label: 'Times, Places and Manner, which cites the law for each change', href: 'https://timesplacesandmanner.org/changes' },
   };
 }

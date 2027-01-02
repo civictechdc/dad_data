@@ -96,6 +96,12 @@ test('Topic routes return all nine topics, their findings and tables, and 404 fo
     assert.equal(body.findings.length, topic.findingCount);
     assert.ok(body.tables.length > 0, `${topic.slug} has tables`);
     assert.ok(!/NaN|undefined|null|No years/.test(JSON.stringify([body.plainIntro, body.kpis, body.panels, body.yearSpan])), topic.slug);
+    // A gap in our tables says nothing about what a state or an office publishes.
+    assert.doesNotMatch(
+      JSON.stringify([body.kpis, body.about, body.whyItMatters, body.measures]),
+      /\b(few|only some) (states|counties|offices) (publish|post|report)\b|\b(states|places|offices) that publish\b/i,
+      topic.slug,
+    );
     listed.push(...body.findings.map((f: any) => f.id));
   }
   // Every finding sits in exactly one topic.
