@@ -4,7 +4,7 @@ WITH steps AS (
          coalesce(stage_3_mailed, stage_2_issued) AS sent,
          (NOT funnel_identity_ok) IS TRUE AS is_impossible
   FROM mail_lifecycle_funnel_7state
-  WHERE code(election_id) LIKE '%\_general' AND code(mail_channel) NOT IN ('uocava_mail', 'electronic_accessible_other')
+  WHERE ends_with(code(election_id), '_general') AND code(mail_channel) NOT IN ('uocava_mail', 'electronic_accessible_other')
 ), ranked AS (
   SELECT *, row_number() OVER (PARTITION BY cycle, county_fips_2022 ORDER BY
            CASE channel WHEN 'domestic_mail' THEN 1 WHEN 'mail_only_excl_dropbox_uocava' THEN 2

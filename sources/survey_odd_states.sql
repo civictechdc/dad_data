@@ -274,14 +274,14 @@ big_steady AS (
 -- A copy of another question's number in every office. Other states show whether two questions are the same by nature.
 countable_one AS (
   SELECT "State_Abbr", "Year", office_code, question, section, number FROM numbers
-  WHERE number > 0 AND question NOT LIKE '%_oth%' AND "Year" >= 2006
+  WHERE number > 0 AND NOT regexp_like(question, '_oth') AND "Year" >= 2006
     AND question NOT IN ('pworker_ed', 'reg_rej', 'reg_prereg', 'turnout_uocava')
     AND (section IN ('reg', 'regnew', 'regdup', 'regrej', 'regtot', 'remov', 'confnotc', 'pworker', 'pollplace')
       OR question IN ('retrn_tot', 'retrn_oc', 'trans_tot'))
 ),
 countable_other AS (
   SELECT "State_Abbr", "Year", office_code, question, section, number FROM numbers
-  WHERE number > 0 AND question NOT LIKE '%_oth%' AND "Year" >= 2006 AND question <> 'pworker_ed'
+  WHERE number > 0 AND NOT regexp_like(question, '_oth') AND "Year" >= 2006 AND question <> 'pworker_ed'
     AND (section IN ('reg', 'regnew', 'regdup', 'regrej', 'regtot', 'remov', 'confnotc', 'pworker', 'pollplace', 'trans', 'retrn') OR question = 'turnout_uocava')
 ),
 pairs AS (
@@ -407,7 +407,7 @@ country AS (
     GROUP BY eavs_row_id
   ) voters
   JOIN numbers n ON n.eavs_row_id = voters.eavs_row_id
-  WHERE n.question NOT LIKE '%_oth%'
+  WHERE NOT regexp_like(n.question, '_oth')
   GROUP BY n.question, n."Year"
   -- A question that is answered with yes or no holds only 1 and 0.
   HAVING max(n.number) > 5
