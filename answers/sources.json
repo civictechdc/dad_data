@@ -135,8 +135,7 @@
       "county_fips_2022": "county",
       "county_fips_2020": "county",
       "canonical_geo_id": "text",
-      "geo_resolution": "text",
-      "regist_tot_jump_flag": "flag"
+      "geo_resolution": "text"
     }
   },
   "state_rates": {

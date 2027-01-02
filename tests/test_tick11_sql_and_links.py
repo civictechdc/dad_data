@@ -685,7 +685,7 @@ def test_county_election_budgets_harmonized_clamps_ny_float_drift() -> None:
             coa_scope_grade, tier, revenue_source, total, operating, capital, adds_up, flag);
         CREATE TABLE ct_county_shares (county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, counties BIGINT);
         CREATE TABLE dim_county_2022 AS SELECT '36105' AS county_fips_2022, 'Sullivan County' AS county_name;
-        CREATE TABLE county_rows ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, regist_tot_jump_flag BOOLEAN, voters DOUBLE, regist_actv DOUBLE, turnout_tot DOUBLE, wrong_answer VARCHAR);
+        CREATE TABLE county_rows ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, voters DOUBLE, regist_actv DOUBLE, turnout_tot DOUBLE, wrong_answer VARCHAR);
         CREATE TABLE state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, turnout_error BOOLEAN);
         CREATE TABLE county_errors ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, registration_error BOOLEAN, turnout_error BOOLEAN);
         CREATE TABLE county_finances ("Year" BIGINT, county_fips_2022 VARCHAR, alfin_code89_general_gov_usd DOUBLE, alfin_total_direct_exp_usd DOUBLE, alfin_survey_kind VARCHAR, alfin_has_county_gov BOOLEAN, alfin_unit_scope VARCHAR);

@@ -138,7 +138,6 @@
     "Trailing 4-year cycle operating election expenditure divided by federal general ballots cast (USD per ballot).": "Running costs over the four years, for each ballot cast in a federal general election, in dollars.",
     "True when operating plus capital budget sub-components reconcile to reported total spend.": "Whether the running costs and the equipment costs add up to the total that the source gives.",
     "True on the single preferred election_only budget source selected per county-year (False for secondary or general_admin_proxy sources).": "Whether this is the source we use for the county in that year, when several have an amount.",
-    "True when the attached EAVS voter or ballot denominator exhibits a coverage or reporting anomaly.": "Whether the voter numbers look wrong: registration jumped by a lot, or more people voted than were registered as active.",
     "Percent change in EAVS polling-site load from 2020 to 2024 (percent change (%, signed)).": "Change in voters for each polling place from 2020 to 2024, in percent.",
     "Maximum inter-cycle polling-site count reduction in Center for Public Integrity records (percentage points [0, 100]).": "Largest share of polling places closed between two elections from 2012 to 2020, in percent.",
     "Maximum inter-cycle spike in precincts per polling site in Center for Public Integrity records (percent change (%, signed)).": "Largest rise in precincts for each polling place between two elections from 2012 to 2020, in percent.",

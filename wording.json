@@ -123,6 +123,8 @@
       "A county can have several rows for one year, from different sources. Don't add them up. Connecticut uses planning regions. Only regions entirely within one former county have a 2020 county code.",
       "Spending jumps in years when a county buys equipment, so look at four years together. We treat four-year capital totals smaller than a billionth of a dollar in either direction as rounding noise.",
       "In Michigan, cities and townships pay for much of the work. One row covers the county alone and another covers everyone.",
+      "The real cost is often higher. The authors of the two studies can't be sure that shared costs, pensions and other benefits are always included.",
+      "Los Angeles County filed most election costs for 2017 and 2018 as costs of recording documents, and so did Butte County, California, for 2022. We don't compare four-year periods that include those years.",
       "Dollar amounts aren't adjusted for inflation."
     ],
     "publishers": [

@@ -197,7 +197,7 @@ const CONFIGS: Record<string, PageConfig> = {
     limitations: [
       'We have county election budgets that can be compared from only some states. The rest are left blank.',
       'Payments to vendors come only from the public checkbooks we have. They are not a national total.',
-      'Counties pay for elections in different ways. Some costs sit in another office\'s budget.',
+      'Counties pay for elections in different ways. Some costs, such as shared offices or pensions, can sit in another budget, so the real cost is often higher.',
       'Smaller counties typically spend more per voter because fixed election costs are spread across fewer voters.',
     ],
     methodNote:
