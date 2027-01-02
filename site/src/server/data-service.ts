@@ -28,8 +28,8 @@ import { loadAllReasonRows, provisionalReasonsByPlace } from './provisional-reas
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { giveBackMailRates, mailRejectionBlockedKeys } from './mail-gap.js';
 import { finishTown, giveBackUnmarked, matchCode, rejectWithTables, type TableRates } from './town-corrections.js';
-import { isRuleChange, lawEventSource, rulesNoLongerInForce } from './law-status.js';
-import { loadLastDaysToFix, readLastDaysToFix, rulesOfState } from './state-rules.js';
+import { lawEventSource } from './law-status.js';
+import { indexLawHistory, loadLastDaysToFix, readLastDaysToFix, rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { applyMailReasonsToCounties } from './mail-reasons.js';
 import { amongStates, tellRepeats, withRepeatMapNote } from './repeat-ballots.js';
@@ -1322,8 +1322,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     disabilityByStateYear,
     languageHelp,
     lawPanelByStateYear,
-    lawEvents: sortEventsNewestFirst(lawEvents.filter(isRuleChange), (e) => str(e.effective_date)),
-    endedRules: rulesNoLongerInForce(lawEvents),
+    ...indexLawHistory(lawEvents),
     purcellCases: sortEventsNewestFirst(
       oncePerLawsuit(purcellCases),
       (c) => str(c.date_filed) || `${String(cleanNumeric(c.Year) ?? 0).padStart(4, '0')}-01-01`,

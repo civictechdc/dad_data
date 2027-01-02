@@ -1,21 +1,27 @@
 /**
  * A state's voting rules at one election, and what has replaced them since. Rule resolution is pure over the loaded tables of
- * laws. Entry points: loadLastDaysToFix, readLastDaysToFix, rulesOfState.
+ * laws. Entry points: indexLawHistory, indexLaws, loadLastDaysToFix, readLastDaysToFix, rulesOfState.
  */
 import { cleanNumeric, formatAuditRule, formatPolicyRuleValue } from './analytics.js';
 import { str } from './core-store.js';
+import { indexLawHistory, indexLaws, lawBehind, type LawsByRule } from './law-in-force.js';
 import { electionDayOf, formatDay, inEricOn, isIsoDay, wasInEric, type LawEvent } from './law-status.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { StateRule } from './types.js';
 
-/** What a rule of an earlier election is now, for a page that shows the old one. */
+export { indexLawHistory, indexLaws };
+
+/** The laws behind the rules, and what a rule of an earlier election is now, for a page that shows the old one. */
 export interface RuleHistory {
+  lawsByRule?: LawsByRule;
   lawEvents: LawEvent[];
   /** Rules that stopped, by event id, as `rulesNoLongerInForce` gives them. */
   endedRules: ReadonlyMap<string, string>;
   lawPanelByStateYear: ReadonlyMap<string, LawEvent>;
   ericTimeline: Array<Record<string, string>>;
   lastDaysToFix?: ReadonlyMap<string, string>;
+  catalog?: { tableMap?: ReadonlyMap<string, unknown> };
+  hasTable?: (alias: string) => boolean;
 }
 
 /** Loads the optional `policy-survey` columns used by `readLastDaysToFix`. */
@@ -131,7 +137,7 @@ function ericChangedSince(h: RuleHistory, abbr: string, year: number, today: str
   return now === wasInEric(h.ericTimeline, abbr, year) ? undefined : `${now ? 'Joined' : 'Left'} since then`;
 }
 
-const STATE_RULES = 'State voting rules';
+const STATE_RULES = 'Times, Places and Manner, a list of state voting laws';
 const ERIC = 'ERIC membership records';
 const STATE_ANSWERS = 'State answers to the Election Assistance Commission';
 
@@ -140,12 +146,22 @@ export function rulesOfState(h: RuleHistory, abbr: string, year: number, today =
   const target = abbr.toUpperCase();
   const law = h.lawPanelByStateYear.get(`${year}:${target}`);
   if (!law) return [];
-  const rule = (label: string, policy: string, value: unknown): StateRule => ({
-    label,
-    value: formatPolicyRuleValue(value, undefined, policy),
-    source: STATE_RULES,
-    since: changedSince(h, target, year, policy, value, today),
-  });
+  const hasTable = (alias: string) => h.hasTable?.(alias) ?? h.catalog?.tableMap?.has(alias) ?? false;
+  const sourceOf = (source: string, alias?: string): Pick<StateRule, 'source' | 'table'> =>
+    alias && hasTable(alias) ? { source, table: alias } : { source };
+  const stateRules = sourceOf(STATE_RULES, 'law-in-force-elections');
+  const stateAnswers = sourceOf(STATE_ANSWERS, 'policy-survey');
+  const verifiedVoting = sourceOf('Verified Voting', 'verified-voting-audit-recount-laws');
+  const rule = (label: string, policy: string, value: unknown): StateRule => {
+    const found = h.lawsByRule && lawBehind(h.lawsByRule, target, year, policy, value);
+    return {
+      label,
+      value: formatPolicyRuleValue(value, undefined, policy),
+      ...(found ? { law: found } : {}),
+      ...stateRules,
+      since: changedSince(h, target, year, policy, value, today),
+    };
+  };
   const lastDay = h.lastDaysToFix?.get(`${year}:${target}`);
   const rules: StateRule[] = [
     rule('Who can vote by mail', 'mail_eligibility', law.tpm_mail_eligibility),
@@ -156,7 +172,7 @@ export function rulesOfState(h: RuleHistory, abbr: string, year: number, today =
         changedSince(h, target, year, 'mail_cure', law.tpm_mail_cure, today) ??
         daysChangedSince(h, target, year, law, 'mail_cure', 'tpm_mail_cure', 'tpm_mail_cure_days', today),
     },
-    ...(lastDay ? [{ label: 'Last day to fix a mail ballot', value: `The state says ${formatDay(lastDay)}`, source: STATE_ANSWERS }] : []),
+    ...(lastDay ? [{ label: 'Last day to fix a mail ballot', value: `The state says ${formatDay(lastDay)}`, ...stateAnswers }] : []),
     {
       ...rule('Mail ballot deadline', 'mail_receipt_deadline', law.tpm_mail_receipt_deadline),
       value: formatPolicyRuleValue(law.tpm_mail_receipt_deadline, law.tpm_mail_receipt_deadline_days, 'mail_receipt_deadline'),
@@ -170,7 +186,7 @@ export function rulesOfState(h: RuleHistory, abbr: string, year: number, today =
     rule('Same-day registration', 'same_day_registration', law.tpm_same_day_registration),
     rule('Drop boxes', 'drop_boxes', law.tpm_drop_boxes),
     { label: 'Shares voter lists through ERIC', value: wasInEric(h.ericTimeline, target, year) ? 'Yes' : 'No', source: ERIC, since: ericChangedSince(h, target, year, today) },
-    { label: 'Checking results after the election', value: formatAuditRule(law.vv_audit_statute_required_flag, law.vv_rla_authorized_or_required_flag), source: 'Verified Voting' },
+    { label: 'Checking results after the election', value: formatAuditRule(law.vv_audit_statute_required_flag, law.vv_rla_authorized_or_required_flag), ...verifiedVoting },
   ];
   return rules.some((r) => r.source !== ERIC && r.value !== 'Not recorded') ? rules : [];
 }
