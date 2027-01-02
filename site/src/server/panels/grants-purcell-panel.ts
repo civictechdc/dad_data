@@ -1,13 +1,12 @@
 /**
- * Story 13 topic panel builders:
- * - `/topics/money`: sibling panels for Macoupin County, IL itemized grant receipts and IRS Form 990 / 990-PF funder filings.
- * - `/topics/laws`: CourtListener federal court citations of *Purcell v. Gonzalez* (549 U.S. 1).
+ * - `/topics/money`: what Macoupin County, Illinois, bought with its election grant, and the tax returns of the groups that give such grants.
+ * - `/topics/laws`: how often federal courts mention *Purcell v. Gonzalez* (549 U.S. 1).
  * Pure transforms with DI-injectable optional Parquet loaders; zero global side effects.
  */
 import { cleanNumeric } from '../analytics.js';
 import { boolVal, normalizeFips, str, type CoreStore } from '../core-store.js';
 import { validatedSourceUrl } from '../county-press-kit.js';
-import { countOf, yearSpan } from '../narrative.js';
+import { countOf, joinWords, yearSpan } from '../narrative.js';
 import { loadOptionalParquetTable } from '../sources.js';
 import type { OptionalPanelLoader, Row } from '../topic-panels.js';
 import type { DataPanel } from '../types.js';
@@ -27,8 +26,7 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 
 /** Intentionally omits `recipient_irc_section` (shifted XML text in the companion grant-award file). */
 export const FUNDER_FILINGS_COLUMNS = [
-  'funder_ein', 'funder_name', 'tax_year', 'form_type', 'irs_teos_batch_status',
-  'xml_fetch_source', 'xml_verified_ein_match', 'xml_grants_extracted_count',
+  'funder_ein', 'funder_name', 'tax_year', 'xml_fetch_source', 'xml_verified_ein_match', 'xml_grants_extracted_count',
   'xml_grants_extracted_usd', 'propublica_totrevenue_usd', 'propublica_totfuncexpns_usd',
 ] as const;
 export const MACOUPIN_GRANT_ITEMS_COLUMNS = [
@@ -44,7 +42,6 @@ const FEDERAL_LEVELS = new Set(['federal_district', 'federal_appellate', 'scotus
 const ORDINALS: Readonly<Record<string, string>> = { '1': '1st', '2': '2nd', '3': '3rd' };
 const n = (v: number) => Math.round(v).toLocaleString('en-US');
 const usdExact = (v: number) => `$${Math.round(v).toLocaleString('en-US')}`;
-const usdCents = (v: number) => `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const usdCompact = (v: number) => (v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(1)} million` : usdExact(v));
 const pctWhole = (part: number, total: number) => (total > 0 ? `${Math.round((part / total) * 100)}%` : '0%');
 const MISSING_CELL = { text: 'Not recorded', missing: true as const };
@@ -59,10 +56,6 @@ export function isCleanFunderName(raw: unknown): boolean {
 const normEin = (raw: unknown): string => {
   const digits = str(raw).replace(/\D/g, '');
   return digits.length === 9 ? digits : '';
-};
-const formatForm = (raw: unknown) => {
-  const s = str(raw).toUpperCase().replace(/\s+/g, '');
-  return s === '990PF' ? 'Form 990-PF' : s === '990' ? 'Form 990' : s ? `Form ${str(raw)}` : 'Not recorded';
 };
 const validYear = (raw: unknown, min = 1990): number | null => {
   const v = cleanNumeric(raw);
@@ -92,14 +85,16 @@ const loadTable = (
     : loadOptional(alias, [...columns]);
 
 interface DedupFiling {
-  ein: string; name: string; year: number; form: string; verified: boolean; completeness: number;
+  ein: string; name: string; year: number; verified: boolean; completeness: number;
   grantsCount: number | null; grantsUsd: number | null; rev: number | null; exp: number | null;
-  fromGt990: boolean; bulkUnavailable: boolean;
+  fromGt990: boolean;
 }
 interface FunderRollup {
-  ein: string; name: string; form: string; years: number[]; returns: number;
+  ein: string; name: string; years: number[]; returns: number;
   grantsCountSum: number; grantsCountSeen: number; grantsUsdSum: number; grantsUsdSeen: number;
   grantsMissingYears: number[]; missingFinanceYears: number[];
+  /** The year with the most money given. */
+  peak: { year: number; usd: number } | null;
   latestRev: { year: number; usd: number } | null;
   latestExp: { year: number; usd: number } | null;
 }
@@ -122,11 +117,10 @@ function summarizeFunders(rows: readonly Row[]) {
     const rev = cleanNumeric(r.propublica_totrevenue_usd);
     const exp = cleanNumeric(r.propublica_totfuncexpns_usd);
     const candidate: DedupFiling = {
-      ein, name, year, form: formatForm(r.form_type), verified: verifiedFlag === true,
+      ein, name, year, verified: verifiedFlag === true,
       completeness: [grantsCount, grantsUsd, rev, exp].filter((v) => v !== null).length,
       grantsCount, grantsUsd, rev, exp,
       fromGt990: str(r.xml_fetch_source) === GT990_SOURCE,
-      bulkUnavailable: str(r.irs_teos_batch_status) === 'batch_unavailable_irs_404',
     };
     const key = `${ein}|${year}`;
     const prev = byEinYear.get(key);
@@ -142,21 +136,22 @@ function summarizeFunders(rows: readonly Row[]) {
   const byEin = new Map<string, FunderRollup>();
   let totalReturns = 0;
   let gt990Count = 0;
-  let bulkUnavailableCount = 0;
   for (const f of byEinYear.values()) {
     totalReturns += 1;
     if (f.fromGt990) gt990Count += 1;
-    if (f.bulkUnavailable) bulkUnavailableCount += 1;
     const g = byEin.get(f.ein) ?? {
-      ein: f.ein, name: f.name, form: f.form, years: [], returns: 0,
+      ein: f.ein, name: f.name, years: [], returns: 0,
       grantsCountSum: 0, grantsCountSeen: 0, grantsUsdSum: 0, grantsUsdSeen: 0,
-      grantsMissingYears: [], missingFinanceYears: [], latestRev: null, latestExp: null,
+      grantsMissingYears: [], missingFinanceYears: [], peak: null, latestRev: null, latestExp: null,
     };
-    if (f.year >= Math.max(0, ...g.years)) { g.name = f.name; g.form = f.form; }
+    if (f.year >= Math.max(0, ...g.years)) g.name = f.name;
     g.years.push(f.year);
     g.returns += 1;
     if (f.grantsCount !== null) { g.grantsCountSum += f.grantsCount; g.grantsCountSeen += 1; }
-    if (f.grantsUsd !== null) { g.grantsUsdSum += f.grantsUsd; g.grantsUsdSeen += 1; }
+    if (f.grantsUsd !== null) {
+      g.grantsUsdSum += f.grantsUsd; g.grantsUsdSeen += 1;
+      if (!g.peak || f.grantsUsd > g.peak.usd) g.peak = { year: f.year, usd: f.grantsUsd };
+    }
     if (f.grantsCount === null || f.grantsUsd === null) g.grantsMissingYears.push(f.year);
     if (f.rev !== null && (!g.latestRev || f.year >= g.latestRev.year)) g.latestRev = { year: f.year, usd: f.rev };
     if (f.exp !== null && (!g.latestExp || f.year >= g.latestExp.year)) g.latestExp = { year: f.year, usd: f.exp };
@@ -169,14 +164,14 @@ function summarizeFunders(rows: readonly Row[]) {
     const bVal = b.grantsUsdSeen > 0 ? b.grantsUsdSum : -1;
     return bVal - aVal || a.name.localeCompare(b.name);
   });
-  return { funders, totalReturns, gt990Count, bulkUnavailableCount, duplicateReturns, skippedMalformed, skippedUnverified };
+  return { funders, totalReturns, gt990Count, duplicateReturns, skippedMalformed, skippedUnverified };
 }
 
 function grantsCell(f: FunderRollup) {
   if (f.grantsUsdSeen === 0) return MISSING_CELL;
   const label = f.grantsCountSeen === 0
     ? usdCompact(f.grantsUsdSum)
-    : `${usdCompact(f.grantsUsdSum)} (${countOf(f.grantsCountSum, 'grant')}${f.grantsMissingYears.length > 0 ? ', partial' : ''})`;
+    : `${usdCompact(f.grantsUsdSum)} (${countOf(f.grantsCountSum, 'grant')}${f.grantsMissingYears.length > 0 ? ', some missing' : ''})`;
   return { text: label, sort: f.grantsUsdSum };
 }
 
@@ -185,7 +180,7 @@ const rowItems = (items: readonly { description: string; amount: number }[], tot
   const rest = items.slice(MAX_ITEM_BARS);
   const restSum = rest.reduce((s, x) => s + x.amount, 0);
   const bars = top.map((x) => ({ label: x.description, value: x.amount, formatted: `${usdExact(x.amount)} (${pctWhole(x.amount, total)})` }));
-  return rest.length > 0 && restSum > 0 ? [...bars, { label: `Other ${n(rest.length)} smaller itemized purchases`, value: restSum, formatted: `${usdExact(restSum)} (${pctWhole(restSum, total)})` }] : bars;
+  return rest.length > 0 && restSum > 0 ? [...bars, { label: countOf(rest.length, 'smaller purchase'), value: restSum, formatted: `${usdExact(restSum)} (${pctWhole(restSum, total)})` }] : bars;
 };
 
 function summarizeMacoupin(rows: readonly Row[], store: CoreStore) {
@@ -227,62 +222,65 @@ export async function buildGrantReceiptsPanels(
   const panels: DataPanel[] = [];
   const macoupin = summarizeMacoupin(macoupinRows, store);
   if (macoupin) {
-    const check = macoupin.summaryTotal === null ? ''
-      : Math.abs(macoupin.itemSum - macoupin.summaryTotal) < 0.01
-        ? ` The ${n(macoupin.items.length)} items match the county’s reported ${usdCents(macoupin.summaryTotal)} total, with the summary row excluded.`
-        : ` The ${n(macoupin.items.length)} items sum to ${usdCents(macoupin.itemSum)}, while the excluded summary row lists ${usdCents(macoupin.summaryTotal)}.`;
+    const { items, itemSum, summaryTotal, countyName, stateName } = macoupin;
     panels.push({
       id: MACOUPIN_PANEL_ID,
-      eyebrow: `${macoupin.countyName}, ${macoupin.stateName}`,
+      eyebrow: `${countyName}, ${stateName}`,
       heading: 'What did one county buy with its election grant?',
-      text: `${macoupin.countyName}, ${macoupin.stateName} published ${usdCents(macoupin.itemSum)} in itemized purchases across ${n(macoupin.items.length)} items from its ${macoupin.program} grant. This is one county’s record, not a national breakdown of all private grants.`,
+      text: `${countyName}, ${stateName}, spent ${usdExact(itemSum)} from a grant by the ${macoupin.program}. It lists ${countOf(items.length, 'purchase')}. The largest, “${items[0]!.description}”, took ${pctWhole(items[0]!.amount, itemSum)} of the money.`,
       bars: macoupin.bars,
-      note: `Scope: ${macoupin.countyName}, ${macoupin.stateName} is a single county and a single grant — not typical of all private election grants.${check}`,
-      link: { label: 'Open Macoupin County’s itemized grant table', to: `/data/${MACOUPIN_GRANT_ITEMS_TABLE}` },
-      ...(macoupin.sourceUrl ? { source: { label: 'Macoupin County open-data source', href: macoupin.sourceUrl } } : {}),
+      note: [
+        'This is one county and one grant, so it says little about others. The names of the purchases are the county\'s own.',
+        summaryTotal === null ? ''
+          : Math.abs(itemSum - summaryTotal) < 0.01 ? 'The purchases add up to the total that the county gives.'
+          : `The county gives another total: ${usdExact(summaryTotal)}.`,
+      ].filter(Boolean).join(' '),
+      link: { label: `Open the table of ${countyName}'s purchases`, to: `/data/${MACOUPIN_GRANT_ITEMS_TABLE}` },
+      ...(macoupin.sourceUrl ? { source: { label: `${countyName}'s own data`, href: macoupin.sourceUrl } } : {}),
     });
   }
 
   const filings = summarizeFunders(filingRows);
-  const yearsText = (fs: readonly FunderRollup[], pick: (f: FunderRollup) => number[]) =>
-    fs.filter((f) => pick(f).length > 0).map((f) => `${f.name} (${[...pick(f)].sort((a, b) => a - b).join(', ')})`).join('; ');
   if (filings.funders.length > 0) {
-    const pfNames = filings.funders.filter((f) => f.form === 'Form 990-PF').map((f) => f.name);
-    const missingFinance = yearsText(filings.funders, (f) => f.missingFinanceYears);
-    const missingGrants = yearsText(filings.funders, (f) => f.grantsMissingYears);
-    const sourceLine = filings.gt990Count === filings.totalReturns
-      ? `All ${n(filings.totalReturns)} filings come from GivingTuesday’s public copy of Internal Revenue Service (IRS) filings`
-      : filings.gt990Count > 0 ? `${n(filings.gt990Count)} of ${n(filings.totalReturns)} filings come from GivingTuesday’s public copy of Internal Revenue Service (IRS) filings`
-        : `${n(filings.totalReturns)} filings from Internal Revenue Service (IRS) tax records`;
+    const yearsText = (pick: (f: FunderRollup) => number[]) => joinWords(
+      filings.funders.filter((f) => pick(f).length > 0).map((f) => `${f.name} (${[...pick(f)].sort((a, b) => a - b).join(', ')})`),
+    );
+    const missingFinance = yearsText((f) => f.missingFinanceYears);
+    const missingGrants = yearsText((f) => f.grantsMissingYears);
+    const top = filings.funders[0]!;
+    const unclear = filings.skippedUnverified + filings.skippedMalformed;
     const notes = [
-      'Numbers in parentheses after tax years show how many annual returns are included. Grant-maker totals cover each nonprofit as a whole, not only election work. The grants column sums all listed recipients (public offices and nonprofits) across those years, so it is higher than the government-only table above.',
-      pfNames.length > 0 ? `Public charities file Form 990; private foundations (${pfNames.join(', ')}) file Form 990-PF. Democracy Fund also funds journalism and civic projects.` : 'Democracy Fund also funds journalism and civic projects.',
-      `${sourceLine}${filings.bulkUnavailableCount > 0 ? `, and ${n(filings.bulkUnavailableCount)} could not be downloaded from the IRS bulk archive.` : '.'}`,
-      missingFinance ? `ProPublica financial totals are incomplete or not yet listed for ${missingFinance}, so each organization’s latest recorded revenue and spending appear with their tax year.` : '',
-      missingGrants ? `Grant counts or dollar amounts are missing on some returns for ${missingGrants}.` : '',
-      filings.duplicateReturns > 0 ? `${countOf(filings.duplicateReturns, 'duplicate return')} sharing the same organization and tax year left out.` : '',
-      filings.skippedUnverified > 0 ? `${countOf(filings.skippedUnverified, 'return')} left out because the tax ID did not match.` : '',
-      filings.skippedMalformed > 0 ? `${countOf(filings.skippedMalformed, 'row')} left out due to missing or invalid organization, tax ID, or year fields.` : '',
+      'The figures cover everything these groups do, not only elections, and the grants went to public offices and to others. So they add up to more than the private grants to election offices further up this page.',
+      missingFinance ? `The income or the spending is still missing for ${missingFinance}.` : '',
+      missingGrants ? `The number of grants or the amount is missing for ${missingGrants}.` : '',
+      `The grants come from ${filings.gt990Count === filings.totalReturns ? 'GivingTuesday\'s copies of the tax returns' : 'the tax returns, some of them copies kept by GivingTuesday'}, the income and spending from ProPublica.`,
+      filings.duplicateReturns > 0 ? `${countOf(filings.duplicateReturns, 'second return')} for the same year ${filings.duplicateReturns === 1 ? 'is' : 'are'} left out.` : '',
+      unclear > 0 ? `${countOf(unclear, 'return')} ${unclear === 1 ? 'is' : 'are'} left out because we couldn't tell whose or from which year.` : '',
     ].filter(Boolean);
     panels.push({
-      id: FUNDER_FILINGS_PANEL_ID, eyebrow: 'Internal Revenue Service (IRS) tax filings',
-      heading: 'What do the four election grant makers report on their tax returns?',
-      text: `Summary of ${n(filings.totalReturns)} annual returns filed by ${countOf(filings.funders.length, 'grant maker')}, showing each organization’s full budget rather than grants to public offices alone.`,
+      id: FUNDER_FILINGS_PANEL_ID,
+      eyebrow: `Tax returns, ${yearSpan(filings.funders.flatMap((f) => f.years))}`,
+      heading: 'How big are the groups that give election grants?',
+      text: [
+`These are the tax returns of ${countOf(filings.funders.length, 'nonprofit')} that ${filings.funders.length === 1 ? 'funds' : 'fund'} election work.`,
+        top.grantsUsdSeen > 0 ? `The ${top.name} gave the most: ${usdCompact(top.grantsUsdSum)} in ${countOf(top.grantsCountSum, 'grant')}${top.peak && top.grantsUsdSeen > 1 ? `, ${usdCompact(top.peak.usd)} of it in ${top.peak.year}` : ''}.` : '',
+      ].filter(Boolean).join(' '),
       table: {
-        columns: ['Organization', 'Tax years', 'Grants listed (all years)', 'Latest revenue', 'Latest spending'],
+        columns: ['Group', 'Grants it gave', 'Spent in its newest year', 'Income in its newest year', 'Tax returns'],
         rows: filings.funders.map((f) => [
-          { text: f.name }, { text: `${yearSpan(f.years)} (${n(f.returns)})`, sort: Math.max(...f.years) },
-          grantsCell(f), moneyYearCell(f.latestRev?.usd ?? null, f.latestRev?.year ?? null), moneyYearCell(f.latestExp?.usd ?? null, f.latestExp?.year ?? null),
+          { text: f.name }, grantsCell(f),
+          moneyYearCell(f.latestExp?.usd ?? null, f.latestExp?.year ?? null), moneyYearCell(f.latestRev?.usd ?? null, f.latestRev?.year ?? null),
+          { text: `${yearSpan(f.years)} (${n(f.returns)})`, sort: Math.max(...f.years) },
         ]),
       },
       note: notes.join(' '),
-      link: { label: 'Open the grant-maker tax-return table', to: `/data/${FUNDER_FILINGS_TABLE}` },
+      link: { label: 'Open the table of tax returns', to: `/data/${FUNDER_FILINGS_TABLE}` },
     });
   }
   return panels;
 }
 
-/** Builds the `/topics/laws` panel tracking federal court citations of *Purcell v. Gonzalez* (549 U.S. 1). */
+/** How often federal courts mention *Purcell v. Gonzalez* (549 U.S. 1), by year and court. */
 export async function buildPurcellCitationsPanel(
   store: CoreStore,
   loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
@@ -294,7 +292,6 @@ export async function buildPurcellCitationsPanel(
   const rncFedKeys = new Set<string>();
   const nonFedKeys = new Set<string>();
   const orphanKeys = new Set<string>();
-  let selfCitations = 0;
   let undatedFederal = 0;
 
   for (const r of rows) {
@@ -303,7 +300,7 @@ export async function buildPurcellCitationsPanel(
     const citingCluster = str(r.citing_cluster_id);
     const key = citingCluster || (str(r.citing_opinion_id) ? `op:${str(r.citing_opinion_id)}` : '');
     if (!key) continue;
-    if (citedCluster && citingCluster && citedCluster === citingCluster) { selfCitations += 1; continue; }
+    if (citedCluster && citingCluster && citedCluster === citingCluster) continue; // the case itself
     const landmark = str(r.cited_landmark_name);
     const level = str(r.court_level);
     const date = str(r.date_filed);
@@ -339,48 +336,56 @@ export async function buildPurcellCitationsPanel(
     byCircuit.set(c.circuitKey, g);
   }
   const maxYear = Number(maxDate.slice(0, 4)), startBarYear = Math.max(2006, maxYear - YEAR_BAR_WINDOW + 1);
-  const bars = Array.from({ length: maxYear - startBarYear + 1 }, (_, i) => ({ label: String(startBarYear + i), value: byYear.get(startBarYear + i) ?? 0, formatted: countOf(byYear.get(startBarYear + i) ?? 0, 'case') }));
+  const bars = Array.from({ length: maxYear - startBarYear + 1 }, (_, i) => ({ label: String(startBarYear + i), value: byYear.get(startBarYear + i) ?? 0, formatted: n(byYear.get(startBarYear + i) ?? 0) }));
   const earlier = cases.filter((c) => c.year < startBarYear).length;
   const sorted = [...byCircuit.values()].sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
   const topRows = sorted.length > MAX_COURT_ROWS ? sorted.slice(0, MAX_COURT_ROWS - 1) : sorted;
   const restRows = sorted.length > MAX_COURT_ROWS ? sorted.slice(MAX_COURT_ROWS - 1) : [];
   const rowOf = (g: CourtGroup) => [
-    { text: g.label }, g.key === 'SCOTUS' ? NA_CELL : { text: n(g.district), sort: g.district }, g.key === 'SCOTUS' ? NA_CELL : { text: n(g.appellate), sort: g.appellate },
-    { text: n(g.total), sort: g.total }, { text: n(g.sepOct), sort: g.sepOct }, { text: g.latest },
+    { text: g.label }, { text: n(g.total), sort: g.total }, { text: n(g.sepOct), sort: g.sepOct },
+    g.key === 'SCOTUS' ? NA_CELL : { text: n(g.district), sort: g.district }, g.key === 'SCOTUS' ? NA_CELL : { text: n(g.appellate), sort: g.appellate },
+    { text: formatMonthYear(g.latest), sort: Number(g.latest.slice(0, 7).replace('-', '')) },
   ];
   const tableRows = topRows.map(rowOf);
   let restNote = '';
   if (restRows.length > 0) {
     const sum = (pick: (g: CourtGroup) => number) => restRows.reduce((s, g) => s + pick(g), 0);
-    const label = restRows.some((g) => g.key === 'SCOTUS') ? `Other ${n(restRows.length)} federal courts` : `Other ${n(restRows.length)} federal circuits`;
+    const label = restRows.some((g) => g.key === 'SCOTUS') ? `${n(restRows.length)} other courts` : `${n(restRows.length)} other circuits`;
     const latest = restRows.reduce((m, g) => (g.latest > m ? g.latest : m), restRows[0]!.latest);
     tableRows.push(rowOf({ key: 'REST', label, district: sum((g) => g.district), appellate: sum((g) => g.appellate), special: sum((g) => g.special), scotus: sum((g) => g.scotus), total: sum((g) => g.total), sepOct: sum((g) => g.sepOct), latest }));
-    restNote = `${label} combines ${restRows.map((g) => `${g.label} (${n(g.total)})`).join(', ')}.`;
+    restNote = `The ${label} are ${joinWords(restRows.map((g) => `the ${g.label} (${n(g.total)})`))}.`;
   }
   const exclusions = [
-    nonFedKeys.size > 0 ? countOf(nonFedKeys.size, 'state or territorial court case') : '',
-    orphanKeys.size > 0 ? `${countOf(orphanKeys.size, 'unmatched record')} missing court and date` : '',
-    rncOnly > 0 ? `${countOf(rncOnly, 'federal case')} citing Republican National Committee v. Democratic National Committee (2020) alone` : '',
-    selfCitations > 0 ? countOf(selfCitations, 'self-citation') : '',
-    undatedFederal > 0 ? `${countOf(undatedFederal, 'federal record')} missing a date` : '',
+    nonFedKeys.size > 0 ? `${n(nonFedKeys.size)} by state or territorial courts` : '',
+    orphanKeys.size > 0 ? `${n(orphanKeys.size)} without a court and a date` : '',
+    rncOnly > 0 ? `${n(rncOnly)} that mention only a similar case of 2020, Republican National Committee v. Democratic National Committee` : '',
+    undatedFederal > 0 ? `${n(undatedFederal)} by federal courts without a date` : '',
   ].filter(Boolean);
+  const [topYear, topCount] = [...byYear].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]!;
 
   return {
     id: PURCELL_CITATIONS_PANEL_ID,
-    eyebrow: `CourtListener citations, ${minDate.slice(0, 4)}–${maxDate.slice(0, 4)}`,
-    heading: 'How often do federal courts cite Purcell v. Gonzalez?',
-    text: `Federal courts cited Purcell v. Gonzalez (549 U.S. 1) — the 2006 Supreme Court ruling warning courts not to change election rules shortly before voting — in ${countOf(cases.length, 'case')} from ${formatMonthYear(minDate)} through ${formatMonthYear(maxDate)}. ${pctWhole(evenYears, cases.length)} landed in even-numbered general-election years, and ${pctWhole(sepOct, cases.length)} were filed in September or October. Unlike the emergency-order table above, this covers full opinions and orders across trial courts, appeals courts, and the Supreme Court.`,
+    eyebrow: `Federal court decisions on CourtListener, ${yearSpan([Number(minDate.slice(0, 4)), maxYear])}`,
+    heading: 'How often do judges bring up the rule against last-minute changes?',
+    text: [
+      'In Purcell v. Gonzalez (2006), the Supreme Court warned that court orders shortly before an election can confuse voters and keep them from voting.',
+      `Federal courts have mentioned that case in ${countOf(cases.length, 'decision')} since then, most of all in ${topYear} (${n(topCount)}).`,
+      `${pctWhole(evenYears, cases.length)} came in even-numbered years, when Congress is elected, and ${pctWhole(sepOct, cases.length)} in September or October.`,
+    ].join(' '),
     bars,
-    table: { columns: ['Court', 'Trial courts', 'Appeals courts', 'Total cases', 'Sept–Oct', 'Latest filing'], rows: tableRows },
+    table: { columns: ['Court', 'Decisions', 'In September or October', 'By trial courts', 'By appeals courts', 'Newest'], rows: tableRows },
     note: [
-      'A citation shows only that a court mentioned Purcell v. Gonzalez, not whether it agreed or granted or denied a late change. CourtListener is not a complete record of every federal election injunction or emergency order; unpublished district-court orders and unsigned emergency orders can be missing, and automated lists can include incidental mentions or non-election rulings.',
-      `Counted once per decision (so a majority opinion and dissent count as one) from ${formatMonthYear(minDate)} through ${formatMonthYear(maxDate)}, so partial year ${maxYear} looks smaller.`,
-      earlier > 0 ? `Earlier years before ${startBarYear} add ${countOf(earlier, 'more federal case')}.` : '',
-      specialTotal > 0 ? `Total cases includes ${countOf(specialTotal, 'special or bankruptcy federal court case')}.` : '',
+      'A mention doesn\'t mean that the court agreed, or that it refused a change. Some decisions mention the case only in passing.',
+      'CourtListener is a free collection of court decisions. It doesn\'t have them all: short orders without reasons are often missing.',
+      'A decision counts once, together with its dissents, and one lawsuit can have several decisions.',
+      'A circuit is a group of states that share a federal appeals court.',
+      `The newest decision is from ${formatMonthYear(maxDate)}.`,
+      earlier > 0 ? `The bars leave out ${countOf(earlier, 'decision')} from before ${startBarYear}.` : '',
+      specialTotal > 0 ? `${countOf(specialTotal, 'decision')} by other federal courts ${specialTotal === 1 ? 'is' : 'are'} only in the column with all decisions.` : '',
       restNote,
-      exclusions.length > 0 ? `Excluded: ${exclusions.join('; ')}.` : '',
+      exclusions.length > 0 ? `We left out these decisions: ${exclusions.join('; ')}.` : '',
     ].filter(Boolean).join(' '),
-    link: { label: 'Open the full citation table', to: `/data/${PURCELL_CITATIONS_TABLE}` },
+    link: { label: 'Open the table of decisions', to: `/data/${PURCELL_CITATIONS_TABLE}` },
     source: { label: 'Read Purcell v. Gonzalez on CourtListener', href: PURCELL_URL },
   };
 }
