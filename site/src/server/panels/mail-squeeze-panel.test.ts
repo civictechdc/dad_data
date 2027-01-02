@@ -244,22 +244,25 @@ test('guards against Washoe 32031 all-NULL funnel rows with funnel_identity_ok =
   assert.equal(panel.table!.rows[0]![5]!.missing, true);
 });
 
-test('matches funnel fallback year to displayed histYear (2024) and populates finite sort without missing: true (V5-11-M1)', async () => {
+test('matches funnel fallback year to displayed histYear (2024), populates finite sort without missing: true, and orders rows by fallback late count (V5-11-M1)', async () => {
   const store = makeStore([
+    countyRec('01071', 'AL', { ret: 1000, rej: 15, late: 5 }),
     countyRec('42049', 'PA', { ret: null, rej: null, late: null, rate: null }),
     countyRec('55063', 'WI', { ret: null, rej: null, late: null, rate: null }),
   ]);
   const [panel] = await mailSqueezePanel(store, loaderFor({
     'usps-rto-county-exposure-2026': [
+      rto('01071', 'AL', 'JACKSON COUNTY'),
       rto('42049', 'PA', 'ERIE COUNTY'),
       rto('55063', 'WI', 'LA CROSSE COUNTY'),
     ],
     'law-in-force-master-panel': [
+      law('AL', 'election_day', 'no_notice'),
       law('PA', 'election_day', 'notice_only'),
       law('WI', 'election_day', 'no_notice'),
     ],
     'mail-lifecycle-funnel-7state': [
-      // Valid 2024 general fallback matches the `Rejected as late, 2024` column.
+      // Higher-FIPS PA county with 2024_general fallback (12 late) must sort ABOVE lower-FIPS AL county (5 hist late).
       {
         Year: 2024, election_id: '2024_general', State_Abbr: 'PA', county_fips_2022: '42049',
         mail_channel: 'domestic_mail', stage_4_returned: 2000, stage_7_counted: 1960,
@@ -275,13 +278,13 @@ test('matches funnel fallback year to displayed histYear (2024) and populates fi
   }));
   assert.ok(panel?.table);
   assert.equal(panel.table.columns[5], 'Rejected as late, 2024');
-  const paRow = panel.table.rows.find((r) => r[0]!.text === 'Erie County, PA')!;
-  const wiRow = panel.table.rows.find((r) => r[0]!.text === 'La Crosse County, WI')!;
-  assert.equal(paRow[5]!.text, '12 of 2,000 (0.60%, 2024 state file)');
-  assert.equal(paRow[5]!.sort, 12);
-  assert.equal(paRow[5]!.missing, undefined);
-  assert.equal(wiRow[5]!.text, 'No usable number');
-  assert.equal(wiRow[5]!.missing, true);
+  // Row ordering: Erie County PA (12 fallback late) > Jackson County AL (5 hist late) > La Crosse County WI (no usable 2024 count).
+  assert.deepEqual(panel.table.rows.map((r) => r[0]!.text), ['Erie County, PA', 'Jackson County, AL', 'La Crosse County, WI']);
+  assert.equal(panel.table.rows[0]![5]!.text, '12 of 2,000 (0.60%, 2024 state file)');
+  assert.equal(panel.table.rows[0]![5]!.sort, 12);
+  assert.equal(panel.table.rows[0]![5]!.missing, undefined);
+  assert.equal(panel.table.rows[2]![5]!.text, 'No usable number');
+  assert.equal(panel.table.rows[2]![5]!.missing, true);
 });
 
 test('returns empty array gracefully when tables are empty, no county qualifies, or offline catalog omits aliases', async () => {

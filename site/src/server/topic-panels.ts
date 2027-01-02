@@ -266,10 +266,9 @@ function emptyMailCounts(): MailCounts {
 
 const FUNNEL_STAGE_ARRIVAL_KEYS = [
   'stage_1_requested', 'stage_2_issued', 'stage_3_mailed', 'stage_4_returned',
-  'stage_5_flagged_defect', 'stage_6_cured_or_substituted', 'stage_6a_cured_accepted',
-  'stage_6b_substituted_in_person', 'stage_7_counted', 'stage_8_rejected_total',
-  'arrival_share_by_t7', 'arrival_share_by_t3', 'arrival_share_by_t1',
-  'arrival_share_by_t0', 'arrival_share_post_t0',
+  'stage_5_flagged_defect', 'stage_6a_cured_accepted', 'stage_7_counted',
+  'stage_8_rejected_total', 'arrival_share_by_t7', 'arrival_share_by_t3',
+  'arrival_share_by_t1', 'arrival_share_by_t0', 'arrival_share_post_t0',
 ] as const;
 
 function addFunnelRow(target: MailCounts, r: Row): void {
@@ -347,9 +346,7 @@ export async function darkGoldMailPanels(
       'mail_channel',
       'source_granularity',
       'source_dataset_id',
-      'stage_4_returned',
-      'stage_7_counted',
-      'stage_8_rejected_total',
+      ...FUNNEL_STAGE_ARRIVAL_KEYS,
       'funnel_identity_ok',
     ]),
     loadOptional('mail-ballot-state-totals', [

@@ -251,7 +251,7 @@ test('per-(State_Abbr, Year) grain overlap guard keeps county rows over overlapp
       all_contests_overvotes: 1000, all_contests_residual_votes: 101_000,
       top_contest_ballots_evaluated: 100_000, top_contest_residual_votes: 1000,
     }),
-    // State-only row for AK 2024 (no county rows exist for AK:2024) must still be kept.
+    // State-only row for AK 2024 (no sub-state rows exist for AK:2024) must still be kept.
     cvrRow({
       Year: 2024, State_Abbr: 'AK', geo_code: 'STATE:AK', geo_grain: 'state', county_fips_2022: null,
       canonical_geo_label: 'Alaska (Statewide)',
@@ -259,14 +259,30 @@ test('per-(State_Abbr, Year) grain overlap guard keeps county rows over overlapp
       all_contests_overvotes: 500, all_contests_residual_votes: 50_500,
       top_contest_ballots_evaluated: 100_000, top_contest_residual_votes: 2000,
     }),
+    // Overlapping state + city rows for MD 2024: sub-state city row must win over state rollup.
+    cvrRow({
+      Year: 2024, State_Abbr: 'MD', geo_code: 'STATE:MD', geo_grain: 'state', county_fips_2022: null,
+      canonical_geo_label: 'Maryland (Statewide)',
+      all_contests_ballot_evaluations: 3_000_000, all_contests_undervotes: 600_000,
+      all_contests_overvotes: 6000, all_contests_residual_votes: 606_000,
+      top_contest_ballots_evaluated: 300_000, top_contest_residual_votes: 15_000,
+    }),
+    cvrRow({
+      Year: 2024, State_Abbr: 'MD', geo_code: '24510', geo_grain: 'city', county_fips_2022: '24510',
+      canonical_geo_label: 'Baltimore city, MD',
+      all_contests_ballot_evaluations: 1_000_000, all_contests_undervotes: 150_000,
+      all_contests_overvotes: 1500, all_contests_residual_votes: 151_500,
+      top_contest_ballots_evaluated: 100_000, top_contest_residual_votes: 3000,
+    }),
   ];
   const [panel] = await residualCvrScannersPanels(makeStore(), makeLoader({ 'cvr-county-forensics-summary': rows }));
   assert.ok(panel?.table);
-  // Total records = 2 (CO county + AK state), NOT 3; blank rate = (100k + 50k) / 2M = 7.5%, NOT polluted by 400k state row.
-  assert.match(panel.text, /^In 2 sets of ballot records from 2 states, voters left 7\.5% of the races on their ballots blank\./);
-  assert.match(panel.text, /In the race for president, blanks and too many marks together were 1\.5%\./);
+  // Total records = 3 (CO county + AK state + MD city), NOT 5; blank rate = (100k + 50k + 150k) / 3M = 10.0%.
+  assert.match(panel.text, /^In 3 sets of ballot records from 3 states, voters left 10\.0% of the races on their ballots blank\./);
+  assert.match(panel.text, /In the race for president, blanks and too many marks together were 2\.0%\./);
   const byPlace = new Map(panel.table.rows.map((r) => [r[0]!.text, r]));
   assert.equal(byPlace.get('El Paso County, Colorado')![1]!.text, '10.0%');
   assert.equal(byPlace.get('El Paso County, Colorado')![3]!.text, '1.0%');
   assert.equal(byPlace.get('Alaska (statewide)')![1]!.text, '5.0%');
+  assert.equal(byPlace.get('Baltimore city, Maryland')![1]!.text, '15.0%');
 });

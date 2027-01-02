@@ -73,7 +73,7 @@ function buildBlankRacesPanel(store: CoreStore, rows: readonly Row[]): DataPanel
     topName: string; ballots: number | null; noVote: number | null;
   }
   const eligible: EligibleCvrRow[] = [];
-  const countyStateYears = new Set<string>();
+  const subStateYears = new Set<string>();
 
   for (const r of rows) {
     if (str(r.trust_lane) !== 'official') { fromOthers += 1; continue; }
@@ -98,7 +98,7 @@ function buildBlankRacesPanel(store: CoreStore, rows: readonly Row[]): DataPanel
     if (Math.abs(blank + tooMany - uncounted) > 0.5 || uncounted > races) { inconsistent += 1; continue; }
 
     const grain = str(r.geo_grain).toLowerCase();
-    if (grain === 'county') countyStateYears.add(`${abbr}:${year}`);
+    if (grain && grain !== 'state') subStateYears.add(`${abbr}:${year}`);
     eligible.push({
       abbr, year, geo, grain,
       label: expandGeoLabel(store, abbr, str(r.canonical_geo_label) || nameOf(store, abbr)),
@@ -109,9 +109,9 @@ function buildBlankRacesPanel(store: CoreStore, rows: readonly Row[]): DataPanel
     });
   }
 
-  // Prevent double-counting if both `state` and `county` summary rows exist for the same (State_Abbr, Year).
+  // Prevent double-counting if both `state` and sub-state (`county`, `city`, `multi_county_city`, etc.) rows exist for the same (State_Abbr, Year).
   for (const r of eligible) {
-    if (r.grain === 'state' && countyStateYears.has(`${r.abbr}:${r.year}`)) continue;
+    if (r.grain === 'state' && subStateYears.has(`${r.abbr}:${r.year}`)) continue;
     const g: StateCvrAgg = byState.get(r.abbr) ?? {
       abbr: r.abbr, records: 0, years: new Set(), places: new Set(),
       onlyLabel: r.label, onlyFips: r.fips, onlyGrain: r.grain,

@@ -133,7 +133,7 @@ export function TrendChart({
             </Key>
           );
         })}
-        {reference && <Key mark={<line x1={0} x2={24} y1={6} y2={6} {...FENCE} />}>{reference.label}</Key>}
+        {reference && refVal !== null && <Key mark={<line x1={0} x2={24} y1={6} y2={6} {...FENCE} />}>{reference.label}</Key>}
       </ul>
 
       <div ref={box}>

@@ -78,6 +78,7 @@ test('non-finite point values never poison highest or SVG coordinates, and wide 
     <TrendChart lines={nanLines} reference={{ label: 'Bad ref', value: Number.NaN }} years={[2020, 2022, 2024]} label="Resilience" showTable={true} />,
   );
   assert.doesNotMatch(nanHtml, /NaN|Infinity/);
+  assert.doesNotMatch(nanHtml, /Bad ref/);
   assert.match(nanHtml, /42%/);
   assert.match(nanHtml, /No usable number/);
 
