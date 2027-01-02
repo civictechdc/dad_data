@@ -126,8 +126,11 @@ WITH office_lists AS (
          CASE odd WHEN 'remov_tot' THEN gone WHEN 'reg_valid' THEN joined WHEN 'regist_tot' THEN voters ELSE voters_before END AS number,
          CASE odd WHEN 'remov_tot' THEN usual_gone WHEN 'reg_valid' THEN usual_joined END AS usual_number, abs(off) AS off,
          'The office reported ' || with_commas(CAST(voters_before AS BIGINT)) || ' voters in ' || CAST(year_before AS VARCHAR)
-           || '. Adding the ' || with_commas(CAST(joined AS BIGINT)) || ' new registrations and taking off the '
-           || with_commas(CAST(gone AS BIGINT)) || ' removals that it reported since then gives '
+           || '. Adding the ' || with_commas(CAST(joined AS BIGINT))
+           || CASE WHEN CAST(joined AS BIGINT) = 1 THEN ' new registration' ELSE ' new registrations' END
+           || ' and taking off the ' || with_commas(CAST(gone AS BIGINT))
+           || CASE WHEN CAST(gone AS BIGINT) = 1 THEN ' removal' ELSE ' removals' END
+           || ' that it reported since then gives '
            || CASE WHEN CAST(expected AS BIGINT) < 0 THEN '-' || with_commas(CAST(abs(CAST(expected AS BIGINT)) AS BIGINT))
                 ELSE with_commas(CAST(expected AS BIGINT)) END
            || ', but it reported ' || with_commas(CAST(voters AS BIGINT)) || ' in ' || CAST("Year" AS VARCHAR) || '. That is '
@@ -151,7 +154,9 @@ WITH office_lists AS (
                   || CAST(CASE odd WHEN 'regist_tot' THEN year_before ELSE "Year" END AS VARCHAR) || ' and '
                   || with_commas(CAST(CASE odd WHEN 'regist_tot' THEN coalesce(near_voters_after, near_voters_earlier) ELSE coalesce(near_voters_earlier, near_voters_after) END AS BIGINT)) || ' in '
                   || CAST(CASE odd WHEN 'regist_tot' THEN coalesce(near_year_after, near_year_earlier) ELSE coalesce(near_year_earlier, near_year_after) END AS VARCHAR)
-                  || '. With the last of these in its place' ELSE '' END
+                  || '. With the '
+                  || CAST(CASE odd WHEN 'regist_tot' THEN coalesce(near_year_after, near_year_earlier) ELSE coalesce(near_year_earlier, near_year_after) END AS VARCHAR)
+                  || ' list in its place' ELSE '' END
            || ', the difference would be at most half as large. One of these numbers may be wrong, or the office may have changed how it counts its list.' AS evidence
   FROM named
 ), detail_parts AS (
@@ -173,7 +178,8 @@ WITH office_lists AS (
   -- One reason or one way to sign up can be all that makes the total odd. Then it is as doubtful as the total.
   -- survey_unusual_numbers compares voters who died with the deaths in the county, which says more.
   SELECT part.eavs_row_id, part.question, told."Year", told."State_Abbr", told.place_id, told.place_name, part.number, told.off,
-         'This part alone is above the ' || with_commas(CAST(round(told.usual_number) AS BIGINT)) || ' that the office usually reports for all ' || totals.words || ' before such an election. ' || told.evidence AS evidence
+         'This part alone is above the ' || with_commas(CAST(round(told.usual_number) AS BIGINT)) || ' that the office usually reports for all ' || totals.words
+           || ' before a ' || CASE WHEN told."Year" % 4 = 0 THEN 'presidential election' ELSE 'midterm' END || '. ' || told.evidence AS evidence
   FROM told
   JOIN survey_totals totals ON totals.total = told.question
   JOIN all_parts part ON part.eavs_row_id = told.eavs_row_id AND regexp_like(part.question, totals.parts)

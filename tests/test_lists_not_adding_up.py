@@ -164,7 +164,7 @@ def test_the_number_that_breaks_the_sum_is_named_once() -> None:
                 "The office reported 10,000 voters in 2016. Adding the 1,000 new registrations and taking off the 1,000 removals "
                 "that it reported since then gives 10,000, but it reported 5,000 in 2018. That is 5,000 fewer, or 50% of the larger list (10,000). "
                 "In the state's typical office in 2018, the list and this sum are less than 1% apart. "
-                "The list of 2018 also stands out from the ones nearby: 10,000 in 2016 and 10,000 in 2020. With the last of these in its place, "
+                "The list of 2018 also stands out from the ones nearby: 10,000 in 2016 and 10,000 in 2020. With the 2020 list in its place, "
                 "the difference would be at most half as large. One of these numbers may be wrong, or the office may have changed how it counts its list."
             ),
         ),
@@ -172,17 +172,21 @@ def test_the_number_that_breaks_the_sum_is_named_once() -> None:
 
 
 def test_a_part_that_makes_the_total_odd_is_named_too() -> None:
-    found = named("""CASE WHEN o IN (1, 2) AND y = 2014 THEN 4000 ELSE remov_tot END AS remov_tot,
-        CASE WHEN o = 1 AND y = 2014 THEN 3400 ELSE remov_moved END AS remov_moved,
+    found = named("""CASE WHEN (o IN (1, 2) AND y = 2014) OR (o = 3 AND y = 2016) THEN 4000 ELSE remov_tot END AS remov_tot,
+        CASE WHEN (o = 1 AND y = 2014) OR (o = 3 AND y = 2016) THEN 3400 ELSE remov_moved END AS remov_moved,
         CASE WHEN o = 2 AND y = 2014 THEN 3400 ELSE remov_death END AS remov_death""")
     assert [row[:3] for row in found] == [
         ("1-2014", "remov_moved", 3400),
         ("1-2014", "remov_tot", 4000),
         # Not its deaths: they are compared with the deaths in the county.
         ("2-2014", "remov_tot", 4000),
+        ("3-2016", "remov_moved", 3400),
+        ("3-2016", "remov_tot", 4000),
     ]
-    whole = "This part alone is above the 1,000 that the office usually reports for all voters taken off the list before such an election. "
-    assert found[0][3] == whole + found[1][3]
+    midterm_whole = "This part alone is above the 1,000 that the office usually reports for all voters taken off the list before a midterm. "
+    pres_whole = "This part alone is above the 1,000 that the office usually reports for all voters taken off the list before a presidential election. "
+    assert found[0][3] == midterm_whole + found[1][3]
+    assert found[3][3] == pres_whole + found[4][3]
 
 
 def test_an_odd_list_in_the_newest_survey_does_not_hide_behind_the_one_before() -> None:
@@ -190,9 +194,57 @@ def test_an_odd_list_in_the_newest_survey_does_not_hide_behind_the_one_before() 
     found = named("CASE WHEN o = 3 AND y = 2020 THEN 5000 ELSE regist_tot END AS regist_tot")
     assert [row[:3] for row in found] == [("3-2020", "regist_tot", 5000)]
     assert (
-        "The list of 2020 also stands out from the ones nearby: 10,000 in 2018 and 10,000 in 2016."
+        "The list of 2020 also stands out from the ones nearby: 10,000 in 2018 and 10,000 in 2016. "
+        "With the 2016 list in its place," in found[0][3]
+    )
+
+
+def test_reverse_chronological_distinct_neighbors_name_substituted_year() -> None:
+    # Mirrors live CONCORD 03, NH 2020: odd='regist_tot before' compares 2020 against reverse-chronological
+    # neighbors (1,507 in 2022 and 2,157 in 2018) and substitutes the 2018 list, not 2022.
+    found = named(
+        """
+        CASE WHEN o = 3 AND y = 2022 THEN 1507
+             WHEN o = 3 AND y = 2020 THEN 5000
+             WHEN o = 3 AND y <= 2018 THEN 2157
+             ELSE regist_tot END AS regist_tot,
+        CASE WHEN o = 3 THEN 100 ELSE reg_valid END AS reg_valid,
+        CASE WHEN o = 3 THEN 100 ELSE remov_tot END AS remov_tot,
+        CASE WHEN o = 3 AND y = 2022 THEN 750
+             WHEN o = 3 AND y <= 2018 THEN 1078
+             ELSE turnout_tot END AS turnout_tot""",
+        years=(2008, 2024, 2),
+    )
+    assert [row[:3] for row in found] == [("3-2020", "regist_tot", 5000)]
+    assert (
+        "The list of 2020 also stands out from the ones nearby: 1,507 in 2022 and 2,157 in 2018. "
+        "With the 2018 list in its place, the difference would be at most half as large."
         in found[0][3]
     )
+
+
+def test_singular_removal_and_new_registration_wording() -> None:
+    found = named("""
+        CASE WHEN o = 1 AND y = 2014 THEN 1
+             WHEN o IN (1, 2) THEN 2000
+             ELSE remov_tot END AS remov_tot,
+        CASE WHEN o = 2 AND y = 2016 THEN 1
+             WHEN o IN (1, 2) THEN 2000
+             ELSE reg_valid END AS reg_valid""")
+    assert [row[:3] for row in found] == [
+        ("1-2014", "remov_tot", 1),
+        ("2-2016", "reg_valid", 1),
+    ]
+    assert (
+        "Adding the 2,000 new registrations and taking off the 1 removal that it reported since then gives 11,999,"
+        in found[0][3]
+    )
+    assert "1 removals" not in found[0][3]
+    assert (
+        "Adding the 1 new registration and taking off the 2,000 removals that it reported since then gives 8,001,"
+        in found[1][3]
+    )
+    assert "1 new registrations" not in found[1][3]
 
 
 def test_an_office_is_compared_with_its_state() -> None:
@@ -263,8 +315,8 @@ def test_year_before_attribution_preserves_prior_place_id_and_place_name() -> No
     )
     assert (row["place_id"], row["place_name"]) == ("old-place-3", "Old Office 3")
     assert (
-        "also stands out from the ones nearby: 10,000 in 2012 and 10,000 in 2014."
-        in row["evidence"]
+        "also stands out from the ones nearby: 10,000 in 2012 and 10,000 in 2014. "
+        "With the 2014 list in its place," in row["evidence"]
     )
 
 
