@@ -1,7 +1,11 @@
 erratum_id,Year,State_Abbr,level,FIPSCode,Jurisdiction_Name,canonical_geo_id,cause,action,columns,correct_value
+RI_2020_REJECTED_MAIL_TRADED,2020,RI,row,4400378440,WEST WARWICK TOWN,4400378440,rows,blank,mail_rej_tot;mail_rej_novotersign,
+RI_2020_REJECTED_MAIL_TRADED,2020,RI,row,4400977000,WESTERLY TOWN,4400977000,rows,blank,mail_rej_tot;mail_rej_novotersign,
+RI_2020_REJECTED_MAIL_TRADED,2020,RI,county_total,,,44003,rows,blank,mail_rej_tot;mail_rej_novotersign,
+RI_2020_REJECTED_MAIL_TRADED,2020,RI,county_total,,,44009,rows,blank,mail_rej_tot;mail_rej_novotersign,
 CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0901586790,WINDHAM TOWN,0901586790,rows,blank,sdr_tot;sdr_ed,
-CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387000,WINDSOR TOWN,0900387000,rows,blank,sdr_tot;sdr_ed;turnout_oth,
-CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,rows,blank,sdr_tot;sdr_ed;turnout_oth,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387000,WINDSOR TOWN,0900387000,rows,blank,sdr_tot;sdr_ed;turnout_oth;turnout_tot,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,rows,blank,sdr_tot;sdr_ed;turnout_oth;turnout_tot,
 CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,county_total,,,09110,rows,blank,sdr_ed;sdr_tot,
 CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,county_total,,,09180,rows,blank,sdr_ed;sdr_tot,
 CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,row,0900387000,WINDSOR TOWN,0900387000,rows,blank,sdr_tot;sdr_ed;sdr_noed;regnew_polls;regtot_polls,
