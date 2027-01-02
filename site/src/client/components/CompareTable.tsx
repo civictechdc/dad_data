@@ -159,7 +159,7 @@ export function CompareTable({ places, groups, sort, onSort, onRemove, year }: P
                               {m.unit === 'dollars'
                                 ? 'per active registered voter'
                                 : m.unit === 'per100k'
-                                  ? 'per 100,000 active voters'
+                                  ? 'active voters'
                                   : 'of active registered voters'}
                             </span>
                           )}

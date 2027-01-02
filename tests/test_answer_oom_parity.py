@@ -491,12 +491,19 @@ def test_job_materializes_wide_unnest_helpers_without_leaf_double_write(tmp_path
 
     # Internal wide-unnest helpers (uses > 0, width >= 100) MUST materialize.
     for helper in (
-        "unusual_states",
+        "state_question_sums",
         "lists_not_adding_up",
         "all_usable_numbers",
         "filled_in_answers",
     ):
         assert by_name[helper].get("materialize") is True, f"{helper} must be materialized"
+
+    # `unusual_states` delegates its wide unnest to `state_question_sums` (read 5x) so it never
+    # re-executes 5 concurrent wide-unnest CTE copies inside one DataFusion step.
+    assert answers._unnest_width(by_name["state_question_sums"]["sql"]) >= answers.WIDE_UNNEST_COLS
+    assert answers._unnest_width(by_name["unusual_states"]["sql"]) == 0
+    assert answers.table_step("unusual_states")[1].count("state_question_sums") == 5
+    assert by_name["unusual_states"].get("materialize") is not True
 
     # Leaf contract outputs (uses == 0) MUST NOT materialize (prevents scratch double-writes).
     for leaf in (
@@ -511,9 +518,10 @@ def test_job_materializes_wide_unnest_helpers_without_leaf_double_write(tmp_path
     # Single-table targeted jobs respect the exact same uses > 0 boundary.
     unusual_job = answers.job(data, out, work, ["survey_unusual_numbers"], allow_missing=True)
     unusual_steps = {step["name"]: step for step in unusual_job["steps"]}
-    assert unusual_steps["unusual_states"].get("materialize") is True
+    assert unusual_steps["state_question_sums"].get("materialize") is True
     assert unusual_steps["lists_not_adding_up"].get("materialize") is True
     assert unusual_steps["all_usable_numbers"].get("materialize") is True
+    assert unusual_steps["unusual_states"].get("materialize") is not True
     assert unusual_steps["survey_unusual_numbers"].get("materialize") is not True
 
 
@@ -536,9 +544,10 @@ def test_docspec_datafusion_survey_unusual_numbers_4g_and_8g_parity(tmp_path: Pa
 
     for plan in (plan_8g, plan_4g):
         steps = {step["name"]: step for step in plan["steps"]}
-        assert steps["unusual_states"].get("materialize") is True
+        assert steps["state_question_sums"].get("materialize") is True
         assert steps["lists_not_adding_up"].get("materialize") is True
         assert steps["all_usable_numbers"].get("materialize") is True
+        assert steps["unusual_states"].get("materialize") is not True
         assert steps["survey_unusual_numbers"].get("materialize") is not True
 
     assert rows_8g == rows_4g
@@ -603,3 +612,99 @@ def test_docspec_datafusion_transparency_trend_state_4g_and_8g_parity(tmp_path: 
     assert al_2024 and al_2024[0]["not_available_after_number"] == 2
     assert hi_2024 and hi_2024[0]["filled_in"] == 2
     assert hi_2024[0]["not_available_after_number"] == 0
+
+
+def test_docspec_datafusion_unusual_states_detail_and_nd_4g_parity(tmp_path: Path) -> None:
+    """`unusual_states` via materialized `state_question_sums` matches DuckDB on detail cols, ND, and split questions."""
+    docspec = _find_docspec()
+    if docspec is None:
+        pytest.skip("docspec binary not available")
+
+    ts_rows: list[dict] = []
+    det_rows: list[dict] = []
+    bridge_rows: list[dict] = []
+    for yr in (2012, 2014, 2016, 2018, 2020, 2022, 2024):
+        # ND has no voter registration (regist_tot NULL); 6x spike on detail col `regnew_dmv` in 2020.
+        rid_nd = f"syn-nd-{yr}"
+        ts_rows.append(
+            {
+                "eavs_row_id": rid_nd,
+                "Year": yr,
+                "State_Abbr": "ND",
+                "FIPSCode": "38001",
+                "Jurisdiction_Name": "SYN ADAMS",
+                "county_fips": "38001",
+                "turnout_tot": 10_000.0,
+            }
+        )
+        det_rows.append({"eavs_row_id": rid_nd, "regnew_dmv": 6_000.0 if yr == 2020 else 500.0})
+        bridge_rows.append(
+            {
+                "eavs_row_id": rid_nd,
+                "canonical_geo_id": "38001",
+                "geo_resolution": "county",
+                "regist_tot_jump_flag": False,
+                "county_fips_2020": "38001",
+                "county_fips_2022": "38001",
+            }
+        )
+        # AL 2024 split-question suppression: regtot_dmv drops to 0 while regtot_automatic holds 500.
+        rid_al = f"syn-al-{yr}"
+        ts_rows.append(
+            {
+                "eavs_row_id": rid_al,
+                "Year": yr,
+                "State_Abbr": "AL",
+                "FIPSCode": "01001",
+                "Jurisdiction_Name": "SYN AUTAUGA",
+                "county_fips": "01001",
+                "regist_tot": 10_000.0,
+                "turnout_tot": 6_000.0,
+            }
+        )
+        det_rows.append(
+            {
+                "eavs_row_id": rid_al,
+                "regtot_dmv": 0.0 if yr == 2024 else 500.0,
+                "regtot_automatic": 500.0 if yr == 2024 else None,
+            }
+        )
+        bridge_rows.append(
+            {
+                "eavs_row_id": rid_al,
+                "canonical_geo_id": "01001",
+                "geo_resolution": "county",
+                "regist_tot_jump_flag": False,
+                "county_fips_2020": "01001",
+                "county_fips_2022": "01001",
+            }
+        )
+
+    sources = {
+        "timeseries": _source_table("timeseries", ts_rows),
+        "timeseries_details": _source_table("timeseries_details", det_rows),
+        "eavs_geo_bridge": _source_table("eavs_geo_bridge", bridge_rows),
+    }
+    limits_4g = tmp_path / "limits_4g.json"
+    limits_4g.write_text(json.dumps(LIMITS_4G, indent=2))
+
+    _, plan_8g, rows_8g = _run_answers_docspec_parity(
+        tmp_path, docspec, "survey_unusual_numbers", sources, LIMITS_8G, tag="us_detail_8g"
+    )
+    _, plan_4g, rows_4g = _run_answers_docspec_parity(
+        tmp_path, docspec, "survey_unusual_numbers", sources, limits_4g, tag="us_detail_4g"
+    )
+    for plan in (plan_8g, plan_4g):
+        steps = {step["name"]: step for step in plan["steps"]}
+        assert steps["state_question_sums"].get("materialize") is True
+        assert steps["unusual_states"].get("materialize") is not True
+    assert rows_8g == rows_4g
+
+    state_rows = [r for r in rows_4g if r["level"] == "state"]
+    nd_hits = [r for r in state_rows if r["State_Abbr"] == "ND" and r["question"] == "regnew_dmv"]
+    assert len(nd_hits) == 1 and nd_hits[0]["Year"] == 2020
+    assert "registered voters" not in nd_hits[0]["evidence"]
+    assert not any(
+        r["State_Abbr"] == "AL" and r["question"] == "regtot_dmv" and r["Year"] == 2024
+        for r in state_rows
+    )

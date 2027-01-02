@@ -714,11 +714,11 @@ test('R1 HIGH-1..4 & MEDIUM-5..9 & LOW-13 regressions', async () => {
   assert.doesNotMatch(exploreSrc, /measureUnit === 'percent'/);
   const activeMeasures: StateMeasureCompare[] = [
     { key: 'spending_per_voter', topicSlug: 'money', label: 'Spending', source: 'Budgets', unit: 'dollars', value: 42, formattedValue: '$42.00', peerMedian: 40, peerP25: 30, peerP75: 50, formattedPeerMedian: '$40.00', status: 'typical', statusLabel: 'Typical', plainSentence: 'Spent $42.00 per active registered voter.', numerator: 4200, denominator: 100, wilsonCI: null, zScore: 0.1, activeOnly: true },
-    { key: 'dropboxes_per_100k', topicSlug: 'mail-voting', label: 'Drop boxes', source: 'EAVS', unit: 'per100k', value: 12, formattedValue: '12.0', peerMedian: 10, peerP25: 5, peerP75: 15, formattedPeerMedian: '10.0', status: 'typical', statusLabel: 'Typical', plainSentence: '12 drop boxes per 100,000 active voters.', numerator: 12, denominator: 100_000, wilsonCI: null, zScore: 0.2, activeOnly: true },
+    { key: 'dropboxes_per_100k', topicSlug: 'mail-voting', label: 'Drop boxes', source: 'EAVS', unit: 'per100k', value: 12, formattedValue: '12.0 per 100,000', peerMedian: 10, peerP25: 5, peerP75: 15, formattedPeerMedian: '10.0', status: 'typical', statusLabel: 'Typical', plainSentence: '12 drop boxes per 100,000 active voters.', numerator: 12, denominator: 100_000, wilsonCI: null, zScore: 0.2, activeOnly: true },
   ];
   const measureHtml = render(<MeasureList measures={activeMeasures} showNumbers={false} typicalLabel="Typical" view={{ level: 'county', state: 'CA', year: 2024 }} />);
   assert.match(measureHtml, /per active registered voter/);
-  assert.match(measureHtml, /per 100,000 active voters/);
+  assert.match(measureHtml, /12\.0 per 100,000<[^>]*>active voters</);
   assert.doesNotMatch(measureHtml, /\$42\.00[\s\S]*of active registered voters/);
   const cmpHtml = render(
     <CompareTable
@@ -731,7 +731,7 @@ test('R1 HIGH-1..4 & MEDIUM-5..9 & LOW-13 regressions', async () => {
     />,
   );
   assert.match(cmpHtml, /per active registered voter/);
-  assert.match(cmpHtml, /per 100,000 active voters/);
+  assert.match(cmpHtml, /12\.0 per 100,000<\/span><[^>]*>active voters</);
   assert.doesNotMatch(cmpHtml, /of active registered voters/);
 
   // MEDIUM-5: KPI "Arrived too late" and chart bar share exact same denominator even when one eligible county omits `late`

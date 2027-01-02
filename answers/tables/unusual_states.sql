@@ -1,42 +1,12 @@
 -- Whole states whose number for a question is far from their own other surveys, for every registered voter.
 -- The rule for one office trusts what a whole state does at once. Most mistakes in the survey are a whole state's, so this one looks at the states.
-WITH office_voters AS (
-  -- The voters behind each office's numbers. North Dakota has no voter registration, so its ballots count instead.
-  -- They need a name of their own: next to `jurisdictions.voters`, DocSpec can't tell two columns `voters` apart.
-  SELECT t.eavs_row_id, t."Year", t."State_Abbr", t.regist_tot > 0 AS has_regist,
-         coalesce(j.voters, CASE WHEN t.regist_tot >= 0 THEN t.regist_tot END, CASE WHEN t.turnout_tot >= 0 THEN t.turnout_tot END) AS voters_or_ballots
-  FROM timeseries t JOIN jurisdictions j ON j.eavs_row_id = t.eavs_row_id
-), state_cells AS (
-  -- Every question, next to the voters of the office that answered it. `jurisdictions` leaves out each 0 that stands for no answer.
-  SELECT o.*, unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', j.$c)})) AS cell
-  FROM office_voters o JOIN jurisdictions j ON j.eavs_row_id = o.eavs_row_id
-  WHERE o.voters_or_ballots > 0
-  UNION ALL
-  SELECT o.*, unnest(make_array({each number in timeseries_details: named_struct('question', '$c', 'number', d.$c)}))
-  FROM office_voters o JOIN timeseries_details d ON d.eavs_row_id = o.eavs_row_id
-  WHERE o.voters_or_ballots > 0
-), state_sums AS (
-  SELECT cell['question'] AS question, c."State_Abbr", c."Year", sum(cell['number']) AS number, max(cell['number']) AS largest,
-         sum(cell['number']) / sum(c.voters_or_ballots) AS share, sum(c.voters_or_ballots) AS voters, max(whole.voters) AS state_voters,
-         bool_or(c.has_regist) IS TRUE AS has_regist
-  FROM state_cells c
-  JOIN (SELECT "State_Abbr", "Year", sum(voters_or_ballots) AS voters FROM office_voters WHERE voters_or_ballots > 0 GROUP BY "State_Abbr", "Year") whole
-    ON whole."State_Abbr" = c."State_Abbr" AND whole."Year" = c."Year"
-  LEFT JOIN (SELECT DISTINCT eavs_row_id, question FROM survey_inconsistent_numbers WHERE level = 'office') marked
-    ON marked.eavs_row_id = c.eavs_row_id AND marked.question = cell['question']
-  WHERE cell['number'] >= 0 AND marked.question IS NULL
-    -- What "other" kinds and the models of a machine stand for changes from one survey to the next. How people vote changes with the law.
-    AND NOT regexp_like(cell['question'], '_oth[0-9]*(_|$)|_count[123]$|^vrs_|^turnout_(ed|ev|mail|allmail)$')
-  GROUP BY cell['question'], c."State_Abbr", c."Year"
-  -- The rest says nothing about the state where the offices with a usable number have fewer than half of its voters.
-  HAVING 2 * sum(c.voters_or_ballots) >= max(whole.voters)
-), split_questions AS (
+WITH split_questions AS (
   -- The form of 2024 asks for two or three numbers where the older ones asked for one. Automatic registrations were part of those
   -- at the motor vehicle office, forms from polling places part of those in person, ballots by fax or online often stood under email,
   -- address updates were split into in-jurisdiction and cross-jurisdiction changes, and confirmation-notice updates were split from no-change.
   SELECT replace(replace(replace(regexp_replace(regexp_replace(question, '_(fax|online)_', '_email_'), '_(in|out)jurischng$', '_updt'), '_automatic', '_dmv'), '_polls', '_inpers'), 'confnotc_update', 'confnotc_nochange') AS question,
          "State_Abbr", "Year", sum(number) AS number
-  FROM state_sums
+  FROM state_question_sums
   WHERE regexp_like(question, '^(trans|retrn|count)_(fax|online)_|^reg(tot|new|dup|rej)_(automatic|polls)$|^reg_(in|out)jurischng$|^confnotc_update$')
   GROUP BY 1, "State_Abbr", "Year"
 ), state_neighbors AS (
@@ -48,7 +18,7 @@ WITH office_voters AS (
          coalesce(lead("Year") OVER surveys, lag("Year") OVER surveys) AS second_neighbor,
          coalesce(lead(share) OVER surveys, lag(share) OVER surveys) AS second_share,
          least(lag(share) OVER like_it, coalesce(lead(share) OVER like_it, lag(share, 2) OVER like_it)) AS share_of_same_kind
-  FROM state_sums
+  FROM state_question_sums
   WINDOW surveys AS (PARTITION BY question, "State_Abbr" ORDER BY "Year"), like_it AS (PARTITION BY question, "State_Abbr", "Year" % 4 ORDER BY "Year")
 ), state_compared AS (
   -- The surveys with a 0 say that a 0 isn't new, but not how much is usual.
@@ -60,9 +30,9 @@ WITH office_voters AS (
          min(nullif(CASE WHEN other."Year" % 4 = one."Year" % 4 THEN other.share END, 0)) AS same_kind_lowest,
          max(CASE WHEN other."Year" % 4 = one."Year" % 4 THEN other.share END) AS same_kind_highest,
          min(CASE WHEN other.number > 0 THEN other."Year" END) AS first_year, min(other.number) = 0 AS has_other_zeros
-  FROM state_sums one
-  JOIN state_sums other ON other.question = one.question AND other."State_Abbr" = one."State_Abbr" AND other."Year" <> one."Year"
-  WHERE one.question IN (SELECT question FROM state_sums GROUP BY question HAVING max(largest) > 5)
+  FROM state_question_sums one
+  JOIN state_question_sums other ON other.question = one.question AND other."State_Abbr" = one."State_Abbr" AND other."Year" <> one."Year"
+  WHERE one.question IN (SELECT question FROM state_question_sums GROUP BY question HAVING max(largest) > 5)
   GROUP BY one.question, one."State_Abbr", one."Year", one.number, one.share, one.voters, one.state_voters, one.has_regist
   HAVING sum(CASE WHEN other.number > 0 THEN 1 ELSE 0 END) >= 3
 ), mail_voters AS (

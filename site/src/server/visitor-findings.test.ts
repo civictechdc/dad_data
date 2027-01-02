@@ -285,7 +285,7 @@ test('the tribal land list says how small the land can be and which states have 
 
   const langKpi = page.kpis.find((k) => k.label === 'Named languages covered')!;
   const langPanel = page.panels.find((p) => p.id === 'languages')!;
-  const langMatch = langPanel.note!.match(/^(\d+) of the (\d+) named languages appear below.*The other (\d+) named languages?/);
+  const langMatch = langPanel.note!.match(/^(\d+) of the (\d+) named languages appear above.*The other (\d+) named languages?/);
   assert.ok(langMatch, `unexpected language note: ${langPanel.note}`);
   assert.equal(langMatch![2], langKpi.value);
   assert.equal(Number(langMatch![1]) + Number(langMatch![3]), Number(langKpi.value));

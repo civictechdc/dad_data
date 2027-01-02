@@ -47,8 +47,9 @@ export function standsOutIn(name: string, year: number, peers: string, measures:
   const inState = (m: StateMeasureCompare) => peers !== 'states' && isWithinState(m.key);
   if (out.length === 1) {
     const only = out[0]!;
+    const saysWhat = SAYS_WHAT.has(only.unit) || (only.value === 0 && Boolean(MEASURE_SPECS[only.key]?.none));
     return [
-      `In ${year}, ${name} was ${only.status} than most ${inState(only) ? WITHIN_STATE_PEERS : peers} on ${SAYS_WHAT.has(only.unit) ? 'one measure' : inSentence(only)}: ${sayWithTypical(only)}`,
+      `In ${year}, ${name} was ${only.status} than most ${inState(only) ? WITHIN_STATE_PEERS : peers} on ${saysWhat ? 'one measure' : inSentence(only)}: ${sayWithTypical(only)}`,
       caution,
     ].filter(Boolean).join(' ');
   }
