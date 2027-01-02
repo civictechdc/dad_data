@@ -430,8 +430,8 @@ test('M6, M9, M10, M12, T4, N3, N4: active-only propagation, mail_count share, v
     ericTimeline: [],
   });
   const mailSpec = questionPageSpec(akStore, 'mail')!;
-  assert.match(mailSpec.intro, /1 county that reported, plus Alaska's statewide report/);
-  assert.match(mailSpec.kpis[0]!.detail, /1 county that reported, plus Alaska's statewide report/);
+  assert.match(mailSpec.intro, /1 county with usable numbers, plus Alaska's statewide report/);
+  assert.match(mailSpec.kpis[0]!.detail, /1 county with usable numbers, plus Alaska's statewide report/);
 });
 
 test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, AboutPage, MethodPage, SD summary, mail table key', async () => {

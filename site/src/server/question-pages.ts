@@ -40,7 +40,7 @@ import { activeErrata } from './known-errors.js';
 import { MISSING_LABEL } from './missing.js';
 import { isEligibleMailReasonCounty } from './site-integrity.js';
 import { paperlessSeries } from './paperless.js';
-import type { RateKey } from './offices.js';
+import { surveyNumber, type Count, type RateKey } from './offices.js';
 import { loadCheckTests } from './sources.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { answeredShare, capitalize, countOf, countStates, fractionWords, joinWithLimit, perHundred, perHundredShort, yearSpan } from './narrative.js';
@@ -185,6 +185,20 @@ export interface PageSpec {
   caseLimit?: number;
 }
 
+/** From one part in a hundred on, the numbers we can't use make a national total visibly lower than the federal report's. */
+const WORTH_TELLING = 1.01;
+
+/**
+ * What all offices of the country reported together: every number as filed, also those we can't use, and with the territories.
+ * The federal report adds up the same numbers, so a reader who knows it sees why our total is lower. Empty where the two are close.
+ */
+function reportedTogether(store: CoreStore, year: number, count: Count, used: number | null, what = '', format: (n: number) => string = formatCompactNumber): { said: string; exact: string } {
+  const offices = [...store.statesByAbbr.keys()].flatMap((abbr) => store.officesByStateYear.get(`${year}:${abbr}`) ?? []);
+  const total = offices.reduce((sum, o) => sum + (surveyNumber(o, count) ?? 0), 0);
+  if (used === null || total <= used * WORTH_TELLING) return { said: '', exact: '' };
+  return { said: ` All offices together reported ${format(total)}${what}.`, exact: `; all offices as filed, with the territories: ${total.toLocaleString('en-US')}` };
+}
+
 /** The national totals each page starts from, over places that reported both numbers. */
 export function nationalTotals(store: CoreStore) {
   const yr = store.latestYear;
@@ -206,6 +220,7 @@ export function nationalTotals(store: CoreStore) {
   return {
     yr,
     counties,
+    together: (count: Count, used: number | null, what?: string, format?: (n: number) => string) => reportedTogether(store, yr, count, used, what, format),
     laws: forStates(store.lawPanelByStateYear),
     mail: national('mail_rejection_rate'),
     late: sumPairedRatio(
@@ -233,14 +248,15 @@ export function nationalTotals(store: CoreStore) {
 export type Totals = ReturnType<typeof nationalTotals>;
 
 /** The country's rejected provisional ballots, out of the ones that offices decided on (EAC Appendix D). */
-export function provisionalKpi({ yr, provisionalShare: { rate, numerator, denominator, coverage, offices } }: Totals): Kpis[number] {
+export function provisionalKpi({ yr, together, provisionalShare: { rate, numerator, denominator, coverage, offices } }: Totals): Kpis[number] {
+  const all = together('provisionalRejected', numerator, ' rejected');
   const [value, detail, counts] =
     rate !== null
       ? [formatCompactNumber(numerator), `Of ${formatCompactNumber(denominator)} provisional ballots that offices decided on`, formatCounts(numerator, denominator, 'percent')]
       : offices > 0
         ? [MISSING_LABEL.few_offices, 'Too few offices gave usable numbers of the provisional ballots that they decided on', `No number: ${countOf(offices, 'office')} with ${Math.round(coverage * 100)}% of voters gave usable ones`]
         : ['No usable number', 'No office gave usable numbers of the provisional ballots that it decided on', 'No number'];
-  return { label: 'Provisional ballots rejected', value, detail: `${detail}, ${yr}`, technical: `${counts} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ (E1b + E1c + E1d + E1e))` };
+  return { label: 'Provisional ballots rejected', value, detail: `${detail}${all.said && ', in the places with usable numbers'}, ${yr}${all.said && `.${all.said}`}`, technical: `${counts} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ (E1b + E1c + E1d + E1e))${all.exact}` };
 }
 
 /** A map with numbers for only a few states, or a within-state measure, says nothing about state-vs-state ranking. */
@@ -266,7 +282,7 @@ export function paperlessThenAndNow(store: Pick<CoreStore, 'statesByAbbr' | 'mar
 
 /** Formats national county coverage while explicitly naming statewide-reporting states like Alaska (N4). */
 function countiesCoverageText(matchedCount: number, statewideStates: readonly string[], store: CoreStore): string {
-  const base = `${countOf(matchedCount, 'county', 'counties')} that reported`;
+  const base = `${countOf(matchedCount, 'county', 'counties')} with usable numbers`;
   if (!statewideStates.length) return base;
   const names = statewideStates.map((abbr) => store.statesByAbbr.get(abbr)?.name ?? abbr);
   return names.length === 1
@@ -367,18 +383,19 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
   const withRule = (rule: (r: Record<string, any>) => boolean) => countStates(t.laws.filter(rule).map((r) => str(r.State_Abbr)));
 
   if (slug === 'mail') {
+    const [sentBack, rejected] = [t.together('mailReturned', t.mail.denominator), t.together('mailRejected', t.mail.numerator, ' rejected')];
     return [
       {
         label: 'Mail ballots sent back',
         value: formatCompactNumber(t.mail.denominator),
-        detail: `In ${countiesCoverageText(t.mail.matchedCount, t.mail.statewideStates, store)}, ${t.yr}`,
-        technical: `${n(t.mail.denominator)} returned (EAVS ${SURVEY_ITEM_YEAR} C1b, where C9a was also reported)`,
+        detail: `In ${countiesCoverageText(t.mail.matchedCount, t.mail.statewideStates, store)}, ${t.yr}${sentBack.said && `.${sentBack.said}`}`,
+        technical: `${n(t.mail.denominator)} returned (EAVS ${SURVEY_ITEM_YEAR} C1b, where C9a was also reported)${sentBack.exact}`,
       },
       {
         label: 'Mail ballots rejected',
         value: formatCompactNumber(t.mail.numerator),
-        detail: t.mail.rate !== null ? `${capitalize(perHundred(t.mail.rate))} sent back` : 'No usable number',
-        technical: `${n(t.mail.numerator)} rejected, ${t.mail.rate !== null ? (t.mail.rate * 100).toFixed(2) : 'n/a'}% (EAVS ${SURVEY_ITEM_YEAR} C9a ÷ C1b)`,
+        detail: t.mail.rate !== null ? `${capitalize(perHundred(t.mail.rate))} sent back${rejected.said && `, in the same places.${rejected.said}`}` : 'No usable number',
+        technical: `${n(t.mail.numerator)} rejected, ${t.mail.rate !== null ? (t.mail.rate * 100).toFixed(2) : 'n/a'}% (EAVS ${SURVEY_ITEM_YEAR} C9a ÷ C1b)${rejected.exact}`,
       },
       {
         label: 'Arrived too late',
@@ -401,12 +418,13 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       .filter((d) => d && d <= cutoff)
       .map((d) => Number(d.slice(0, 4)));
     const flagged = t.counties.filter((c) => c.excessPurgeFlag).length;
+    const removed = t.together('removed', t.removed.numerator);
     return [
       {
         label: 'People taken off the list',
         value: formatCompactNumber(t.removed.numerator),
-        detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters, in the places with usable numbers` : 'No usable number',
-        technical: `${formatCounts(t.removed.numerator, t.removed.denominator, 'percent')} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)`,
+        detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters, in the places with usable numbers${removed.said && `.${removed.said}`}` : 'No usable number',
+        technical: `${formatCounts(t.removed.numerator, t.removed.denominator, 'percent')} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)${removed.exact}`,
       },
       {
         label: 'Removed after no reply and no vote',

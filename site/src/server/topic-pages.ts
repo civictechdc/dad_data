@@ -413,12 +413,13 @@ async function newTopicSpec(
       const boxes = t.counties.reduce((sum, c) => sum + (c.dropboxes ?? 0), 0);
       const boxCounties = t.counties.filter((c) => (c.dropboxes ?? 0) > 0).length;
       const wait = getTypicalWait(store);
+      const places = t.together('pollingPlaces', total, '', n);
       const kpis: Kpis = [
         {
           label: 'Polling places open',
           value: n(total),
-          detail: `On Election Day ${t.yr}, in ${n(reported)} counties that reported`,
-          technical: `Sum of eavs_pollplace_ed_${t.yr}`,
+          detail: `On Election Day ${t.yr}, in ${n(reported)} counties with a usable number${places.said && `.${places.said}`}`,
+          technical: `Sum of eavs_pollplace_ed_${t.yr}${places.exact}`,
         },
         {
           label: 'Voters for each one',
@@ -466,6 +467,7 @@ async function newTopicSpec(
           for (const o of offices) cast += o.ballots ?? 0;
         }
       }
+      const ballots = t.together('ballots', cast);
       const prov = provisionalSentence(t).replace(/^In \d{4},\s+/, '');
       const provText = prov ? ` ${prov[0]!.toUpperCase()}${prov.slice(1)}` : '';
       return {
@@ -478,8 +480,8 @@ async function newTopicSpec(
           {
             label: 'Ballots cast',
             value: formatCompactNumber(cast),
-            detail: `In ${countStates(reporting)}, from the offices that gave a number we can use, ${t.yr}`,
-            technical: `${n(cast)} (EAVS ${SURVEY_ITEM_YEAR} F1a, without the numbers marked as inconsistent)`,
+            detail: `In ${countStates(reporting)}, from the offices with usable numbers, ${t.yr}${ballots.said && `.${ballots.said}`}`,
+            technical: `${n(cast)} (EAVS ${SURVEY_ITEM_YEAR} F1a, without the numbers marked as inconsistent)${ballots.exact}`,
           },
           {
             label: 'Typical turnout',

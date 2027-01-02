@@ -329,7 +329,10 @@ test('where some offices gave usable numbers and they are too few for the countr
   assert.match(tooFew.technical, /^No number: 7 offices with 70% of voters gave usable ones \(EAVS/);
   assert.match(card(1).detail, /^Too few offices/);
   assert.match(card(0).detail, /^No office gave/);
-  assert.deepEqual([card(8).value, card(8).detail], ['80', 'Of 800 provisional ballots that offices decided on, 2024']);
+  // A total that leaves numbers out says what all offices reported, which is what the federal report adds up.
+  assert.deepEqual([card(8).value, card(8).detail], ['80', 'Of 800 provisional ballots that offices decided on, in the places with usable numbers, 2024. All offices together reported 100 rejected.']);
+  assert.match(card(8).technical, /; all offices as filed, with the territories: 100$/);
+  assert.deepEqual([card(10).value, card(10).detail], ['100', 'Of 1,000 provisional ballots that offices decided on, 2024']);
   // Offices whose voters are unknown gave usable numbers too, though no share of voters shows it.
   assert.match(card(7, null).detail, /^Too few offices/);
 });
