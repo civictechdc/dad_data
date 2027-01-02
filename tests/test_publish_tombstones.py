@@ -57,11 +57,11 @@ def _write_registry(path: Path, entries: list[dict[str, str]], **overrides: obje
 
 def test_real_privacy_tombstones_registry_validates_and_includes_required_shas() -> None:
     tombstones = pt.load_tombstones(pt.TOMBSTONES_PATH)
-    assert len(tombstones) == 15
+    assert len(tombstones) == 17
     keys = [item.remote_key for item in tombstones]
     assert len(keys) == len(set(keys))
     sha_prefixes = {item.sha256[:8] for item in tombstones}
-    # All 6 named V4-10-B1 / V4-11-B1 object SHAs plus earlier funnel and external SHAs.
+    # All 6 named V4-10-B1 / V4-11-B1 object SHAs, earlier funnel/external SHAs, and 2 dd-9l5y CVR SHAs.
     required_prefixes = {
         "02766a59",
         "80433320",
@@ -78,6 +78,8 @@ def test_real_privacy_tombstones_registry_validates_and_includes_required_shas()
         "04b0f284",
         "0fc86e02",
         "88fe2823",
+        "06428b8f",
+        "90e9ec9d",
     }
     assert required_prefixes <= sha_prefixes
     assert all(item.remote_key.startswith("data/") for item in tombstones)

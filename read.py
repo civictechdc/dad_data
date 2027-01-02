@@ -12,8 +12,6 @@ from contextlib import contextmanager
 import csv
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-import fnmatch
-import gzip
 import hashlib
 from html.parser import HTMLParser
 import io
@@ -41,6 +39,13 @@ import pyarrow.parquet as pq
 import python_calamine
 
 from publish_gates import SURVEY_FILE_TABLE, survey_inputs_digest
+from read_archive import (
+    GZIP,
+    _is_ignored_zip_member,
+    _matching_zip_members,
+    files_inside,
+    unpacked,
+)
 from read_http import (
     _SITE_HOST_LOCKS,
     _SITE_RULES_CACHE,
@@ -71,13 +76,13 @@ PAGE = 50_000
 RETRY_WAITS = (5, 30, 120)  # seconds
 RETRY_JITTER_FRACTION = 0.25  # polite jitter up to +25%
 RETRY_AFTER_CAP = 120.0  # seconds
-GZIP = b"\x1f\x8b"
 INT64_MIN_FLOAT = -9223372036854775808.0  # -2**63 (exact in float64)
 INT64_MAX_EXCL_FLOAT = 9223372036854775808.0  # 2**63 (exact in float64; 2**63-1 rounds here)
 XML_FORBIDDEN = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 MIRROR_KEY_RE = re.compile(r"\Araw/dad_data_mirrors/([0-9a-f]{64})/[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 DEFAULT_RAW_R2_BUCKET = "dad-spicygov-raw"
 _REEXPORTS = (
+    GZIP,
     HTML_STUB,
     USER_AGENT,
     _SITE_HOST_LOCKS,
@@ -85,9 +90,13 @@ _REEXPORTS = (
     _SITE_RULES_LOCK,
     _check_request_robots,
     _clear_site_rules,
+    _is_ignored_zip_member,
     _is_s3_missing_robots,
+    _matching_zip_members,
     _tls_context,
+    files_inside,
     site_rules,
+    unpacked,
 )
 
 
@@ -336,50 +345,6 @@ def _copy_local_to_file(src: Path, dest: Path) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
-def unpacked(content: bytes | Path, read: dict) -> BinaryIO:
-    """The file, unzipped a piece at a time. Some are too big to hold unzipped."""
-    raw = content.open("rb") if isinstance(content, Path) else io.BytesIO(content)
-    head = raw.read(len(GZIP))
-    raw.seek(0)
-    file: BinaryIO = gzip.GzipFile(fileobj=raw) if head == GZIP else raw
-    return zipfile.ZipFile(file).open(read["member"]) if "member" in read else file
-
-
-def _is_ignored_zip_member(name: str) -> bool:
-    """True for directory entries, `__MACOSX/` trees, and macOS AppleDouble/Finder metadata."""
-    norm = name.replace("\\", "/")
-    parts = [part for part in norm.split("/") if part]
-    return (
-        not parts
-        or norm.endswith("/")
-        or any(part.upper() == "__MACOSX" for part in parts)
-        or parts[-1].startswith("._")
-        or parts[-1] == ".DS_Store"
-    )
-
-
-def _matching_zip_members(archive: zipfile.ZipFile, pattern: str) -> list[str]:
-    """Return sorted non-metadata archive members matching `pattern`, or fail closed."""
-    found = sorted(
-        name
-        for name in archive.namelist()
-        if not _is_ignored_zip_member(name) and fnmatch.fnmatchcase(name, pattern)
-    )
-    if not found:
-        raise ValueError(f"no file inside it is named {pattern}")
-    return found
-
-
-def files_inside(content: bytes | Path, read: dict) -> list[dict]:
-    """The settings for each file to read. A `*` in `member` can name many files inside a zip."""
-    if "*" not in read.get("member", ""):
-        return [read]
-    source = content.open("rb") if isinstance(content, Path) else io.BytesIO(content)
-    with source, zipfile.ZipFile(source) as archive:
-        found = _matching_zip_members(archive, read["member"])
-    return [{**read, "member": name} for name in found]
-
-
 def stacked(read: dict) -> list[str]:
     """The columns that hold the same thing for different days, months or the like."""
     return [name for names in read.get("stack", {}).values() for name in names]
@@ -414,14 +379,16 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
         newlines_in_values=True,
         invalid_row_handler=leave_out if "bad_rows" in read else None,
     )
-    header = pc.open_csv(unpacked(content, read), options, parse).schema.names
+    with unpacked(content, read) as stream:
+        header = pc.open_csv(stream, options, parse).schema.names
     bad.clear()
     refuse_private_file((places.get(name, name) for name in header), read)
     kept = list(places) or read.get("columns", header)
     convert = pc.ConvertOptions(
         column_types=dict.fromkeys(kept, pa.string()), include_columns=kept, null_values=[]
     )
-    table = pc.read_csv(unpacked(content, read), options, parse, convert)
+    with unpacked(content, read) as stream:
+        table = pc.read_csv(stream, options, parse, convert)
     return table.rename_columns(places) if places else table
 
 
@@ -433,8 +400,12 @@ def read_cast_votes(content: bytes, read: dict) -> pa.Table:
     contest that is not on a ballot is blank there. Where the publisher hides a vote, with a word
     listed in `missing`, `marks` is empty. Some systems write an overvote as no marks at all.
     """
-    lines = csv.reader(io.TextIOWrapper(unpacked(content, read), read.get("encoding", "utf-8-sig")))
-    _, contests, _, own = ([cell.strip('="') for cell in next(lines)] for _ in range(4))
+    with (
+        unpacked(content, read) as stream,
+        io.TextIOWrapper(stream, read.get("encoding", "utf-8-sig")) as text_stream,
+    ):
+        lines = csv.reader(text_stream)
+        _, contests, _, own = ([cell.strip('="') for cell in next(lines)] for _ in range(4))
     refuse_private_file([*contests, *own], read)
     by = read.get("columns", [])
     choices: dict[str, list[int]] = {}
@@ -443,33 +414,34 @@ def read_cast_votes(content: bytes, read: dict) -> pa.Table:
             choices.setdefault(contest, []).append(i)
     names = [str(i) for i in range(len(contests))]
     kept = [own.index(name) for name in by] + [i for places in choices.values() for i in places]
-    ballots = pc.open_csv(
-        unpacked(content, read),
-        pc.ReadOptions(column_names=names, skip_rows=4, block_size=1 << 24),
-        convert_options=pc.ConvertOptions(
-            column_types=dict.fromkeys(names, pa.string()),
-            include_columns=[names[i] for i in kept],
-        ),
-    )
     hidden = pa.array(read.get("missing", []), pa.string())
     keys, counts = [*by, "contest", "marks"], []
-    for batch in ballots:
-        cells = {name: pac.utf8_trim(batch[name], '="') for name in batch.schema.names}
-        cells = {n: pac.if_else(pac.is_in(c, hidden), None, c) for n, c in cells.items()}
-        for contest, places in choices.items():
-            marked = pac.binary_join_element_wise(*(cells[names[i]] for i in places), "")
-            if not pac.all(pac.match_substring_regex(marked, "^[01]*$")).as_py():
-                raise ValueError(f"{contest} has a mark that is not 0 or 1")
-            table = pa.table(
-                {name: cells[names[own.index(name)]] for name in by}
-                | {"marks": pac.count_substring(marked, "1")}
-            )
-            table = (
-                table.filter(pac.fill_null(pac.not_equal(marked, ""), True))
-                .group_by([*by, "marks"])
-                .aggregate([([], "count_all")])
-            )
-            counts.append(table.append_column("contest", pa.repeat(contest, len(table))))
+    with unpacked(content, read) as stream:
+        ballots = pc.open_csv(
+            stream,
+            pc.ReadOptions(column_names=names, skip_rows=4, block_size=1 << 24),
+            convert_options=pc.ConvertOptions(
+                column_types=dict.fromkeys(names, pa.string()),
+                include_columns=[names[i] for i in kept],
+            ),
+        )
+        for batch in ballots:
+            cells = {name: pac.utf8_trim(batch[name], '="') for name in batch.schema.names}
+            cells = {n: pac.if_else(pac.is_in(c, hidden), None, c) for n, c in cells.items()}
+            for contest, places in choices.items():
+                marked = pac.binary_join_element_wise(*(cells[names[i]] for i in places), "")
+                if not pac.all(pac.match_substring_regex(marked, "^[01]*$")).as_py():
+                    raise ValueError(f"{contest} has a mark that is not 0 or 1")
+                table = pa.table(
+                    {name: cells[names[own.index(name)]] for name in by}
+                    | {"marks": pac.count_substring(marked, "1")}
+                )
+                table = (
+                    table.filter(pac.fill_null(pac.not_equal(marked, ""), True))
+                    .group_by([*by, "marks"])
+                    .aggregate([([], "count_all")])
+                )
+                counts.append(table.append_column("contest", pa.repeat(contest, len(table))))
     total = pa.concat_tables(counts).group_by(keys).aggregate([("count_all", "sum")])
     total = total.rename_columns([*keys, "ballots"])
     return total.cast(pa.schema([(name, pa.string()) for name in total.column_names]))
@@ -481,23 +453,27 @@ def read_cast_choices(content: bytes, read: dict) -> pa.Table:
     A contest has a column for each vote it allows, and only the first has its name. A cell holds a
     choice, `undervote` or `overvote`. An overvoted contest counts one mark more than it allows.
     """
-    lines = csv.reader(io.TextIOWrapper(unpacked(content, read), read.get("encoding", "utf-8-sig")))
-    header = next(lines)
-    refuse_private_file(header, read)
-    first = header.index("Ballot Style") + 1
-    starts = [i for i in range(first, len(header)) if header[i]]
-    contests = [
-        (f"{header[start]} (Vote For={end - start})", start, end)
-        for start, end in itertools.pairwise([*starts, len(header)])
-    ]
-    counts: Counter[tuple[str, int]] = Counter()
-    for ballot in lines:
-        for contest, start, end in contests:
-            votes = [cell for cell in ballot[start:end] if cell]
-            if "overvote" in votes:
-                counts[contest, end - start + 1] += 1
-            elif votes:
-                counts[contest, sum(vote != "undervote" for vote in votes)] += 1
+    with (
+        unpacked(content, read) as stream,
+        io.TextIOWrapper(stream, read.get("encoding", "utf-8-sig")) as text_stream,
+    ):
+        lines = csv.reader(text_stream)
+        header = next(lines)
+        refuse_private_file(header, read)
+        first = header.index("Ballot Style") + 1
+        starts = [i for i in range(first, len(header)) if header[i]]
+        contests = [
+            (f"{header[start]} (Vote For={end - start})", start, end)
+            for start, end in itertools.pairwise([*starts, len(header)])
+        ]
+        counts: Counter[tuple[str, int]] = Counter()
+        for ballot in lines:
+            for contest, start, end in contests:
+                votes = [cell for cell in ballot[start:end] if cell]
+                if "overvote" in votes:
+                    counts[contest, end - start + 1] += 1
+                elif votes:
+                    counts[contest, sum(vote != "undervote" for vote in votes)] += 1
     rows = [(contest, str(marks), str(ballots)) for (contest, marks), ballots in counts.items()]
     return pa.table(
         dict(zip(["contest", "marks", "ballots"], zip(*rows, strict=True), strict=True))
@@ -561,12 +537,13 @@ def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
 def read_fixed(content: bytes, read: dict) -> pa.Table:
     """A file with no separators. `columns` gives each column's first and last position in a line."""
     refuse_private_file(read["columns"], read)
-    lines = pc.read_csv(
-        unpacked(content, read),
-        pc.ReadOptions(encoding=read.get("encoding", "utf8"), column_names=["line"]),
-        pc.ParseOptions(delimiter="\x01", quote_char=False),
-        pc.ConvertOptions(column_types={"line": pa.string()}, null_values=[]),
-    )["line"]
+    with unpacked(content, read) as stream:
+        lines = pc.read_csv(
+            stream,
+            pc.ReadOptions(encoding=read.get("encoding", "utf8"), column_names=["line"]),
+            pc.ParseOptions(delimiter="\x01", quote_char=False),
+            pc.ConvertOptions(column_types={"line": pa.string()}, null_values=[]),
+        )["line"]
     return pa.table(
         {
             name: pac.utf8_slice_codeunits(lines, first - 1, last)

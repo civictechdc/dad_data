@@ -13,7 +13,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
 import { handleApi } from '../server/api-routes.js';
-import { SHOW_LIVE_WAIT_TIMES } from '../server/topics.js';
+import { SHOW_LIVE_WAIT_TIMES, TOPICS } from '../server/topics.js';
 import { SITE_PAGES } from '../site-pages.js';
 import type { HomeSummaryResponse, StateDetailResponse, DataLibraryResponse, DistrictSummary, TopicDetailResponse } from '../server/types.js';
 import { townPath } from '../places.js';
@@ -93,6 +93,8 @@ interface Page {
   title: string;
   description?: string;
   notes?: string;
+  /** The address of the answer that the page opens with. */
+  opensWith?: string;
 }
 
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -133,6 +135,25 @@ function pageHtml(shell: string, page: Page, address: string): string {
   return html;
 }
 
+/** The pages of `SITE_PAGES` that open with one answer. */
+const OPENS_WITH: Record<string, string | undefined> = { '/findings': '/api/findings', '/data': '/api/data', '/how-we-know': '/api/method' };
+
+/** A larger answer would hold up the script on a slow connection. */
+const MAX_EARLY_BYTES = 500_000;
+
+/** Lets the browser fetch the page's own answer beside the script, instead of only once the script asks for it. */
+async function fetchEarly(html: string, { opensWith }: Page): Promise<string> {
+  if (!opensWith) return html;
+  const { pathname, searchParams } = new URL(opensWith, 'http://localhost');
+  const saved = savedAnswer(pathname, searchParams);
+  if (!saved) throw new Error(`Preload route "${opensWith}" has no saved static answer`);
+  if ((await fs.stat(path.join(OUT, saved.file))).size > MAX_EARLY_BYTES) return html;
+  return html.replace(
+    '</head>',
+    () => `  <link rel="preload" as="fetch" href="${escapeHtml(saved.file)}" crossorigin fetchpriority="low" />\n  </head>`,
+  );
+}
+
 async function saveAnswers(): Promise<Page[]> {
   const pages: Page[] = [];
   const home = await save<HomeSummaryResponse>('/api/ddk/summary');
@@ -147,34 +168,40 @@ async function saveAnswers(): Promise<Page[]> {
   await save('/api/wait-times');
   await save('/api/background/president');
   pages.push(
-    { path: '/', title: '' },
-    ...SITE_PAGES.map(({ path, title, description }) => ({ path, title, ...(description && { description }) })),
+    { path: '/', title: '', opensWith: '/api/ddk/summary' },
+    ...SITE_PAGES.map(({ path, title, description }) => ({ path, title, ...(description && { description }), opensWith: OPENS_WITH[path] })),
     { path: '/search', title: 'Search' },
   );
 
   for (const f of home.findings) {
     await save(`/api/findings/${f.id}`);
-    pages.push({ path: `/findings/${f.id}`, title: f.title, description: f.plainSentence });
+    pages.push({ path: `/findings/${f.id}`, title: f.title, description: f.plainSentence, opensWith: `/api/findings/${f.id}` });
   }
   for (const t of home.topics) {
     await save(`/api/findings?topic=${t.slug}`);
     const detail = await save<Pick<TopicDetailResponse, 'plainIntro' | 'notListed'>>(`/api/topics/${t.slug}`);
-    pages.push({ path: `/topics/${t.slug}`, title: t.title, description: detail.plainIntro });
+    pages.push({ path: `/topics/${t.slug}`, title: t.title, description: detail.plainIntro, opensWith: `/api/topics/${t.slug}` });
     // Looked into, but the checks disagree. The topic links to it, so it needs a page too.
     for (const f of detail.notListed) {
       await save(`/api/findings/${f.id}`);
-      pages.push({ path: `/findings/${f.id}`, title: f.title, description: f.plainSentence });
+      pages.push({ path: `/findings/${f.id}`, title: f.title, description: f.plainSentence, opensWith: `/api/findings/${f.id}` });
     }
   }
   for (const q of home.questions) {
     await save(`/api/questions/${q.slug}`);
-    pages.push({ path: `/questions/${q.slug}`, title: q.title, description: q.shortDesc });
+    const lead = TOPICS.find((t) => t.leadQuestion === q.slug);
+    pages.push({
+      path: `/questions/${q.slug}`,
+      title: q.title,
+      description: q.shortDesc,
+      opensWith: lead ? `/api/topics/${lead.slug}` : `/api/questions/${q.slug}`,
+    });
   }
 
   const library = await save<DataLibraryResponse>('/api/data');
   for (const t of library.tables) {
     await save(`/api/data/${t.alias}`);
-    pages.push({ path: `/data/${t.alias}`, title: t.name, description: t.description.slice(0, 200) });
+    pages.push({ path: `/data/${t.alias}`, title: t.name, description: t.description.slice(0, 200), opensWith: `/api/data/${t.alias}` });
   }
 
   // Every year and measure of the national map, and the first view of each measure in Explore.
@@ -217,7 +244,7 @@ async function saveAnswers(): Promise<Page[]> {
     const place = `${d.stateAbbr.toLowerCase()}/${d.code}`;
     const address = `/api/places/district/${place}`;
     districtPages.set(address, (await save<{ year: number }>(address)).year);
-    pages.push({ path: `/places/${place.replace('/', '/districts/')}`, title: d.name });
+    pages.push({ path: `/places/${place.replace('/', '/districts/')}`, title: d.name, opensWith: address });
   }
   await savePastYears(districtPages, map.availableYears);
   // One small file for each first three digits, so looking up a ZIP code downloads only its neighbors.
@@ -236,14 +263,15 @@ async function saveAnswers(): Promise<Page[]> {
     };
     const state = await savePlace<StateDetailResponse>(`/api/places/state/${abbr}`);
     await save(`/api/places/state/${abbr}/vcus`);
-    pages.push({ path: `/places/${abbr}`, title: state.stateName, description: state.summarySentence, notes: placeNotes(state) });
+    pages.push({ path: `/places/${abbr}`, title: state.stateName, description: state.summarySentence, notes: placeNotes(state), opensWith: `/api/places/state/${abbr}` });
     for (const c of state.countyGrid) {
       const county = await savePlace<PlaceNotes & { summarySentence: string }>(`/api/places/county/${c.fips}`);
-      pages.push({ path: `/places/${abbr}/${c.fips}`, title: `${c.countyName}, ${stateAbbr}`, description: county.summarySentence, notes: placeNotes(county) });
+      pages.push({ path: `/places/${abbr}/${c.fips}`, title: `${c.countyName}, ${stateAbbr}`, description: county.summarySentence, notes: placeNotes(county), opensWith: `/api/places/county/${c.fips}` });
     }
     for (const t of (index.vcus ?? []).filter((v) => v.stateAbbr === stateAbbr)) {
-      const town = await savePlace<PlaceNotes & { summarySentence: string }>(`/api/places/town/${t.geoId}`);
-      pages.push({ path: townPath(t.stateAbbr, t.geoId), title: `${t.name}, ${t.stateAbbr}`, description: town.summarySentence, notes: placeNotes(town) });
+      const address = `/api/places/town/${encodeURIComponent(t.geoId)}`;
+      const town = await savePlace<PlaceNotes & { summarySentence: string }>(address);
+      pages.push({ path: townPath(t.stateAbbr, t.geoId), title: `${t.name}, ${t.stateAbbr}`, description: town.summarySentence, notes: placeNotes(town), opensWith: address });
     }
     await savePastYears(opensWith, map.availableYears);
   }
@@ -275,7 +303,7 @@ async function savePages(pages: Page[]): Promise<void> {
   for (const page of pages) {
     // A page with others under it needs its own folder. The rest are single files.
     const file = page.path === '/' ? '/index.html' : parents.has(page.path) ? `${page.path}/index.html` : `${page.path}.html`;
-    await write(file, pageHtml(shell, page, addressOf(page)));
+    await write(file, await fetchEarly(pageHtml(shell, page, addressOf(page)), page));
   }
   // The host sends this for any other address. The site then finds the page, or says there isn't one.
   await write('/404.html', shell);

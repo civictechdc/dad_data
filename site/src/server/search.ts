@@ -3,7 +3,7 @@
 
 import { expandSearchQuery } from './analytics.js';
 import { checksWords } from '../checks-words.js';
-import { MEASURE_SPECS } from './core-store.js';
+import { MEASURE_SPECS } from './measure-specs.js';
 import { formatVcuAdminGrain, STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR, townPath } from '../places.js';
 import { asksAboutOwnVote, matchWords, rankByWords, readWords, splitPlace, textOf, type Ranked } from './search-words.js';
 import { ELECTION_OFFICE_LINK, LAYER_LABELS, safeQuestionPath, safeTopicOfQuestion, type LayerKey } from './topics.js';
@@ -177,8 +177,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
   const split = query && !parsedDistrict ? placeAndSubject(index, query) : null;
   const subject = split?.rest ?? query;
   const words = readWords(subject);
-  const jargonQuery = subject.replace(/_/g, ' ');
-  const { jargon: rawJargon } = expandSearchQuery(jargonQuery);
+  const { jargon: rawJargon } = expandSearchQuery(subject);
   const subjectLower = subject.replace(/[\u2018\u2019]/g, "'").toLowerCase();
   const subjectNorm = normalizeExact(subject);
   // The words that places are matched with. Without a subject beside it, that is the whole search.

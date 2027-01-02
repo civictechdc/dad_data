@@ -394,6 +394,65 @@ test('real upstream_errata.csv rows match expected measures without over-flaggin
     );
   }
 
+  const mailCureRows = errata.filter((r) => /\bmail_cure_/i.test(r.affected_columns ?? ''));
+  assert.ok(mailCureRows.length >= 13, `expected >=13 mail_cure_* rows, got ${mailCureRows.length}`);
+  for (const row of mailCureRows) {
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'mail_rejection_rate' }),
+      true,
+      row.erratum_id,
+    );
+  }
+
+  const turnoutUocavaOnlyRows = errata.filter((r) => (r.affected_columns ?? '').trim() === 'turnout_uocava');
+  assert.ok(
+    turnoutUocavaOnlyRows.length >= 105,
+    `expected >=105 turnout_uocava-only rows, got ${turnoutUocavaOnlyRows.length}`,
+  );
+  for (const row of turnoutUocavaOnlyRows) {
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'uocava_rejection_rate' }),
+      true,
+      `${row.erratum_id} -> uocava_rejection_rate`,
+    );
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'uocava_return_rate' }),
+      true,
+      `${row.erratum_id} -> uocava_return_rate`,
+    );
+  }
+
+  const fwabRejRows = errata.filter((r) => /\bfwab_rej_/i.test(r.affected_columns ?? ''));
+  assert.ok(fwabRejRows.length >= 35, `expected >=35 fwab_rej_* rows, got ${fwabRejRows.length}`);
+  for (const row of fwabRejRows) {
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'uocava_rejection_rate' }),
+      true,
+      `${row.erratum_id} -> uocava_rejection_rate`,
+    );
+    const hasReturnCol = /\b(?:uocava\b|trans_|retrn_|fwab_(?:rec_|count_))/i.test(row.affected_columns ?? '');
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'uocava_return_rate' }),
+      hasReturnCol,
+      `${row.erratum_id} -> uocava_return_rate`,
+    );
+  }
+
+  const fwabRecOrCountRows = errata.filter((r) => /\bfwab_(?:rec_|count_)/i.test(r.affected_columns ?? ''));
+  assert.ok(fwabRecOrCountRows.length >= 60, `expected >=60 fwab_rec/count rows, got ${fwabRecOrCountRows.length}`);
+  for (const row of fwabRecOrCountRows) {
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'uocava_rejection_rate' }),
+      true,
+      `${row.erratum_id} -> uocava_rejection_rate`,
+    );
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'uocava_return_rate' }),
+      true,
+      `${row.erratum_id} -> uocava_return_rate`,
+    );
+  }
+
   const medslRows = errata.filter((r) => (r.affected_columns ?? '').includes('residual_vote_'));
   assert.equal(medslRows.length, 2);
   for (const row of medslRows) {

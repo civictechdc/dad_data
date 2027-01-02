@@ -237,6 +237,60 @@ test('expandSearchQuery translates election administration jargon to plain topic
   assert.equal(dre.jargon?.questionSlug, 'equipment');
 });
 
+test('expandSearchQuery normalizes underscores without partial-word or Ada_County false positives', () => {
+  const expected: Array<[string, string | null, string | undefined]> = [
+    ['fpca_tot', 'uocava', undefined],
+    ['fwab_count_tot', 'uocava', undefined],
+    ['fwab_rej_tot', 'uocava', undefined],
+    ['mail_cure_tot', 'mail', undefined],
+    ['mail_cure_rej', 'mail', undefined],
+    ['prov_rej_tot', 'provisional', undefined],
+    ['bmd_count1', 'equipment', undefined],
+    ['epb_count1', 'equipment', undefined],
+    ['scanner_count1', 'equipment', undefined],
+    ['has_paperless_dre_2024', 'equipment', undefined],
+    ['is_purcell_citation', null, 'laws'],
+    ['AL_2024_UOCAVA_MAIL_DUPLICATION', 'uocava', undefined],
+    ['KS_2020_TREGO_A12E_EXCEEDS_REMOV', 'removals', undefined],
+    ['value_-99', 'missing', undefined],
+    ['value__-88', 'missing', undefined],
+    // Whole underscore-delimited word token behaves identically to space-delimited "cure not a match".
+    ['cure_not_a_match', 'mail', undefined],
+  ];
+  for (const [query, qSlug, tSlug] of expected) {
+    const res = expandSearchQuery(query);
+    assert.ok(res.jargon, `${query} should match jargon`);
+    assert.equal(res.jargon.questionSlug, qSlug, `${query} questionSlug`);
+    assert.equal(res.jargon.topicSlug, tSlug, `${query} topicSlug`);
+  }
+  assert.deepEqual(
+    expandSearchQuery('fpca_tot').tokens,
+    ['fpca', 'tot', 'uocava', 'overseas', 'military'],
+  );
+
+  // Place guards, unrelated underscore columns, hyphenated sentinels, and partial words stay null.
+  for (const nonMatch of [
+    'Ada_County',
+    'Ada_County_ID',
+    'ada_id',
+    'ada__idaho',
+    'ada_township',
+    'total_votes',
+    'cureall_total',
+    'procure_rate',
+    'accuracy_score',
+    'providence_ri',
+    'dresden_oh',
+    'foo-99',
+    'qux-88',
+    'foo_99',
+    'qux_88',
+  ]) {
+    const res = expandSearchQuery(nonMatch);
+    assert.equal(res.jargon, null, `${nonMatch} must not match jargon`);
+  }
+});
+
 test('toCsv escapes quotes, commas, and neutralizes formula injection', () => {
   const csv = toCsv(['County', 'Rate', 'Note'], [
     ['Cook, IL', 0.02, '=SUM(A1:A2)'],
