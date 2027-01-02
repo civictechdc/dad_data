@@ -14,6 +14,7 @@ import { toCardSummary } from './views.js';
 export async function buildSearchIndex(
   store: CoreStore,
   loadDistricts: (store: CoreStore) => Promise<DistrictSummary[]> = allDistricts,
+  loadAnswers: (store: CoreStore) => Promise<NonNullable<SearchIndex['answers']>> = async () => [],
 ): Promise<SearchIndex> {
   const latestVcuByGeoId = new Map<string, VcuJurisdictionRow>();
   for (const v of store.vcuRows) {
@@ -72,6 +73,7 @@ export async function buildSearchIndex(
     vcus,
     districts,
     topics,
+    answers: await loadAnswers(store),
     findings: store.findings.map((f) => ({
       card: toCardSummary(f),
       text: `${f.title} ${f.subtitle} ${f.placeName} ${f.questionTitle}`,

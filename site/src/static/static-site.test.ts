@@ -123,6 +123,10 @@ test('Every place, topic, finding and table has a page and an answer', () => {
     [`${d.path}.html`, `/api/places/district/${d.stateAbbr.toLowerCase()}/${d.code}.json`].forEach(has);
   }
   assert.ok(Array.isArray(idx.topics) && idx.topics.length === 9, 'search index must include all 9 topics');
+  const headings = new Set(idx.answers.map((a: any) => `${a.to} ${a.title}`));
+  for (const t of idx.topics) {
+    for (const p of read(`/api/topics/${t.slug}.json`).panels) assert.ok(headings.has(`${t.path}#panel-${p.id}-heading ${p.heading}`), `search must know "${p.heading}"`);
+  }
   for (const t of idx.topics) {
     [`${t.path}.html`, `/api/topics/${t.slug}.json`].forEach(has);
   }

@@ -268,6 +268,32 @@ test('Search prioritizes election acronym jargon (DRE) over partial county subst
   assert.equal(sr.bestMatch.to, '/topics/machines', `expected /topics/machines, got ${sr.bestMatch.to}`);
 });
 
+test('Everyday searches find something, and the first result is about it', async () => {
+  const cases: Array<[string, RegExp]> = [
+    ['2026 turnout', /^\/topics\/votes/],
+    ['wait times georgia', /^\/places\/ga$/],
+    ['how long are the lines', /^\/topics\/polling-places/],
+    ['why are mail ballots rejected', /^\/topics\/mail-voting/],
+    ['voter id', /^\/places#states$/],
+    ['texas voter id', /^\/places\/tx#rules-heading$/],
+    ['paper ballots', /^\/topics\/machines/],
+    ['audits', /^\/topics\/machines/],
+    ['election results', /^\/topics\/votes#results-heading$/],
+    ['cost of elections', /^\/topics\/money/],
+    ['lawsuits', /^\/topics\/laws/],
+    ['black voters', /^\/topics\/equal-access/],
+    ['los angeles wait times', /^\/places\/ca\/06037$/],
+    ['philadelphia mail ballots', /^\/places\/pa\/42101$/],
+    ['download data', /^\/data$/],
+    ['contact', /^\/about$/],
+  ];
+  for (const [query, to] of cases) assert.match((await searchAll(query)).bestMatch?.to ?? 'nothing', to, query);
+
+  const rules = (await searchAll('texas drop boxes')).bestMatch;
+  const texas = (await getStateDetail('TX'))!.rules.find((r) => r.label === 'Drop boxes')!;
+  assert.ok(rules!.subtitle.includes(texas.value), `"${rules!.subtitle}" should give the page's "${texas.value}"`);
+});
+
 test('Alaska state overview surfaces all 30 boroughs instead of 0 counties and empty grid', async () => {
   const states = await getAllStatesSummary(2024);
   const akRow = states.states.find((s) => s.stateAbbr === 'AK');

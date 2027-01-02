@@ -51,10 +51,7 @@ export const PLACE_LIMITS = {
 
 export const KIND_LABEL = { place: 'One place stands out', pattern: 'Seen across states' } as const;
 
-export const ELECTION_OFFICE_LINK = {
-  label: 'Find your election office',
-  href: 'https://www.usa.gov/state-election-office',
-};
+export { ELECTION_OFFICE_LINK } from './topics.js';
 
 /** The page a finding belongs to: one of the older question pages, or a topic. */
 export function pageOf(slug: string): { slug: string; title: string; shortDesc: string; path: string; topic: TopicMeta } {

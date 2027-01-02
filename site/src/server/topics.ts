@@ -27,6 +27,17 @@ export interface TopicMeta {
 export const SHOW_ELECTION_RESULTS = true;
 /** The one topic that shows election results, as background. */
 export const ELECTION_RESULTS_TOPIC = 'votes';
+/** Where readers can ask about their own vote or an office's numbers. */
+export const ELECTION_OFFICE_LINK = {
+  label: 'Find your election office',
+  href: 'https://www.usa.gov/state-election-office',
+};
+/** What the box with those results says, on the page and in search. */
+export const ELECTION_RESULTS_BOX = {
+  title: 'How did people vote for president?',
+  text: 'This site is about how elections are run, not who won. Results are here to help you read the other numbers. We never use them to pick or rank a finding.',
+  names: ['election results', 'presidential results', 'who won', 'winner', 'Democrat', 'Republican'],
+};
 /** Set to true during an election cycle to surface live wait-time links across navigation and pages. The /wait-times route and API remain intact for direct inspection and pre-election testing. */
 export const SHOW_LIVE_WAIT_TIMES = false;
 

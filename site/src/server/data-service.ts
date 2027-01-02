@@ -118,6 +118,7 @@ import { buildWaitTimesPayload } from './wait-times.js';
 import { POLL_SHOCK_OPTIONAL_COLUMNS, pollingPlaceDropUnknown, precinctNote } from './polling-places.js';
 import { behindEstimate, GAP_MARGIN_COLUMNS, TURNOUT_GAP_COLUMNS, turnoutGaps } from './survey-estimates.js';
 import { COUNTY_MEASURE_KEYS, countyMeasureSource, countyPressKitFields } from './county-press-kit.js';
+import { loadSearchAnswers } from './search-answers.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
@@ -2588,8 +2589,14 @@ export async function getMethodPayload() {
   };
 }
 
+/** Building it opens every topic page, so each store's index is built once. */
+const searchIndexes = new WeakMap<CoreStore, Promise<SearchIndex>>();
 export async function getSearchIndex(): Promise<SearchIndex> {
-  return buildSearchIndex(await getCoreStore());
+  const store = await getCoreStore();
+  const index = searchIndexes.get(store) ?? buildSearchIndex(store, allDistricts, loadSearchAnswers);
+  searchIndexes.set(store, index);
+  index.catch(() => searchIndexes.delete(store));
+  return index;
 }
 
 export async function searchAll(rawQuery: string): Promise<SearchResponse> {
