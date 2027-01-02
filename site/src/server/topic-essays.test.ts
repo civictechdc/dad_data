@@ -23,6 +23,7 @@ import {
   buildTopicVoterRollEssayInput,
 } from './topic-essays.js';
 import { buildVendorLedger } from './county-press-kit.js';
+import { indexRepeats } from './repeat-ballots.js';
 import { MailEssayAct1 } from '../client/components/MailVoterRollEssay.js';
 import { VendorLedger } from '../client/components/CountyPressKit.js';
 import type { MoneyTables } from './topic-panels.js';
@@ -705,14 +706,14 @@ test('Mail receipts use the election rules and county counts, distinguish missin
     dimStates: [{ State_Abbr: 'NC', state_full: 'North Carolina' }, { State_Abbr: 'FL', state_full: 'Florida' }],
     timeseries: [
       { eavs_row_id: '2024|NC|3718300000|WAKE COUNTY|1', Year: 2024, State_Abbr: 'NC', FIPSCode: '3718300000', county_fips: '37183', Jurisdiction_Name: 'WAKE COUNTY', regist_tot: 10_000, turnout_tot: 5000, mail_ret: 1000, mail_count: 980, mail_rej_tot: 20 },
-      { eavs_row_id: '2024|FL|1201100000|BROWARD COUNTY|1', Year: 2024, State_Abbr: 'FL', FIPSCode: '1201100000', county_fips: '12011', Jurisdiction_Name: 'BROWARD COUNTY', regist_tot: 20_000, turnout_tot: 10_000, mail_ret: 2000, mail_count: 1980, mail_rej_tot: 20 },
+      { eavs_row_id: '2024|FL|1201100000|BROWARD COUNTY|1', Year: 2024, State_Abbr: 'FL', FIPSCode: '1201100000', county_fips: '12011', Jurisdiction_Name: 'BROWARD COUNTY', regist_tot: 20_000, turnout_tot: 10_000, mail_ret: 4000, mail_count: 3960, mail_rej_tot: 40 },
     ],
     mart2: [
       { Year: 2024, State_Abbr: 'NC', county_fips_2022: '37183', eavs_mail_ret: 1000, eavs_mail_rej_tot: 20,
         eavs_mail_rej_late: 12, eavs_mail_rej_nomatchsign: 5, eavs_mail_rej_novotersign: 3,
         eavs_mail_rejection_rate: 0.02, eavs_mail_cure_tot: 60, eavs_mail_cure_count: 45 },
-      { Year: 2024, State_Abbr: 'FL', county_fips_2022: '12011', eavs_mail_ret: 2000, eavs_mail_rej_tot: 20,
-        eavs_mail_rej_late: -88, eavs_mail_rej_nomatchsign: 0, eavs_mail_rej_novotersign: 1,
+      { Year: 2024, State_Abbr: 'FL', county_fips_2022: '12011', eavs_mail_ret: 4000, eavs_mail_rej_tot: 40,
+        eavs_mail_rej_late: -88, eavs_mail_rej_nomatchsign: 0, eavs_mail_rej_novotersign: 2,
         eavs_mail_rejection_rate: 0.01, eavs_mail_cure_tot: 300, eavs_mail_cure_count: null },
     ],
     mart4: [{ Year: 2024, State_Abbr: 'FL', county_fips_2022: '12011', eavs_dropbox_tot: 0 }],
@@ -748,9 +749,14 @@ test('Mail receipts use the election rules and county counts, distinguish missin
   assert.equal(data.nationalNoCureSummary?.missingSignatureRatio, 6);
   assert.equal(data.nationalNoCureSummary?.offeredCures, 60);
   assert.equal(data.nationalNoCureSummary?.uncuredShare, 0.25);
+  // Half of Broward's rejected ballots came from voters who already had another ballot accepted (>= MIN_REPEATS).
+  const repeats = indexRepeats([{ eavs_row_id: '2024|FL|1201100000|BROWARD COUNTY|1', mail_rej_othcounted: 20 }]);
+  const fairer = buildAct1MailEssay((await buildTopicMailEssayInput(store, loader, async () => [], async () => repeats))!);
+  assert.match(fairer.leadInsight, /they rejected 1\.0\. Some of these ballots came from voters who already had another ballot accepted\. Without the ones that offices reported, it was 2\.0 and 0\.5\.$/);
+  assert.doesNotMatch(buildAct1MailEssay(data).leadInsight, /another ballot/, 'nothing to say where nobody reported them');
   const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
     React.createElement(MailEssayAct1, { input: data, initialZipQuery: 'Wake County' })));
-  assert.match(html, /data-lead-insight="mail-essay-act1"[^>]*>[^<]*offices rejected [\d.]+ of every 100 returned mail ballots in the \d+ states without a rule[^<]*they rejected [\d.]+\. [^<]*Oklahoma, South Carolina and Alaska[^<]*<\/p>/);
+  assert.match(html, /data-lead-insight="mail-essay-act1"[^>]*>[^<]*offices rejected [\d.]+ of every 100 returned mail ballots in the \d+ states? without a rule[^<]*they rejected [\d.]+\. [^<]*Oklahoma, South Carolina and Alaska[^<]*<\/p>/);
   assert.doesNotMatch(html, /That is a small difference/, 'twice as often is not small');
   assert.match(html, /<details[^>]* open=""/, 'a county asked for in the address is shown at once');
   assert.match(html, /href="\/places\/nc\/37183"/);
