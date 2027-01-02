@@ -211,11 +211,12 @@ function buildNeighborhoodWaitPanel(store: CoreStore, waitRows: readonly CleanWa
   if (![...byGroup.values()].some((a) => a.obs >= MIN_GROUP_OBS)) return null;
 
   const bAgg = byGroup.get('black')!, wAgg = byGroup.get('white')!;
+  const bwOk = bAgg.obs >= MIN_GROUP_OBS && wAgg.obs >= MIN_GROUP_OBS;
   const bMean = waitMean(bAgg), wMean = waitMean(wAgg), bO30 = over30Share(bAgg), wO30 = over30Share(wAgg);
-  const fullGap = bMean !== null && wMean !== null ? bMean - wMean : null;
+  const fullGap = bwOk && bMean !== null && wMean !== null ? bMean - wMean : null;
   const cmp = compareStates(waitRows, (r) => r.bgGroup === 'black' ? 'a' : r.bgGroup === 'white' ? 'b' : null, fullGap);
   const textParts = [
-    bMean !== null && wMean !== null && bAgg.obs >= MIN_GROUP_OBS && wAgg.obs >= MIN_GROUP_OBS
+    bwOk && bMean !== null && wMean !== null
       ? `In 2016 smartphone records, visits from majority-Black block groups averaged ${mins(bMean)}${bO30 !== null ? ` (${perHundred(bO30)} over 30 minutes)` : ''}, compared with ${mins(wMean)}${wO30 !== null ? ` (${perHundred(wO30)} over 30 minutes)` : ''} from majority-white block groups.`
       : '',
     cmp.comparable > 0
@@ -227,7 +228,10 @@ function buildNeighborhoodWaitPanel(store: CoreStore, waitRows: readonly CleanWa
   ].filter(Boolean);
 
   const missing = missingStatesList(store, states);
-  const [ge11B, ge11W, povLow, povHigh] = [waitMean(ge11ByGroup.get('black')), waitMean(ge11ByGroup.get('white')), waitMean(pov.low), waitMean(pov.high)];
+  const ge11B = ge11ByGroup.get('black')!, ge11W = ge11ByGroup.get('white')!;
+  const [ge11Bm, ge11Wm, povLow, povHigh] = [waitMean(ge11B), waitMean(ge11W), waitMean(pov.low), waitMean(pov.high)];
+  const povOk = pov.low.obs >= MIN_GROUP_OBS && pov.high.obs >= MIN_GROUP_OBS && povLow !== null && povHigh !== null;
+  const ge11Ok = ge11B.obs >= MIN_GROUP_OBS && ge11W.obs >= MIN_GROUP_OBS && ge11Bm !== null && ge11Wm !== null;
   const exclusions = [
     missingRaceRows > 0 ? `${countOf(missingRaceRows, 'row')} (${n(missingRaceObs)} visits) missing neighborhood demographics` : '',
     droppedInvalid > 0 ? `${countOf(droppedInvalid, 'row')} with unusable counts or times` : '',
@@ -235,12 +239,8 @@ function buildNeighborhoodWaitPanel(store: CoreStore, waitRows: readonly CleanWa
   const notes = [
     'These figures describe the neighborhood (Census block group) where observed smartphones lived, not the background of individual voters waiting in line.',
     `Time inside measures how long phones stayed in or near the building, not time in line alone. This table covers 2016, not 2024 or 2026${missing.length ? `, and leaves out ${joinWords(missing)}` : ''}. Connecticut uses its eight 2020 counties.`,
-    povLow !== null && povHigh !== null
-      ? `By neighborhood poverty rate, stays averaged ${mins(povLow)} where under 10% live below the poverty line and ${mins(povHigh)} where 20% or more do${missingPovRows > 0 ? ` (${n(missingPovRows)} rows lacked poverty data)` : ''}.`
-      : '',
-    ge11B !== null && ge11W !== null
-      ? `Checking only site rows with ${MIN_GROUP_OBS}+ visits gives ${mins(ge11B)} for majority-Black block groups and ${mins(ge11W)} for majority-white block groups.`
-      : '',
+    povOk ? `By neighborhood poverty rate, stays averaged ${mins(povLow)} where under 10% live below the poverty line and ${mins(povHigh)} where 20% or more do${missingPovRows > 0 ? ` (${n(missingPovRows)} rows lacked poverty data)` : ''}.` : '',
+    ge11Ok ? `Checking only site rows with ${MIN_GROUP_OBS}+ visits gives ${mins(ge11Bm)} for majority-Black block groups and ${mins(ge11Wm)} for majority-white block groups.` : '',
     exclusions.length ? `Excluded: ${exclusions.join(' and ')}.` : '',
   ].filter(Boolean);
 
@@ -333,10 +333,12 @@ export async function subcountyAccessPanels(
   store: CoreStore,
   loadOptional: OptionalTableLoader = loadOptionalParquetTable,
 ): Promise<DataPanel[]> {
+  const load = (alias: string, cols: readonly string[]): Promise<Row[]> =>
+    loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias) ? Promise.resolve([]) : loadOptional(alias, [...cols]);
   const [buildings, waits, ncRows] = await Promise.all([
-    loadOptional('chen-2016-polling-buildings', [...CHEN_BUILDINGS_COLUMNS]),
-    loadOptional('chen-2016-site-bg-wait-summary', [...CHEN_WAITS_COLUMNS]),
-    loadOptional('nc-2020-2026-polling-places', [...NC_PLACES_COLUMNS]),
+    load('chen-2016-polling-buildings', CHEN_BUILDINGS_COLUMNS),
+    load('chen-2016-site-bg-wait-summary', CHEN_WAITS_COLUMNS),
+    load('nc-2020-2026-polling-places', NC_PLACES_COLUMNS),
   ]);
   const { clean, droppedInvalid } = parseWaitRows(store, waits);
   return [

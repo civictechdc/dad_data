@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CoreStore } from '../core-store.js';
+import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
 import {
   CHEN_BUILDINGS_COLUMNS,
   CHEN_WAITS_COLUMNS,
@@ -32,6 +33,26 @@ function makeLoader(tables: Record<string, Record<string, unknown>[]>): Optional
 test('empty tables fall back cleanly without errors or NaN', async () => {
   const panels = await subcountyAccessPanels(makeStore(), makeLoader({}));
   assert.deepEqual(panels, []);
+  assert.doesNotMatch(JSON.stringify(panels), /NaN|undefined|null|No years/);
+});
+
+test('default loader performs zero HTTP fetches when store.catalog.tableMap omits aliases', async () => {
+  let fetches = 0;
+  clearDdkCacheForTest();
+  configureDdkClientForTest({
+    fetchFn: async () => {
+      fetches += 1;
+      throw new Error('unexpected network fetch');
+    },
+  });
+  try {
+    const storeWithoutTables = { ...makeStore(), catalog: { tableMap: new Map() } } as unknown as CoreStore;
+    assert.deepEqual(await subcountyAccessPanels(storeWithoutTables), []);
+    assert.deepEqual(await subcountyAccessPanels(makeStore()), []);
+    assert.equal(fetches, 0);
+  } finally {
+    clearDdkCacheForTest();
+  }
 });
 
 test('requested projections exclude street addresses, coordinates, and restricted tables', async () => {
@@ -82,6 +103,7 @@ test('building panel aggregates shares, excludes pseudo footprints, and guards s
   // Religious has only 5 visits (< 11), so wait columns must be marked missing rather than shown.
   assert.equal(rows['Churches and religious sites']![5]!.missing, true);
   assert.equal(rows['Churches and religious sites']![6]!.missing, true);
+  assert.doesNotMatch(JSON.stringify(panels), /NaN|undefined|null|No years/);
   assert.equal(panel.link?.to, '/data/chen-2016-polling-buildings');
 });
 
@@ -111,6 +133,7 @@ test('neighborhood wait panel excludes sentinels/nulls, checks within-state and 
   assert.match(panel.note!, /1 row \(50 visits\) missing neighborhood demographics/);
   assert.match(panel.note!, /1 row with unusable counts or times/);
   assert.doesNotMatch(panel.text + panel.note, /NaN|undefined|caused|because/);
+  assert.doesNotMatch(JSON.stringify([panel]), /NaN|undefined|null|No years/);
   const byLabel = Object.fromEntries(panel.table!.rows.map((r) => [r[0]!.text, r]));
   // over30 for Black: (60+20)/400 = 20.0%
   assert.equal(byLabel['Majority-Black block group (50%+)']![4]!.text, '20.0%');
@@ -149,5 +172,6 @@ test('NC multi-cycle panel deduplicates shared sites, tracks turnover and format
   assert.equal(rows[1]![0]!.to, '/places/nc/37183');
   assert.equal(rows[1]![1]!.text, '1'); // 2 precincts at 1 address counted once!
   assert.equal(rows[1]!.at(-1)!.text, '+1');
+  assert.doesNotMatch(JSON.stringify([panel]), /NaN|undefined|null|No years/);
   assert.equal(panel.link?.to, '/data/nc-2020-2026-polling-places');
 });
