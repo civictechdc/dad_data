@@ -665,6 +665,19 @@
     {"row": {"is_federal_congress": true, "jurisdiction_code": "US", "State_Abbr": null}, "wrong": {"is_federal_congress": false, "jurisdiction_code": "CA", "State_Abbr": "US"}},
     {"row": {"is_federal_congress": false, "jurisdiction_code": "CA", "State_Abbr": "CA"}, "wrong": {"is_federal_congress": null, "jurisdiction_code": "US", "State_Abbr": null}}
   ],
+  "state_turnout.eligible_citizens_fit_people": [
+    {"row": {"voting_age_people": 1000000, "noncitizen_share": 0.05, "barred_by_felony": 10000, "eligible_citizens": 940000}, "wrong": {"eligible_citizens": 1000000}}
+  ],
+  "state_turnout.estimates_are_marked": [
+    {"row": {"Year": 2024, "ballots_counted": 11400000, "count_status": null, "is_count_estimated": true}, "wrong": {"is_count_estimated": false}},
+    {"row": {"Year": 2026, "ballots_counted": 290483, "count_status": "Official", "is_count_estimated": false}, "wrong": {"count_status": null}},
+    {"row": {"Year": 2008, "ballots_counted": null, "count_status": null, "is_count_estimated": null}, "wrong": {"is_count_estimated": false}}
+  ],
+  "state_turnout.turnout_fits_counts": [
+    {"row": {"ballots_counted": 500000, "eligible_citizens": 800000, "turnout_rate": 0.625, "voting_age_people": 1000000, "voting_age_turnout_rate": 0.5}, "wrong": {"turnout_rate": 0.5}},
+    {"row": {"ballots_counted": 500000, "eligible_citizens": 800000, "turnout_rate": 0.625, "voting_age_people": 1000000, "voting_age_turnout_rate": 0.5}, "wrong": {"voting_age_turnout_rate": 0.625}},
+    {"row": {"ballots_counted": null, "eligible_citizens": 800000, "turnout_rate": null, "voting_age_people": 1000000, "voting_age_turnout_rate": null}, "wrong": {"turnout_rate": 0.5}}
+  ],
   "survey_inconsistent_numbers.known_words": [
     {"row": {"level": "office", "reason": "conflicts", "basis": "judgment", "eavs_row_id": "KS-20051-2004"}, "wrong": {"level": "town", "reason": "typing_mistake", "basis": "guess", "eavs_row_id": null}},
     {"row": {"level": "state", "reason": "conflicts", "basis": "contradiction", "eavs_row_id": null}, "wrong": {"level": "office", "eavs_row_id": "KS-20051-2004"}}

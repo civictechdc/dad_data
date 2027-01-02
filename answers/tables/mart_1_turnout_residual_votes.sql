@@ -11,8 +11,10 @@ WITH overseas_national AS (
   GROUP BY "Year", place
 ), joined AS (
   SELECT s.*,
-         u.vep, u.vap, u.total_ballots_counted, u.highest_office_votes, u.vep_turnout_rate,
-         u.vap_turnout_rate, u.ineligible_felons_total,
+         u.eligible_citizens AS vep, u.voting_age_people AS vap, u.ballots_counted AS total_ballots_counted,
+         u.top_office_votes AS highest_office_votes, u.turnout_rate AS vep_turnout_rate,
+         u.voting_age_turnout_rate AS vap_turnout_rate, u.barred_by_felony AS ineligible_felons_total,
+         u.is_count_doubtful IS TRUE AS is_uf_wrong,
          p.epi_index, p.epi_release_year,
          f.fec_pres_total_votes, h.fec_senate_total_votes, h.fec_house_total_votes,
          coalesce(f.fec_pres_total_votes, h.fec_highest_office_votes) AS fec_highest_office_votes, f.margin_pct,
@@ -29,13 +31,9 @@ WITH overseas_national AS (
          q.sdr_election_day_share, q.sdr_non_election_day_share, q.sdr_rate_exceeds_one_flag,
          e.any_error IS TRUE AS any_error,
          e.turnout_error IS TRUE AS turnout_error,
-         e.blanks_in_other IS TRUE AS blanks_in_other,
-         -- Fewer ballots than votes for the top office, or 10% more, can't be right. In 2022 Virginia had
-         -- fewer, and Missouri had the survey's total, which counts absentee voters twice.
-         (u.total_ballots_counted NOT BETWEEN coalesce(f.fec_pres_total_votes, h.fec_highest_office_votes)
-            AND 1.1 * coalesce(f.fec_pres_total_votes, h.fec_highest_office_votes)) IS TRUE AS is_uf_wrong
+         e.blanks_in_other IS TRUE AS blanks_in_other
   FROM state_totals s
-  LEFT JOIN uf_vep u ON u."Year" = s."Year" AND u."State_Abbr" = s."State_Abbr"
+  LEFT JOIN state_turnout u ON u."Year" = s."Year" AND u."State_Abbr" = s."State_Abbr"
   LEFT JOIN mit_epi p ON p."Year" = s."Year" AND p."State_Abbr" = s."State_Abbr"
   LEFT JOIN fec_president f ON f."Year" = s."Year" AND f."State_Abbr" = s."State_Abbr"
   LEFT JOIN fec_congress h ON h."Year" = s."Year" AND h."State_Abbr" = s."State_Abbr"

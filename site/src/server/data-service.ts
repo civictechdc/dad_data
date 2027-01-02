@@ -22,12 +22,13 @@ import { applyUnanswered, boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, la
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
 import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
 import { mailReasonsContradict } from './site-integrity.js';
+import { loadStateTurnout, newestTurnoutOf, outsideBallots, readNewestTurnout, withTurnout } from './newest-turnout.js';
 import { surveyToCome, yearToCome } from './survey-to-come.js';
 import { officialCountExample } from './official-count-example.js';
 import { loadAllReasonRows, provisionalReasonsByPlace } from './provisional-reasons.js';
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { giveBackMailRates, mailRejectionBlockedKeys } from './mail-gap.js';
-import { finishTown, giveBackUnmarked, matchCode, rejectWithTables, type TableRates } from './town-corrections.js';
+import { finishTown, giveBackUnmarked, matchCode, rejectWithTables, townHistories, type TableRates } from './town-corrections.js';
 import { lawEventSource } from './law-status.js';
 import { indexLawHistory, loadLastDaysToFix, readLastDaysToFix, rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
@@ -459,6 +460,8 @@ export interface CoreStoreTableInputs {
   scoreState?: Array<Record<string, any>>;
   scoreJuris?: Array<Record<string, any>>;
   reportingTrend?: Array<Record<string, any>>;
+  /** Turnout by state from the UF Election Lab. Empty until a data release has the table. */
+  stateTurnoutRows?: Array<Record<string, any>>;
   lawEvents?: Array<Record<string, any>>;
   lawPanel?: Array<Record<string, any>>;
   purcellCases?: Array<Record<string, any>>;
@@ -1319,6 +1322,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     mart5ByStateYear,
     scoreStateByStateYear,
     reportingTrend: readReportingTrend(inputs.reportingTrend ?? []),
+    newestTurnout: readNewestTurnout(inputs.stateTurnoutRows ?? [], latestYear),
     disabilityByStateYear,
     languageHelp,
     lawPanelByStateYear,
@@ -1388,6 +1392,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       answerCodes,
       turnoutGapRows,
       reportingTrend,
+      stateTurnoutRows,
       companionCoverage,
       auditabilityInputs,
       policySurvey,
@@ -1418,6 +1423,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS), 'dropbox_ev_tot'], { optionalColumns: ['dropbox_ev_tot'] }),
       loadOptionalParquetTable('disability-turnout-state', TURNOUT_GAP_COLUMNS),
       loadReportingTrend(),
+      loadStateTurnout(loadOptionalParquetTable),
       loadCompanionCoverage(catalog, loadOptionalParquetTable),
       loadAuditabilityInputs(equipmentYear),
       loadLastDaysToFix(),
@@ -1457,6 +1463,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       answerCodes,
       turnoutGapRows,
       reportingTrend,
+      stateTurnoutRows,
       ...reasonRows,
       unusual,
       policySurvey,
@@ -1495,7 +1502,7 @@ export async function getHomeSummary(): Promise<HomeSummaryResponse> {
     activeReleaseId: store.catalog.activeReleaseId,
     datasetCount: store.catalog.datasets.length,
     latestYear: yr,
-    surveyToCome: surveyToCome(yr),
+    surveyToCome: withTurnout(surveyToCome(yr), store.newestTurnout),
     yearSpan: yearSpan(store.availableYears),
     jurisdictionCount: getNonTerritoryCountyCount(store),
     stateCount: bars.length,
@@ -1713,13 +1720,6 @@ const stateNumbers = (store: CoreStore, stateAbbr: string, year: number): Partia
   const removed = stateHeldBack(store, stateAbbr, year)?.counts.includes('removed') ? null : filedCounts(store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [], ['removed']).removed;
   return { ...numbersBehindRates(store, stateAbbr, year), registered: registeredVoters, ballots: turnoutTotal, removed };
 };
-
-/** The state's ballots as the UF Election Lab counted them, unless that number is only the survey's own total again. */
-function outsideBallots(store: CoreStore, stateAbbr: string, year: number): InconsistentNumber['others'] {
-  const count = cleanNumeric(store.mart1ByStateYear.get(`${year}:${stateAbbr}`)?.uf_total_ballots_counted);
-  const survey = stateHeldBack(store, stateAbbr, year)?.filed?.ballots;
-  return count && count !== survey ? [{ label: "UF Election Lab's count", value: count.toLocaleString('en-US') }] : [];
-}
 
 /** What a place's page says about its inconsistent numbers: each one, what it conflicts with, and where to look it up. */
 async function inconsistentIn(
@@ -1984,6 +1984,7 @@ export async function getStateDetail(
     ),
     gridSentence,
     summarySentence,
+    newestTurnout: year === store.latestYear ? newestTurnoutOf(store, abbr, withArticle(st.name)) : null,
     eavsReportingGrain: st.eavsReportingGrain,
     adminAuthorityGrain: st.adminAuthorityGrain,
     hasCountyElectionAdmin: st.hasCountyElectionAdmin,
@@ -2359,23 +2360,6 @@ const TOWN_MEASURES = [
   'reporting_score',
 ];
 
-const townHistoryCache = new WeakMap<CoreStore, Map<string, VcuJurisdictionRow[]>>();
-
-/** Every year on record for each city, town or other local election office, newest first. */
-function townHistories(store: CoreStore): Map<string, VcuJurisdictionRow[]> {
-  let byId = townHistoryCache.get(store);
-  if (!byId) {
-    byId = new Map();
-    for (const v of store.vcuRows) {
-      const id = v.canonicalGeoId.toUpperCase();
-      byId.set(id, [...(byId.get(id) ?? []), v]);
-    }
-    for (const rows of byId.values()) rows.sort((a, b) => b.year - a.year);
-    townHistoryCache.set(store, byId);
-  }
-  return byId;
-}
-
 /** One city or town, compared with the others in its state, which follow the same rules. */
 export async function getTownDetail(idParam: string, yearParam?: number): Promise<TownDetailResponse | null> {
   const store = await getCoreStore();
@@ -2613,7 +2597,7 @@ export async function getMethodPayload() {
     measures: Object.values(MEASURE_SPECS),
     yearSpan: yearSpan(store.availableYears),
     latestYear: store.latestYear,
-    surveyToCome: surveyToCome(store.latestYear),
+    surveyToCome: withTurnout(surveyToCome(store.latestYear), store.newestTurnout),
     equipmentYear: store.equipmentYear,
     waitYear: store.waitYear,
     rules: {

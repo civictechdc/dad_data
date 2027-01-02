@@ -7,9 +7,18 @@ import { str } from './core-store.js';
 import { indexLawHistory, indexLaws, lawBehind, type LawsByRule } from './law-in-force.js';
 import { electionDayOf, formatDay, inEricOn, isIsoDay, wasInEric, type LawEvent } from './law-status.js';
 import { loadOptionalParquetTable } from './sources.js';
-import type { StateRule } from './types.js';
 
 export { indexLawHistory, indexLaws };
+
+/** A state's rule at one election. `since` says what replaced it, where something has. */
+export interface StateRule {
+  label: string;
+  value: string;
+  law?: { name: string; url: string };
+  source: string;
+  table?: string;
+  since?: string;
+}
 
 /** The laws behind the rules, and what a rule of an earlier election is now, for a page that shows the old one. */
 export interface RuleHistory {

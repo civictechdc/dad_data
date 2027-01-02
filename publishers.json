@@ -151,7 +151,7 @@
     "tpm": {"name": "Times, Places and Manner, state voting laws", "url": "https://timesplacesandmanner.org/", "license": "by"},
     "tx_voters": {"name": "Texas Legislative Council, voters with Spanish surnames", "url": "https://data.capitol.texas.gov/dataset/2024_general", "license": "none"},
     "ucs": {"name": "Union of Concerned Scientists, ballot rejections by precinct", "url": "https://doi.org/10.7910/DVN/DZKGSJ", "license": "bync"},
-    "uf_turnout": {"name": "University of Florida Election Lab, voter turnout", "url": "https://election.lab.ufl.edu/voter-turnout/", "license": "none"},
+    "uf_turnout": {"name": "University of Florida Election Lab, voter turnout", "url": "https://election.lab.ufl.edu/voter-turnout/", "license": "by"},
     "umich": {"name": "University of Michigan Law School, Voting Rights Act cases", "url": "https://voting.law.umich.edu/", "license": "none"},
     "urban": {"name": "Urban Institute, Education Data Portal", "url": "https://educationdata.urban.org/documentation/school-districts.html", "license": "odcby"},
     "usaspending": {"name": "USAspending.gov, federal election grants", "url": "https://www.usaspending.gov/", "license": "us"},
