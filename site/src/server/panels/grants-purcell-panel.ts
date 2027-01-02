@@ -68,6 +68,10 @@ const formatMonthYear = (iso: string): string => {
 const moneyYearCell = (usd: number | null, year: number | null) =>
   usd === null ? MISSING_CELL : { text: year !== null ? `${usdCompact(usd)} (${year})` : usdCompact(usd), sort: usd };
 
+const funderSubject = (name: string) =>
+  /^the\b/i.test(name) ? name
+    : /^(center|institute|foundation|alliance|fund|project|association|council|league|committee)\b/i.test(name) ? `The ${name}`
+    : name;
 const circuitBucket = (r: Row): { key: string; label: string } => {
   if (str(r.court_level) === 'scotus') return { key: 'SCOTUS', label: 'Supreme Court' };
   const raw = str(r.federal_circuit).toUpperCase();
@@ -262,8 +266,8 @@ export async function buildGrantReceiptsPanels(
       eyebrow: `Tax returns, ${yearSpan(filings.funders.flatMap((f) => f.years))}`,
       heading: 'How big are the groups that give election grants?',
       text: [
-`These are the tax returns of ${countOf(filings.funders.length, 'nonprofit')} that ${filings.funders.length === 1 ? 'funds' : 'fund'} election work.`,
-        top.grantsUsdSeen > 0 ? `The ${top.name} gave the most: ${usdCompact(top.grantsUsdSum)} in ${countOf(top.grantsCountSum, 'grant')}${top.peak && top.grantsUsdSeen > 1 ? `, ${usdCompact(top.peak.usd)} of it in ${top.peak.year}` : ''}.` : '',
+        `These are the tax returns of ${countOf(filings.funders.length, 'nonprofit')} that ${filings.funders.length === 1 ? 'funds' : 'fund'} election work.`,
+        top.grantsUsdSeen > 0 ? `${funderSubject(top.name)} gave the most: ${usdCompact(top.grantsUsdSum)} in ${countOf(top.grantsCountSum, 'grant')}${top.peak && top.grantsUsdSeen > 1 ? `, ${usdCompact(top.peak.usd)} of it in ${top.peak.year}` : ''}.` : '',
       ].filter(Boolean).join(' '),
       table: {
         columns: ['Group', 'Grants it gave', 'Spent in its newest year', 'Income in its newest year', 'Tax returns'],
@@ -350,10 +354,11 @@ export async function buildPurcellCitationsPanel(
   let restNote = '';
   if (restRows.length > 0) {
     const sum = (pick: (g: CourtGroup) => number) => restRows.reduce((s, g) => s + pick(g), 0);
-    const label = restRows.some((g) => g.key === 'SCOTUS') ? `${n(restRows.length)} other courts` : `${n(restRows.length)} other circuits`;
+    const label = restRows.some((g) => g.key === 'SCOTUS' || g.key === 'OTHER_FED') ? `${n(restRows.length)} other courts` : `${n(restRows.length)} other circuits`;
     const latest = restRows.reduce((m, g) => (g.latest > m ? g.latest : m), restRows[0]!.latest);
     tableRows.push(rowOf({ key: 'REST', label, district: sum((g) => g.district), appellate: sum((g) => g.appellate), special: sum((g) => g.special), scotus: sum((g) => g.scotus), total: sum((g) => g.total), sepOct: sum((g) => g.sepOct), latest }));
-    restNote = `The ${label} are ${joinWords(restRows.map((g) => `the ${g.label} (${n(g.total)})`))}.`;
+    const courtInProse = (g: CourtGroup) => (g.key === 'OTHER_FED' ? (g.total === 1 ? 'another federal court' : 'other federal courts') : `the ${g.label}`);
+    restNote = `The ${label} are ${joinWords(restRows.map((g) => `${courtInProse(g)} (${n(g.total)})`))}.`;
   }
   const exclusions = [
     nonFedKeys.size > 0 ? `${n(nonFedKeys.size)} by state or territorial courts` : '',

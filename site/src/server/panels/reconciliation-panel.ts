@@ -52,7 +52,8 @@ type ScopeStats = {
 
 const n = (v: number) => Math.round(v).toLocaleString('en-US');
 const signedCount = (v: number) => (v === 0 ? '0' : `${v > 0 ? '+' : '−'}${n(Math.abs(v))}`);
-const electionDay = (day: string) => (/^\d{4}-\d{2}-\d{2}$/.test(day) ? longDate(day) : day);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const electionDay = (day: string) => (ISO_DATE_RE.test(day) ? longDate(day) : day);
 const nonNeg = (v: unknown): number | null => cleanNumeric(v, { allowNegative: false });
 const isFips = (s: string) => /^\d{5}$/.test(s);
 const isNcNoise = (stateAbbr: string, r: Row) => stateAbbr === 'NC' || str(r.statutory_noise_regime) === NC_NOISE_REGIME;
@@ -283,7 +284,7 @@ function makePanel(
       columns: opts.columns,
       rows: selectDisplayRows(opts.rows).map((r) => [
         { text: r.label, to: countyLink(store, r.stateAbbr, r.fips) },
-        { text: electionDay(r.electionDate), sort: Number(r.electionDate.replaceAll('-', '')) },
+        { text: electionDay(r.electionDate), ...(ISO_DATE_RE.test(r.electionDate) ? { sort: Number(r.electionDate.replaceAll('-', '')) } : {}) },
         ...(opts.includeCheck ? [{ text: r.comparisonLabel }] : []),
         { text: n(r.leftCount), sort: r.leftCount },
         { text: n(r.rightCount), sort: r.rightCount },
@@ -298,12 +299,21 @@ function makePanel(
 
 /** "In all 162 cases, the difference is 5% or less. In 159 it’s 1% or less, and in 4 the numbers are the same." */
 function howClose(rows: readonly ComparisonRow[]): string {
+  if (rows.length === 1) {
+    const r = rows[0]!;
+    const detail = r.diff === 0 ? 'the numbers are the same'
+      : isWithin1(r.diff, r.rightCount) ? 'the difference is 1% or less'
+      : isWithin5(r.diff, r.rightCount) ? 'the difference is 5% or less'
+      : isNcMajor(r) ? 'the difference is more than 5%, in North Carolina, which changes its counts for privacy'
+      : 'the difference is more than 5%';
+    return `In the one case, ${detail}. This says nothing about other places.`;
+  }
   const count = (test: (r: ComparisonRow) => boolean) => rows.filter(test).length;
   const [within5, within1, same, over5] = [count((r) => isWithin5(r.diff, r.rightCount)), count((r) => isWithin1(r.diff, r.rightCount)), count((r) => r.diff === 0), count(isNonNcMajor)];
-  const cases = within5 < rows.length ? `${n(within5)} of ${countOf(rows.length, 'case')}` : rows.length === 1 ? 'the one case' : `all ${n(rows.length)} cases`;
+  const cases = within5 < rows.length ? `${n(within5)} of ${countOf(rows.length, 'case')}` : `all ${n(rows.length)} cases`;
   const closer = within1 > 0 ? ` In ${n(within1)} it’s 1% or less${same > 0 ? `, and in ${n(same)} the numbers are the same` : ''}.` : '';
   const further = within5 === rows.length ? '' : rows.some(isNcMajor)
-    ? ` Apart from North Carolina, which changes its counts for privacy, it’s more than 5% in ${n(over5)}.`
+    ? ` Apart from North Carolina, which changes its counts for privacy, ${over5 === 0 ? 'none is more than 5%' : `it’s more than 5% in ${n(over5)}`}.`
     : ` It’s more than 5% in ${n(over5)}.`;
   return `In ${cases}, the difference is 5% or less.${closer}${further} This says nothing about other places.`;
 }

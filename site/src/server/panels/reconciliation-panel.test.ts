@@ -254,5 +254,53 @@ test('single-race panel isolates official lane, verifies ratio consistency, and 
   assert.deepEqual(nonOfficialPanels.map((p) => p.id), ['record-reconciliation-civic_reference', 'record-reconciliation-third_party_mirror']);
   assert.equal(nonOfficialPanels[0]!.heading, 'Do the ballot records fit the federal survey, in files from nonprofits and universities?');
   assert.equal(nonOfficialPanels[1]!.heading, 'Do the ballot records fit the federal survey, in copies kept by others?');
-  assert.match(nonOfficialPanels[0]!.text, /In the one case, the difference is 5% or less\./);
+  assert.match(nonOfficialPanels[0]!.text, /In the one case, the numbers are the same\. This says nothing about other places\./);
+});
+
+test('non-ISO election_date omits sort so NaN or JSON sort: null is never emitted', () => {
+  const store = makeStore();
+  const [panel] = buildReconciliationPanels(store, [
+    baseRow({ election_date: '2024/11/05', cvr_county_total_ballots: 3067, benchmark_eavs_turnout_tot: 3067 }),
+  ]);
+  assert.ok(panel);
+  const dateCell = panel.table!.rows[0]![1]!;
+  assert.deepEqual(dateCell, { text: '2024/11/05' });
+  assert.equal('sort' in dateCell, false);
+  assert.doesNotMatch(JSON.stringify(panel), /"sort"\s*:\s*null|NaN/);
+});
+
+test('howClose handles NC-only >5% gaps and single-row cases cleanly without awkward counts', () => {
+  const store = makeStore();
+  const [ncOnlyOver5] = buildReconciliationPanels(store, [
+    baseRow({ geo_code: '13003', county_fips_2022: '13003', cvr_county_total_ballots: 1005, benchmark_eavs_turnout_tot: 1000 }),
+    baseRow({
+      State_Abbr: 'NC', geo_code: '37001', county_fips_2022: '37001', canonical_geo_label: 'Alamance County, NC',
+      cvr_county_total_ballots: 1100, benchmark_eavs_turnout_tot: 1000,
+      statutory_noise_regime: 'nc_gs_163_132_5g_small_precinct_masking',
+    }),
+  ]);
+  assert.ok(ncOnlyOver5);
+  assert.match(ncOnlyOver5.text, /Apart from North Carolina, which changes its counts for privacy, none is more than 5%\./);
+  assert.doesNotMatch(ncOnlyOver5.text, /more than 5% in 0/);
+
+  const singleCases: Array<[Row, RegExp]> = [
+    [baseRow({ cvr_county_total_ballots: 1000, benchmark_eavs_turnout_tot: 1000 }), /In the one case, the numbers are the same\. This says nothing about other places\.$/],
+    [baseRow({ cvr_county_total_ballots: 1005, benchmark_eavs_turnout_tot: 1000 }), /In the one case, the difference is 1% or less\. This says nothing about other places\.$/],
+    [baseRow({ cvr_county_total_ballots: 1030, benchmark_eavs_turnout_tot: 1000 }), /In the one case, the difference is 5% or less\. This says nothing about other places\.$/],
+    [baseRow({ cvr_county_total_ballots: 1100, benchmark_eavs_turnout_tot: 1000 }), /In the one case, the difference is more than 5%\. This says nothing about other places\.$/],
+    [
+      baseRow({
+        State_Abbr: 'NC', geo_code: '37001', county_fips_2022: '37001', canonical_geo_label: 'Alamance County, NC',
+        cvr_county_total_ballots: 1100, benchmark_eavs_turnout_tot: 1000,
+        statutory_noise_regime: 'nc_gs_163_132_5g_small_precinct_masking',
+      }),
+      /In the one case, the difference is more than 5%, in North Carolina, which changes its counts for privacy\. This says nothing about other places\.$/,
+    ],
+  ];
+  for (const [row, pattern] of singleCases) {
+    const [p] = buildReconciliationPanels(store, [row]);
+    assert.ok(p);
+    assert.match(p.text, pattern);
+    assert.doesNotMatch(p.text, /In 1 it’s/);
+  }
 });

@@ -164,3 +164,35 @@ test('buildPurcellCitationsPanel returns null on empty tables and both panels ma
     clearDdkCacheForTest();
   }
 });
+
+test('funderSubject and Purcell overflow note avoid awkward articles like "The Democracy Fund", "The The ...", or "the Other federal court"', async () => {
+  const [demPanel] = await buildGrantReceiptsPanels(store, loaderFor({
+    [FUNDER_FILINGS_TABLE]: [
+      filing({ funder_ein: '383926408', funder_name: 'Democracy Fund', xml_grants_extracted_usd: 5_000_000, xml_grants_extracted_count: 12 }),
+    ],
+  }));
+  assert.ok(demPanel);
+  assert.match(demPanel.text, /Democracy Fund gave the most:/);
+  assert.doesNotMatch(demPanel.text, /The Democracy Fund/);
+
+  const [pewPanel] = await buildGrantReceiptsPanels(store, loaderFor({
+    [FUNDER_FILINGS_TABLE]: [
+      filing({ funder_ein: '562307147', funder_name: 'The Pew Charitable Trusts', xml_grants_extracted_usd: 4_000_000, xml_grants_extracted_count: 8 }),
+    ],
+  }));
+  assert.ok(pewPanel);
+  assert.match(pewPanel.text, /The Pew Charitable Trusts gave the most:/);
+  assert.doesNotMatch(pewPanel.text, /The The /);
+
+  const purcellRows: Row[] = [
+    ...['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'].flatMap((cir, i) => [
+      cite({ citing_opinion_id: String(9200 + i * 2), citing_cluster_id: String(700 + i * 2), federal_circuit: cir }),
+      cite({ citing_opinion_id: String(9201 + i * 2), citing_cluster_id: String(701 + i * 2), federal_circuit: cir }),
+    ]),
+    cite({ citing_opinion_id: '9300', citing_cluster_id: '800', federal_circuit: null, court_level: 'federal_special' }),
+  ];
+  const purcell = await buildPurcellCitationsPanel(store, loaderFor({ [PURCELL_CITATIONS_TABLE]: purcellRows }));
+  assert.ok(purcell);
+  assert.doesNotMatch(purcell.note ?? '', /the Other federal court/i);
+  assert.match(purcell.note ?? '', /The 2 other courts are .*another federal court \(1\)\./);
+});

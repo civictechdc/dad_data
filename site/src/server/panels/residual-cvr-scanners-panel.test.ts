@@ -182,3 +182,54 @@ test('offline guard makes zero network fetches when store.catalog.tableMap omits
     clearDdkCacheForTest();
   }
 });
+
+test('a state with a hidden presidential county leaks zero presidential counts into the top-line rate', async () => {
+  const twoCountyHiddenState: Row[] = [
+    cvrRow({ State_Abbr: 'CO', geo_code: '08041', county_fips_2022: '08041', top_contest_ballots_evaluated: 100000, top_contest_residual_votes: 5000 }),
+    cvrRow({ State_Abbr: 'CO', geo_code: '08005', county_fips_2022: '08005', canonical_geo_label: 'Arapahoe County, CO', top_contest_ballots_evaluated: 100, top_contest_residual_votes: 5 }),
+  ];
+  const [alone] = await residualCvrScannersPanels(makeStore(), makeLoader({ 'cvr-county-forensics-summary': twoCountyHiddenState }));
+  assert.ok(alone);
+  assert.deepEqual(alone.table!.rows[0]![3], { text: 'Hidden', missing: true });
+  assert.doesNotMatch(alone.text, /race for president/);
+
+  const withOtherState = [
+    ...twoCountyHiddenState,
+    cvrRow({
+      State_Abbr: 'DC', geo_code: '11001', county_fips_2022: '11001', canonical_geo_label: 'District of Columbia, DC',
+      top_contest_name: 'President and Vice President', top_contest_ballots_evaluated: 50000, top_contest_residual_votes: 500,
+    }),
+  ];
+  const [combined] = await residualCvrScannersPanels(makeStore(), makeLoader({ 'cvr-county-forensics-summary': withOtherState }));
+  assert.ok(combined);
+  const byPlace = new Map(combined.table!.rows.map((r) => [r[0]!.text, r]));
+  assert.deepEqual(byPlace.get('Colorado (2 counties)')![3], { text: 'Hidden', missing: true });
+  assert.equal(byPlace.get('District of Columbia')![3]!.text, '1.0%');
+  assert.match(combined.text, /In the race for president, blanks and too many marks together were 1\.0%\./);
+});
+
+test('empty top_contest_name is omitted from otherTopRace, long lists cap at 4, empty municipality_name does not inflate towns, and 2+ specialCounties keep caveat', async () => {
+  const cvrRows: Row[] = [
+    cvrRow({ State_Abbr: 'CO', geo_code: '08041', top_contest_name: '', top_contest_ballots_evaluated: 1000, top_contest_residual_votes: 20 }),
+    cvrRow({ State_Abbr: 'CA', geo_code: '06075', canonical_geo_label: 'San Francisco County, CA', top_contest_name: 'Governor' }),
+    cvrRow({ State_Abbr: 'MD', geo_code: '24510', canonical_geo_label: 'Baltimore city, MD', top_contest_name: 'Mayor' }),
+    cvrRow({ State_Abbr: 'AK', geo_code: 'STATE:AK', geo_grain: 'state', county_fips_2022: null, canonical_geo_label: 'Alaska (Statewide)', top_contest_name: 'Proposition 1' }),
+    cvrRow({ State_Abbr: 'DC', geo_code: '11001', canonical_geo_label: 'District of Columbia, DC', top_contest_name: 'Delegate' }),
+    cvrRow({ State_Abbr: 'RI', geo_code: '44007', canonical_geo_label: 'Providence County, RI', top_contest_name: 'U.S. Senate' }),
+  ];
+  const riRows: Row[] = [
+    riRow({ municipality_name: 'Providence', county_fips_2022: '44007', ballot_sheets: 2, bilingual_ballot_flag: true }),
+    riRow({ municipality_name: '', county_fips_2022: '44007', ballot_sheets: 2, bilingual_ballot_flag: true }),
+    riRow({ municipality_name: 'Warwick', county_fips_2022: '44003', ballot_sheets: 1, bilingual_ballot_flag: true }),
+  ];
+  const [blankPanel, scannerPanel] = await residualCvrScannersPanels(makeStore(), makeLoader({
+    'cvr-county-forensics-summary': cvrRows,
+    'ri-2018-ds200-scanner-calibration': riRows,
+  }));
+  assert.ok(blankPanel && scannerPanel);
+  assert.doesNotMatch(blankPanel.note ?? '', /El Paso County/);
+  assert.match(blankPanel.note ?? '', /leaves out [^.]* and 1 other\./);
+  const twoSheetRow = scannerPanel.table!.rows.find((r) => r[0]!.text === '2 sheets, two languages')!;
+  assert.equal(twoSheetRow[5]!.text, '2 (1 town)');
+  assert.match(scannerPanel.note ?? '', /All the towns with two sheets or two languages are in Kent County and Providence County, so we can't tell/);
+});

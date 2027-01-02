@@ -7,7 +7,7 @@ import { percent } from '../../percent.js';
 import { cleanNumeric, computeQuantiles } from '../analytics.js';
 import { boolVal, is50StateOrDc, normalizeFips, str, type CoreStore } from '../core-store.js';
 import { K_SUPPRESSION_THRESHOLD } from '../k11-suppression.js';
-import { countOf, countStates, joinWords, yearSpan } from '../narrative.js';
+import { countOf, countStates, joinWithLimit, joinWords, yearSpan } from '../narrative.js';
 import { loadOptionalParquetTable } from '../sources.js';
 import type { OptionalPanelLoader, Row } from '../topic-panels.js';
 import type { DataPanel } from '../types.js';
@@ -100,9 +100,10 @@ function buildBlankRacesPanel(store: CoreStore, rows: readonly Row[]): DataPanel
     g.races += races; g.blank += blank; g.tooMany += tooMany;
 
     // The table has the votes of one race for each place: the one on the most ballots.
+    const topName = str(r.top_contest_name);
     const ballots = cleanNumeric(r.top_contest_ballots_evaluated), noVote = cleanNumeric(r.top_contest_residual_votes);
-    if (!isPresidentialRace(str(r.top_contest_name))) otherTopRace.push(`${label} (${year})`);
-    else if (ballots !== null && noVote !== null && noVote <= ballots) {
+    if (topName && !isPresidentialRace(topName)) otherTopRace.push(`${label} (${year})`);
+    else if (topName && ballots !== null && noVote !== null && noVote <= ballots) {
       g.president ??= { ballots: 0, uncounted: 0, hidden: false };
       if (isSmall(noVote) || ballots < K_SUPPRESSION_THRESHOLD || isSmall(ballots - noVote)) g.president.hidden = true;
       else { g.president.ballots += ballots; g.president.uncounted += noVote; }
@@ -114,7 +115,8 @@ function buildBlankRacesPanel(store: CoreStore, rows: readonly Row[]): DataPanel
   if (states.length === 0) return null;
   const sum = (pick: (g: StateCvrAgg) => number) => states.reduce((total, g) => total + pick(g), 0);
   const records = sum((g) => g.records), races = sum((g) => g.races);
-  const presidentBallots = sum((g) => g.president?.ballots ?? 0);
+  const presidentBallots = sum((g) => (g.president && !g.president.hidden ? g.president.ballots : 0));
+  const presidentUncounted = sum((g) => (g.president && !g.president.hidden ? g.president.uncounted : 0));
   const years = yearSpan(states.flatMap((g) => [...g.years]));
   const leftOut = [
     [fromOthers, 'from other groups, because they can hold the same ballots'],
@@ -131,7 +133,7 @@ function buildBlankRacesPanel(store: CoreStore, rows: readonly Row[]): DataPanel
     text: [
       `In ${countOf(records, 'set')} of ballot records from ${countStates(states.map((g) => g.abbr))}, voters left ${percent(sum((g) => g.blank) / races, 1)} of the races on their ballots blank.`,
       `Marking too many candidates was rare: ${percent(sum((g) => g.tooMany) / races, 2)}.`,
-      presidentBallots > 0 ? `In the race for president, blanks and too many marks together were ${percent(sum((g) => g.president?.uncounted ?? 0) / presidentBallots, 1)}.` : '',
+      presidentBallots > 0 ? `In the race for president, blanks and too many marks together were ${percent(presidentUncounted / presidentBallots, 1)}.` : '',
       'A blank can be the voter\'s choice. The records don\'t say why a race was left blank.',
     ].filter(Boolean).join(' '),
     table: {
@@ -156,7 +158,7 @@ function buildBlankRacesPanel(store: CoreStore, rows: readonly Row[]): DataPanel
     note: [
       'Only races with one winner are counted. Where voters rank the candidates, only their first choice counts.',
       'These places aren\'t a sample of the country: they are the ones whose records tell a blank from too many marks and fit the official totals.',
-      otherTopRace.length > 0 ? `The column on president leaves out ${joinWords(otherTopRace)}. For each place, our table gives only the race on the most ballots, and there it was another one.` : '',
+      otherTopRace.length > 0 ? `The column on president leaves out ${joinWithLimit(otherTopRace, 4)}. For each place, our table gives only the race on the most ballots, and there it was another one.` : '',
       leftOut.length > 0 ? `We left out these sets of records: ${leftOut.join('; ')}.` : '',
     ].filter(Boolean).join(' '),
     link: { label: 'Open the table of blank and over-marked ballots', to: '/data/cvr-county-forensics-summary' },
@@ -193,7 +195,8 @@ function buildScannerPanel(store: CoreStore, rawRows: readonly Row[]): DataPanel
     const key = `${sheets}|${bilingual}`;
     const g = groups.get(key) ?? { sheets, bilingual, scanners: 0, towns: new Set<string>(), counties: new Set<string>(), scans: 0, jams: 0, stops: 0, means: [] };
     g.scanners += 1; g.scans += scans; g.jams += jams!; g.stops += stops!;
-    g.towns.add(str(r.municipality_name)); g.counties.add(normalizeFips(r.county_fips_2022));
+    const muni = str(r.municipality_name); if (muni) g.towns.add(muni);
+    g.counties.add(normalizeFips(r.county_fips_2022));
     const mean = cleanNumeric(r.duration_mean_sec); if (mean !== null) g.means.push(mean);
     groups.set(key, g);
   }
@@ -205,7 +208,8 @@ function buildScannerPanel(store: CoreStore, rawRows: readonly Row[]): DataPanel
   const stopShare = (of: readonly ScannerGroup[]) => total((g) => g.stops, of) / total((g) => g.scans, of);
   const one = layouts.filter((g) => g.sheets === 1), two = layouts.filter((g) => g.sheets === 2);
   const special = layouts.filter((g) => g.sheets > 1 || g.bilingual);
-  const specialCounties = [...new Set(special.flatMap((g) => [...g.counties]))].map((f) => store.countiesByFips.get(f)?.name);
+  const specialCountyFips = [...new Set(special.flatMap((g) => [...g.counties]))];
+  const specialCounties = specialCountyFips.map((f) => store.countiesByFips.get(f)?.name).filter((name): name is string => Boolean(name)).sort();
   const common = [...messages].filter(([m, count]) => m !== OTHER_MESSAGE && count >= K_SUPPRESSION_THRESHOLD).sort((a, b) => b[1] - a[1]);
   const rest = scanners - common.reduce((s, [, count]) => s + count, 0);
   const bars = [...common, ...(rest > 0 ? [[OTHER_MESSAGE, rest] as const] : [])];
@@ -230,13 +234,13 @@ function buildScannerPanel(store: CoreStore, rawRows: readonly Row[]): DataPanel
           { text: percent(g.jams / g.scans, 2), sort: g.jams / g.scans },
           seconds !== null ? { text: seconds.toFixed(1), sort: seconds } : NOT_IN_TABLES,
           { text: n(g.scans), sort: g.scans },
-          { text: `${n(g.scanners)} (${countOf(g.towns.size, 'town')})`, sort: g.scanners },
+          { text: g.towns.size > 0 ? `${n(g.scanners)} (${countOf(g.towns.size, 'town')})` : n(g.scanners), sort: g.scanners },
         ];
       }),
     },
     note: [
       'This is one election in one state, with one kind of scanner (the DS200 by Election Systems & Software), so it says little about others.',
-      specialCounties.length === 1 && specialCounties[0] ? `All the towns with two sheets or two languages are in ${specialCounties[0]}, so we can't tell whether the ballots or the places made the difference.` : '',
+      specialCounties.length > 0 && specialCounties.length === specialCountyFips.length ? `All the towns with two sheets or two languages are in ${joinWords(specialCounties)}, so we can't tell whether the ballots or the places made the difference.` : '',
       'The seconds are the middle one of the scanners\' averages. They are the time that the scanner took, not the time that voters waited in line.',
       skipped > 0 ? `${countOf(skipped, 'scanner')} ${skipped === 1 ? 'is' : 'are'} left out because the numbers are missing or don't add up.` : '',
     ].filter(Boolean).join(' '),
