@@ -148,7 +148,7 @@ const CONFIGS: Record<string, PageConfig> = {
     ],
     limitations: [
       'Some places keep a machine without a paper record only for voters with disabilities. Most people there use paper.',
-      'Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates), so they do not show one busy polling place.',
+      'Wait times are direct weighted averages for people who voted in person, from a survey of about 200 voters per state (not modeled estimates), so they do not show one busy polling place.',
     ],
     methodNote:
       'We compare what election offices told the federal survey about their machines with a separate inventory by Verified Voting.',
@@ -641,7 +641,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Typical wait to vote',
         value: wait !== null ? `${wait.toFixed(1)} min` : 'No usable number',
-        detail: `Average in the typical state, ${store.waitYear}`,
+        detail: `Average for people who voted in person, typical state, ${store.waitYear}`,
         technical: `Median of the states' weighted SPAE means, where n ≥ ${MIN_WAIT_ANSWERS}`,
       },
     ];

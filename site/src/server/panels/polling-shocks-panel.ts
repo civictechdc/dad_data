@@ -317,7 +317,7 @@ export async function pollingShocksPanels(
       'These records show what happened in the same place, not why. Counties usually choose their polling places weeks before Election Day, so its weather is rarely the reason for a drop. ' +
       `In ${BASELINE_YEAR}, many opened extra places or moved voters to mail during the COVID-19 pandemic. ` +
       'Heavy rain is at least 10 millimeters (0.4 inches) that day, and freezing is 0 °C (32 °F) or colder. Where a county has no record of storms, we don’t read that as no storm. ' +
-      `The waits are averages from MIT’s ${SHOCK_YEAR} survey of about 200 voters in each state, who chose one of five ranges, counted as 0, 5, 20, 45 or 75 minutes. ` +
+      `The waits are averages for people who voted in person, from MIT’s ${SHOCK_YEAR} survey of about 200 voters in each state; each in-person voter chose one of five ranges, counted as 0, 5, 20, 45 or 75 minutes. ` +
       `We leave out counties with fewer than 10 answers, and their own pages show a wait only from ${MIN_WAIT_ANSWERS} answers on. ` +
       `We also leave out counties that may have counted precincts instead of buildings. ${sortNote}`,
     link: { label: 'Open polling-place changes and weather data', to: '/data/county-polling-shock-features' },

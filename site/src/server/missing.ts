@@ -120,7 +120,7 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
     case 'too_small':
       return { label, sentence: `${place} reported this for ${year}, but the counts are too small for a rate to mean much.` };
     case 'few_answers':
-      return { label, sentence: `Fewer than ${MIN_WAIT_ANSWERS} voters in ${place} told a national survey how long they waited in ${year}. That is too few for an average.` };
+      return { label, sentence: `Fewer than ${MIN_WAIT_ANSWERS} people who voted in person in ${place} told a national survey how long they waited in ${year}. That is too few for an average.` };
     case 'other_years': {
       const years = isRateKey(key) ? RATES[key].checkedYears : undefined;
       return { label, sentence: `We don't show ${year}. Offices' answers to this question have been checked for mistakes only for ${years}.` };

@@ -33,7 +33,7 @@ export function sayWhoseWait(
   if (wait?.of !== 'state') return { formattedValue: line.formattedValue, plainSentence: `${line.plainSentence} ${waitSource(wait)}.` };
   return {
     formattedValue: `${line.formattedValue}, all of ${stateName}`,
-    plainSentence: `This is ${stateName}’s average, because too few voters here answered: ${line.plainSentence[0]!.toLowerCase()}${line.plainSentence.slice(1)} ${waitSource(wait)}.`,
+    plainSentence: `This is ${stateName}’s average, because too few in-person voters here answered: ${line.plainSentence[0]!.toLowerCase()}${line.plainSentence.slice(1)} ${waitSource(wait)}.`,
   };
 }
 

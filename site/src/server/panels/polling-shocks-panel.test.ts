@@ -164,7 +164,7 @@ test('fails closed on stateN null, small-N 1-9 county cells, sentinels, and Core
   const pulaski = p.table!.rows.find((r) => r[0]!.text === 'Pulaski County, AR')!;
   assert.equal(pulaski[4]!.text, 'Not shown (1–9 answers)');
   assert.doesNotMatch(JSON.stringify(p), /99\.9|88\.8|77\.7|NaN|undefined/);
-  assert.match(p.note!, /averages from MIT’s 2024 survey/);
+  assert.match(p.note!, /averages for people who voted in person, from MIT’s 2024 survey/);
   assert.match(p.note!, /their own pages show a wait only from 30 answers on\./);
   assert.doesNotMatch(`${p.heading} ${p.text} ${p.note}`, /\bcaused\b|\bled to\b|\bbecause of\b|appears to use vote centers/i);
 });

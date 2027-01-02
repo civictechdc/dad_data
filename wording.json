@@ -1086,7 +1086,8 @@
       "The survey asked only 200 people in each state, so most counties have few answers or none. We leave out averages of fewer than 10.",
       "Even with 10 answers or more, an average can be far off by chance. Check how many people answered (spae_direct_wait_valid_n and spae_state_wait_valid_n).",
       "These are waits that voters remembered. Nobody measured them.",
-      "In states where most people vote by mail, few voters stood in line, so the state average rests on few answers too."
+      "In states where most people vote by mail, few voters stood in line, so the state average rests on few answers too.",
+      "Only people who voted in person count here. MIT's own Elections Performance Index also counts people who dropped off a mail ballot (including in Colorado, Hawaii, Oregon, Utah and Washington) and uses exact written-in times over an hour, so its averages are lower in states where many vote by mail."
     ],
     "publishers": [
       "spae",
