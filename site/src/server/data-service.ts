@@ -28,8 +28,8 @@ import { loadAllReasonRows, provisionalReasonsByPlace } from './provisional-reas
 import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { giveBackMailRates, mailRejectionBlockedKeys } from './mail-gap.js';
 import { finishTown, giveBackUnmarked, matchCode, rejectWithTables, type TableRates } from './town-corrections.js';
-import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
-import { rulesOfState } from './state-rules.js';
+import { isRuleChange, lawEventSource, rulesNoLongerInForce } from './law-status.js';
+import { loadLastDaysToFix, readLastDaysToFix, rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { applyMailReasonsToCounties } from './mail-reasons.js';
 import { amongStates, tellRepeats, withRepeatMapNote } from './repeat-ballots.js';
@@ -159,13 +159,7 @@ let storeCache: CoreStore | null = null;
 let storePromise: Promise<CoreStore> | null = null;
 let testStoreOverride: CoreStore | null = null;
 
-/**
- * The law table opens with the rules each state already had in 2016. Those rows are a starting
- * point, not changes, so counting them would nearly double the number of rule changes.
- */
-export function isRuleChange(e: Record<string, unknown>): boolean {
-  return !str(e.event_id).includes('-baseline') && str(e.effective_precision) !== 'on_or_before';
-}
+export { isRuleChange } from './law-status.js';
 
 /**
  * Runs a test callback against an injected CoreStore without touching live DDK
@@ -486,6 +480,7 @@ export interface CoreStoreTableInputs {
   turnoutGapRows?: Array<Record<string, any>>;
   errataRows?: ReadonlyArray<Readonly<Record<string, string>>>;
   ericTimeline?: Array<Record<string, string>>;
+  policySurvey?: Array<Record<string, any>>;
 }
 
 export { isOfficeStatewide } from './offices.js';
@@ -1344,6 +1339,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     errataRows,
     errataByState,
     ericTimeline,
+    lastDaysToFix: readLastDaysToFix(inputs.policySurvey ?? []),
     findings: [],
     findingsById: new Map(),
     latestYear,
@@ -1395,6 +1391,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       reportingTrend,
       companionCoverage,
       auditabilityInputs,
+      policySurvey,
     ] = await Promise.all([
       loadParquetTable('dim-state', [...PARQUET_TABLE_COLUMNS['dim-state']]),
       loadParquetTable('dim-county-2022', [...PARQUET_TABLE_COLUMNS['dim-county-2022']]),
@@ -1424,6 +1421,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadReportingTrend(),
       loadCompanionCoverage(catalog, loadOptionalParquetTable),
       loadAuditabilityInputs(equipmentYear),
+      loadLastDaysToFix(),
     ]);
 
     const newest = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
@@ -1462,6 +1460,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       reportingTrend,
       ...reasonRows,
       unusual,
+      policySurvey,
     });
     if (store.availableYears.length === 0) throw new Error('No election years found in the county tables');
     storeCache = store;

@@ -48,7 +48,7 @@
         {"name": "felony_restoration", "logicalType": "string", "physicalType": "Utf8", "description": "When people with a felony conviction can vote again.", "required": true, "transformLogic": "raw.felony_restoration"},
         {"name": "no_dpoc", "logicalType": "string", "physicalType": "Utf8", "description": "Whether a person must show a document that proves citizenship to register.", "required": true, "transformLogic": "raw.no_dpoc"},
         {"name": "mail_cure", "logicalType": "string", "physicalType": "Utf8", "description": "Whether a voter is told about a problem with a mail ballot, and can fix it.", "required": true, "transformLogic": "raw.mail_cure"},
-        {"name": "mail_cure_days", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Days after Election Day to fix it.", "transformLogic": "whole(raw.mail_cure_days)"},
+        {"name": "mail_cure_days", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Days after Election Day to fix it, for any problem with the signature. With 0, at least some problems have to be fixed by Election Day.", "transformLogic": "whole(raw.mail_cure_days)"},
         {"name": "no_witness", "logicalType": "string", "physicalType": "Utf8", "description": "Whether a mail ballot needs a witness or a notary.", "required": true, "transformLogic": "raw.no_witness"},
         {"name": "permanent_mail_list", "logicalType": "string", "physicalType": "Utf8", "description": "Who can sign up once to get a mail ballot for every election.", "required": true, "transformLogic": "raw.permanent_mail_list"}
       ]
