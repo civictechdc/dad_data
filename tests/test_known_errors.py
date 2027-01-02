@@ -948,3 +948,28 @@ def test_docspec_known_errors_end_to_end(tmp_path: Path) -> None:
         (2020, "MO", "2938000000"): ("2938000000", True, False),
         (2024, "CT", "0900174190"): ("0900174190", True, True),
     }
+
+
+def test_filled_in_marks_excluded_from_error_views() -> None:
+    """Non-error form pre-fills (marks='filled_in') must never enter state_errors, county_errors, or office_errors."""
+    con = _new_duckdb_conn()
+    con.executemany(
+        "INSERT INTO upstream_errata VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            ("HI_2024_KALAWAO_FILLED_IN", "HI", "2024", "jurisdiction", "1500500000", "filled_in"),
+            ("ME_2024_OVERSEAS_FILLED_IN", "ME", "2024", "statewide", None, "filled_in"),
+            ("ME_2024_OVERSEAS_OFFICE_FILLED_IN", "ME", "2024", "jurisdiction", "23", "filled_in"),
+            ("TX_2024_REAL_ERROR", "TX", "2024", "statewide", None, "error;turnout"),
+        ],
+    )
+    _build_error_views(con)
+
+    assert con.execute('SELECT "Year", "State_Abbr" FROM state_errors').fetchall() == [(2024, "TX")]
+    assert con.execute("SELECT count(*) FROM county_errors").fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM office_errors").fetchone()[0] == 0
+    assert (
+        con.execute(
+            "SELECT count(*) FROM known_errors WHERE \"State_Abbr\" IN ('ME', 'HI')"
+        ).fetchone()[0]
+        == 0
+    )

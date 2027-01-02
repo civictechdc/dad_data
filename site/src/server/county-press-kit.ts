@@ -11,7 +11,7 @@ import { canCompare } from '../peer-words.js';
 import { INCONSISTENT, UNUSUAL } from '../inconsistent.js';
 import { comparisonGroupFor, isWithinState } from '../within-state.js';
 import { plainErratum } from './errata-text.js';
-import { erratumMatchesPlace, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
+import { erratumMatchesPlace, isDataError, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
 import {
   ERRATA_PATH, INTEGRITY_HEADING, NO_NOTICES, integrityNotices, publicEvidence,
   type CountyFiling, type IntegrityNotice,
@@ -290,6 +290,7 @@ export interface PressKitMeasureInput extends PressKitMeasureSource, Pick<StateM
 
 export interface PressKitErratumInput {
   readonly basis?: string | null;
+  readonly marks?: string | null;
   readonly year: string;
   readonly item: string;
   readonly issue: string;
@@ -394,8 +395,9 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
       ? m.wilsonCI ?? wilsonInterval(num, den) : null;
     // County records are already filtered by place and year. Match the original column names before display.
     const hasErratum = Object.hasOwn(MEASURE_ERRATA_PATTERNS, m.key) && input.errata.some((e) =>
+      isDataError(e) &&
       erratumMatchesPlace(
-        { state_abbr: input.stateAbbr, affected_columns: e.item, evidence_summary: e.issue },
+        { state_abbr: input.stateAbbr, affected_columns: e.item, evidence_summary: e.issue, marks: e.marks ?? '' },
         { stateAbbr: input.stateAbbr, measureKey: m.key },
       ),
     );

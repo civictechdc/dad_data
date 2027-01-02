@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { erratumMatchesPlace as analyticsErratumMatchesPlace } from './analytics.js';
+import {
+  erratumMatchesPlace as analyticsErratumMatchesPlace,
+  isDataError as analyticsIsDataError,
+} from './analytics.js';
+import { buildCountyPressKit } from './county-press-kit.js';
 import { MEASURE_SPECS } from './core-store.js';
-import { erratumMatchesPlace, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
+import { buildCoreStoreFromTables } from './data-service.js';
+import { erratumMatchesPlace, isDataError, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
+import { errorsOfCounty, errorsOfState } from './known-errors.js';
+import { whyMissing } from './missing.js';
 import { RATES } from './offices.js';
+import { buildMissingFinding } from './reporting.js';
 import { loadErrata } from './sources.js';
 
 function makeErratum(overrides: Partial<Record<string, string>>): Record<string, string> {
@@ -491,4 +499,144 @@ test('real upstream_errata.csv rows match expected measures without over-flaggin
       );
     }
   }
+});
+
+test('isDataError excludes filled_in pre-fills while keeping data errors and answers_lost intact', () => {
+  assert.equal(analyticsIsDataError, isDataError);
+  assert.equal(isDataError({ marks: 'filled_in' }), false);
+  assert.equal(isDataError({ marks: ' FILLED_IN ' }), false);
+  assert.equal(isDataError({ marks: 'error;filled_in' }), false);
+  assert.equal(isDataError({ marks: 'error' }), true);
+  assert.equal(isDataError({ marks: 'answers_lost' }), true);
+  assert.equal(isDataError({ marks: 'pollworkers;pollworker_minimum' }), true);
+  assert.equal(isDataError({ marks: 'blanks_in_other' }), true);
+  assert.equal(isDataError({ marks: '' }), true);
+  assert.equal(isDataError({}), true);
+
+  const errata = loadErrata();
+  const byId = new Map(errata.map((r) => [r.erratum_id, r]));
+  for (const id of ['HI_2024_KALAWAO_FILLED_IN', 'ME_2024_OVERSEAS_FILLED_IN', 'ME_2024_OVERSEAS_OFFICE_FILLED_IN']) {
+    const row = byId.get(id);
+    assert.ok(row, `missing real erratum row ${id}`);
+    assert.equal(isDataError(row), false, `${id} must not be treated as a data error`);
+  }
+  assert.equal(isDataError(byId.get('KS_2020_OVERSEAS_ANSWERS_LOST')!), true);
+  assert.equal(isDataError(byId.get('AL_2024_UOCAVA_MAIL_DUPLICATION')!), true);
+});
+
+test('filled_in entries stay visible in KnownErrors without tripping press-kit or reporting error counts', () => {
+  const meFilledIn = makeErratum({
+    erratum_id: 'ME_2024_OVERSEAS_FILLED_IN',
+    state_abbr: 'ME',
+    years: '2024',
+    scope: 'statewide',
+    places: '',
+    affected_columns: 'count_*;fpca_*;fwab_*;rej_*;retrn_*;trans_*;uocv_*',
+    marks: 'filled_in',
+    basis: 'contradiction',
+    evidence_summary: 'The state counts the ballots of military and overseas voters for all of Maine.',
+    source_reference: '2024 EAVS report, Table 6 on page 270',
+  });
+  const txRealError = makeErratum({
+    erratum_id: 'TX_2024_REAL_ERROR',
+    state_abbr: 'TX',
+    years: '2024',
+    scope: 'statewide',
+    places: '',
+    affected_columns: 'mail_ret;mail_rej_tot',
+    marks: 'error;mail',
+    basis: 'contradiction',
+    evidence_summary: 'Synthetic real data error.',
+    source_reference: 'EAVS_Time_Series_2004_2024.xlsx (v2.0)',
+  });
+
+  // KnownErrors still surfaces filled_in notes with their marks preserved.
+  const stateKnown = errorsOfState([meFilledIn]);
+  assert.equal(stateKnown.length, 1);
+  assert.equal(stateKnown[0]!.marks, 'filled_in');
+  const countyKnown = errorsOfCounty([meFilledIn], {
+    stateAbbr: 'ME',
+    fips: '23005',
+    year: 2024,
+    heldBack: null,
+  });
+  assert.equal(countyKnown.length, 1);
+  assert.equal(countyKnown[0]!.marks, 'filled_in');
+
+  // County Press Kit does NOT stamp "Reporting error" for filled_in entries, while still flagging real errors.
+  const packet = buildCountyPressKit({
+    countyFips: '23005',
+    countyName: 'Cumberland County',
+    stateAbbr: 'ME',
+    stateName: 'Maine',
+    year: 2024,
+    peerGroupLabel: 'large county areas',
+    peerCount: 40,
+    measures: [
+      {
+        key: 'reporting_score',
+        label: 'Reporting score',
+        unit: 'score',
+        value: 0.92,
+        formattedValue: '92%',
+        numerator: 92,
+        denominator: 100,
+        peerMedian: 0.9,
+        formattedPeerMedian: '90%',
+        statusLabel: 'Typical',
+        source: 'EAC EAVS 2024',
+      },
+    ],
+    errata: countyKnown,
+    wordingLimitations: [],
+    datasetAlias: 'transparency-scorecard-jurisdiction',
+    datasetSha256: 'a'.repeat(64),
+  });
+  assert.equal(packet.measures[0]!.filingStatus, 'No notice');
+  assert.equal(packet.measures[0]!.publishableAsFact, true);
+
+  // reporting.ts buildMissingFinding does NOT count filled_in-only states in withErrata.
+  const store = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'ME', state_full: 'Maine', state_fips: '23', is_territory: false },
+      { State_Abbr: 'HI', state_full: 'Hawaii', state_fips: '15', is_territory: false },
+      { State_Abbr: 'TX', state_full: 'Texas', state_fips: '48', is_territory: false },
+    ],
+    dimCounties: [],
+    scoreState: [
+      { Year: 2024, State_Abbr: 'ME', reported_of_applicable_share: 0.72 },
+      { Year: 2024, State_Abbr: 'HI', reported_of_applicable_share: 0.95 },
+      { Year: 2024, State_Abbr: 'TX', reported_of_applicable_share: 0.94 },
+    ],
+    errataRows: [
+      meFilledIn,
+      makeErratum({
+        erratum_id: 'HI_2024_KALAWAO_FILLED_IN',
+        state_abbr: 'HI',
+        years: '2024',
+        scope: 'jurisdiction',
+        places: '1500500000',
+        affected_columns: '*',
+        marks: 'filled_in',
+      }),
+      txRealError,
+    ],
+    ericTimeline: [],
+  });
+  const finding = buildMissingFinding(store)!;
+  const knownErrorsNote = finding.context.find((c) => c.id === 'known-errors')!;
+  assert.equal(
+    knownErrorsNote.plainSummary,
+    '0 of these 1 states also have an error on our list for 2024, and so do 1 of the 2 others.',
+  );
+});
+
+test('whyMissing(not_available) does not blame the place for form-filled-in answers', () => {
+  const missing = whyMissing('not_available', 'uocava_rejection_rate', 2024, 'Maine');
+  assert.equal(missing.label, 'Not available');
+  assert.equal(
+    missing.sentence,
+    'The 2024 federal survey has “not available” here for Maine. That is not the same as zero.',
+  );
+  assert.doesNotMatch(missing.sentence, /marked this as not available/i);
 });

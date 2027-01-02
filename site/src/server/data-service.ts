@@ -40,7 +40,7 @@ import {
   formatPolicyRuleValue,
   formatRuralPercent,
   formatVcuDisplayName,
-  isMaterialPartialCounty,
+  isDataError, isMaterialPartialCounty,
   MIN_PEERS,
   MIN_WAIT_ANSWERS,
   surveyWait,
@@ -1929,7 +1929,7 @@ export async function getStateDetail(
       reportingPct: c.reportingPct,
       hasErrata:
         isMaterialPartialCounty(c) ||
-        stateErrata.some((e) => erratumAppliesTo(e, c, measureKey)),
+        stateErrata.some((e) => isDataError(e) && erratumAppliesTo(e, c, measureKey)),
       partialCoverage: partialShare(m, 'county'),
       coverageNote: partialNote(m, c.countyName, 'county'),
     };
