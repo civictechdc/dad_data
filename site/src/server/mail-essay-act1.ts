@@ -99,7 +99,10 @@ export interface NationalNoCureSummary {
   readonly withoutFix: ReturnType<typeof rejectionTotals>;
 }
 
-function rejectionTotals(rows: CountyYearRecord[], contradicted: ReadonlySet<string>) {
+/** A county's rejected mail ballots from voters who already had another ballot accepted, where its offices counted them. */
+export type RepeatsOf = (county: CountyYearRecord) => number | null;
+
+function rejectionTotals(rows: CountyYearRecord[], contradicted: ReadonlySet<string>, repeatsOf: RepeatsOf) {
   // Match county pages: drop any county with a contradicted office or no usable rejection rate,
   // and sum paired office numerator/denominator counts for multi-town counties.
   const usable = rows.filter((r) => !contradicted.has(r.fips) && r.rates.mail_rejection_rate?.value != null);
@@ -108,13 +111,13 @@ function rejectionTotals(rows: CountyYearRecord[], contradicted: ReadonlySet<str
     (r) => r.rates.mail_rejection_rate?.numerator ?? null,
     (r) => r.rates.mail_rejection_rate?.denominator ?? null,
   );
+  const counted = usable.filter((r) => validPair(r.rates.mail_rejection_rate?.numerator ?? null, r.rates.mail_rejection_rate?.denominator ?? null));
+  const repeats = counted.reduce((sum, r) => sum + (repeatsOf(r) ?? 0), 0);
   return {
     ...paired,
-    stateCount: new Set(
-      usable
-        .filter((r) => validPair(r.rates.mail_rejection_rate?.numerator ?? null, r.rates.mail_rejection_rate?.denominator ?? null))
-        .map((r) => r.stateAbbr),
-    ).size,
+    // Those ballots leave both the rejected and the returned ones.
+    rateWithoutRepeats: repeats > 0 ? (paired.numerator! - repeats) / (paired.denominator! - repeats) : paired.rate,
+    stateCount: new Set(counted.map((r) => r.stateAbbr)).size,
     totalCount: rows.length,
     unsignedRate: sumPairedRatio(
       usable.filter((r) => isEligibleMailReasonRow(r)),
@@ -130,9 +133,10 @@ export function nationalMailComparison(
   rows: CountyYearRecord[],
   rules: ReadonlyMap<string, boolean>,
   contradicted: ReadonlySet<string> = new Set(),
+  repeatsOf: RepeatsOf = () => null,
 ): NationalNoCureSummary | null {
-  const withoutFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === false), contradicted);
-  const withFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === true), contradicted);
+  const withoutFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === false), contradicted, repeatsOf);
+  const withFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === true), contradicted, repeatsOf);
   if (withoutFix.rate === null || withFix.rate === null) return null;
   const fixed = sumPairedRatio(rows, (r) => cleanNumeric(r.mailCureCount), (r) => cleanNumeric(r.mailCureTot));
   return {
@@ -420,11 +424,19 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
   const suppression = applyK11CureSuppression(input.ncRaceRows, K_SUPPRESSION_THRESHOLD);
   const cureRows = compareCures(suppression.rows);
 
+  const asFiled = national && [per100(national.noCureRejectionRate), per100(national.cureStateRejectionRate)];
+  const fairer = national && [national.withoutFix.rateWithoutRepeats, national.withFix.rateWithoutRepeats].map((rate) => per100(rate!));
+  const sayFairer = national !== null && String(asFiled) !== String(fairer);
+  // The last sentence sums up the rates without the second ballots, where they are shown.
+  const ratio = sayFairer ? national.withoutFix.rateWithoutRepeats! / national.withFix.rateWithoutRepeats! : (national?.noCureRatio ?? null);
   const leadInsight = national
     ? `In ${national.year}, offices rejected ${per100(national.noCureRejectionRate)} of every 100 returned mail ballots in the ` +
       `${national.noCureStateCount} states without a rule letting voters fix a ballot problem. ` +
       `In the states that let voters fix one, they rejected ${per100(national.cureStateRejectionRate)}.` +
-      (national.noCureRatio !== null && Math.abs(national.noCureRatio - 1) < SMALL_GAP ? ' That is a small difference.' : '')
+      (sayFairer
+        ? ` Some of these ballots came from voters who already had another ballot accepted. Without the ones that offices counted, it was ${fairer![0]} and ${fairer![1]}.`
+        : '') +
+      (ratio !== null && Math.abs(ratio - 1) < SMALL_GAP ? ' That is a small difference.' : '')
     : 'We lack comparable reports for states with and without a rule letting voters fix a ballot problem.';
 
   const ncElectionYear =

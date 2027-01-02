@@ -96,7 +96,7 @@ export function indexRepeats(rows: readonly Row[], corrections: readonly Row[] =
 const byTable = new WeakMap<Row[], RepeatIndex>();
 
 /** Each office's rejected mail ballots from voters who already had another ballot accepted, by its row in the survey. */
-async function loadRepeats(year: number): Promise<RepeatIndex> {
+export async function loadRepeats(year: number): Promise<RepeatIndex> {
   const rows = await loadOptionalParquetTable('timeseries', ['Year', 'eavs_row_id', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', REPEATS], { year });
   const known = byTable.get(rows);
   if (known) return known;

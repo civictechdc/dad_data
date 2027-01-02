@@ -23,6 +23,7 @@ import {
   buildTopicVoterRollEssayInput,
 } from './topic-essays.js';
 import { buildVendorLedger } from './county-press-kit.js';
+import { indexRepeats } from './repeat-ballots.js';
 import { MailEssayAct1 } from '../client/components/MailVoterRollEssay.js';
 import { VendorLedger } from '../client/components/CountyPressKit.js';
 import type { MoneyTables } from './topic-panels.js';
@@ -748,6 +749,11 @@ test('Mail receipts use the election rules and county counts, distinguish missin
   assert.equal(data.nationalNoCureSummary?.missingSignatureRatio, 6);
   assert.equal(data.nationalNoCureSummary?.offeredCures, 60);
   assert.equal(data.nationalNoCureSummary?.uncuredShare, 0.25);
+  // Half of Broward's rejected ballots came from voters who already had another ballot accepted.
+  const repeats = indexRepeats([{ eavs_row_id: '2024|FL|1201100000|BROWARD COUNTY|1', mail_rej_othcounted: 10 }]);
+  const fairer = buildAct1MailEssay((await buildTopicMailEssayInput(store, loader, async () => [], async () => repeats))!);
+  assert.match(fairer.leadInsight, /they rejected 1\.0\. Some of these ballots came from voters who already had another ballot accepted\. Without the ones that offices counted, it was 2\.0 and 0\.5\.$/);
+  assert.doesNotMatch(buildAct1MailEssay(data).leadInsight, /another ballot/, 'nothing to say where nobody counted them');
   const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
     React.createElement(MailEssayAct1, { input: data, initialZipQuery: 'Wake County' })));
   assert.match(html, /data-lead-insight="mail-essay-act1"[^>]*>[^<]*offices rejected [\d.]+ of every 100 returned mail ballots in the \d+ states without a rule[^<]*they rejected [\d.]+\. [^<]*Oklahoma, South Carolina and Alaska[^<]*<\/p>/);
