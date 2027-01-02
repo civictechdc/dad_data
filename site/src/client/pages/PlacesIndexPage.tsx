@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import type { DistrictSummary } from '../../server/types';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, type AllStatesSummaryResponse } from '../api';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
 import { StateTileMap } from '../components/Charts';
 import { YearNotice } from '../components/PlaceSections';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink } from '../components/PlaceText';
+import { WordsInTable } from '../components/WordsInTable';
 import { YearOptions } from '../components/YearOptions';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -15,7 +16,7 @@ import { getStateGrainBadge } from '../../server/analytics';
 import { isWithinState } from '../../within-state';
 import { percent } from '../../percent';
 
-export function PlacesIndexPage() {
+export function PlacesIndexPage({ initialData = null }: { initialData?: AllStatesSummaryResponse | null } = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const year = Number(searchParams.get('year')) || undefined;
   const measureParam = searchParams.get('measure') || '';
@@ -24,7 +25,7 @@ export function PlacesIndexPage() {
   const [districts, setDistricts] = useState<DistrictSummary[]>([]);
   const navigate = useNavigate();
   usePageTitle('Places');
-  const [data, setData] = useState<Awaited<ReturnType<typeof api.getAllStates>> | null>(null);
+  const [data, setData] = useState<AllStatesSummaryResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
 
@@ -265,6 +266,7 @@ export function PlacesIndexPage() {
               }}
             </SortableTable>
           </div>
+          <WordsInTable rows={visible} columns={['turnout_rate', 'mail_rejection_rate', 'purge_rate']} open="Open a state for the details." />
         </section>
       </div>
     </div>

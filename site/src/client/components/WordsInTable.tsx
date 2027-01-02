@@ -12,7 +12,7 @@ export function WordsInTable({ rows, columns, open }: { rows: readonly Row[]; co
   if (!used.length) return null;
   return (
     <div className="mt-3 text-[14px] text-[var(--ink-soft)] max-w-[72ch]">
-      <ul className="list-none p-0 m-0 flex flex-col gap-1">
+      <ul className="list-none p-0 m-0 flex flex-col gap-1" role="list" aria-label="What the words in this table mean">
         {used.map(([word, meaning]) => (
           <li key={word}>
             <strong className="font-semibold text-[var(--ink)]">{word}:</strong> {meaning}

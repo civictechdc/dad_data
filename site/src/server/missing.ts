@@ -7,7 +7,7 @@ import { MEASURE_SPECS } from './core-store.js';
 import { COUNT_WORDS, type HeldBack } from './held-back.js';
 import { isRateKey, kindOf, RATES, type Count, type Metric, type Missing, type Office } from './offices.js';
 import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, partialShare, type Area } from './state-rate-math.js';
-import { DOES_NOT_ADD_UP, NOT_IN_FULL, TOO_FEW_REPORTED } from '../missing-words.js';
+import { DOES_NOT_ADD_UP, NOT_IN_FULL, TOO_FEW_REPORTED, TOO_SMALL } from '../missing-words.js';
 import { percent } from '../percent.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
@@ -24,7 +24,7 @@ export const MISSING_LABEL: Record<Missing, string> = {
   few_offices: TOO_FEW_REPORTED,
   few_counties: 'Not enough counties reported to show a state rate',
   few_towns: 'Not enough towns reported to show a state rate',
-  too_small: 'Too small to say',
+  too_small: TOO_SMALL,
   few_answers: 'Too few answers',
   other_years: 'Not checked',
   no_counties: 'No county reports',
