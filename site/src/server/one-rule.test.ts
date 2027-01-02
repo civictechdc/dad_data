@@ -401,12 +401,13 @@ test('"Higher than most" means the same on a district page', async () => {
 });
 
 test('the answer on paper to check counts the same paperless offices as the finding about them', () => {
-  const { allRows, standaloneTotal, hybridTotal } = buildDreAuditSummary(store);
-  assert.ok(standaloneTotal > 0 && hybridTotal > 0);
+  const { allRows, forAllTotal, standaloneTotal, hybridTotal } = buildDreAuditSummary(store);
+  assert.ok(forAllTotal > 0 && standaloneTotal > forAllTotal && hybridTotal > 0);
   for (const row of allRows) {
     const { paper } = auditabilityFor(store, store.equipmentYear, row.stateAbbr);
     const count = (answer: RegExp) => Number(paper.match(answer)?.slice(1).find(Boolean)?.replace(',', '') ?? 0);
-    assert.equal(count(/^Not for every vote\. In (?:all ([\d,]+)|([\d,]+) of)/), row.verifiedStandalone, row.stateAbbr);
-    if (!row.verifiedStandalone) assert.equal(count(/^For most votes\. In (?:all ([\d,]+)|([\d,]+) of)/), row.verifiedHybrid, row.stateAbbr);
+    assert.equal(count(/^Not for every vote\. In (?:all ([\d,]+)|([\d,]+) of)/), row.forAllVoters, row.stateAbbr);
+    const forSome = row.verifiedStandalone - row.forAllVoters + row.verifiedHybrid;
+    assert.equal(count(row.forAllVoters ? /In ([\d,]+) more, only/ : /^For most votes\. In (?:all ([\d,]+)|([\d,]+) of)/), forSome, row.stateAbbr);
   }
 });

@@ -208,7 +208,7 @@ function buildExecutionAndPaperlessPanel(store: CoreStore): DataPanel | null {
     const d = dreByState.get(abbr);
     return {
       abbr, m, category: exactAuditCategory(m), variance: formatVariance(m),
-      standalone: d?.verifiedStandalone ?? 0, eavsOnly: d?.eavsOnly ?? 0,
+      standalone: d?.verifiedStandalone ?? 0, forAll: d?.forAllVoters ?? 0, eavsOnly: d?.eavsOnly ?? 0,
       contests: cleanNumeric(m?.state_rla_contests_audited) ?? 0,
       batches: cleanNumeric(m?.state_rla_batches_or_precincts_audited) ?? 0,
       pdfs: cleanNumeric(m?.silver_official_audit_pdf_count) ?? 0,
@@ -225,10 +225,10 @@ function buildExecutionAndPaperlessPanel(store: CoreStore): DataPanel | null {
   const notes = [
     'Other states check their counts too, but we don’t have their results. “Not in our tables” doesn’t mean that nobody checked.',
     mixedUnits ? 'The differences measure different things, so don’t compare the states with each other.' : '',
-    hybridDesc.length ? `Not counted here: ${joinWords(hybridDesc)}, where voters mark paper ballots and the machine without paper is there for voters with a disability.` : '',
+    hybridDesc.length ? `Not counted here: ${joinWords(hybridDesc)}, where voters mark paper ballots and a part of the scanner takes votes without paper, for voters with a disability.` : '',
   ].filter(Boolean);
-  const paperlessSummary = dre.standaloneTotal > 0
-    ? `In ${yr}, voters in ${countOf(dre.standaloneTotal, 'election office')} of ${joinWords(dre.standaloneStates.map((s) => s.stateName).sort())} used machines that leave no paper record for them to check.`
+  const paperlessSummary = dre.forAllTotal > 0
+    ? `In ${yr}, voting in person left no paper record in ${countOf(dre.forAllTotal, 'election office')} of ${joinWords(dre.forAllStates.map((s) => s.stateName).sort())}.`
     : `In ${yr}, no state relied on machines that leave no paper record.`;
   const withResults = entries.filter((e) => e.variance.kind !== 'none' || e.contests > 0 || e.batches > 0 || e.pdfs > 0).map((e) => nameOf(store, e.abbr));
 
@@ -241,7 +241,7 @@ function buildExecutionAndPaperlessPanel(store: CoreStore): DataPanel | null {
       columns: ['State', 'Main kind of check', 'Offices with no paper record', 'What was checked', 'Differences found'],
       rows: entries.map((e) => {
         const paperlessCell: PanelCell = e.standalone > 0
-          ? { text: `${n(e.standalone)}${e.eavsOnly > 0 ? ` (${n(e.eavsOnly)} more only in the federal survey)` : ''}`, sort: e.standalone }
+          ? { text: `${n(e.forAll)}${e.standalone > e.forAll ? `, and ${n(e.standalone - e.forAll)} only for voters with a disability` : ''}${e.eavsOnly > 0 ? ` (${n(e.eavsOnly)} more only in the federal survey)` : ''}`, sort: e.standalone }
           : e.eavsOnly > 0 ? { text: `0 in Verified Voting (${n(e.eavsOnly)} only in the federal survey)`, sort: 0 } : { text: '0', sort: 0 };
         const diffCell: PanelCell = mixedUnits && !('missing' in e.variance.cell) && e.variance.cell.sort !== 0
           ? { text: e.variance.cell.text } : e.variance.cell;

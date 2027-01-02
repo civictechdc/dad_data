@@ -109,15 +109,18 @@ test('Invariant 1: EAVS vs Verified Voting DRE audit rows self-reconcile mathema
   assert.equal(alRow.agreementPct, null);
   assert.equal(alRow.eavsMissing, 67);
 
-  // Cross-view standalone headline parity: /questions card, /questions/equipment KPI, and DRE finding must all agree on standalone count (81)
+  // In 14 of the 17 Texas counties, most votes were on paper. The card, the big number and the finding all count the offices where nobody at the polls had paper.
   const standaloneSum = rows.reduce((s, r) => s + r.verifiedStandalone, 0);
   assert.equal(standaloneSum, 81, 'expected 81 standalone paperless DRE jurisdictions (64 LA + 17 TX)');
   const equipOverview = home.questions.find((q) => q.slug === 'equipment');
-  assert.ok(equipOverview?.headlineStat.includes(String(standaloneSum)), `Questions card must show ${standaloneSum}, got ${equipOverview?.headlineStat}`);
-  assert.equal(equipQ.kpis[0]?.value, String(standaloneSum), `Equipment KPI must show ${standaloneSum}, got ${equipQ.kpis[0]?.value}`);
+  const forAll = rows.reduce((s, r) => s + r.forAllVoters, 0);
+  assert.equal(txRow.forAllVoters, 3);
+  assert.equal(forAll, 67, 'expected 67 offices where everyone who votes in person has no paper (64 LA + 3 TX)');
+  assert.ok(equipOverview?.headlineStat.includes(String(forAll)), `Questions card must show ${forAll}, got ${equipOverview?.headlineStat}`);
+  assert.equal(equipQ.kpis[0]?.value, String(forAll), `Equipment KPI must show ${forAll}, got ${equipQ.kpis[0]?.value}`);
   assert.ok(
-    dreFinding.technicalStat.includes(`${standaloneSum} Verified Voting standalone`),
-    `DRE finding technicalStat must reference ${standaloneSum} standalone jurisdictions`,
+    dreFinding.technicalStat.includes(`${forAll} Verified Voting jurisdictions`) && dreFinding.technicalStat.includes(`${standaloneSum} with any standalone`),
+    `DRE finding technicalStat must reference ${forAll} of ${standaloneSum} jurisdictions, got ${dreFinding.technicalStat}`,
   );
   assert.ok(dreCsv.csv.includes('eavs_only_paperless_dre'), 'DRE CSV export must include two-way mismatch columns');
 });

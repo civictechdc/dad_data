@@ -113,14 +113,14 @@ test('county equipment preserves flags, marking methods and mail delivery on mat
   });
 
   const first = render(auditabilityFor(store, 2024, 'CO', '08001'));
-  assert.match(first, /Is there paper to check\? Not for every vote\. Some voting machines here keep no paper record\. Paper ballots that voters fill in by hand Machines that mark a paper ballot for the voter Touch-screen machines that keep no paper record Do/);
+  assert.match(first, /Is there paper to check\? For most votes\. Voters with a disability can use a machine that keeps no paper record\. Paper ballots that voters fill in by hand Machines that mark a paper ballot for the voter Machines for voters with a disability that keep no paper record Do/);
   assert.match(first, /In the whole state Yes, a check of some of the ballots\. What/);
   assert.match(first, /Not in our tables\. That doesn’t mean that nobody checked\. Are there records of each ballot\? Not in our tables\./);
   assertPlain(first);
 
   const second = render(auditabilityFor(store, 2024, 'CO', '08003'));
   assert.match(second, /Yes\. Verified Voting, a nonprofit, lists no voting machines without a paper record here\. .* A mail ballot for every voter Do/);
-  assert.match(render(auditabilityFor(store, 2024, 'CO')), /In 2 of 3 election offices, some or all voting machines keep no paper record\. .* keep no paper record: 2 of 3 offices/);
+  assert.match(render(auditabilityFor(store, 2024, 'CO')), /In 1 of 3 election offices, the voting machines keep no paper record\. In 1 more, only the machine for voters with a disability keeps none\. .* keep no paper record: 1 of 3 offices/);
   assert.match(render(auditabilityFor(store, 2022, 'CO', '08003')), /Is there paper to check\? Not in our tables\./);
 
   const finding = { year: 2024, stateAbbr: 'CO', statesNamed: ['CO', 'UT'], countyFips: null } as FindingCardSummary;
@@ -199,9 +199,11 @@ test('Texas county with both universal BMD label and standalone paperless DRE ne
   });
 
   const fortBend = render(auditabilityFor(store, 2024, 'TX', '48157'));
-  assert.match(fortBend, /Not for every vote\. Some voting machines here keep no paper record\./);
+  // Verified Voting: Fort Bend's touch screens without paper were "used for curbside voting", next to machines that print a ballot.
+  assert.match(fortBend, /For most votes\. Voters with a disability can use a machine that keeps no paper record\./);
   assert.match(fortBend, /Machines that mark a paper ballot for the voter/);
-  assert.match(fortBend, /Touch-screen machines that keep no paper record/);
+  assert.match(fortBend, /Machines for voters with a disability that keep no paper record/);
+  assert.doesNotMatch(fortBend, /Touch-screen machines that keep no paper record/);
   assert.doesNotMatch(fortBend, /for all voters/);
   assertPlain(fortBend);
 
@@ -218,12 +220,12 @@ test('a machine without paper that is there for voters with a disability is told
     }), 2024, 'OK').paper;
   const scanner = 'Hand marked paper ballots; Direct recording assistive interface without VVPAT for accessibility';
   const everyone = 'DREs without VVPAT for all voters';
-  const both = 'Hand marked paper ballots; DREs without VVPAT; Direct recording assistive interface without VVPAT for accessibility';
+  const nextToPaper = 'Hand marked paper ballots and DREs without VVPAT';
   assert.equal(paper(scanner), 'For most votes. Voters with a disability can use a machine that keeps no paper record.');
   assert.equal(paper(scanner, scanner), 'For most votes. In all 2 election offices, voters with a disability can use a machine that keeps no paper record.');
   assert.equal(paper(everyone), 'Not for every vote. The voting machines here keep no paper record.');
-  assert.equal(paper(both), 'Not for every vote. Some voting machines here keep no paper record.');
-  assert.equal(paper(scanner, everyone), 'Not for every vote. In 1 of 2 election offices, some or all voting machines keep no paper record.');
+  assert.equal(paper(nextToPaper), 'For most votes. Voters with a disability can use a machine that keeps no paper record.');
+  assert.equal(paper(scanner, everyone, nextToPaper), 'Not for every vote. In 1 of 3 election offices, the voting machines keep no paper record. In 2 more, only the machine for voters with a disability keeps none.');
   assert.equal(paper(''), 'Not recorded for this office.');
 });
 

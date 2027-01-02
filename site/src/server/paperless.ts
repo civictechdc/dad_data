@@ -1,10 +1,17 @@
 /**
- * How common voting machines with no paper record are, from the federal survey. Pure function over the loaded store,
- * shared by the finding and the topic page so that both give the same share. Entry point: paperlessSeries.
+ * How common voting machines with no paper record are, and who uses them. Pure functions, shared by the finding and the
+ * pages so that they agree. Entry points: paperlessSeries, isPaperlessForAll.
  */
-import { cleanNumeric } from './analytics.js';
+import { cleanNumeric, str } from './analytics.js';
 import type { CoreStore } from './core-store.js';
 import type { TimeSeriesPoint } from './types.js';
+
+/**
+ * Whether everyone who votes in person there uses a machine with no paper record, by Verified Voting's way of marking
+ * ballots. An office can also have such a machine for voters with a disability only, next to paper ballots or machines
+ * that print one.
+ */
+export const isPaperlessForAll = (office: Record<string, unknown>): boolean => str(office.verifier_ed_marking_method) === 'DREs without VVPAT for all voters';
 
 /** The share of election offices that reported such machines each year, in the 50 states and D.C. A state that left the question blank is in neither count. */
 export function paperlessSeries(store: Pick<CoreStore, 'statesByAbbr' | 'mart5ByStateYear'>, years: readonly number[]): TimeSeriesPoint[] {

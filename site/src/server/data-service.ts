@@ -2502,6 +2502,7 @@ export async function exportFindingCsv(id: string): Promise<{ filename: string; 
       'eavs_missing',
       'discrepancy_count',
       'overall_agreement_pct',
+      'verifier_paperless_for_all_voters',
     ];
     const rows = buildDreAuditSummary(store).allRows
       .map((r) => [
@@ -2517,6 +2518,7 @@ export async function exportFindingCsv(id: string): Promise<{ filename: string; 
         r.eavsMissing,
         r.discrepancyCount,
         r.agreementPct,
+        r.forAllVoters,
       ])
       .sort((a, b) => Number(b[10] ?? 0) - Number(a[10] ?? 0));
     return { filename: `data-and-democracy_${id}.csv`, csv: toCsv(headers, rows) };
