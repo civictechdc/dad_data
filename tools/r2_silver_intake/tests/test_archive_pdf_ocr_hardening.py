@@ -99,6 +99,14 @@ def _make_summary_row(
         "table_rows_extracted": 0,
         "title_preview": "",
         "extractor_tool": "poppler-pdftotext-layout",
+        "complete": True,
+        "truncated": False,
+        "pages_total": 1,
+        "pages_processed": 1,
+        "incomplete_pages": [],
+        "timed_out_pages": [],
+        "unreadable_pages": [],
+        "page_failure_status": "none",
     }
     if etag:
         row["source_etag"] = etag

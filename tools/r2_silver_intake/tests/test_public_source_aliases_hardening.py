@@ -298,6 +298,7 @@ def test_s1_to_s5_secondary_hardening(tmp_path: Path) -> None:
 
     cands, skipped = select_ocr_candidates(
         pd.DataFrame([_row("RAW/tx/counts.pdf")]),
+        source_catalog={},
         extra_quarantine={CLEAN: "manual_hold"},
     )
     assert not cands

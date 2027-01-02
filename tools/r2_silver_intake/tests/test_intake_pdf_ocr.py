@@ -17,6 +17,7 @@ import zlib
 
 import pandas as pd
 import pytest
+from test_intake_pdf import _write_minimal_text_pdf
 
 from r2_silver_intake.cli import assert_no_private_leaks
 from r2_silver_intake.cli._runner_common import adapter_parser_version
@@ -56,63 +57,6 @@ from r2_silver_intake.intake.oracle import (
 )
 
 _LOCAL_FAST_OCR_BIN: str | None = resolve_fast_ocr_binary()
-
-
-def _write_minimal_text_pdf(pages_lines: Sequence[Sequence[str]], out_pdf: Path) -> Path:
-    """Create a minimal multi-page PDF with Courier text lines using pure stdlib."""
-    objs: list[bytes] = []
-    objs.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
-    page_obj_nums = [4 + 2 * i for i in range(len(pages_lines))]
-    kids_ref = " ".join(f"{n} 0 R" for n in page_obj_nums)
-    objs.append(
-        (
-            f"2 0 obj\n<< /Type /Pages /Kids [{kids_ref}] /Count {len(pages_lines)} >>\nendobj\n"
-        ).encode("ascii")
-    )
-    objs.append(b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n")
-
-    for i, lines in enumerate(pages_lines):
-        page_num = 4 + 2 * i
-        content_num = page_num + 1
-        stream_parts = ["BT", "/F1 11 Tf", "36 740 Td", "18 TL"]
-        for line_idx, line in enumerate(lines):
-            escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-            if line_idx == 0:
-                stream_parts.append(f"({escaped}) Tj")
-            else:
-                stream_parts.append(f"T* ({escaped}) Tj")
-        stream_parts.append("ET")
-        stream_bytes = "\n".join(stream_parts).encode("latin-1")
-        objs.append(
-            (
-                f"{page_num} 0 obj\n"
-                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-                f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_num} 0 R >>\n"
-                f"endobj\n"
-            ).encode("ascii")
-        )
-        objs.append(
-            f"{content_num} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
-            + stream_bytes
-            + b"\nendstream\nendobj\n"
-        )
-
-    buf = bytearray(b"%PDF-1.4\n")
-    offsets: list[int] = []
-    for obj in objs:
-        offsets.append(len(buf))
-        buf.extend(obj)
-    xref_pos = len(buf)
-    buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
-    for off in offsets:
-        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
-    buf.extend(
-        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
-            "ascii"
-        )
-    )
-    out_pdf.write_bytes(buf)
-    return out_pdf
 
 
 def _read_ppm_rgb(ppm_path: Path) -> tuple[int, int, bytes]:
@@ -689,7 +633,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
     ).to_parquet(sum_pq_2, index=False)
 
     combined_df = load_pdf_summary_frames([sum_pq_1, sum_pq_2])
-    cands, pre_skipped = select_ocr_candidates(combined_df)
+    cands, pre_skipped = select_ocr_candidates(combined_df, source_catalog={})
     assert [c["source_r2_key"] for c in cands] == [
         "raw/co/appendix.pdf",
         "raw/co/audit_b.pdf",
@@ -713,6 +657,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
         pd.read_parquet(sum_pq_1),
         client=fake_client,  # type: ignore[arg-type]
         stage_dir=stage_dir,
+        source_catalog={},
         engine=engine,
         fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
         fast_ocr_backend="apple-vision",
@@ -735,6 +680,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
         combined_df,
         client=fake_client,  # type: ignore[arg-type]
         stage_dir=stage_dir,
+        source_catalog={},
         engine=engine,
         fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
         fast_ocr_backend="apple-vision",
@@ -802,6 +748,10 @@ def test_normalize_r2_pdf_ocr_cli_main_repeatable_summary_and_flags(tmp_path: Pa
 
     sum_pq_1 = tmp_path / "s1.parquet"
     sum_pq_2 = tmp_path / "s2.parquet"
+    schema_pq = tmp_path / "schema_catalog.parquet"
+    pd.DataFrame(
+        [{"r2_key": "raw/tier-bc-harvests/tier4_co/audit_2024.pdf", "allow_public_silver": True}]
+    ).to_parquet(schema_pq, index=False)
     pd.DataFrame(
         [_make_summary_row("raw/tier-bc-harvests/tier4_co/audit_2024.pdf", sha256="e" * 64)],
         columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS),
@@ -819,6 +769,8 @@ def test_normalize_r2_pdf_ocr_cli_main_repeatable_summary_and_flags(tmp_path: Pa
         str(stage_dir),
         "--out-catalog",
         str(out_cat),
+        "--schema-catalog",
+        str(schema_pq),
         "--corpora-root",
         str(corpora_root),
         "--engine",
@@ -1002,6 +954,7 @@ def test_normalize_r2_pdf_ocr_s1_remap_and_empty_derived_from_provenance(
     )
     cands, pre_skipped = select_ocr_candidates(
         rows_df,
+        source_catalog={},
         extra_quarantine={fl_remap_pdf: "MISLABELED_STATE"},
     )
     assert [c["source_r2_key"] for c in cands] == sorted([fl_remap_pdf, in_remap_pdf])
@@ -1015,6 +968,7 @@ def test_normalize_r2_pdf_ocr_s1_remap_and_empty_derived_from_provenance(
         empty_df,
         client=_FakeR2Client({}),  # type: ignore[arg-type]
         stage_dir=stage_empty,
+        source_catalog={},
         engine=engine,
         fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
         fast_ocr_backend="apple-vision",
@@ -1058,6 +1012,7 @@ def test_normalize_r2_pdf_ocr_s1_remap_and_empty_derived_from_provenance(
         ),
         client=_FakeR2Client({fl_remap_pdf: scan_pdf.read_bytes()}),  # type: ignore[arg-type]
         stage_dir=stage_remap,
+        source_catalog={},
         engine=engine,
         fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
         fast_ocr_backend="apple-vision",

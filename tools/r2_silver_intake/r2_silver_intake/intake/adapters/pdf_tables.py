@@ -45,6 +45,14 @@ PDF_DOCUMENT_SUMMARY_COLUMNS: tuple[str, ...] = (
     "table_rows_extracted",
     "title_preview",
     "extractor_tool",
+    "complete",
+    "truncated",
+    "pages_total",
+    "pages_processed",
+    "incomplete_pages",
+    "timed_out_pages",
+    "unreadable_pages",
+    "page_failure_status",
 )
 
 PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA: pa.Schema = pa.schema(
@@ -63,6 +71,14 @@ PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA: pa.Schema = pa.schema(
         ("table_rows_extracted", pa.int64()),
         ("title_preview", pa.string()),
         ("extractor_tool", pa.string()),
+        ("complete", pa.bool_()),
+        ("truncated", pa.bool_()),
+        ("pages_total", pa.int64()),
+        ("pages_processed", pa.int64()),
+        ("incomplete_pages", pa.list_(pa.field("element", pa.int64(), nullable=True))),
+        ("timed_out_pages", pa.list_(pa.field("element", pa.int64(), nullable=True))),
+        ("unreadable_pages", pa.list_(pa.field("element", pa.int64(), nullable=True))),
+        ("page_failure_status", pa.string()),
     ]
 )
 
@@ -476,17 +492,38 @@ def extract_pdf_document(
     )
 
 
+_SUMMARY_INT_LIST_COLUMNS: tuple[str, ...] = (
+    "incomplete_pages",
+    "timed_out_pages",
+    "unreadable_pages",
+)
+
+
+def build_pdf_summary_frame(summaries: Sequence[dict[str, Any]]) -> pd.DataFrame:
+    """Build a canonical 22-column PDF summary frame without float64-NaN list crashes."""
+    cols = list(PDF_DOCUMENT_SUMMARY_COLUMNS)
+    if not summaries:
+        return pd.DataFrame(columns=cols)
+    df = pd.DataFrame(summaries, columns=cols)
+    for col in _SUMMARY_INT_LIST_COLUMNS:
+        df[col] = pd.Series(
+            [
+                [int(x) for x in v] if isinstance(v, (list, tuple)) else None
+                for v in df[col].tolist()
+            ],
+            index=df.index,
+            dtype=object,
+        )
+    return df
+
+
 def pdf_results_to_frames(
     results: Sequence[PdfExtractionResult],
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Convert a batch of :class:`PdfExtractionResult` objects into typed Silver DataFrames."""
     summaries = [r.summary for r in results]
     table_rows = [row for r in results for row in r.table_rows]
-    df_sum = (
-        pd.DataFrame(summaries, columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
-        if summaries
-        else pd.DataFrame(columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
-    )
+    df_sum = build_pdf_summary_frame(summaries)
     df_rows = (
         pd.DataFrame(table_rows, columns=list(PDF_TABLE_ROWS_COLUMNS))
         if table_rows

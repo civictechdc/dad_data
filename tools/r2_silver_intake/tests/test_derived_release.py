@@ -208,6 +208,14 @@ def test_silver_derived_odcs_gate_conformance_and_4family_compat(tmp_path: Path)
                     "table_rows_extracted": 1,
                     "title_preview": "Audit",
                     "extractor_tool": "poppler",
+                    "complete": True,
+                    "truncated": False,
+                    "pages_total": 2,
+                    "pages_processed": 2,
+                    "incomplete_pages": [],
+                    "timed_out_pages": [],
+                    "unreadable_pages": [],
+                    "page_failure_status": "none",
                 }
             ]
         ),
