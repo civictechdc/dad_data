@@ -59,6 +59,21 @@ export function parseCsv(content: string): Array<Record<string, string>> {
   });
 }
 
+/** Reads a list once per key, for the lists of 5 MB that several pages' answers ask for. Nobody may change the lines. */
+export function keep(
+  read: () => Array<Record<string, string>>,
+  key?: () => unknown,
+): () => ReadonlyArray<Readonly<Record<string, string>>> {
+  const byKey = new Map<unknown, ReadonlyArray<Readonly<Record<string, string>>>>();
+  return () => {
+    const k = key ? key() : undefined;
+    if (byKey.has(k)) return byKey.get(k)!;
+    const lines = Object.freeze(read());
+    byKey.set(k, lines);
+    return lines;
+  };
+}
+
 /**
  * Adds the marks in `answers/assets/until_release/`. Their numbers are right in the tables that main builds,
  * but still wrong in the live ones. An error that is still partly there has one line in each list: the older one counts.

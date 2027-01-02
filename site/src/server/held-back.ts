@@ -280,7 +280,7 @@ for (const erratum of loadErrata()) {
  * the places of the errors it covers. Rankings ask this for every place and error, so it copies nothing of the place.
  */
 export function erratumAppliesTo(
-  erratum: Record<string, string>,
+  erratum: Readonly<Record<string, string>>,
   { stateAbbr, fips, year, heldBack, canonicalGeoId = fips ?? '' }: { stateAbbr: string; fips: string | null; year: number; heldBack: HeldBack | null; canonicalGeoId?: string },
   measureKey?: string,
 ): boolean {
@@ -578,7 +578,7 @@ export function withRatesOfState(totals: HeldBack | null, year: number, stateAbb
 /** Whether counties and towns mark this count on their own pages. */
 export const isOnPlacePages = (count: HeldCount): boolean => !(STATE_ONLY as readonly HeldCount[]).includes(count);
 
-let errataById: Map<string, Record<string, string>> | null = null;
+let errataById: Map<string, Readonly<Record<string, string>>> | null = null;
 
 /** The evidence for these errors, from the list of known errors, with only the parts about this town or county. */
 export function reasonsFor(year: number, stateAbbr: string, id: string, { erratumIds }: Pick<HeldBack, 'erratumIds'>): string[] {

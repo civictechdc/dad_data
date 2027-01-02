@@ -428,8 +428,8 @@ export interface CoreStore {
   equipmentYear: number;
   /** Years with at least one reported value, per measure. Filled on first use. */
   measureYears: Map<string, number[]>;
-  errataRows: Array<Record<string, string>>;
-  errataByState: Map<string, Array<Record<string, string>>>;
+  errataRows: ReadonlyArray<Readonly<Record<string, string>>>;
+  errataByState: Map<string, Array<Readonly<Record<string, string>>>>;
   ericTimeline: Array<Record<string, string>>;
   /** The findings that are listed: most of their checks agree. */
   findings: FindingDetail[];

@@ -494,7 +494,7 @@ export interface CoreStoreTableInputs {
   unanswered?: Array<Record<string, any>>;
   /** What offices gave the survey instead of a number. */
   answerCodes?: Array<Record<string, any>>;
-  errataRows?: Array<Record<string, string>>;
+  errataRows?: ReadonlyArray<Readonly<Record<string, string>>>;
   ericTimeline?: Array<Record<string, string>>;
 }
 
@@ -1345,7 +1345,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   const scoreStateByStateYear = byStateYear(scoreState);
 
   const errataRows = inputs.errataRows ?? loadErrata();
-  const errataByState = new Map<string, Array<Record<string, string>>>();
+  const errataByState = new Map<string, Array<Readonly<Record<string, string>>>>();
   for (const e of errataRows) {
     const abbr = (e.state_abbr ?? '').trim().toUpperCase();
     if (!abbr) continue;
