@@ -71,6 +71,7 @@ test('both mart schemas render actual results and preserve required-column check
 
   const splitDetails = auditabilityFor(buildCoreStoreFromTables({ mart5: await martRows(SPLIT) }), 2024, 'CO');
   const split = render(splitDetails);
+  assert.match(split, /Is there paper to check\? Our tables list marking methods below, not whether every machine keeps a paper record\. Offices where voters fill in paper ballots by hand: 200/);
   assert.match(split, /Yes, a risk-limiting audit\. [^.]+\. What did/, 'a no can mean that the rules do not say, so it is not repeated');
   assert.match(split, /Offices where voters fill in paper ballots by hand: 200/);
   assert.equal(split.match(/Difference between the ballots listed and the ballots recorded: 0/g)?.length, 1);
@@ -173,11 +174,32 @@ test('a machine without paper that is there for voters with a disability is told
     }), 2024, 'OK').paper;
   const scanner = 'Hand marked paper ballots; Direct recording assistive interface without VVPAT for accessibility';
   const everyone = 'DREs without VVPAT for all voters';
+  const both = 'Hand marked paper ballots; DREs without VVPAT; Direct recording assistive interface without VVPAT for accessibility';
   assert.equal(paper(scanner), 'For most votes. Voters with a disability can use a machine that keeps no paper record.');
   assert.equal(paper(scanner, scanner), 'For most votes. In all 2 election offices, voters with a disability can use a machine that keeps no paper record.');
   assert.equal(paper(everyone), 'Not for every vote. The voting machines here keep no paper record.');
+  assert.equal(paper(both), 'Not for every vote. Some voting machines here keep no paper record.');
   assert.equal(paper(scanner, everyone), 'Not for every vote. In 1 of 2 election offices, some or all voting machines keep no paper record.');
   assert.equal(paper(''), 'Not recorded for this office.');
+});
+
+test('mart-5 fallback keeps a non-empty paper lead when office-by-office inventory is absent', () => {
+  const paperFor = (mart5Row: Record<string, unknown>) =>
+    auditabilityFor(buildCoreStoreFromTables({ mart5: [{ Year: 2024, State_Abbr: 'OK', ...mart5Row }] }), 2024, 'OK').paper;
+  assert.equal(
+    paperFor({ vv_jurisdiction_count: 77, vv_standalone_paperless_dre_count: 0, vv_hybrid_paperless_dre_count: 77, vv_paperless_dre_count: 77 }),
+    'For most votes. In all 77 election offices, voters with a disability can use a machine that keeps no paper record.',
+  );
+  assert.equal(
+    paperFor({ vv_jurisdiction_count: 254, vv_standalone_paperless_dre_count: 17, vv_hybrid_paperless_dre_count: 0, vv_paperless_dre_count: 17 }),
+    'Not for every vote. In 17 of 254 election offices, some or all voting machines keep no paper record.',
+  );
+  assert.equal(
+    paperFor({ vv_jurisdiction_count: 64, vv_standalone_paperless_dre_count: 0, vv_hybrid_paperless_dre_count: 0, vv_paperless_dre_count: 0 }),
+    'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.',
+  );
+  const emptyLead = render({ paper: '', marking: ['Offices where voters fill in paper ballots by hand: 20'], law: 'Not in our tables.', results: [], countyResults: [], records: 'Not in our tables.', county: false, voteCountDifference: null });
+  assert.match(emptyLead, /Is there paper to check\? Not in our tables\. Offices where voters fill in paper ballots by hand: 20/);
 });
 
 test('what the law says follows the kind of check, whether it is required, and whether it can change the result', () => {
@@ -187,7 +209,12 @@ test('what the law says follows the kind of check, whether it is required, and w
   };
   assert.match(law({ vv_audit_main_code: 'AODP' }, true), /^Yes, but the check covers only some places, or officials choose how it is done\.$/);
   assert.match(law({ vv_audit_main_code: 'AODP' }, false), /^Not after every election\. /);
-  assert.match(law({ vv_audit_main_code: 'AODP' }), /^Only in part: /);
+  assert.match(law({ vv_audit_main_code: 'AODP' }), /^Optional or partial: the check may happen only if asked, cover only some places, or leave how it is done to officials\.$/);
+  const aodp2022 = auditabilityFor(buildCoreStoreFromTables({
+    mart5: [{ Year: 2022, State_Abbr: 'IN', vv_audit_main_code: 'AODP' }],
+  }), 2022, 'IN').law;
+  assert.match(aodp2022, /^Optional or partial: /);
+  assert.doesNotMatch(aodp2022, /Only in part:/);
   assert.match(law({ vv_audit_main_code: 'ANON', vv_audit_binding_text: 'No Post-Election Audit Law' }), /^No\. [^.]+\.$/);
   const check = { vv_audit_main_code: 'APEA', vv_audit_is_binding: false };
   assert.equal(law(check), 'Yes, a check of some of the ballots.');

@@ -15,6 +15,7 @@ export const MART5_COLUMNS = [
 
 export const MART5_OPTIONAL_COLUMNS = [
   'vv_hmpb_jurisdiction_count', 'vv_universal_bmd_jurisdiction_count', 'vv_audit_main_code',
+  'vv_standalone_paperless_dre_count', 'vv_hybrid_paperless_dre_count',
   'state_rla_manifest_abs_variance', 'state_rla_tally_abs_variance', 'state_rla_margin_abs_variance',
   // Some active releases predate the archive inventory, independently of the split check results.
   'silver_official_audit_pdf_count', 'silver_official_canvass_pdf_count',
@@ -67,9 +68,11 @@ function methodsOf(row: Row): Method[] {
   if (/Ballot Marking Devices|\bBMDs\b/.test(method)) methods.push('machine');
   if (/^Ballot Marking Devices for all voters$/i.test(method)) methods.push('universalMachine');
   // In Oklahoma, voters fill in paper ballots, and the ballot scanner also lets voters with a disability vote without paper.
-  if (/Direct recording assistive interface without VVPAT/.test(method)) methods.push('paperlessHelp');
-  // The equipment flag can cover machines omitted from the office's marking description.
-  else if (boolVal(row.verifier_has_paperless_dre) || /DREs without VVPAT/.test(method)) methods.push('paperless');
+  const paperlessHelp = /Direct recording assistive interface without VVPAT/.test(method);
+  if (paperlessHelp) methods.push('paperlessHelp');
+  // The equipment flag can cover machines omitted from the office's marking description,
+  // while explicit DREs-without-VVPAT text still marks general-use paperless machines alongside an assistive interface.
+  if (/DREs without VVPAT/.test(method) || (!paperlessHelp && boolVal(row.verifier_has_paperless_dre))) methods.push('paperless');
   if (/DREs with VVPAT/.test(method)) methods.push('paperRecord');
   if (!methods.length) methods.push('unknown');
   if (boolVal(row.verifier_all_mail_ballot) || /^yes$/i.test(str(row.verifier_all_mail_ballot))) methods.push('mail');
@@ -150,7 +153,8 @@ function law(row: Row | undefined, required: boolean | null): string {
   }
   if (code === 'AODP' || /optional|discretionary|partial/i.test(wording)) {
     if (required === false) return `Not after every election. Some officials or political parties can ask for one.${changes}`;
-    return `${required ? 'Yes, but' : 'Only in part:'} the check covers only some places, or officials choose how it is done.${changes}`;
+    if (required === true) return `Yes, but the check covers only some places, or officials choose how it is done.${changes}`;
+    return `Optional or partial: the check may happen only if asked, cover only some places, or leave how it is done to officials.${changes}`;
   }
   if (code === 'APEA' || boolVal(row?.vv_has_audit_law)) return `Yes, a check of some of the ballots.${changes}`;
   return NOT_HERE;
@@ -198,6 +202,31 @@ function paperAnswer({ offices, methods }: Marking): string {
   return 'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.';
 }
 
+/** State-level fallback when office-by-office equipment inventory is absent for the requested election. */
+function paperFromMart5(row: Row | undefined): string | null {
+  const offices = cleanNumeric(row?.vv_jurisdiction_count);
+  const standalone = cleanNumeric(row?.vv_standalone_paperless_dre_count);
+  const hybrid = cleanNumeric(row?.vv_hybrid_paperless_dre_count);
+  const paperless = cleanNumeric(row?.vv_paperless_dre_count);
+  const where = (count: number) => (offices && count === offices ? `In all ${n(offices)} election offices`
+    : offices ? `In ${n(count)} of ${n(offices)} election offices`
+    : `In ${n(count)} election ${count === 1 ? 'office' : 'offices'}`);
+  if (standalone !== null && standalone > 0) {
+    return `Not for every vote. ${offices === 1 ? 'Some or all voting machines here' : `${where(standalone)}, some or all voting machines`} keep no paper record.`;
+  }
+  if (hybrid !== null && hybrid > 0) {
+    return `For most votes. ${offices === 1 ? 'Voters' : `${where(hybrid)}, voters`} with a disability can use a machine that keeps no paper record.`;
+  }
+  if (standalone === 0 && hybrid === 0 && (paperless === null || paperless === 0) && offices !== null && offices > 0) {
+    return 'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.';
+  }
+  if (paperless !== null && offices !== null && offices > 0) {
+    if (paperless === 0) return 'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.';
+    return `Not for every vote. ${offices === 1 ? 'Some voting machines here' : `${where(paperless)}, some voting machines`} keep no paper record.`;
+  }
+  return null;
+}
+
 export function auditabilityFor(store: CoreStore, year: number, state: string, county?: string | null): AuditabilityDetails {
   const row = store.mart5ByStateYear.get(`${year}:${state}`);
   const key = county ? `${state}:${county}` : state;
@@ -220,8 +249,13 @@ export function auditabilityFor(store: CoreStore, year: number, state: string, c
     ['official_audit_pdf_count', 'Official reports of checks in our archive'],
     ['official_canvass_pdf_count', 'Official reports on the final count in our archive'],
   ], 1);
+  const paper = inventory
+    ? paperAnswer(inventory)
+    : (!county ? paperFromMart5(row) : null) ?? (marking.length
+      ? 'Our tables list marking methods below, not whether every machine keeps a paper record.'
+      : NOT_HERE);
   return {
-    paper: inventory ? paperAnswer(inventory) : marking.length ? '' : NOT_HERE, marking,
+    paper, marking,
     law: law(row, boolVal(store.lawPanelByStateYear.get(`${year}:${state}`)?.vv_audit_statute_required_flag)),
     results: checkResults(row), countyResults, records, county: Boolean(county),
     voteCountDifference: cleanNumeric(row?.state_rla_tally_abs_variance),

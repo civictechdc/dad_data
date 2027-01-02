@@ -10,7 +10,7 @@ export function AuditabilityBackdrop({ data, year, multiplePlaces }: {
   const multi = multiplePlaces !== undefined && multiplePlaces > 1;
   const missing = multi ? 'See each state’s page.' : 'Not in our tables.';
   const rows = [
-    ['Is there paper to check?', [data?.paper ?? missing]],
+    ['Is there paper to check?', [data?.paper || missing]],
     ['Do state rules require a check after the election?', [data?.law ?? missing]],
     ['What did the checks find?', data?.results.length ? data.results : [multi
       ? missing : `${missing} That doesn’t mean that nobody checked.`]],
