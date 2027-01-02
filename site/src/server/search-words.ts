@@ -30,7 +30,11 @@ const stems = (text: string): string => wordsIn(text).map(stem).join(' ');
 /** A text, ready to be searched. */
 export const textOf = (text: string): string => ` ${stems(text)} `;
 
-const FILLER = new Set(lists.filler);
+export const FILLER: ReadonlySet<string> = new Set(lists.filler);
+/** Words that say something, but that nothing here has. They are one letter from one that something has, such as Champaign. */
+export const NO_MISTAKE: readonly string[] = lists.noMistake;
+/** The words of the other lists, for telling a misspelled one. */
+export const LISTED_WORDS = [...lists.common, ...lists.same.flat(), ...lists.ownVote].join(' ');
 const FILLER_STEMS = new Set(lists.filler.map(stem));
 const COMMON = new Set(lists.common.map(stem));
 const SAME = new Map<string, string[]>();

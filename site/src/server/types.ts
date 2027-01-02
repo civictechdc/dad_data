@@ -959,6 +959,8 @@ export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore.js';
 export interface SearchResponse {
   query: string;
   jargonNote: string | null;
+  /** Set where a word was misspelled: the words as typed, and the search that was answered instead. */
+  spelling?: { wrong: string[]; used: string };
   /** Set where the places only match by name, and none is clearly the one meant. */
   placesNote?: string | null;
   /** Set where nothing has all the words of the search. */

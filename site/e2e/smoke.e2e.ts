@@ -35,6 +35,7 @@ const PAGES = [
   '/how-we-know',
   '/about',
   '/search?q=mail',
+  '/search?q=gorgia',
 ];
 
 /** Earlier elections. The static site opens them from one small file for each place. */
