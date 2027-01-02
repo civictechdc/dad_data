@@ -42,6 +42,9 @@ function cellValue(cell: PanelRow[number]): SortValue {
   return cell.sort === undefined ? cell.text : cell.sort;
 }
 
+const CellText = ({ cell }: { cell: PanelRow[number] }) =>
+  cell.href ? <NewTabLink href={cell.href} className="text-[var(--blue)] underline">{cell.text}</NewTabLink> : cell.text;
+
 function PanelTable({ table, label }: { table: NonNullable<DataPanel['table']>; label: string }) {
   return (
     <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
@@ -61,7 +64,7 @@ function PanelTable({ table, label }: { table: NonNullable<DataPanel['table']>; 
                     {cell.text}
                   </Link>
                 ) : (
-                  cell.text
+                  <CellText cell={cell} />
                 )}
               </td>
             ))}

@@ -11,6 +11,7 @@ every_state_and_year,law_in_force_master_panel,all,AS GU MP PR VI,all,The studie
 every_state_and_year,mart_8_cd_rollups_cvr_forensics,all,AS GU MP PR VI,all,The federal survey file leaves out these territories in some years or has no rate to work out.
 every_state_and_year,federal_voting_judges_summary,all,AS GU MP VI,all,Federal Article III district courts do not cover these four Article IV territories.
 every_state_and_year,disability_turnout_state,all,AS GU MP PR VI,all,The Census survey on voting covers the 50 states and D.C. only.
+every_state_and_year,state_turnout,all,AS GU MP PR VI,all,The Election Lab covers the 50 states and D.C. only.
 every_state_and_year,law_in_force_master_panel,1996 2000 2004 2008 2012,DC,all,The study of voting laws before 2016 covers the 50 states only.
 every_state_and_year,mart_2_mail_rejection_lost_votes mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2004 2006 2008 2010 2012 2014 2016 2018 2020 2022 2024,AK,all,"One state office answers the federal survey for all of Alaska, so the county tables have no row for it."
 every_state_and_year,mart_2_mail_rejection_lost_votes mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation mart_8_cd_rollups_cvr_forensics mart_9_vcu_jurisdictions,2006,CT,all,The federal survey file lists Connecticut by its old counties in 2006.

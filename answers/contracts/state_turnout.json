@@ -1,0 +1,44 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:state_turnout",
+  "version": "1.0.0",
+  "name": "Turnout by state since 1980",
+  "status": "active",
+  "description": {
+    "purpose": "How many ballots each state counted in every general election from 1980 to 2026, how many citizens could vote, and the share who did, from the University of Florida Election Lab. Says which counts are only estimates.",
+    "limitations": "Eligible citizens are estimates: people aged 18 and over, without noncitizens and people who can't vote because of a felony. They leave out citizens who live abroad. Before 2010, turnout is empty where a state did not report all ballots. Since 2016 the Election Lab estimates the ballots of such states, and of states that have not finished their count. Only its 2026 file says which counts are final, so for earlier years we take every count that ends in 000 for an estimate. The Election Lab can still revise 2024 and 2026."
+  },
+  "schema": [
+    {
+      "id": "state_turnout",
+      "name": "state_turnout",
+      "physicalName": "state_turnout.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One state, or D.C., in one general election.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "ballots_counted", "logicalType": "integer", "physicalType": "Int64", "description": "All ballots counted in the state, with or without a vote for the top office. Empty before 2010 where the state did not report it.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "is_count_estimated", "logicalType": "boolean", "physicalType": "Boolean", "description": "True where the Election Lab estimated the ballots: it gives no final count, or the number ends in 000. Empty where there is no count."},
+        {"name": "is_count_doubtful", "logicalType": "boolean", "physicalType": "Boolean", "description": "True where the count can't be right, because it is below the votes for the top office or more than 10% above them. Our other tables leave such a count out. Empty where there is no count."},
+        {"name": "count_status", "logicalType": "string", "physicalType": "Utf8", "description": "What the Election Lab wrote on how final the count is, such as \"Official\" or \"Final\". Only from 2026 on, and empty where it estimated the count."},
+        {"name": "count_source_url", "logicalType": "string", "physicalType": "Utf8", "description": "The web page that the count comes from, as the Election Lab gives it. Only from 2026 on."},
+        {"name": "eligible_citizens", "logicalType": "integer", "physicalType": "Int64", "description": "Citizens who could vote: people aged 18 and over, without noncitizens and people who can't vote because of a felony. An estimate, without citizens who live abroad.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "Share of the citizens who could vote who did, from 0 to 1.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "voting_age_people", "logicalType": "integer", "physicalType": "Int64", "description": "People aged 18 and over who live in the state, citizens or not. An estimate.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "voting_age_turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "Ballots counted as a share of all people aged 18 and over, from 0 to 1. Lower where more noncitizens live.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "noncitizen_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of people aged 18 and over who are not citizens, from 0 to 1. An estimate.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "barred_by_felony", "logicalType": "number", "physicalType": "Float64", "description": "People who can't vote because they are in prison, on probation or on parole for a felony. Leaves out people who are barred after their sentence.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "top_office_votes", "logicalType": "number", "physicalType": "Float64", "description": "Votes for the office on the ballot that got the most, such as president or governor. Empty from 2020 on.", "logicalTypeOptions": {"minimum": 0}}
+      ],
+      "quality": [
+        {"id": "row_count", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one state and year."},
+        {"id": "turnout_fits_counts", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(turnout_rate - ballots_counted / nullif(1.0 * eligible_citizens, 0)) > 0.002 OR abs(voting_age_turnout_rate - ballots_counted / nullif(1.0 * voting_age_people, 0)) > 0.002 OR (ballots_counted IS NULL) <> (turnout_rate IS NULL)", "mustBe": 0, "description": "Each turnout is the ballots counted over the people it is a share of, and there is one wherever there is a count."},
+        {"id": "eligible_citizens_fit_people", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(voting_age_people * (1 - noncitizen_share) - barred_by_felony - eligible_citizens) > 0.002 * eligible_citizens", "mustBe": 0, "description": "Eligible citizens are the people of voting age, without noncitizens and people barred by a felony."},
+        {"id": "estimates_are_marked", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE (ballots_counted IS NULL) <> (is_count_estimated IS NULL) OR (ballots_counted % 1000 = 0 OR \"Year\" >= 2026 AND count_status IS NULL) AND is_count_estimated IS NOT TRUE", "mustBe": 0, "description": "A round count, or one that the newest files don't call final, is marked as an estimate."}
+      ]
+    }
+  ]
+}

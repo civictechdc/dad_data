@@ -21,6 +21,7 @@ import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, RATES, surv
 import { published, ratioOf, weightedRatio, type Place, type Unit } from './state-rate-math.js';
 import { extractRegistryMetrics } from './registry-context.js';
 import type { TurnoutGap } from './survey-estimates.js';
+import type { NewestTurnout } from './newest-turnout.js';
 import type { ReportingTrend } from './survey-series.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import { BASIS_WORDS, commonBasis, turnoutOn, type DenominatorBasis, type TurnoutFacts, type WithBasis } from './turnout.js';
@@ -417,6 +418,8 @@ export interface CoreStore {
   scoreStateByStateYear: Map<string, Record<string, any>>;
   /** How fully each state answered, old and new questions apart. Empty until a release has the table. */
   reportingTrend: ReportingTrend;
+  /** Turnout in an election that the federal survey hasn't reported on yet. Null until a release has the table. */
+  newestTurnout: NewestTurnout | null;
   /** Turnout with and without a disability, and the gap between them, by state and year. */
   disabilityByStateYear: Map<string, TurnoutGap>;
   /** Places that must offer voting help in a language, from the Census. */

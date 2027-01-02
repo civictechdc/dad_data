@@ -13,7 +13,7 @@ import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
 import { loadReportingTrend, readReportingTrend } from './survey-series.js';
 import { MOST_VOTERS, officeCoverageSize, partialShare, provisionalOutcomes, unsureMailRates, workersWithVoters } from './state-rate-math.js';
-import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
+import { DENOMINATOR_BASES, isEstimatedCount, turnoutKpis } from './turnout.js';
 import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
 import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type OtherYears } from './compared.js';
 import { loadExploreCsv, loadExploreData, type ExploreQueryParams } from './explore.js';
@@ -22,6 +22,7 @@ import { applyUnanswered, boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, la
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
 import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
 import { mailReasonsContradict } from './site-integrity.js';
+import { newestTurnoutOf, readNewestTurnout, STATE_TURNOUT_COLUMNS, STATE_TURNOUT_TABLE, withTurnout } from './newest-turnout.js';
 import { surveyToCome, yearToCome } from './survey-to-come.js';
 import { officialCountExample } from './official-count-example.js';
 import { loadAllReasonRows, provisionalReasonsByPlace } from './provisional-reasons.js';
@@ -465,6 +466,8 @@ export interface CoreStoreTableInputs {
   scoreState?: Array<Record<string, any>>;
   scoreJuris?: Array<Record<string, any>>;
   reportingTrend?: Array<Record<string, any>>;
+  /** Turnout by state from the UF Election Lab. Empty until a data release has the table. */
+  stateTurnoutRows?: Array<Record<string, any>>;
   lawEvents?: Array<Record<string, any>>;
   lawPanel?: Array<Record<string, any>>;
   purcellCases?: Array<Record<string, any>>;
@@ -1324,6 +1327,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     mart5ByStateYear,
     scoreStateByStateYear,
     reportingTrend: readReportingTrend(inputs.reportingTrend ?? []),
+    newestTurnout: readNewestTurnout(inputs.stateTurnoutRows ?? [], latestYear),
     disabilityByStateYear,
     languageHelp,
     lawPanelByStateYear,
@@ -1393,6 +1397,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       answerCodes,
       turnoutGapRows,
       reportingTrend,
+      stateTurnoutRows,
       companionCoverage,
       auditabilityInputs,
     ] = await Promise.all([
@@ -1422,6 +1427,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS), 'dropbox_ev_tot'], { optionalColumns: ['dropbox_ev_tot'] }),
       loadOptionalParquetTable('disability-turnout-state', TURNOUT_GAP_COLUMNS),
       loadReportingTrend(),
+      loadOptionalParquetTable(STATE_TURNOUT_TABLE, STATE_TURNOUT_COLUMNS),
       loadCompanionCoverage(catalog, loadOptionalParquetTable),
       loadAuditabilityInputs(equipmentYear),
     ]);
@@ -1460,6 +1466,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       answerCodes,
       turnoutGapRows,
       reportingTrend,
+      stateTurnoutRows,
       ...reasonRows,
       unusual,
     });
@@ -1497,7 +1504,7 @@ export async function getHomeSummary(): Promise<HomeSummaryResponse> {
     activeReleaseId: store.catalog.activeReleaseId,
     datasetCount: store.catalog.datasets.length,
     latestYear: yr,
-    surveyToCome: surveyToCome(yr),
+    surveyToCome: withTurnout(surveyToCome(yr), store.newestTurnout),
     yearSpan: yearSpan(store.availableYears),
     jurisdictionCount: getNonTerritoryCountyCount(store),
     stateCount: bars.length,
@@ -1720,7 +1727,7 @@ const stateNumbers = (store: CoreStore, stateAbbr: string, year: number): Partia
 function outsideBallots(store: CoreStore, stateAbbr: string, year: number): InconsistentNumber['others'] {
   const count = cleanNumeric(store.mart1ByStateYear.get(`${year}:${stateAbbr}`)?.uf_total_ballots_counted);
   const survey = stateHeldBack(store, stateAbbr, year)?.filed?.ballots;
-  return count && count !== survey ? [{ label: "UF Election Lab's count", value: count.toLocaleString('en-US') }] : [];
+  return count && count !== survey ? [{ label: `UF Election Lab's ${isEstimatedCount(count) ? 'estimate' : 'count'}`, value: count.toLocaleString('en-US') }] : [];
 }
 
 /** What a place's page says about its inconsistent numbers: each one, what it conflicts with, and where to look it up. */
@@ -1986,6 +1993,7 @@ export async function getStateDetail(
     ),
     gridSentence,
     summarySentence,
+    newestTurnout: year === store.latestYear ? newestTurnoutOf(store, abbr, withArticle(st.name)) : null,
     eavsReportingGrain: st.eavsReportingGrain,
     adminAuthorityGrain: st.adminAuthorityGrain,
     hasCountyElectionAdmin: st.hasCountyElectionAdmin,

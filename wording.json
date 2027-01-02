@@ -1300,6 +1300,20 @@
       "street"
     ]
   },
+  "state_turnout": {
+    "limitations": [
+      "The number of eligible citizens is an estimate: people aged 18 and over, without noncitizens and people who can't vote because of a felony. It leaves out citizens who live abroad, and doesn't take off people barred after their sentence.",
+      "Since 2016 the Election Lab estimates the ballots of states that don't report a total, or haven't finished their count. Only its 2026 file says which counts are final. For earlier years we take every count that ends in 000 for an estimate.",
+      "Before 2010, some states have no turnout, because they didn't report all ballots. The votes for the top office are there until 2018.",
+      "A few counts can't be right, because they are below the votes for the top office or more than 10% above them. They are marked, and shown as the Election Lab has them. Our other tables leave them out.",
+      "More people vote when a president is elected, so compare an election with one of the same kind.",
+      "The Election Lab can still change its numbers for 2024 and 2026. For 2026 it also changed how it counts people on probation for a felony."
+    ],
+    "publishers": [
+      "uf_turnout",
+      "fec"
+    ]
+  },
   "survey_changed_values": {
     "limitations": [
       "This lists only the numbers we changed. A number that is doubtful but unchanged is in the table of inconsistent numbers (survey_inconsistent_numbers).",

@@ -4,6 +4,7 @@ import { api } from '../api';
 import { SHOW_LIVE_WAIT_TIMES } from '../../server/topics';
 import type { HomeSummaryResponse } from '../../server/types';
 import { ErrorState, FindingCard, LoadingState, ShowNumbersToggle } from '../components/UiPrimitives';
+import { ElectionToCome } from '../components/ElectionToCome';
 import { HomeMap } from '../components/HomeMap';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -132,11 +133,7 @@ export function HomePage({ initialData = null }: { initialData?: HomeSummaryResp
               </p>
               {data.surveyToCome && (
                 <p className="text-[16px] text-[var(--on-night-muted)] mt-2 mb-0 max-w-[66ch]">
-                  {data.surveyToCome.text}{' '}
-                  <Link to="/topics/laws" className="text-[var(--on-night)] underline">
-                    {data.surveyToCome.year} voting rules
-                  </Link>{' '}
-                  and some state and postal records are already on the topic pages.
+                  <ElectionToCome toCome={data.surveyToCome} link="text-[var(--on-night)] underline" />
                 </p>
               )}
             </div>

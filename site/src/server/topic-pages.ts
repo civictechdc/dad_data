@@ -43,6 +43,7 @@ import { buildStateReportingSummary } from './reporting.js';
 import { registryAdaLimitation, registrySources } from './registry-context.js';
 import { equipmentGapPanels, missingForStatesPanels } from './records-panels.js';
 import { reconciliationPanels } from './panels/reconciliation-panel.js';
+import { newestTurnoutPanels } from './newest-turnout.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { ericRctOutreachPanels } from './panels/eric-rct-outreach-panel.js';
 import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
@@ -747,6 +748,7 @@ async function panelsFor(
       const ways = await waysPeopleVoted(store, t.yr);
       const provPanel = provisionalReasonsPanel(store, t.yr);
       return [
+        ...newestTurnoutPanels(store),
         {
           id: 'how-people-voted',
           eyebrow: `Federal election survey, ${t.yr}`,

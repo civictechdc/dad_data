@@ -428,6 +428,7 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
   ],
   votes: [
     'mart-1-turnout-residual-votes',
+    'state-turnout',
     ELECTION_RECORD_TABLES.marks,
     ELECTION_RECORD_TABLES.methods,
     ELECTION_RECORD_TABLES.results,
@@ -534,6 +535,7 @@ const STATE_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'law-in-force-elections', excludeStates: TERRITORIES },
   { alias: 'state-election-legislation', excludeStates: TERRITORIES },
   { alias: 'disability-turnout-state', excludeStates: TERRITORIES },
+  { alias: 'state-turnout', excludeStates: TERRITORIES },
   { alias: 'federal-voting-judges-summary', excludeStates: NON_PR_TERRITORIES },
   { alias: 'federated-openstates-summary', excludeStates: NON_PR_TERRITORIES },
   { alias: 'cd-zcta-manski-bounds', excludeStates: NON_PR_TERRITORIES },

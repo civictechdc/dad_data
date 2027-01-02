@@ -5,6 +5,7 @@ import { isWithinState, WITHIN_STATE_PEERS } from '../within-state.js';
 import { answeredShare, capitalize } from './narrative.js';
 import { joinMeasures, withArticle } from './place-notes.js';
 import type { Metric } from './offices.js';
+import { isEstimatedCount } from './turnout.js';
 import type { MeasureUnit, PeerStatus, StateMeasureCompare } from './types.js';
 
 /** In a rate of fewer ballots or voters than this, a few of them move it a lot, so the opening gives the counts too. */
@@ -160,7 +161,7 @@ export function tooFewToCompare(key: string, unit: MeasureUnit, metric: Metric):
 export const behindTurnout = ({ numerator, denominatorBasis }: Metric, surveyTotal: number | null): string =>
   denominatorBasis === 'acs_cvap'
     ? 'This counts every citizen old enough to vote, because the UF Election Lab has no estimate of the eligible ones here. We compare it only with rates worked out the same way.'
-    : numerator && numerator !== surveyTotal ? `This uses the UF Election Lab's count of ballots, ${numerator.toLocaleString('en-US')}${surveyTotal ? `, and not the survey's total above, ${surveyTotal.toLocaleString('en-US')}` : ''}.` : '';
+    : numerator && numerator !== surveyTotal ? `This uses the UF Election Lab's ${isEstimatedCount(numerator) ? 'estimate' : 'count'} of ballots, ${numerator.toLocaleString('en-US')}${surveyTotal ? `, and not the survey's total above, ${surveyTotal.toLocaleString('en-US')}` : ''}.` : '';
 
 /** "2004;2008;2010;2012" as "2004, 2008–2012". The survey runs every two years, so three in a row make a span. */
 export function sayYears(years: string | null | undefined): string {
