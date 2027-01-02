@@ -3,7 +3,6 @@
  * Compares four-year dedicated election spending per active voter against same-state,
  * same-size counties while separating operating vs. capital spend and grant context.
  */
-import { UNUSUAL } from '../../inconsistent.js';
 import { countyPath } from '../../places.js';
 import { classifyVsPeers, cleanNumeric, formatMeasureValue, minGapFor, toTitleCaseCounty } from '../analytics.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from '../core-store.js';
@@ -222,16 +221,15 @@ function selectFeaturedRows(evaluated: readonly EvaluatedRow[]): EvaluatedRow[] 
 }
 
 function formatOpCapCell(row: EvaluatedRow): PanelCell {
-  if (row.costClass === 'operating') return { text: 'Operating only (capital left out)' };
+  if (row.costClass === 'operating') return { text: 'Running costs only' };
   if (row.costClass === 'split_op_cap' && row.opPerVoter !== null) {
     let capPart = '';
     if (row.c4CapitalUsd !== null && row.c4TotalUsd !== null && row.c4TotalUsd > 0) {
-      capPart = row.c4CapitalUsd < 0 ? ' · net capital credit' : ` · ${fmtSharePct(row.c4CapitalUsd, row.c4TotalUsd)} capital`;
+      capPart = row.c4CapitalUsd < 0 ? ', equipment below zero' : `, ${fmtSharePct(row.c4CapitalUsd, row.c4TotalUsd)} of the total is equipment`;
     }
-    const shift = row.capitalShift && row.opCmp ? ` (op: ${row.opCmp.label.toLowerCase()})` : '';
-    return { text: `${fmtDollars(row.opPerVoter)} op${capPart}${shift}` };
+    return { text: `${fmtDollars(row.opPerVoter)} running costs${capPart}` };
   }
-  return { text: 'Unsplit (operating + capital)' };
+  return { text: 'Not split' };
 }
 
 function formatGrantCell(row: EvaluatedRow, ctx: GrantContext | undefined): PanelCell {
@@ -248,13 +246,8 @@ function formatGrantCell(row: EvaluatedRow, ctx: GrantContext | undefined): Pane
 
 function formatStatusCell(row: EvaluatedRow): PanelCell {
   const ratio = row.totalCmp.ratio;
-  if ((row.totalCmp.status === 'lower' || row.totalCmp.status === 'higher') && ratio !== null) {
-    return { text: `${UNUSUAL} (${row.totalCmp.status}, ${ratio.toFixed(2)}×)`, sort: ratio };
-  }
-  if (row.capitalShift && row.opCmp && ratio !== null) {
-    return { text: `Total typical · op ${row.opCmp.label.toLowerCase()}`, sort: ratio };
-  }
-  return ratio !== null ? { text: row.totalCmp.label, sort: ratio } : { text: row.totalCmp.label, missing: true };
+  const text = row.capitalShift && row.opCmp ? `${row.totalCmp.label} (running costs alone: ${row.opCmp.label.toLowerCase()})` : row.totalCmp.label;
+  return ratio !== null ? { text, sort: ratio } : { text, missing: true };
 }
 
 function buildScopeNote(store: CoreStore, admitted: readonly AdmittedRow[], stateAbbrs: readonly string[]): string {
@@ -267,35 +260,35 @@ function buildScopeNote(store: CoreStore, admitted: readonly AdmittedRow[], stat
     const auth = tiers.has('county_plus_muni_twp_total') ? 'combines city and township costs'
       : tiers.has('planning_region_town_rollup') ? 'adds up town costs by planning region' : '';
     const costParts = [
-      classes.has('split_op_cap') ? 'splits operating and equipment costs' : '',
-      classes.has('operating') ? 'reports operating costs only' : '',
+      classes.has('split_op_cap') ? 'splits running costs and equipment' : '',
+      classes.has('operating') ? 'reports running costs only' : '',
       classes.has('unsplit') ? 'reports one combined total' : '',
     ].filter(Boolean);
     if (auth && costParts.length === 1 && classes.has('unsplit')) return `${name} ${auth} as one combined total`;
     if (auth) return `${name} ${auth}${costParts.length ? ` and ${joinWords(costParts)}` : ''}`;
     return `${name} ${joinWords(costParts)}`;
   };
-  return ` Never compare across state lines: ${joinWords(stateAbbrs.map(describe))}.`;
+  return ` Don’t compare counties of different states: ${joinWords(stateAbbrs.map(describe))}.`;
 }
 
 function buildHavaNote(havaValues: readonly number[], targetYear: number): string {
   if (havaValues.length === 0) return '';
   const [minText, maxText] = [fmtCompactUsd(Math.min(...havaValues)), fmtCompactUsd(Math.max(...havaValues))];
-  if (havaValues.length === 1) return ` Federal Help America Vote Act (HAVA) state grant in ${targetYear} was ${minText} (state total, not county share).`;
-  if (minText === maxText) return ` Federal Help America Vote Act (HAVA) state grants in ${targetYear} were ${minText} in each of these states (state totals, not county shares).`;
-  return ` Federal Help America Vote Act (HAVA) state grants in ${targetYear} ranged from ${minText} to ${maxText} across these states (state totals, not county shares).`;
+  if (havaValues.length === 1) return ` The federal election grant to this state in ${targetYear} was ${minText}, under the Help America Vote Act. It isn’t in the table.`;
+  if (minText === maxText) return ` The federal election grants to these states in ${targetYear} were ${minText} each, under the Help America Vote Act. They aren’t in the table.`;
+  return ` The federal election grants to these states in ${targetYear} were ${minText} to ${maxText} each, under the Help America Vote Act. They aren’t in the table.`;
 }
 
 function buildExclusionsNote(ex: ExclusionStats, targetYear: number): string {
   const parts = [
-    ex.generalAdminProxy > 0 ? `${countOf(ex.generalAdminProxy, 'general-government stand-in row')} (state general-government totals, not election-only)` : '',
-    ex.otherNonElectionScope > 0 ? countOf(ex.otherNonElectionScope, 'partial-authority or bundled-clerk row') : '',
-    ex.contractCeilings > 0 ? countOf(ex.contractCeilings, 'contract-ceiling row') : '',
-    ex.nonComparableOrPartial > 0 ? countOf(ex.nonComparableOrPartial, 'non-comparable or flagged row') : '',
-    ex.badDenominatorOrAmount > 0 ? countOf(ex.badDenominatorOrAmount, 'missing/zero voter or negative-spend row') : '',
-    ex.duplicateFips > 0 ? countOf(ex.duplicateFips, 'conflicting duplicate county row') : '',
+    ex.generalAdminProxy > 0 ? `${fmtInt(ex.generalAdminProxy)} with general government spending only` : '',
+    ex.otherNonElectionScope > 0 ? `${fmtInt(ex.otherNonElectionScope)} that cover only some offices or mix elections with other work` : '',
+    ex.contractCeilings > 0 ? `${fmtInt(ex.contractCeilings)} with the limit of a contract and not what was paid` : '',
+    ex.nonComparableOrPartial > 0 ? `${fmtInt(ex.nonComparableOrPartial)} that we can’t compare or that have a known problem` : '',
+    ex.badDenominatorOrAmount > 0 ? `${fmtInt(ex.badDenominatorOrAmount)} without a usable number of voters or dollars` : '',
+    ex.duplicateFips > 0 ? `${fmtInt(ex.duplicateFips)} that contradict each other for the same county` : '',
   ].filter(Boolean);
-  return parts.length > 0 ? ` Left out for ${targetYear}: ${joinWords(parts)}.` : '';
+  return parts.length > 0 ? ` County budgets for ${targetYear} that we left out: ${joinWords(parts)}.` : '';
 }
 
 export async function moneyOutliersPanels(
@@ -324,20 +317,21 @@ export async function moneyOutliersPanels(
   const havaValues = stateAbbrs.map((abbr) => havaStateAwards.get(abbr)).filter((v): v is number => v !== undefined);
   const havaNote = buildHavaNote(havaValues, targetYear);
   const scopeNote = buildScopeNote(store, admitted, stateAbbrs);
-  const grantNote = mart6.length > 0 ? ' Private grants use IRS Form 990 tax-year records rolled into two-year cycles (never added to overlapping 2020 Center for Tech and Civic Life (CTCL) records and never subtracted from local budgets). Shares compare 2019–2020 grants against 2020 county spending only; grant tax years and county budget years can differ.' : '';
-  const flipNote = featured.some((r) => r.capitalShift && r.totalCmp.status === 'higher' && r.opCmp?.status === 'typical') ? ' Equipment buys can push a county above similar counties even when recurring operating costs are typical.' : '';
+  const grantNote = mart6.length > 0 ? ' Private grants come from the tax filings of the groups that gave them, added up for two years. The percent compares the grants of 2019 and 2020 with the county’s spending in 2020. Tax years and budget years can differ. We don’t subtract grants from a county’s spending.' : '';
+  const equipmentOnly = featured.filter((r) => r.capitalShift && r.totalCmp.status === 'higher' && r.opCmp?.status === 'typical').length;
+  const flipNote = equipmentOnly > 0 ? ` ${countOf(equipmentOnly, 'county', 'counties')} here would be typical without the equipment that ${equipmentOnly === 1 ? 'it' : 'they'} bought.` : '';
 
   return [
     {
       id: MONEY_OUTLIERS_PANEL_ID,
       eyebrow: `County budgets and grants, ${windowStart < targetYear ? `${windowStart}–${targetYear}` : targetYear}`,
-      heading: 'Which counties spent unusually little or much?',
-      text: `We compare four-year average spending per active voter against counties of a similar size in the same state (${countOf(admitted.length, 'county', 'counties')} in ${joinWords(stateNames)}). Grouping by voter count separates fixed small-county costs from sharp differences among similar counties.${flipNote}`,
+      heading: 'Which counties spent less or more than most like them?',
+      text: `We compare the yearly spending for each active registered voter with that of counties of a similar size in the same state (${countOf(admitted.length, 'county', 'counties')} in ${joinWords(stateNames)}). Size matters, because some costs are the same for a small county and a large one. The table has the lowest and the highest county of each state that differ from most like them.${flipNote}`,
       table: {
-        columns: ['County', 'Similar counties', 'Avg. / voter', 'Group median', 'Operating vs. capital', 'Private grants', 'Status'],
+        columns: ['County', 'Compared with', 'Per voter each year', 'Typical for them', 'Running costs and equipment', 'Private grants', 'Higher or lower'],
         rows: featured.map((row) => [
           { text: `${row.countyName}, ${row.stateAbbr}`, to: countyPath(row.stateAbbr, row.fips) },
-          { text: `${row.sizeBand.label} (${row.totalCmp.peerCount} others)`, sort: row.totalCmp.peerCount },
+          { text: `${row.totalCmp.peerCount} others with ${row.sizeBand.label.charAt(0).toLowerCase()}${row.sizeBand.label.slice(1)}`, sort: row.totalCmp.peerCount },
           { text: fmtDollars(row.totalPerVoter), sort: row.totalPerVoter },
           row.totalCmp.peerMedian !== null ? { text: fmtDollars(row.totalCmp.peerMedian), sort: row.totalCmp.peerMedian } : { text: 'Too few', missing: true },
           formatOpCapCell(row),
@@ -345,7 +339,7 @@ export async function moneyOutliersPanels(
           formatStatusCell(row),
         ]),
       },
-      note: `“${UNUSUAL}” flags sharp gaps from similar counties, not waste or underfunding. Actual spending only (never contract ceilings).${scopeNote}${grantNote}${havaNote}${buildExclusionsNote(exclusions, targetYear)}`,
+      note: `A difference from similar counties doesn’t show waste or a lack of money. We count what was spent, not what was planned.${scopeNote}${grantNote}${havaNote}${buildExclusionsNote(exclusions, targetYear)}`,
       link: { label: 'Open the full county-budget table', to: `/data/${BUDGET_TABLE}` },
     },
   ];

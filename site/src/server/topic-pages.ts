@@ -32,6 +32,7 @@ import { isEligibleMailReasonCounty, isEligibleRemovalReasonCounty } from './sit
 import { officeRow } from './offices.js';
 import { pollingPlacePanels } from './polling-places.js';
 import { pollingShocksPanels } from './panels/polling-shocks-panel.js';
+import { subcountyAccessPanels } from './panels/subcounty-access-panel.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { statesHighByRepeats } from './repeat-ballots.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
@@ -42,6 +43,7 @@ import { registryAdaLimitation, registrySources } from './registry-context.js';
 import { equipmentGapPanels, missingForStatesPanels } from './records-panels.js';
 import { reconciliationPanels } from './panels/reconciliation-panel.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
+import { ericRctOutreachPanels } from './panels/eric-rct-outreach-panel.js';
 import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
 import { churnEricPanels } from './panels/churn-eric-panel.js';
 import { buildAccessGapsPanels } from './panels/access-gaps-panel.js';
@@ -51,6 +53,9 @@ import { darkGoldLawsPanels } from './bench-context.js';
 import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
 import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
 import { auditabilityPanels } from './panels/auditability-panel.js';
+import { residualCvrScannersPanels } from './panels/residual-cvr-scanners-panel.js';
+import { buildGrantReceiptsPanels, buildPurcellCitationsPanel } from './panels/grants-purcell-panel.js';
+import { buildLawsCourtsPanel } from './panels/laws-courts-panel.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
@@ -689,17 +694,19 @@ async function panelsFor(
         },
         ...(await motorVehiclePanels(store)),
         ...(await churnEricPanels(store)),
+        ...(await ericRctOutreachPanels(store)),
       ];
 
     case 'polling-places': {
-      const [base, shocks] = await Promise.all([
+      const [base, shocks, subcounty] = await Promise.all([
         pollingPlacePanels(store, {
           label: SHOW_LIVE_WAIT_TIMES ? 'How long are the lines right now?' : 'See past Election Day busy hours and county portals',
           to: '/wait-times',
         }),
         pollingShocksPanels(store),
+        subcountyAccessPanels(store),
       ]);
-      return [...base, ...shocks];
+      return [...base, ...shocks, ...subcounty];
     }
 
     case 'votes': {
@@ -723,10 +730,11 @@ async function panelsFor(
     }
 
     case 'money': {
-      const [{ payments, grants }, budgetPanels, outlierPanels] = await Promise.all([
+      const [{ payments, grants }, budgetPanels, outlierPanels, grantReceiptsPanels] = await Promise.all([
         moneyPromise ?? loadMoney(),
         darkGoldMoneyPanel(store),
         moneyOutliersPanels(store),
+        buildGrantReceiptsPanels(store),
       ]);
       const payers = groupSum(payments, (r) => `${str(r.jurisdiction_name)}, ${str(r.State_Abbr)}`, (r) => cleanNumeric(r.award_or_paid_usd)).slice(0, MAX_ROWS);
       const years = groupSum(grants, (r) => str(r.tax_year), (r) => cleanNumeric(r.total_grant_usd)).sort((a, b) => a.key.localeCompare(b.key));
@@ -778,15 +786,17 @@ async function panelsFor(
         },
         ...budgetPanels,
         ...outlierPanels,
+        ...grantReceiptsPanels,
       ];
     }
 
     case 'machines': {
-      const [officePanels, auditPanels] = await Promise.all([
+      const [officePanels, auditPanels, residualPanels] = await Promise.all([
         darkGoldDreOfficePanel(store),
         auditabilityPanels(store),
+        residualCvrScannersPanels(store),
       ]);
-      return [...officePanels, ...auditPanels];
+      return [...officePanels, ...auditPanels, ...residualPanels];
     }
 
     case 'records': {
@@ -810,7 +820,12 @@ async function panelsFor(
 
     case 'laws': {
       const rules = stateRules(store);
-      const [urgentRows, lawsPanels] = await Promise.all([loadSupremeCourt(), darkGoldLawsPanels(store)]);
+      const [urgentRows, lawsPanels, purcellCitationsPanel, shiftsPanel] = await Promise.all([
+        loadSupremeCourt(),
+        darkGoldLawsPanels(store),
+        buildPurcellCitationsPanel(store),
+        buildLawsCourtsPanel(store),
+      ]);
       const changes = changedSinceLastElection(store, rules.year);
       const urgent = urgentRequests(urgentRows).slice(0, MAX_ROWS);
       return [
@@ -856,6 +871,8 @@ async function panelsFor(
           note: 'From a research list of Supreme Court orders. A few cases may be missing, mostly recent ones.',
         },
         ...lawsPanels,
+        ...(purcellCitationsPanel ? [purcellCitationsPanel] : []),
+        ...(shiftsPanel ? [shiftsPanel] : []),
       ];
     }
 

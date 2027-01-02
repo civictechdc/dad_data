@@ -1,0 +1,211 @@
+/**
+ * Unit tests for Story 12 panels on `/topics/voter-rolls`:
+ * column pruning, plain-English copy, D.C. counting, county links, cohort-shift disclosure,
+ * RCT math + 95% ranges, k>=11 suppression, sentinel exclusion, and 0-fetch offline guard.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { buildCoreStoreFromTables } from '../data-service.js';
+import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
+import {
+  CEA_COLUMNS, CEA_DOI_URL, CEA_TABLE, RCT_COLUMNS, RCT_DOI_URL, RCT_TABLE,
+  computeProportionDiff, ericRctOutreachPanels, type OptionalTableLoader,
+} from './eric-rct-outreach-panel.js';
+
+function makeStore() {
+  return buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'DC', state_full: 'District of Columbia', state_fips: '11', is_territory: false },
+      { State_Abbr: 'NV', state_full: 'Nevada', state_fips: '32', is_territory: false },
+      { State_Abbr: 'PA', state_full: 'Pennsylvania', state_fips: '42', is_territory: false },
+      { State_Abbr: 'TX', state_full: 'Texas', state_fips: '48', is_territory: false },
+      { State_Abbr: 'PR', state_full: 'Puerto Rico', state_fips: '72', is_territory: true },
+    ],
+    dimCounties: [
+      { county_fips_2022: '42101', State_Abbr: 'PA', county_name: 'Philadelphia County' },
+      { county_fips_2022: '42077', State_Abbr: 'PA', county_name: 'Lehigh County' },
+      { county_fips_2022: '42011', State_Abbr: 'PA', county_name: 'Berks County' },
+    ],
+    errataRows: [],
+    ericTimeline: [],
+    mart3: [{ Year: 2024, State_Abbr: 'PA', county_fips_2022: '42101' }],
+  });
+}
+
+const makeLoader = (tables: Record<string, Array<Record<string, unknown>>>): OptionalTableLoader =>
+  async (name) => tables[name] ?? [];
+
+const rctRow = (
+  State_Abbr: string, stratum_name: string, treatment_arm: string, eligible_n: number,
+  registered_n: number, turnout_n: number, dem_registered_n: number, rep_registered_n: number,
+  turnout_among_registered_denom_n = registered_n, is_k11_suppressed = false,
+): Record<string, unknown> => ({
+  State_Abbr, stratum_name, treatment_arm, eligible_n, registered_n, turnout_n,
+  turnout_among_registered_denom_n, dem_registered_n, rep_registered_n, is_k11_suppressed,
+});
+
+const SAMPLE_RCT_ROWS: Array<Record<string, unknown>> = [
+  rctRow('NV', 'statewide', 'control', 9784, 429, 588, 158, 110, 804),
+  rctRow('NV', 'statewide', 'treatment', 185609, 9728, 12663, 3621, 2226, 16609),
+  rctRow('PA', 'all_pa', 'control', 119891, 8741, 6420, 2972, 3625),
+  rctRow('PA', 'all_pa', 'treatment', 2277493, 189785, 142150, 64672, 80440),
+  rctRow('PA', 'philly', 'control', 14125, 899, 615, 575, 121),
+  rctRow('PA', 'philly', 'treatment', 262985, 19249, 13273, 12599, 2734),
+  rctRow('PA', 'lehigh', 'control', 3495, 260, 182, 97, 87),
+  rctRow('PA', 'lehigh', 'treatment', 67378, 4967, 3638, 2008, 1650),
+  rctRow('PA', 'berks', 'control', 4489, 279, 195, 109, 100),
+  rctRow('PA', 'berks', 'treatment', 84687, 5699, 4266, 2003, 2299),
+  rctRow('PA', 'restofstate', 'control', 97782, 7303, 5428, 2191, 3317),
+  rctRow('PA', 'restofstate', 'treatment', 1862443, 159870, 120973, 48062, 73757),
+];
+
+const SAMPLE_CEA_ROWS: Array<Record<string, unknown>> = [
+  { Year: 2012, State_Abbr: 'DC', eric_score: 1, cea: 55 },
+  { Year: 2014, State_Abbr: 'DC', eric_score: 1, cea: 57 },
+  { Year: 2016, State_Abbr: 'PA', eric_score: 1, cea: 60 },
+  { Year: 2016, State_Abbr: 'DC', eric_score: 1, cea: 64 },
+  { Year: 2018, State_Abbr: 'PA', eric_score: 1, cea: 61 },
+  { Year: 2020, State_Abbr: 'PA', eric_score: 1, cea: 58 },
+  { Year: 2020, State_Abbr: 'NV', eric_score: 1, cea: 68 },
+  { Year: 2020, State_Abbr: 'DC', eric_score: 1, cea: 70 },
+  { Year: 2020, State_Abbr: 'TX', eric_score: null, cea: 52 },
+  // Sentinels, nulls, out-of-range scores, and territories must be excluded cleanly.
+  { Year: 2020, State_Abbr: 'TX', eric_score: null, cea: -99 },
+  { Year: 2020, State_Abbr: 'TX', eric_score: null, cea: null },
+  { Year: 2020, State_Abbr: 'TX', eric_score: null, cea: 145 },
+  { Year: 2020, State_Abbr: 'PR', eric_score: null, cea: 95 },
+];
+
+test('column projections omit unused fields while keeping k>=11 suppression column', () => {
+  assert.deepEqual(RCT_COLUMNS, [
+    'State_Abbr', 'stratum_name', 'treatment_arm', 'eligible_n', 'registered_n', 'turnout_n',
+    'turnout_among_registered_denom_n', 'dem_registered_n', 'rep_registered_n', 'is_k11_suppressed',
+  ]);
+  assert.deepEqual(CEA_COLUMNS, ['Year', 'State_Abbr', 'eric_score', 'cea']);
+});
+
+test('computeProportionDiff returns exact difference and Wald 95% range, rejecting invalid counts', () => {
+  const paReg = computeProportionDiff(189785, 2277493, 8741, 119891)!;
+  assert.ok(Math.abs(paReg.diff - 0.010423) < 0.0001);
+  assert.ok(Math.abs(paReg.ciLow - 0.00891) < 0.0002);
+  assert.ok(Math.abs(paReg.ciHigh - 0.01194) < 0.0002);
+  assert.equal(computeProportionDiff(-99, 100, 10, 100), null);
+  assert.equal(computeProportionDiff(120, 100, 10, 100), null);
+  assert.equal(computeProportionDiff(10, 0, 10, 100), null);
+  assert.equal(computeProportionDiff(null, 100, 10, 100), null);
+});
+
+test('RCT panel uses 5 plain-English columns, county links, expanded ERIC name, and omits restofstate link', async () => {
+  const panels = await ericRctOutreachPanels(
+    makeStore(),
+    makeLoader({ [RCT_TABLE]: SAMPLE_RCT_ROWS, [CEA_TABLE]: SAMPLE_CEA_ROWS }),
+  );
+  assert.equal(panels.length, 2);
+
+  const rct = panels[0]!;
+  assert.equal(rct.id, 'eric-ebu-rct');
+  assert.match(rct.text, /^The other half of the Electronic Registration Information Center \(ERIC\)/);
+  assert.match(rct.text, /2,592,777 eligible people/);
+  assert.match(rct.text, /\+0\.9 percentage points in Nevada and \+1\.0 points in Pennsylvania/);
+  assert.match(rct.text, /95% ranges for the party split cross zero in every studied state/);
+  assert.match(rct.note ?? '', /other states or later elections could differ/i);
+  assert.match(rct.note ?? '', /chance alone from these group sizes/i);
+  assert.match(rct.note ?? '', /Nevada, more people in the study group are counted as voting than as newly registering/i);
+  assert.equal(rct.link?.to, `/data/${RCT_TABLE}`);
+  assert.equal(rct.source?.href, RCT_DOI_URL);
+  assert.equal(rct.table!.columns.length, 5);
+
+  const rctText = JSON.stringify(rct);
+  assert.doesNotMatch(rctText, /\bpp\b|95% CI|Rep\.|D\+R|\breg\.|\blift\b|dataset|Rows in /i);
+  assert.doesNotMatch(rctText, /NaN|undefined|null|No years/);
+
+  const rows = rct.table!.rows;
+  assert.equal(rows.length, 6);
+  assert.deepEqual([rows[0]![0]!.text, rows[0]![0]!.to], ['Nevada (statewide)', '/places/nv']);
+  assert.equal(rows[0]![1]!.text, '185,609 / 9,784');
+  assert.equal(rows[0]![2]!.text, '5.2% vs. 4.4% (+0.9 points, +0.4 to +1.3)');
+  assert.equal(rows[0]![4]!.text, '38.1% vs. 41.0% (\u22123.0 points, \u22129.0 to +3.0)');
+  assert.deepEqual([rows[1]![0]!.text, rows[1]![0]!.to], ['Pennsylvania (whole state)', '/places/pa']);
+  assert.equal(rows[1]![2]!.text, '8.3% vs. 7.3% (+1.0 points, +0.9 to +1.2)');
+  assert.equal(rows[1]![3]!.text, '6.2% vs. 5.4% (+0.9 points, +0.8 to +1.0)');
+  assert.equal(rows[1]![4]!.text, '55.4% vs. 54.9% (+0.5 points, \u22120.7 to +1.7)');
+  assert.deepEqual([rows[2]![0]!.text, rows[2]![0]!.to], ['Philadelphia', '/places/pa/42101']);
+  assert.deepEqual([rows[3]![0]!.text, rows[3]![0]!.to], ['Lehigh County', '/places/pa/42077']);
+  assert.deepEqual([rows[4]![0]!.text, rows[4]![0]!.to], ['Berks County', '/places/pa/42011']);
+  assert.equal(rows[5]![0]!.text, 'Rest of Pennsylvania');
+  assert.equal('to' in rows[5]![0]!, false);
+});
+
+test('RCT panel excludes suppressed and sentinel rows and handles unpaired strata safely', async () => {
+  const dirtyRows: Array<Record<string, unknown>> = [
+    rctRow('PA', 'lehigh', 'control', 500, -99, 30, 0, 0),
+    rctRow('PA', 'lehigh', 'treatment', 500, 40, 600, 20, 20),
+    rctRow('PA', 'berks', 'control', 8, 1, 1, 0, 0, 1, true),
+    rctRow('PA', 'berks', 'treatment', 100, 10, 5, 0, 0),
+  ];
+  const [rct] = await ericRctOutreachPanels(makeStore(), makeLoader({ [RCT_TABLE]: dirtyRows }));
+  assert.ok(rct);
+  assert.equal(rct.table!.rows.length, 1);
+  const row = rct.table!.rows[0]!;
+  assert.equal(row[0]!.text, 'Lehigh County');
+  assert.equal(row[2]!.missing, true);
+  assert.equal(row[3]!.missing, true);
+  assert.equal(row[4]!.missing, true);
+  assert.match(rct.note ?? '', /1 group row was hidden because fewer than 11 people/i);
+  assert.doesNotMatch(JSON.stringify([rct]), /NaN|undefined|null|No years/);
+});
+
+test('Ritter-Tolbert panel counts D.C. separately, caps at 4 years, discloses cohort shift and mixed grain', async () => {
+  const [cea] = await ericRctOutreachPanels(makeStore(), makeLoader({ [CEA_TABLE]: SAMPLE_CEA_ROWS }));
+  assert.ok(cea);
+  assert.equal(cea.id, 'ritter-tolbert-cea');
+  assert.equal(cea.eyebrow, 'Ritter and Tolbert (2024), 2014 to 2020 · Outside research index');
+  assert.deepEqual(cea.table!.columns, [
+    'Group', 'Places scored in 2020', '2014 median (0–100)', '2016 median (0–100)',
+    '2018 median (0–100)', '2020 median (0–100)',
+  ]);
+  assert.match(cea.text, /not a Civic Tech DC grade/i);
+  assert.match(cea.note ?? '', /include ERIC membership as one of the 19 measures/i);
+  assert.match(cea.note ?? '', /D\.C\. in 2014 and 2 states and D\.C\. in 2020\)/);
+  assert.match(cea.note ?? '', /not a fixed group of states/i);
+  assert.match(cea.note ?? '', /weight each county or office row equally, not by voters/i);
+  assert.match(cea.note ?? '', /Illinois and Missouri plus Maine/i);
+  assert.match(cea.note ?? '', /blank \(not 0\)/i);
+  assert.equal(cea.link?.to, `/data/${CEA_TABLE}`);
+  assert.equal(cea.source?.href, CEA_DOI_URL);
+
+  const byLabel = new Map(cea.table!.rows.map((r) => [r[0]!.text, r]));
+  assert.equal(byLabel.get('In ERIC (2 states and D.C. in 2020)')?.[1]?.text, '3');
+  assert.equal(byLabel.get('In ERIC (2 states and D.C. in 2020)')?.[5]?.text, '68.0');
+  assert.equal(byLabel.get('Not flagged in ERIC (1 state in 2020)')?.[1]?.text, '1');
+  assert.equal(byLabel.get('Not flagged in ERIC (1 state in 2020)')?.[5]?.text, '52.0');
+  assert.equal(byLabel.get('Not flagged in ERIC (1 state in 2020)')?.[3]?.missing, true);
+  assert.equal(byLabel.get('All scored places (3 states and D.C. in 2020)')?.[1]?.text, '4');
+  assert.doesNotMatch(JSON.stringify([cea]), /dataset|Rows in |NaN|undefined|null|No years/i);
+});
+
+test('default loader performs 0 HTTP fetches when store.catalog.tableMap omits both aliases', async (t) => {
+  clearDdkCacheForTest();
+  let fetches = 0;
+  configureDdkClientForTest({
+    fetchFn: async () => {
+      fetches += 1;
+      throw new Error('Unexpected network fetch in offline unit test');
+    },
+  });
+  t.after(() => clearDdkCacheForTest());
+
+  assert.deepEqual(await ericRctOutreachPanels(makeStore()), []);
+  assert.equal(fetches, 0);
+});
+
+test('ericRctOutreachPanels falls back cleanly to [] when optional tables are absent or invalid', async () => {
+  assert.deepEqual(await ericRctOutreachPanels(makeStore(), makeLoader({})), []);
+  assert.deepEqual(
+    await ericRctOutreachPanels(makeStore(), makeLoader({
+      [RCT_TABLE]: [{ State_Abbr: 'PA', stratum_name: 'all_pa', treatment_arm: 'treatment', eligible_n: 0 }],
+      [CEA_TABLE]: [{ Year: 2020, State_Abbr: 'TX', cea: -99, eric_score: null }],
+    })),
+    [],
+  );
+});
