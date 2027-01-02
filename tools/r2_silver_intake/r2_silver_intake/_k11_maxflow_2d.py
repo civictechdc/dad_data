@@ -493,6 +493,7 @@ def audit_2d_table_maxflow_disclosure(
     vis_c: dict[Hashable, int] = {}
     suppressed: list[tuple[Hashable, Hashable]] = []
     seen_int: set[tuple[Hashable, Hashable]] = set()
+    grand_total: int | None = None
 
     for i in range(tbl.num_rows):
         rk, ck, raw_v = data[row_col][i], data[col_col][i], data[value_col][i]
@@ -506,6 +507,11 @@ def audit_2d_table_maxflow_disclosure(
             return _fail("k11_2d_suppressed_non_null_value", k, positive_hidden)
         is_sup = flagged or (raw_v is None)
         if rt and ct:
+            if not is_sup and raw_v is not None:
+                val = _require_int(raw_v, f"grand_total[{rk!r},{ck!r}]")
+                if grand_total is not None and grand_total != val:
+                    return _fail("k11_2d_marginal_conflict", k, positive_hidden)
+                grand_total = val
             continue
         if ct or rt:
             if not is_sup and raw_v is not None:
@@ -537,6 +543,19 @@ def audit_2d_table_maxflow_disclosure(
             return _fail("k11_2d_missing_marginals", k, positive_hidden)
         return MaxFlow2DAuditResult(
             True, "", k, positive_hidden, True, 0, 0, (), (), {"skipped_missing_marginals": 1}
+        )
+    if grand_total is not None and (
+        sum(ext_r.values()) != grand_total or sum(ext_c.values()) != grand_total
+    ):
+        return _fail(
+            "k11_2d_marginal_sum_mismatch",
+            k,
+            positive_hidden,
+            detail={
+                "grand_total": grand_total,
+                "row_sum": sum(ext_r.values()),
+                "col_sum": sum(ext_c.values()),
+            },
         )
     missing = [(rk, ck) for rk, ck in suppressed if rk not in ext_r or ck not in ext_c]
     if missing:

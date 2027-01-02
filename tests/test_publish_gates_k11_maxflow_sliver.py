@@ -353,3 +353,159 @@ def test_maxflow_strict_validation_missing_marginals_and_check_mail_disparities(
     }
     with pytest.raises(SystemExit, match="k11_2d_exact_pin_disclosure"):
         publish_gates.check_mail_disparities([entry], {}, {"r": raw}.__getitem__)
+
+
+def _parquet_entry(obj_name: str, table: pa.Table) -> tuple[dict, bytes]:
+    import hashlib
+    import io
+
+    import pyarrow.parquet as pq
+
+    buf = io.BytesIO()
+    pq.write_table(table, buf)
+    raw = buf.getvalue()
+    entry = {
+        "contract_object": obj_name,
+        "members": [{"remote_key": "r", "sha256": hashlib.sha256(raw).hexdigest()}],
+    }
+    return entry, raw
+
+
+def _multi_year_2d_table(*, bridge_2024_col: str | None = None) -> pa.Table:
+    """Build a 2-year (2020, 2024) 2D table with safe 6-cycles or an optional 2024 bridge trap."""
+    years: list[int] = []
+    counties: list[str] = []
+    races: list[str] = []
+    sent: list[int | None] = []
+    returned: list[int | None] = []
+    sup: list[bool] = []
+
+    def _add(yr: int, r: str, c: str, s: int | None, ret: int | None, flag: bool) -> None:
+        years.append(yr)
+        counties.append(r)
+        races.append(c)
+        sent.append(s)
+        returned.append(ret)
+        sup.append(flag)
+
+    safe_rows = [
+        ("r0", "c0", None, None, True),
+        ("r0", "c1", None, None, True),
+        ("r0", "ALL", 30, 30, False),
+        ("r1", "c1", None, None, True),
+        ("r1", "c2", None, None, True),
+        ("r1", "ALL", 30, 30, False),
+        ("r2", "c2", None, None, True),
+        ("r2", "c0", None, None, True),
+        ("r2", "ALL", 30, 30, False),
+        ("ALL", "c0", 30, 30, False),
+        ("ALL", "c1", 30, 30, False),
+        ("ALL", "c2", 30, 30, False),
+        ("ALL", "ALL", 90, 90, False),
+    ]
+    bridge_rows = [
+        ("r0", "c0", None, True),
+        ("r0", "c1", None, True),
+        ("r0", "ALL", 100, False),
+        ("r1", "c0", None, True),
+        ("r1", "c1", None, True),
+        ("r1", "c2", None, True),
+        ("r1", "ALL", 105, False),
+        ("r2", "c2", None, True),
+        ("r2", "c3", None, True),
+        ("r2", "ALL", 100, False),
+        ("r3", "c2", None, True),
+        ("r3", "c3", None, True),
+        ("r3", "ALL", 100, False),
+        ("ALL", "c0", 100, False),
+        ("ALL", "c1", 100, False),
+        ("ALL", "c2", 110, False),
+        ("ALL", "c3", 95, False),
+        ("ALL", "ALL", 405, False),
+    ]
+    for yr in (2020, 2024):
+        if yr == 2024 and bridge_2024_col == "ballots_sent":
+            for r, c, v, flag in bridge_rows:
+                _add(yr, r, c, v, v, flag)
+        elif yr == 2024 and bridge_2024_col == "ballots_returned":
+            for r, c, v, flag in bridge_rows:
+                # Keep ballots_sent on a non-pinning wider scale (4x), trap ballots_returned only.
+                _add(yr, r, c, None if v is None else v * 4, v, flag)
+        else:
+            for r, c, s, ret, flag in safe_rows:
+                _add(yr, r, c, s, ret, flag)
+
+    return pa.table(
+        {
+            "year": years,
+            "county": counties,
+            "race": races,
+            "ballots_sent": sent,
+            "ballots_returned": returned,
+            "is_k11_suppressed": sup,
+        }
+    )
+
+
+def test_check_mail_disparities_multi_year_secondary_col_and_discovered_k11() -> None:
+    # (a) Valid 2-year (2020, 2024) 2D table passes (no false k11_2d_duplicate_cell).
+    ok_entry, ok_raw = _parquet_entry("nc_mail_arrival_county_race_k11", _multi_year_2d_table())
+    publish_gates.check_mail_disparities([ok_entry], {}, {"r": ok_raw}.__getitem__)
+
+    # (b1) Bridge trap in 2024 only fails closed.
+    bad_sent_entry, bad_sent_raw = _parquet_entry(
+        "nc_mail_arrival_county_race_k11", _multi_year_2d_table(bridge_2024_col="ballots_sent")
+    )
+    with pytest.raises(SystemExit, match="k11_2d_exact_pin_disclosure"):
+        publish_gates.check_mail_disparities([bad_sent_entry], {}, {"r": bad_sent_raw}.__getitem__)
+
+    # (b2) Bridge trap in secondary count column (ballots_returned) only fails closed.
+    bad_ret_entry, bad_ret_raw = _parquet_entry(
+        "nc_mail_arrival_county_race_k11",
+        _multi_year_2d_table(bridge_2024_col="ballots_returned"),
+    )
+    with pytest.raises(SystemExit, match="ballots_returned.*k11_2d_exact_pin_disclosure"):
+        publish_gates.check_mail_disparities([bad_ret_entry], {}, {"r": bad_ret_raw}.__getitem__)
+
+    # (c) Schema-discovered non-hardcoded _k11 table with a 2D bridge trap fails closed.
+    disc_entry, disc_raw = _parquet_entry(
+        "custom_county_race_audit_k11", _multi_year_2d_table(bridge_2024_col="ballots_sent")
+    )
+    with pytest.raises(SystemExit, match="k11_2d_exact_pin_disclosure"):
+        publish_gates.check_mail_disparities([disc_entry], {}, {"r": disc_raw}.__getitem__)
+
+
+def test_maxflow_grand_total_mismatch_fails_closed() -> None:
+    tbl_bad_gt = pa.table(
+        {
+            "county": ["r0", "r0", "r0", "r1", "r1", "r1", "ALL", "ALL", "ALL"],
+            "race": ["c0", "c1", "ALL", "c0", "c1", "ALL", "c0", "c1", "ALL"],
+            "voters": [None, None, 13, None, None, 50, 30, 33, 99],
+            "is_k11_suppressed": [True, True, False, True, True, False, False, False, False],
+        }
+    )
+    res = audit_2d_table_maxflow_disclosure(
+        tbl_bad_gt,
+        row_col="county",
+        col_col="race",
+        value_col="voters",
+        flag_cols=("is_k11_suppressed",),
+    )
+    assert not res.ok and res.reason == "k11_2d_marginal_sum_mismatch"
+
+    tbl_dup_gt = pa.table(
+        {
+            "county": ["r0", "r0", "r0", "r1", "r1", "r1", "ALL", "ALL", "ALL", "ALL"],
+            "race": ["c0", "c1", "ALL", "c0", "c1", "ALL", "c0", "c1", "ALL", "ALL"],
+            "voters": [None, None, 13, None, None, 50, 30, 33, 63, 64],
+            "is_k11_suppressed": [True, True, False, True, True, False, False, False, False, False],
+        }
+    )
+    res_dup = audit_2d_table_maxflow_disclosure(
+        tbl_dup_gt,
+        row_col="county",
+        col_col="race",
+        value_col="voters",
+        flag_cols=("is_k11_suppressed",),
+    )
+    assert not res_dup.ok and res_dup.reason == "k11_2d_marginal_conflict"

@@ -342,6 +342,7 @@ def check_mail_disparities(
                         f"{name} failed {reason} {detail}. Rebuild {name} with "
                         "all k>=11 privacy gates satisfied before publishing."
                     )
+                loaded_bytes[name] = data
             else:
                 present_flags = {
                     c.casefold()
@@ -366,6 +367,7 @@ def check_mail_disparities(
                         f"{name} failed {reason} {detail}. Rebuild {name} with "
                         "all k>=11 privacy gates satisfied before publishing."
                     )
+                loaded_bytes[name] = data
 
     if wide_bytes:
         _check_wide_k11_tables(
@@ -378,13 +380,9 @@ def check_mail_disparities(
         )
 
     funnel_names = frozenset({"mail_lifecycle_funnel_7state", "mail-lifecycle-funnel-7state"})
-    for table in tables:
-        obj, tname = table.get("contract_object"), table.get("table_name")
-        raw_2d = loaded_bytes.get(str(obj or tname).replace("-", "_"))
-        if raw_2d is None:
-            continue
+    for name, raw_2d in loaded_bytes.items():
         with pq.ParquetFile(pa.BufferReader(raw_2d)) as pf_2d:
-            _maybe_check_2d_contingency_maxflow(pf_2d, name=str(obj or tname).replace("-", "_"))
+            _maybe_check_2d_contingency_maxflow(pf_2d, name=name)
     birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
     nc_race_raw = loaded_bytes.get("nc_mail_arrival_county_race_k11")
     if birdie_raw is not None:
@@ -574,54 +572,132 @@ _2D_VALUE_CANDIDATES = (
 )
 
 
+_ROW_FLAG_COLS: frozenset[str] = frozenset(
+    {"k_suppressed", "is_suppressed", "is_k11_suppressed", "suppression_flag"}
+)
+_NON_SLICE_COL_RE = re.compile(
+    r"(?:^|_)(?:rate|share|pct|percent|ratio|prop|proportion|frac|fraction|"
+    r"ci\d*|se|stderr|moe|mae|rmse|disparity|pp|reason|kind|note|notes|"
+    r"comment|comments|provenance|url|hash|sha256|flag|suppressed|"
+    r"numerator|denom|denominator|margin|total|tot|count|voters|ballots|"
+    r"checkins|records|removals|registrations)(?:$|_)",
+    re.IGNORECASE,
+)
+
+
+def _is_slice_dtype(dtype: pa.DataType) -> bool:
+    return (
+        pa.types.is_string(dtype)
+        or pa.types.is_large_string(dtype)
+        or pa.types.is_integer(dtype)
+        or pa.types.is_date(dtype)
+        or pa.types.is_timestamp(dtype)
+        or pa.types.is_dictionary(dtype)
+    )
+
+
+def _flags_for_value_col(flag_cols: tuple[str, ...], value_col: str) -> tuple[str, ...]:
+    vc_cf = value_col.casefold()
+    out: list[str] = []
+    for fc in flag_cols:
+        fc_cf = fc.casefold()
+        if (
+            fc_cf in _ROW_FLAG_COLS
+            or (
+                fc_cf.endswith("_suppressed")
+                and vc_cf.startswith(f"{fc_cf.removesuffix('_suppressed')}_")
+            )
+            or (
+                fc_cf.endswith("_suppressed_flag")
+                and vc_cf.startswith(f"{fc_cf.removesuffix('_suppressed_flag')}_")
+            )
+        ):
+            out.append(fc)
+    return tuple(out)
+
+
 def _maybe_check_2d_contingency_maxflow(pf: pq.ParquetFile, *, name: str) -> None:
-    """Invoke 2D max-flow gate automatically when a table carries explicit row & col marginals."""
+    """Invoke 2D max-flow gate per slice and count col on tables with row & col marginals."""
     schema = pf.schema_arrow
     by_cf = {f.name.casefold(): f.name for f in schema}
-    value_col = next((by_cf[c] for c in _2D_VALUE_CANDIDATES if c in by_cf), None)
-    if value_col is None:
+    value_cols = [by_cf[c] for c in _2D_VALUE_CANDIDATES if c in by_cf]
+    if not value_cols:
         return
     flag_cols = tuple(sorted(f.name for f in schema if f.name.casefold() in _SUPPRESSION_FLAG_COLS))
+    excluded = {*value_cols, *flag_cols}
     str_cols = [
         f.name
         for f in schema
         if (pa.types.is_string(f.type) or pa.types.is_large_string(f.type))
-        and f.name != value_col
-        and f.name not in flag_cols
+        and f.name not in excluded
     ]
     if len(str_cols) < 2:
         return
-    sample = pf.read(columns=list(dict.fromkeys([*str_cols, value_col, *flag_cols])))
+    probe = pf.read(columns=str_cols)
     marg_cols = [
         col
         for col in str_cols
         if col.casefold() != "stratification_dim"
         and any(
             isinstance(v, str) and v.strip().casefold() in _MARGINAL_LABELS
-            for v in sample[col].to_pylist()
+            for v in probe[col].to_pylist()
         )
     ]
     if len(marg_cols) != 2:
         return
-    r_vals = sample[marg_cols[0]].to_pylist()
-    c_vals = sample[marg_cols[1]].to_pylist()
+    r_vals = probe[marg_cols[0]].to_pylist()
+    c_vals = probe[marg_cols[1]].to_pylist()
 
     def _is_m(v: Any) -> bool:
         return isinstance(v, str) and v.strip().casefold() in _MARGINAL_LABELS
 
-    has_row_marg = any(not _is_m(r) and _is_m(c) for r, c in zip(r_vals, c_vals, strict=True))
-    has_col_marg = any(_is_m(r) and not _is_m(c) for r, c in zip(r_vals, c_vals, strict=True))
-    if not (has_row_marg and has_col_marg):
+    row_mask = [not _is_m(r) and _is_m(c) for r, c in zip(r_vals, c_vals, strict=True)]
+    col_mask = [_is_m(r) and not _is_m(c) for r, c in zip(r_vals, c_vals, strict=True)]
+    if not (any(row_mask) and any(col_mask)):
         return
-    check_2d_maxflow_disclosure(
-        sample,
-        name=name,
-        row_col=marg_cols[0],
-        col_col=marg_cols[1],
-        value_col=value_col,
-        flag_cols=flag_cols,
-        require_marginals=True,
-    )
+    int_mask = [not _is_m(r) and not _is_m(c) for r, c in zip(r_vals, c_vals, strict=True)]
+    cand_slice_cols = [
+        f.name
+        for f in schema
+        if f.name not in excluded
+        and f.name not in marg_cols
+        and f.name.casefold() != "stratification_dim"
+        and _is_slice_dtype(f.type)
+        and not _NON_SLICE_COL_RE.search(f.name)
+    ]
+    full_cols = list(dict.fromkeys([*marg_cols, *cand_slice_cols, *value_cols, *flag_cols]))
+    full_tbl = pf.read(columns=full_cols)
+    slice_cols: list[str] = []
+    for col in cand_slice_cols:
+        vals = full_tbl[col].to_pylist()
+        g_row = {v for v, m in zip(vals, row_mask, strict=True) if m}
+        g_col = {v for v, m in zip(vals, col_mask, strict=True) if m}
+        g_int = {v for v, m in zip(vals, int_mask, strict=True) if m}
+        shared = g_row & g_col
+        if shared and (not g_int or bool(shared & g_int)):
+            slice_cols.append(col)
+    if slice_cols:
+        slice_data = [full_tbl[col].to_pylist() for col in slice_cols]
+        slices: dict[tuple[Any, ...], list[int]] = {}
+        for idx, skey in enumerate(zip(*slice_data, strict=True)):
+            slices.setdefault(skey, []).append(idx)
+    else:
+        slices = {(): list(range(full_tbl.num_rows))}
+
+    for value_col in value_cols:
+        vc_flags = _flags_for_value_col(flag_cols, value_col)
+        for skey, idxs in slices.items():
+            sub_tbl = full_tbl.take(pa.array(idxs, type=pa.int64()))
+            label = f"{name}[{value_col}]" if not skey else f"{name}[{value_col}@{skey!r}]"
+            check_2d_maxflow_disclosure(
+                sub_tbl,
+                name=label,
+                row_col=marg_cols[0],
+                col_col=marg_cols[1],
+                value_col=value_col,
+                flag_cols=vc_flags,
+                require_marginals=True,
+            )
 
 
 def check_2d_maxflow_disclosure(
