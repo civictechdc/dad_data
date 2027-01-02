@@ -72,7 +72,7 @@ def _require_int(value: Any, name: str, *, min_value: int = 0) -> int:
 
 
 class _Dinic:
-    """Arbitrary-precision integer Dinic max-flow with iterative DFS (no recursion limit)."""
+    """Arbitrary-precision integer Dinic max-flow with iterative current-arc blocking DFS."""
 
     def __init__(self, n: int) -> None:
         self.n = n
@@ -94,8 +94,6 @@ class _Dinic:
             for v, cap, _ in self.adj[u]:
                 if cap > 0 and level[v] == -1:
                     level[v] = nl
-                    if v == sink:
-                        return level
                     q.append(v)
         return level if level[sink] != -1 else None
 
@@ -108,46 +106,50 @@ class _Dinic:
             if level is None:
                 break
             it = [0] * self.n
-            while rem is None or rem > 0:
-                pv, pe = [-1] * self.n, [-1] * self.n
-                pv[source] = source
-                stack, found = [source], False
-                while stack:
-                    u = stack[-1]
-                    if u == sink:
-                        found = True
+            stack = [source]
+            path_e: list[int] = []
+            while stack and (rem is None or rem > 0):
+                u = stack[-1]
+                if u == sink:
+                    push = rem
+                    for idx, e_i in enumerate(path_e):
+                        cap = self.adj[stack[idx]][e_i][1]
+                        if push is None or cap < push:
+                            push = cap
+                    if push is None or push <= 0:
+                        raise RuntimeError("Dinic blocking path had non-positive bottleneck")
+                    first_sat = len(path_e)
+                    for idx, e_i in enumerate(path_e):
+                        node = stack[idx]
+                        edge = self.adj[node][e_i]
+                        edge[1] -= push
+                        self.adj[stack[idx + 1]][edge[2]][1] += push
+                        if edge[1] == 0 and idx < first_sat:
+                            first_sat = idx
+                    total += push
+                    if rem is not None:
+                        rem -= push
+                        if rem == 0:
+                            return total
+                    if first_sat < len(path_e):
+                        it[stack[first_sat]] += 1
+                        del stack[first_sat + 1 :]
+                        del path_e[first_sat:]
+                    continue
+                edges, nl, adv = self.adj[u], level[u] + 1, False
+                while it[u] < len(edges):
+                    v, cap, _ = edges[it[u]]
+                    if cap > 0 and level[v] == nl:
+                        path_e.append(it[u])
+                        stack.append(v)
+                        adv = True
                         break
-                    edges, nl, adv = self.adj[u], level[u] + 1, False
-                    while it[u] < len(edges):
-                        v, cap, _ = edges[it[u]]
-                        if cap > 0 and level[v] == nl and pv[v] == -1:
-                            pv[v], pe[v] = u, it[u]
-                            stack.append(v)
-                            adv = True
-                            break
-                        it[u] += 1
-                    if not adv:
-                        level[u] = -1
-                        stack.pop()
-                if not found:
-                    break
-                push, cur = rem, sink
-                while cur != source:
-                    cap = self.adj[pv[cur]][pe[cur]][1]
-                    if push is None or cap < push:
-                        push = cap
-                    cur = pv[cur]
-                assert push is not None and push > 0
-                cur = sink
-                while cur != source:
-                    p = pv[cur]
-                    e = self.adj[p][pe[cur]]
-                    e[1] -= push
-                    self.adj[cur][e[2]][1] += push
-                    cur = p
-                total += push
-                if rem is not None:
-                    rem -= push
+                    it[u] += 1
+                if not adv:
+                    level[u] = -1
+                    stack.pop()
+                    if path_e:
+                        path_e.pop()
         return total
 
     def reachable_from(self, source: int) -> list[bool]:
@@ -247,11 +249,13 @@ def _solve_component(
         ib = [a for a in range(nr) if not ru[a]]
         ja = [b for b in range(nc) if ru[nr + b]]
         jb = [b for b in range(nc) if not ru[nr + b]]
-        assert sum(rp[a] for a in ib) - sum(cp[b] for b in jb) == u_prime
+        if sum(rp[a] for a in ib) - sum(cp[b] for b in jb) != u_prime:
+            raise RuntimeError("Upper min-cut certificate failed exact marginal identity")
         ib_s, ja_s = set(ib), set(ja)
         cut_hid = sum(1 for er, ec in edges if er in ib_s and ec in ja_s)
         r_ms, c_ms, upper = sum(r_orig[a] for a in ib), sum(c_orig[b] for b in jb), u_prime + lb
-        assert r_ms - c_ms - lb * (cut_hid - 1) == upper
+        if r_ms - c_ms - lb * (cut_hid - 1) != upper:
+            raise RuntimeError("Unshifted upper min-cut certificate failed exact identity")
 
         dn_net = _residual(nr, nc, edges, flows, caps, i)
         l_prime = fc - dn_net.max_flow(r, nr + c, limit=fc)
@@ -259,7 +263,8 @@ def _solve_component(
         if l_prime > 0:
             rl = dn_net.reachable_from(r)
             ial, jal = [a for a in range(nr) if rl[a]], [b for b in range(nc) if rl[nr + b]]
-            assert sum(rp[a] for a in ial) - sum(cp[b] for b in jal) == l_prime
+            if sum(rp[a] for a in ial) - sum(cp[b] for b in jal) != l_prime:
+                raise RuntimeError("Lower min-cut certificate failed exact marginal identity")
             lcr, lcc = tuple(rkeys[a] for a in ial), tuple(ckeys[b] for b in jal)
 
         vr = _cell_reason(lower, upper, k_min)
@@ -400,9 +405,8 @@ def solve_2d_suppression_bounds(
         all_bounds.extend(cb)
         all_viols.extend(cv)
 
-    key_fn = lambda b: (_sort_key(b.row_key), _sort_key(b.col_key))  # noqa: E731
-    all_bounds.sort(key=key_fn)
-    all_viols.sort(key=key_fn)
+    all_bounds.sort(key=lambda b: (_sort_key(b.row_key), _sort_key(b.col_key)))
+    all_viols.sort(key=lambda b: (_sort_key(b.row_key), _sort_key(b.col_key)))
     if all_viols:
         return MaxFlow2DAuditResult(
             False,
@@ -467,6 +471,17 @@ def audit_2d_table_maxflow_disclosure(
 ) -> MaxFlow2DAuditResult:
     """Extract residual marginals from a PyArrow Table/ParquetFile and run 2D Dinic audit."""
     k = _require_int(k_min, "k_min", min_value=DEFAULT_K11_THRESHOLD)
+    ext_r: dict[Hashable, int] = (
+        {rk: _require_int(rv, f"row_totals[{rk!r}]") for rk, rv in row_totals.items()}
+        if row_totals is not None
+        else {}
+    )
+    ext_c: dict[Hashable, int] = (
+        {ck: _require_int(cv, f"col_totals[{ck!r}]") for ck, cv in col_totals.items()}
+        if col_totals is not None
+        else {}
+    )
+    norm_labels = frozenset(lbl.strip().casefold() for lbl in total_labels)
     cols = list(dict.fromkeys([row_col, col_col, value_col, *flag_cols]))
     tbl = (
         table_or_pf.read(columns=cols)
@@ -474,17 +489,22 @@ def audit_2d_table_maxflow_disclosure(
         else table_or_pf
     )
     data = tbl.select(cols).to_pydict()
-    ext_r: dict[Hashable, int] = dict(row_totals) if row_totals is not None else {}
-    ext_c: dict[Hashable, int] = dict(col_totals) if col_totals is not None else {}
-    vis_r, vis_c = {}, {}
+    vis_r: dict[Hashable, int] = {}
+    vis_c: dict[Hashable, int] = {}
     suppressed: list[tuple[Hashable, Hashable]] = []
     seen_int: set[tuple[Hashable, Hashable]] = set()
-    is_tot = lambda v: isinstance(v, str) and v.strip().casefold() in total_labels  # noqa: E731
 
     for i in range(tbl.num_rows):
         rk, ck, raw_v = data[row_col][i], data[col_col][i], data[value_col][i]
-        rt, ct = is_tot(rk), is_tot(ck)
-        is_sup = any(bool(data[fc][i]) for fc in flag_cols) or (raw_v is None)
+        rt = isinstance(rk, str) and rk.strip().casefold() in norm_labels
+        ct = isinstance(ck, str) and ck.strip().casefold() in norm_labels
+        flag_vals = [data[fc][i] for fc in flag_cols]
+        if any(not isinstance(fv, bool) for fv in flag_vals):
+            return _fail("k11_2d_invalid_flag_value", k, positive_hidden)
+        flagged = any(flag_vals)
+        if flagged and raw_v is not None:
+            return _fail("k11_2d_suppressed_non_null_value", k, positive_hidden)
+        is_sup = flagged or (raw_v is None)
         if rt and ct:
             continue
         if ct or rt:
@@ -518,14 +538,18 @@ def audit_2d_table_maxflow_disclosure(
         return MaxFlow2DAuditResult(
             True, "", k, positive_hidden, True, 0, 0, (), (), {"skipped_missing_marginals": 1}
         )
+    missing = [(rk, ck) for rk, ck in suppressed if rk not in ext_r or ck not in ext_c]
+    if missing:
+        return _fail(
+            "k11_2d_missing_marginals",
+            k,
+            positive_hidden,
+            detail={"missing_marginal_cells": len(missing)},
+        )
     res_r = {rk: tot - vis_r.get(rk, 0) for rk, tot in ext_r.items()}
     res_c = {ck: tot - vis_c.get(ck, 0) for ck, tot in ext_c.items()}
     if any(v < 0 for v in res_r.values()) or any(v < 0 for v in res_c.values()):
         return _fail("k11_2d_infeasible_marginals", k, positive_hidden)
     return audit_2d_maxflow_disclosure(
-        res_r,
-        res_c,
-        [(rk, ck) for rk, ck in suppressed if rk in res_r and ck in res_c],
-        k_min=k,
-        positive_hidden=positive_hidden,
+        res_r, res_c, suppressed, k_min=k, positive_hidden=positive_hidden
     )

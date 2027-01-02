@@ -206,6 +206,7 @@ export interface DdkRowSearchRequest {
   page?: number;
   matching?: string;
   filters?: Record<string, string[]>;
+  cohortId?: string;
   dateRange?: { from?: string; to?: string; field?: string };
   method?: 'GET' | 'POST';
 }
@@ -688,6 +689,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
       dataset: req.dataset,
       query: req.query,
       filters: req.filters,
+      cohortId: req.cohortId,
       dateRange: req.dateRange,
       matching: req.matching,
       page: req.page,

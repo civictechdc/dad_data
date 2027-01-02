@@ -168,4 +168,83 @@ test('ddk-search-client and /api/ddk/search enforce cohort guard before outbound
     apiRefused && 'reason' in apiRefused ? apiRefused.reason : null,
     'unverified_cross_filter_cohort',
   );
+
+  // Warning 4: malformed filter returns 400 on non-panel table and 403 on voter-panel table.
+  const badNonPanel = await handleApi(
+    '/api/ddk/search',
+    new URLSearchParams({ dataset: 'dim-state', filter: 'missing_colon', q: 'NC' }),
+  );
+  assert.equal(badNonPanel && 'status' in badNonPanel ? badNonPanel.status : null, 400);
+  const badPanel = await handleApi(
+    '/api/ddk/search',
+    new URLSearchParams({ dataset: 'sentinel-voter-churn-k11', filter: 'missing_colon', q: '*' }),
+  );
+  assert.equal(badPanel && 'status' in badPanel ? badPanel.status : null, 403);
+});
+
+test('blocks unfiltered free-text, bad page/matching, prototype dataset, numeric strings, and omitted dataset', () => {
+  // 4a: Unfiltered free-text and deep paging blocked on protected voter-panel datasets.
+  const freeText = evaluateFacetCohortGuard({
+    dataset: 'ut-nvra-panel-cohorts',
+    query: 'Salt Lake',
+  });
+  assert.equal(freeText.allowed, false);
+  if (!freeText.allowed) assert.equal(freeText.reason, 'unverified_free_text_query');
+
+  const paged = evaluateFacetCohortGuard({
+    dataset: 'ut-nvra-panel-cohorts',
+    query: '*',
+    page: 2,
+  });
+  assert.equal(paged.allowed, false);
+  if (!paged.allowed) assert.equal(paged.reason, 'unverified_paged_cohort');
+
+  // 4e: Bad page values, normalized matching, and padded/uppercase prototype filter keys.
+  for (const badPage of [0, -1, 1.5, Number.NaN]) {
+    const res = evaluateFacetCohortGuard({ dataset: 'ut-nvra-panel-cohorts', page: badPage });
+    assert.equal(res.allowed, false);
+    if (!res.allowed) assert.equal(res.reason, 'unverified_paged_cohort');
+  }
+  const badMatch = evaluateFacetCohortGuard({
+    dataset: 'ut-nvra-panel-cohorts',
+    matching: ' ANY ',
+  });
+  assert.equal(badMatch.allowed, false);
+  if (!badMatch.allowed) assert.equal(badMatch.reason, 'unverified_union_matching');
+
+  const protoKey = evaluateFacetCohortGuard({
+    dataset: 'ut-nvra-panel-cohorts',
+    filters: { ' __PROTO__ ': ['x'] },
+  });
+  assert.equal(protoKey.allowed, false);
+  if (!protoKey.allowed) assert.equal(protoKey.reason, 'forbidden_filter_key');
+
+  // 4c: Prototype dataset key ('constructor') returns clean 403 without throwing.
+  const ctorDataset = evaluateFacetCohortGuard(
+    { dataset: 'constructor', filters: { year: ['2024'] } },
+    { minCellCount: 11 },
+  );
+  assert.equal(ctorDataset.allowed, false);
+  if (!ctorDataset.allowed) assert.equal(ctorDataset.reason, 'unverified_cross_filter_cohort');
+
+  // 4b & 4d: Omitted dataset scans per-row dataset/locator and catches numeric strings & real column names.
+  const mixed = sanitizeCohortSearchResponse(
+    {
+      totalMatching: 50,
+      facetCounts: { x: { y: 2 } },
+      results: [
+        { dataset: 'dim-state', metadata: { count: 1 } },
+        { dataset: 'ut-nvra-panel-cohorts', metadata: { removals: '04' } },
+        { locator: { dataset: 'nc-mail-arrival-county-race-k11' }, metadata: { ballots_sent: '1e1' } },
+        { dataset: 'me-absentee-panel-cohorts', metadata: { ballots_returned: 25 } },
+      ],
+    },
+    undefined,
+  );
+  assert.equal('totalMatching' in mixed, false);
+  assert.equal('facetCounts' in mixed, false);
+  assert.deepEqual(mixed.results, [
+    { dataset: 'dim-state', metadata: { count: 1 } },
+    { dataset: 'me-absentee-panel-cohorts', metadata: { ballots_returned: 25 } },
+  ]);
 });

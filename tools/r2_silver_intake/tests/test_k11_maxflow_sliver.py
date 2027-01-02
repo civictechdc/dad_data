@@ -127,3 +127,103 @@ def test_geo_sliver_exact_fraction_nonnegative_bound_and_inconsistency() -> None
     # Negative reconstructed sliver fails closed.
     res_neg = audit_cross_table_geo_slivers({"g0": 20, "g1": 25, "g2": 20}, bad_inc)
     assert not res_neg.ok and res_neg.reason == "geo_sliver_inconsistent_totals"
+
+
+def test_geo_sliver_positive_union_normalization_and_empty_incidence() -> None:
+    # Blocker 3: n_s == 0 with non-zero published total must fail closed.
+    res_empty = audit_cross_table_geo_slivers({"g0": 5}, {"g0": {}})
+    assert not res_empty.ok and res_empty.reason == "geo_sliver_inconsistent_totals"
+    assert audit_cross_table_geo_slivers({"g0": 0}, {"g0": {}}).ok
+
+    # Blocker 1: 1*s1 + 2*s4 == 1 has true unweighted union <= 1 (NOT 0!).
+    res_u1 = audit_cross_table_geo_slivers({"g0": 1}, {"g0": {"s1": 1, "s4": 2}})
+    assert not res_u1.ok
+    u1_w = next(w for w in res_u1.witnesses if w.kind == "positive_union")
+    assert u1_w.upper_bound == 1
+    assert u1_w.reconstructed_count == Fraction(1)
+
+    # Blocker 1: 1*s0 + (1/5)*s1 == 10 has union bound 50 >= 11 (NOT a positive_union leak),
+    # while individual s0 <= 10 IS still caught as nonnegative_bound with valid dual weights.
+    res_frac = audit_cross_table_geo_slivers({"g0": 10}, {"g0": {"s0": 1, "s1": Fraction(1, 5)}})
+    assert not res_frac.ok and res_frac.reason == "geo_sliver_bounded_disclosure"
+    assert not any(w.kind == "positive_union" for w in res_frac.witnesses)
+    s0_w = next(w for w in res_frac.witnesses if w.sliver_id == "s0")
+    assert s0_w.kind == "nonnegative_bound" and s0_w.upper_bound == 10
+
+
+def test_geo_sliver_dual_soundness_and_limits() -> None:
+    import math
+    import random
+
+    # Blocker 2 exact counterexample: every nonnegative_bound witness must satisfy A^T y >= e_j
+    # and floor(y^T b) == upper_bound.
+    inc = {"g0": {"s1": 1, "s2": 1}, "g1": {"s0": 2, "s1": 1}}
+    tot = {"g0": 8, "g1": 43}
+    res = audit_cross_table_geo_slivers(tot, inc)
+    assert not res.ok
+    for w in res.witnesses:
+        if w.kind == "nonnegative_bound":
+            all_s = {"s0", "s1", "s2"}
+            for sid in all_s:
+                lhs = sum(
+                    (c * Fraction(inc[gid].get(sid, 0)) for gid, c in w.weights.items()),
+                    Fraction(0),
+                )
+                assert lhs >= (Fraction(1) if sid == w.sliver_id else Fraction(0))
+            yb = sum((c * tot[gid] for gid, c in w.weights.items()), Fraction(0))
+            assert math.floor(yb) == w.upper_bound
+
+    # Randomized dual-certificate soundness audit across 40 sparse instances.
+    rng = random.Random(42)
+    for _ in range(40):
+        slivers = [f"s{i}" for i in range(rng.randint(3, 6))]
+        true_x = {s: rng.randint(0, 15) for s in slivers}
+        r_inc: dict[str, dict[str, int]] = {}
+        r_tot: dict[str, int] = {}
+        for g in range(rng.randint(2, 5)):
+            chosen = rng.sample(slivers, rng.randint(1, min(3, len(slivers))))
+            row = {s: rng.randint(1, 3) for s in chosen}
+            r_inc[f"g{g}"] = row
+            r_tot[f"g{g}"] = sum(w * true_x[s] for s, w in row.items())
+        out = audit_cross_table_geo_slivers(r_tot, r_inc)
+        for w in out.witnesses:
+            if w.kind == "exact_rowspace":
+                for sid in slivers:
+                    lhs = sum(
+                        (c * Fraction(r_inc[gid].get(sid, 0)) for gid, c in w.weights.items()),
+                        Fraction(0),
+                    )
+                    assert lhs == (Fraction(1) if sid == w.sliver_id else Fraction(0))
+                assert sum(c * r_tot[gid] for gid, c in w.weights.items()) == w.reconstructed_count
+            elif w.kind == "nonnegative_bound":
+                for sid in slivers:
+                    lhs = sum(
+                        (c * Fraction(r_inc[gid].get(sid, 0)) for gid, c in w.weights.items()),
+                        Fraction(0),
+                    )
+                    assert lhs >= (Fraction(1) if sid == w.sliver_id else Fraction(0))
+                yb = sum((c * r_tot[gid] for gid, c in w.weights.items()), Fraction(0))
+                assert math.floor(yb) == w.upper_bound
+            elif w.kind == "propagated_integer_bound":
+                assert w.weights == {}
+            elif w.kind == "positive_union":
+                for sid in slivers:
+                    lhs = sum(
+                        (c * Fraction(r_inc[gid].get(sid, 0)) for gid, c in w.weights.items()),
+                        Fraction(0),
+                    )
+                    assert lhs >= (Fraction(1) if sid in w.union_sliver_ids else Fraction(0))
+                yb = sum((c * r_tot[gid] for gid, c in w.weights.items()), Fraction(0))
+                assert math.floor(yb) == w.upper_bound
+
+    # Warning 1: component limit fails closed.
+    big_inc = {"g0": {"s0": 1, "s1": 1}, "g1": {"s1": 1, "s2": 1}, "g2": {"s2": 1, "s3": 1}}
+    big_tot = {"g0": 20, "g1": 20, "g2": 20}
+    res_lim = audit_cross_table_geo_slivers(big_tot, big_inc, max_component_geos=2)
+    assert not res_lim.ok and res_lim.reason == "k11_geo_sliver_component_limit_exceeded"
+
+    # Warning 1: fraction bit-length limit fails closed.
+    res_bits = audit_cross_table_geo_slivers(
+        {"g0": 100}, {"g0": {"s0": 1 << 50, "s1": 1}}, max_fraction_bits=16
+    )
+    assert not res_bits.ok and res_bits.reason == "geo_sliver_precision_limit_exceeded"

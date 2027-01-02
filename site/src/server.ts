@@ -72,7 +72,9 @@ export async function createApp(options?: { attachFrontend?: boolean }) {
         res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
         res.send(result.csv);
       } else if ('error' in result) {
-        res.status(result.status).json({ error: result.error });
+        res
+          .status(result.status)
+          .json('reason' in result && result.reason ? { error: result.error, reason: result.reason } : { error: result.error });
       } else {
         res.json(result.json);
       }

@@ -30,11 +30,12 @@ import {
   searchAll,
 } from './data-service.js';
 import { defaultDdkSearchClient, isLiveDdkSearchEnabled } from './ddk-search-client.js';
-import { evaluateFacetCohortGuard } from './k11-facet-cohort-guard.js';
+import { evaluateFacetCohortGuard, isVoterPanelK11Dataset } from './k11-facet-cohort-guard.js';
 
 export type ApiResult =
   | { status: 200; json: unknown }
   | { status: 200; csv: string; filename: string }
+  | { status: 400; error: string; reason?: string }
   | { status: 403; error: string; reason?: string }
   | { status: 404; error: string };
 
@@ -80,26 +81,31 @@ const ROUTES: Array<[pattern: string, handler: Handler]> = [
       const dateTo = text(q, 'date_to');
       const dateRange =
         dateField || dateFrom || dateTo ? { field: dateField, from: dateFrom, to: dateTo } : undefined;
+      const dataset = text(q, 'dataset');
       const filters: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
       for (const raw of q.getAll('filter')) {
         const sep = raw.indexOf(':');
         if (sep <= 0) {
-          return { status: 403, reason: 'invalid_filter_param', error: `Invalid filter parameter: ${raw}` };
+          return {
+            status: isVoterPanelK11Dataset(dataset) ? 403 : 400,
+            reason: 'invalid_filter_param',
+            error: `Invalid filter parameter: ${raw}`,
+          };
         }
         const k = raw.slice(0, sep).trim();
         const v = raw.slice(sep + 1).trim();
         if (Object.hasOwn(filters, k)) filters[k]!.push(v);
         else filters[k] = [v];
       }
-      const dataset = text(q, 'dataset');
       const page = strictInt(q, 'page');
       const matching = text(q, 'matching');
+      const cohortId = text(q, 'cohort');
       const hasFilters = Object.keys(filters).length > 0;
       const guard = evaluateFacetCohortGuard({
         dataset,
         query: q.get('q') ?? '',
         filters: hasFilters ? filters : undefined,
-        cohortId: text(q, 'cohort'),
+        cohortId,
         dateRange,
         matching,
         page,
@@ -112,6 +118,7 @@ const ROUTES: Array<[pattern: string, handler: Handler]> = [
           limit: int(q, 'limit'),
           page,
           matching,
+          cohortId,
           filters: hasFilters ? filters : undefined,
           dateRange,
           method: q.get('method')?.toUpperCase() === 'POST' ? 'POST' : 'GET',

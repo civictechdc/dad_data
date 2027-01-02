@@ -378,6 +378,13 @@ def check_mail_disparities(
         )
 
     funnel_names = frozenset({"mail_lifecycle_funnel_7state", "mail-lifecycle-funnel-7state"})
+    for table in tables:
+        obj, tname = table.get("contract_object"), table.get("table_name")
+        raw_2d = loaded_bytes.get(str(obj or tname).replace("-", "_"))
+        if raw_2d is None:
+            continue
+        with pq.ParquetFile(pa.BufferReader(raw_2d)) as pf_2d:
+            _maybe_check_2d_contingency_maxflow(pf_2d, name=str(obj or tname).replace("-", "_"))
     birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
     nc_race_raw = loaded_bytes.get("nc_mail_arrival_county_race_k11")
     if birdie_raw is not None:
@@ -553,6 +560,70 @@ def check_survey_freshness(
     return issues
 
 
+_MARGINAL_LABELS = frozenset({"all", "total", "overall", "grand total"})
+_2D_VALUE_CANDIDATES = (
+    "voter_count",
+    "voters",
+    "ballots_sent",
+    "ballots_returned",
+    "denominator_n",
+    "total_checkins",
+    "ballot_records",
+    "count",
+    "n",
+)
+
+
+def _maybe_check_2d_contingency_maxflow(pf: pq.ParquetFile, *, name: str) -> None:
+    """Invoke 2D max-flow gate automatically when a table carries explicit row & col marginals."""
+    schema = pf.schema_arrow
+    by_cf = {f.name.casefold(): f.name for f in schema}
+    value_col = next((by_cf[c] for c in _2D_VALUE_CANDIDATES if c in by_cf), None)
+    if value_col is None:
+        return
+    flag_cols = tuple(sorted(f.name for f in schema if f.name.casefold() in _SUPPRESSION_FLAG_COLS))
+    str_cols = [
+        f.name
+        for f in schema
+        if (pa.types.is_string(f.type) or pa.types.is_large_string(f.type))
+        and f.name != value_col
+        and f.name not in flag_cols
+    ]
+    if len(str_cols) < 2:
+        return
+    sample = pf.read(columns=list(dict.fromkeys([*str_cols, value_col, *flag_cols])))
+    marg_cols = [
+        col
+        for col in str_cols
+        if col.casefold() != "stratification_dim"
+        and any(
+            isinstance(v, str) and v.strip().casefold() in _MARGINAL_LABELS
+            for v in sample[col].to_pylist()
+        )
+    ]
+    if len(marg_cols) != 2:
+        return
+    r_vals = sample[marg_cols[0]].to_pylist()
+    c_vals = sample[marg_cols[1]].to_pylist()
+
+    def _is_m(v: Any) -> bool:
+        return isinstance(v, str) and v.strip().casefold() in _MARGINAL_LABELS
+
+    has_row_marg = any(not _is_m(r) and _is_m(c) for r, c in zip(r_vals, c_vals, strict=True))
+    has_col_marg = any(_is_m(r) and not _is_m(c) for r, c in zip(r_vals, c_vals, strict=True))
+    if not (has_row_marg and has_col_marg):
+        return
+    check_2d_maxflow_disclosure(
+        sample,
+        name=name,
+        row_col=marg_cols[0],
+        col_col=marg_cols[1],
+        value_col=value_col,
+        flag_cols=flag_cols,
+        require_marginals=True,
+    )
+
+
 def check_2d_maxflow_disclosure(
     table_or_pf: Any,
     *,
@@ -565,21 +636,27 @@ def check_2d_maxflow_disclosure(
     col_totals: Mapping[Any, int] | None = None,
     k_min: int = DEFAULT_K11_THRESHOLD,
     positive_hidden: bool = True,
-    require_marginals: bool = False,
+    require_marginals: bool = True,
 ) -> None:
     """Fail closed if 2D Dinic max-flow bounds expose any cell in ``[1, k_min]``."""
-    res = audit_2d_table_maxflow_disclosure(
-        table_or_pf,
-        row_col=row_col,
-        col_col=col_col,
-        value_col=value_col,
-        flag_cols=flag_cols,
-        row_totals=row_totals,
-        col_totals=col_totals,
-        k_min=k_min,
-        positive_hidden=positive_hidden,
-        require_marginals=require_marginals,
-    )
+    try:
+        res = audit_2d_table_maxflow_disclosure(
+            table_or_pf,
+            row_col=row_col,
+            col_col=col_col,
+            value_col=value_col,
+            flag_cols=flag_cols,
+            row_totals=row_totals,
+            col_totals=col_totals,
+            k_min=k_min,
+            positive_hidden=positive_hidden,
+            require_marginals=require_marginals,
+        )
+    except (ValueError, TypeError) as exc:
+        raise SystemExit(
+            f"{name} failed k11_2d_invalid_input {exc}. "
+            "Fix input counts, flags, or marginal parameters before publishing."
+        ) from None
     if res.ok:
         return
     cert = ""
@@ -603,7 +680,13 @@ def check_cross_table_geo_slivers(
     k_min: int = DEFAULT_K11_THRESHOLD,
 ) -> None:
     """Fail closed when cross-table geography totals expose an atomic sliver ``0 < c < k_min``."""
-    res = audit_cross_table_geo_slivers(published_totals, incidence, k_min=k_min)
+    try:
+        res = audit_cross_table_geo_slivers(published_totals, incidence, k_min=k_min)
+    except (ValueError, TypeError) as exc:
+        raise SystemExit(
+            f"{name} failed geo_sliver_invalid_input {exc}. "
+            "Fix geography totals or incidence weights before publishing."
+        ) from None
     if res.ok:
         return
     witness = f" {format_sliver_witness(res.witnesses[0])}" if res.witnesses else ""

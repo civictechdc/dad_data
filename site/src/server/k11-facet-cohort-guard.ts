@@ -1,7 +1,8 @@
 /**
  * Stateless interactive facet cohort guard for k >= 11 voter-panel search and filter endpoints.
  * Pure functional core; zero I/O; fails closed on unverified cross-filter combinations,
- * multi-value OR differencing, date slicing, invalid thresholds, and totalMatching leaks.
+ * multi-value OR differencing, date slicing, free-text probing, deep paging, invalid thresholds,
+ * and totalMatching leaks.
  */
 
 import { K_SUPPRESSION_THRESHOLD } from './k11-suppression.js';
@@ -53,8 +54,8 @@ const TOTAL_LEAK_KEYS = new Set([
   'estimatedtotalhits', 'estimated_total_hits',
   'facetcounts', 'facet_counts', 'facetdistribution', 'facet_distribution',
 ]);
-const COUNT_VALUE_KEY_RE = /(?:^|_)(?:cell_count|disclosure_cell_n|voter_count|n_voters|ballot_records|distinct_voters|checkins|denominator_n|numerator_n|count|n)$/i;
-const SMALL_NUM_STR_RE = /^\s*(?:[1-9]|10)(?:\.0+)?\s*$/;
+const COUNT_VALUE_KEY_RE =
+  /(?:^|_)(?:cell_count|disclosure_cell_n|voter_count|n_voters|ballot_records|distinct_voters|checkins|total_checkins|denominator_n|numerator_n|denominator|numerator|ballots_sent|ballots_returned|ballots_accepted|ballots_flagged|ballots_cured|ballots_rejected|rej_postal_late|rej_signature_witness|voters|registered_voters|registrations|removals|records|count|n)$/i;
 
 /** Pre-verified allowlisted filter cohorts for k >= 11 voter-panel tables. */
 export const APPROVED_VOTER_PANEL_COHORTS: Readonly<Record<string, readonly ApprovedFacetCohort[]>> = {
@@ -109,27 +110,35 @@ export function evaluateFacetCohortGuard(req: FacetGuardRequest, options: FacetG
   if (req.dateRange && (req.dateRange.field || req.dateRange.from || req.dateRange.to)) {
     return deny('unverified_date_slice_cohort', 'Date-range slicing is disabled on k>=11 voter-panel tables.');
   }
-  if (req.matching === 'any') {
-    return deny('unverified_union_matching', 'OR-matching queries are disabled on k>=11 voter-panel tables.');
+  if (req.matching !== undefined) {
+    const normMatch = req.matching.trim().toLowerCase();
+    if (normMatch !== 'all') {
+      return deny('unverified_union_matching', 'Only matching="all" is permitted on k>=11 voter-panel tables.');
+    }
   }
-
+  if (req.page !== undefined && (typeof req.page !== 'number' || !Number.isInteger(req.page) || req.page !== 1)) {
+    return deny('unverified_paged_cohort', 'Pagination beyond page 1 or invalid page is disabled on k>=11 voter-panel tables.');
+  }
+  const hasFreeText = (req.query ?? '').trim().length > 0 && req.query!.trim() !== '*';
   const entries = Object.entries(req.filters ?? {});
+  if (hasFreeText) {
+    return deny(
+      entries.length > 0 ? 'unverified_query_filter_intersection' : 'unverified_free_text_query',
+      'Free-text queries are disabled on k>=11 voter-panel tables to prevent differencing.',
+    );
+  }
   if (entries.length === 0) {
     return req.cohortId
       ? deny('unknown_facet_cohort', `Cohort "${req.cohortId}" requires its declared filter keys.`)
       : { allowed: true, protectedDataset: true, cohortId: null, suppressTotals: true };
   }
-  if ((req.query ?? '').trim().length > 0 && req.query!.trim() !== '*') {
-    return deny('unverified_query_filter_intersection', 'Free-text queries cannot combine with facet filters on k>=11 tables.');
-  }
-  if (req.page !== undefined && req.page > 1) {
-    return deny('unverified_paged_cohort', 'Deep pagination over filtered k>=11 voter-panel queries is disabled.');
-  }
 
   const normalized = new Map<string, string>();
   for (const [rawKey, rawVals] of entries) {
-    if (FORBIDDEN_FILTER_KEYS.has(rawKey)) return deny('forbidden_filter_key', `Forbidden filter key: ${rawKey}`);
     const key = rawKey.trim().toLowerCase();
+    if (FORBIDDEN_FILTER_KEYS.has(rawKey) || FORBIDDEN_FILTER_KEYS.has(key)) {
+      return deny('forbidden_filter_key', `Forbidden filter key: ${rawKey}`);
+    }
     if (!key || normalized.has(key)) return deny('duplicate_filter_key', `Duplicate or blank filter key: ${rawKey}`);
     if (!Array.isArray(rawVals) || rawVals.length !== 1) {
       return deny('unverified_multi_value_filter', `Filter "${key}" must supply exactly one value on k>=11 tables.`);
@@ -140,7 +149,8 @@ export function evaluateFacetCohortGuard(req: FacetGuardRequest, options: FacetG
   }
 
   const requestedKeys = [...normalized.keys()].sort();
-  const cohorts = (options.approvedCohorts ?? APPROVED_VOTER_PANEL_COHORTS)[normDataset] ?? [];
+  const registry = options.approvedCohorts ?? APPROVED_VOTER_PANEL_COHORTS;
+  const cohorts = Object.hasOwn(registry, normDataset) ? registry[normDataset]! : [];
   const match = cohorts.find((cohort) => {
     if (req.cohortId && cohort.id !== req.cohortId) return false;
     const allowed = [...cohort.allowedKeys].map((k) => k.trim().toLowerCase()).sort();
@@ -162,15 +172,34 @@ export function evaluateFacetCohortGuard(req: FacetGuardRequest, options: FacetG
   return { allowed: true, protectedDataset: true, cohortId: match.id, suppressTotals: true };
 }
 
+function isSmallPositiveCount(val: unknown, kMin: number): boolean {
+  if (typeof val === 'number') return Number.isFinite(val) && val > 0 && val < kMin;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return false;
+    const num = Number(trimmed);
+    return Number.isFinite(num) && num > 0 && num < kMin;
+  }
+  return false;
+}
+
+function rowDataset(record: Record<string, unknown>): string | undefined {
+  if (typeof record.dataset === 'string') return record.dataset;
+  const loc = record.locator;
+  if (loc && typeof loc === 'object' && !Array.isArray(loc)) {
+    const d = (loc as Record<string, unknown>).dataset;
+    if (typeof d === 'string') return d;
+  }
+  return undefined;
+}
+
 function rowHasSmallCount(record: Record<string, unknown>, kMin: number): boolean {
   for (const [key, val] of Object.entries(record)) {
     if ((key === 'metadata' || key === 'facets') && val && typeof val === 'object' && !Array.isArray(val)) {
       if (rowHasSmallCount(val as Record<string, unknown>, kMin)) return true;
       continue;
     }
-    if (!COUNT_VALUE_KEY_RE.test(key)) continue;
-    if (typeof val === 'number' && Number.isFinite(val) && val > 0 && val < kMin) return true;
-    if (typeof val === 'string' && SMALL_NUM_STR_RE.test(val)) return true;
+    if (COUNT_VALUE_KEY_RE.test(key) && isSmallPositiveCount(val, kMin)) return true;
   }
   return false;
 }
@@ -181,16 +210,37 @@ export function sanitizeCohortSearchResponse(
   dataset: string | undefined,
   options: Pick<FacetGuardOptions, 'minCellCount'> = {},
 ): Record<string, unknown> {
-  if (!isVoterPanelK11Dataset(dataset, options.minCellCount)) return payload;
+  const datasetProtected = isVoterPanelK11Dataset(dataset, options.minCellCount);
   const thr = resolveThreshold(options.minCellCount);
   const kMin = thr.ok ? thr.k : K_SUPPRESSION_THRESHOLD;
+
+  const hasProtectedRow =
+    !datasetProtected &&
+    ['results', 'rows'].some((k) => {
+      const list = payload[k];
+      return (
+        Array.isArray(list) &&
+        list.some(
+          (item) =>
+            item !== null &&
+            typeof item === 'object' &&
+            !Array.isArray(item) &&
+            isVoterPanelK11Dataset(rowDataset(item as Record<string, unknown>)),
+        )
+      );
+    });
+  if (!datasetProtected && !hasProtectedRow) return payload;
+
   const out: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(payload)) {
     if (TOTAL_LEAK_KEYS.has(key.toLowerCase())) continue;
     if ((key === 'results' || key === 'rows') && Array.isArray(val)) {
-      out[key] = val.filter(
-        (item) => item !== null && typeof item === 'object' && !Array.isArray(item) && !rowHasSmallCount(item as Record<string, unknown>, kMin),
-      );
+      out[key] = val.filter((item) => {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) return false;
+        const rec = item as Record<string, unknown>;
+        const protectItem = datasetProtected || isVoterPanelK11Dataset(rowDataset(rec));
+        return !protectItem || !rowHasSmallCount(rec, kMin);
+      });
       continue;
     }
     out[key] = val;

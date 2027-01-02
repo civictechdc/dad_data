@@ -186,3 +186,170 @@ def test_cross_table_geo_sliver_pack_and_publish_gate() -> None:
         "ZCTA_10002": 37,
     }
     publish_gates.check_cross_table_geo_slivers(safe_totals, incidence, name="cd_zcta_pack")
+
+    # Malformed input converts ValueError to SystemExit consistently with publish_gates.
+    with pytest.raises(SystemExit, match="geo_sliver_invalid_input"):
+        publish_gates.check_cross_table_geo_slivers({"A": True}, {"A": {"s": 1}}, name="bad_pack")
+
+
+def test_maxflow_strict_validation_missing_marginals_and_check_mail_disparities() -> None:
+    import hashlib
+    import io
+
+    import pyarrow.parquet as pq
+
+    # 5a: Suppressed cell missing its row or column marginal must fail closed.
+    tbl_missing = pa.table(
+        {
+            "county": ["r0", "r0", "r1", "ALL"],
+            "race": ["c0", "ALL", "c0", "c0"],
+            "voters": [None, 20, None, 20],
+            "is_k11_suppressed": [True, False, True, False],
+        }
+    )
+    res_miss = audit_2d_table_maxflow_disclosure(
+        tbl_missing,
+        row_col="county",
+        col_col="race",
+        value_col="voters",
+        flag_cols=("is_k11_suppressed",),
+    )
+    # Row r1 has no ALL row marginal -> fail closed!
+    assert not res_miss.ok and res_miss.reason == "k11_2d_missing_marginals"
+
+    # 5b: Flag=True with non-null value, non-bool flag, and visible small cell fail closed.
+    tbl_sup_nn = pa.table(
+        {
+            "county": ["r0", "r0", "ALL"],
+            "race": ["c0", "ALL", "c0"],
+            "voters": [15, 15, 15],
+            "is_k11_suppressed": [True, False, False],
+        }
+    )
+    assert (
+        audit_2d_table_maxflow_disclosure(
+            tbl_sup_nn,
+            row_col="county",
+            col_col="race",
+            value_col="voters",
+            flag_cols=("is_k11_suppressed",),
+        ).reason
+        == "k11_2d_suppressed_non_null_value"
+    )
+    tbl_str_flag = pa.table(
+        {
+            "county": ["r0", "r0", "ALL"],
+            "race": ["c0", "ALL", "c0"],
+            "voters": [20, 20, 20],
+            "is_k11_suppressed": ["false", "false", "false"],
+        }
+    )
+    assert (
+        audit_2d_table_maxflow_disclosure(
+            tbl_str_flag,
+            row_col="county",
+            col_col="race",
+            value_col="voters",
+            flag_cols=("is_k11_suppressed",),
+        ).reason
+        == "k11_2d_invalid_flag_value"
+    )
+    tbl_vis_small = pa.table(
+        {
+            "county": ["r0", "r0", "ALL"],
+            "race": ["c0", "ALL", "c0"],
+            "voters": [5, 5, 5],
+            "is_k11_suppressed": [False, False, False],
+        }
+    )
+    assert (
+        audit_2d_table_maxflow_disclosure(
+            tbl_vis_small,
+            row_col="county",
+            col_col="race",
+            value_col="voters",
+            flag_cols=("is_k11_suppressed",),
+        ).reason
+        == "k11_2d_visible_small_cell"
+    )
+
+    # 5c & 5d: Bool in external totals raises SystemExit; custom mixed-case total_labels normalize.
+    with pytest.raises(SystemExit, match="k11_2d_invalid_input"):
+        publish_gates.check_2d_maxflow_disclosure(
+            tbl_vis_small,
+            name="bool_tot",
+            row_col="county",
+            col_col="race",
+            value_col="voters",
+            row_totals={"r0": True},  # type: ignore[dict-item]
+        )
+    tbl_custom_lbl = pa.table(
+        {
+            "county": ["r0", "r0", "r0", "r1", "r1", "r1", " Grand Total ", " Grand Total "],
+            "race": ["c0", "c1", " Grand Total ", "c0", "c1", " Grand Total ", "c0", "c1"],
+            "voters": [None, None, 13, None, None, 50, 30, 33],
+            "is_k11_suppressed": [True, True, False, True, True, False, False, False],
+        }
+    )
+    assert audit_2d_table_maxflow_disclosure(
+        tbl_custom_lbl,
+        row_col="county",
+        col_col="race",
+        value_col="voters",
+        flag_cols=("is_k11_suppressed",),
+        total_labels=frozenset({"GRAND TOTAL"}),
+        require_marginals=True,
+    ).ok
+
+    # 5e: check_2d_maxflow_disclosure defaults require_marginals=True.
+    tbl_no_marg = pa.table(
+        {"county": ["r0"], "race": ["c0"], "voters": [None], "is_k11_suppressed": [True]}
+    )
+    with pytest.raises(SystemExit, match="k11_2d_missing_marginals"):
+        publish_gates.check_2d_maxflow_disclosure(
+            tbl_no_marg,
+            name="no_marg",
+            row_col="county",
+            col_col="race",
+            value_col="voters",
+            flag_cols=("is_k11_suppressed",),
+        )
+
+    # 5e: check_mail_disparities automatically catches a 2D bridge trap (all 1D marginals >= 95)
+    #     that passes 1D check_grouped_disclosure.
+    b_rows = [
+        ("r0", "c0", None, True),
+        ("r0", "c1", None, True),
+        ("r0", "ALL", 100, False),
+        ("r1", "c0", None, True),
+        ("r1", "c1", None, True),
+        ("r1", "c2", None, True),
+        ("r1", "ALL", 105, False),
+        ("r2", "c2", None, True),
+        ("r2", "c3", None, True),
+        ("r2", "ALL", 100, False),
+        ("r3", "c2", None, True),
+        ("r3", "c3", None, True),
+        ("r3", "ALL", 100, False),
+        ("ALL", "c0", 100, False),
+        ("ALL", "c1", 100, False),
+        ("ALL", "c2", 110, False),
+        ("ALL", "c3", 95, False),
+    ]
+    tbl_2d_bridge = pa.table(
+        {
+            "county": [r[0] for r in b_rows],
+            "race": [r[1] for r in b_rows],
+            "voter_count": [r[2] for r in b_rows],
+            "is_k11_suppressed": [r[3] for r in b_rows],
+        }
+    )
+    buf = io.BytesIO()
+    pq.write_table(tbl_2d_bridge, buf)
+    raw = buf.getvalue()
+    entry = {
+        "contract_object": "nc_mail_arrival_county_race_k11",
+        "members": [{"remote_key": "r", "sha256": hashlib.sha256(raw).hexdigest()}],
+    }
+    with pytest.raises(SystemExit, match="k11_2d_exact_pin_disclosure"):
+        publish_gates.check_mail_disparities([entry], {}, {"r": raw}.__getitem__)
