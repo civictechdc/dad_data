@@ -483,3 +483,223 @@ def test_mart9_error_and_pollworker_guards(engine: str, tmp_path: Path) -> None:
     assert clean["eavs_purge_rate_tot"] == pytest.approx(0.05)
     assert clean["eavs_provisional_rejection_rate"] == pytest.approx(0.2)
     assert clean["eavs_voters_per_pollworker"] == pytest.approx(46.0)
+
+
+def test_dim_vcu_and_mart9_admin_grain_inheritance(engine: str, tmp_path: Path) -> None:
+    """Build dim_vcu_jurisdiction -> mart_9_vcu_jurisdictions on DuckDB and DocSpec."""
+    tables = _build_fixture_tables()
+    del tables["dim_vcu_jurisdiction"]
+
+    tables["dim_state"] = pa.Table.from_pylist(
+        [
+            {"State_Abbr": "MA", "state_fips": "25"},
+            {"State_Abbr": "ME", "state_fips": "23"},
+            {"State_Abbr": "NH", "state_fips": "33"},
+            {"State_Abbr": "WI", "state_fips": "55"},
+        ]
+    )
+    tables["dim_county_2022"] = pa.Table.from_pylist(
+        [
+            {"county_fips_2022": c}
+            for c in ("25015", "33017", "33011", "33007", "23009", "23029", "55115")
+        ]
+    )
+    tables["mi_spending"] = _empty_table(
+        pa.schema(
+            [
+                ("place_id", pa.string()),
+                ("place_name", pa.string()),
+                ("county_fips_2022", pa.string()),
+                ("place_type", pa.string()),
+            ]
+        )
+    )
+    tables["census_places"] = pa.Table.from_pylist(
+        [
+            {"place_id": "2501501360", "place_name": "Amherst Town city", "place_key": "AMHERST"},
+            {"place_id": "3301726020", "place_name": "Farmington town", "place_key": "FARMINGTON"},
+            {"place_id": "3300704000", "place_name": "Beans purchase", "place_key": "BEANS"},
+            {
+                "place_id": "2300911930",
+                "place_name": "Central Hancock UT",
+                "place_key": "CENTRALHANCOCKUT",
+            },
+            {
+                "place_id": "2302956700",
+                "place_name": "Passamaquoddy Indian Township Reservation",
+                "place_key": "PASSAMAQUODDYINDIANRESERVATION",
+            },
+            {
+                "place_id": "2302959650",
+                "place_name": "Passamaquoddy Pleasant Point Reservation",
+                "place_key": "PASSAMAQUODDYPLEASANTPOINTRESERVATION",
+            },
+            {"place_id": "5511572925", "place_name": "Shawano city", "place_key": "SHAWANO"},
+        ]
+    )
+
+    juris_rows = [
+        # MA AMHERST TOWN multi-year: old 2501501325 resolves to 'city' via Census name fallback
+        (2020, "MA", "2020|MA|2501501325", "2501501325", "2501501325", "AMHERST TOWN", "25015"),
+        (2024, "MA", "2024|MA|2501501325", "2501501325", "2501501325", "AMHERST TOWN", "25015"),
+        # NH Farmington multi-year: exact COUSUB 'Farmington town' keeps 'town' across 2012 & 2024
+        (2012, "NH", "2012|NH|3301726020", "3301726020", "3301726020", "FARMINGTON 00", "33017"),
+        (2024, "NH", "2024|NH|3301726020", "3301726020", "3301726020", "FARMINGTON 01", "33017"),
+        # Real NH city ward with no exact COUSUB match stays 'ward'
+        (2024, "NH", "2024|NH|3301145141", "3301145141", "3301145141", "MANCHESTER 01", "33011"),
+        # NH unincorporated place + ME UT / Reservation / Voting District
+        (
+            2024,
+            "NH",
+            "2024|NH|3300704000",
+            "3300704000",
+            "3300704000",
+            "BEAN'S PURCHASE 00",
+            "33007",
+        ),
+        (
+            2024,
+            "ME",
+            "2024|ME|2300911930",
+            "2300911930",
+            "2300911930",
+            "CENTRAL HANCOCK UT",
+            "23009",
+        ),
+        (
+            2024,
+            "ME",
+            "2024|ME|2302956700",
+            "2302956700",
+            "2302956700",
+            "PASSAMAQUODDY INDIANSHIP RESERVATI",
+            "23029",
+        ),
+        (
+            2024,
+            "ME",
+            "2024|ME|2302959650",
+            "2302959650",
+            "2302959650",
+            "PLEASANT POINT VOTING D",
+            "23029",
+        ),
+        # WI Shawano County negative control: stripped " - SHAWANO COUNTY" must not mis-join Shawano city
+        (
+            2024,
+            "WI",
+            "2024|WI|WI_GRANT_SHAWANO",
+            "WI_GRANT_SHAWANO",
+            None,
+            "GRANT - SHAWANO COUNTY",
+            "55115",
+        ),
+    ]
+    tables["jurisdictions"] = pa.Table.from_pylist(
+        [
+            {
+                "Year": yr,
+                "State_Abbr": st,
+                "eavs_row_id": rid,
+                "canonical_geo_id": gid,
+                "FIPSCode": fips,
+                "Jurisdiction_Name": name,
+                "county_fips_2022": cty,
+                "county_fips_2020": cty,
+                "geo_resolution": "municipality_single_county",
+            }
+            for yr, st, rid, gid, fips, name, cty in juris_rows
+        ]
+    )
+    tables["town_offices"] = pa.Table.from_pylist(
+        [
+            _base_town(year=yr, state=st, geo_id=gid, county=cty, row_id=rid)
+            | {"Jurisdiction_Name": name}
+            for yr, st, rid, gid, _, name, cty in juris_rows
+        ]
+    )
+
+    pipeline = [
+        "dim_vcu_jurisdiction",
+        "known_errors",
+        "state_errors",
+        "county_errors",
+        "office_errors",
+        "mart_9_vcu_jurisdictions",
+    ]
+    outputs = [
+        ("dim_vcu_jurisdiction", ["canonical_geo_id", "vcu_admin_grain"], ["canonical_geo_id"]),
+        (
+            "mart_9_vcu_jurisdictions",
+            ["Year", "State_Abbr", "canonical_geo_id", "vcu_admin_grain"],
+            ["Year", "State_Abbr", "canonical_geo_id"],
+        ),
+    ]
+    if engine == "docspec":
+        res = guards._run_docspec(
+            tmp_path, tables, [answers.table_step(name)[0] for name in pipeline], outputs
+        )
+    else:
+        with duckdb.connect(config={"threads": 1}) as con:
+            con.execute(
+                "CREATE MACRO regexp_match(text, pattern, flags := '') AS "
+                "CASE WHEN flags = '' THEN list_value(regexp_extract(text, pattern, 1)) "
+                "ELSE list_value(regexp_extract(text, pattern, 1, flags)) END"
+            )
+            guards._add_macros(
+                con,
+                "code",
+                "place_key",
+                "place_name",
+                "office_fips",
+                "vcu_admin_grain",
+                "unless",
+                "share",
+                "proportion",
+                "too_few",
+                "mostly_zero",
+                "provisional_outcomes",
+                "impossible_mail",
+                "counted_as_sent",
+                "mail_rejections_unsure",
+            )
+            guards._load_duck(con, tables)
+            for name in pipeline:
+                sql = answer_sql(name)
+                if name == "dim_vcu_jurisdiction":
+                    sql = sql.replace("first_value(", "first(")
+                con.execute(f"CREATE TABLE {name} AS {sql}")
+            res = {
+                name: con.table(name).to_arrow_table().select(cols).to_pylist()
+                for name, cols, _ in outputs
+            }
+
+    expected_dim = {
+        "2501501325": "city",
+        "3301726020": "town",
+        "3301145141": "ward",
+        "3300704000": "unincorporated_place",
+        "2300911930": "unincorporated_place",
+        "2302956700": "reservation",
+        "2302959650": "voting_district",
+        "WI_GRANT_SHAWANO": "town",
+    }
+    dim_got = {r["canonical_geo_id"]: r["vcu_admin_grain"] for r in res["dim_vcu_jurisdiction"]}
+    assert dim_got == expected_dim
+
+    mart9_got = {
+        (r["Year"], r["canonical_geo_id"]): r["vcu_admin_grain"]
+        for r in res["mart_9_vcu_jurisdictions"]
+    }
+    assert mart9_got == {
+        (2020, "2501501325"): "city",
+        (2024, "2501501325"): "city",
+        (2012, "3301726020"): "town",
+        (2024, "3301726020"): "town",
+        (2024, "3301145141"): "ward",
+        (2024, "3300704000"): "unincorporated_place",
+        (2024, "2300911930"): "unincorporated_place",
+        (2024, "2302956700"): "reservation",
+        (2024, "2302959650"): "voting_district",
+        (2024, "WI_GRANT_SHAWANO"): "town",
+    }

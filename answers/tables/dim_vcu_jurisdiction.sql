@@ -42,7 +42,7 @@ WITH offices AS (
   SELECT place_id AS code, NULL AS county, NULL AS key, place_name FROM census_places
   UNION ALL
   SELECT NULL, left(place_id, 5), place_key, min(place_name) FROM census_places
-  WHERE length(place_id) = 10
+  WHERE length(place_id) = 10 AND place_key <> ''
   GROUP BY left(place_id, 5), place_key
   HAVING count(*) = 1
 ), named AS (
@@ -66,4 +66,4 @@ SELECT n.canonical_geo_id, n."State_Abbr", n.name AS "Jurisdiction_Name", place_
 FROM named n
 LEFT JOIN dim_county_2022 d ON d.county_fips_2022 = n.county_2022
 LEFT JOIN census a ON a.code = n.office_code
-LEFT JOIN census b ON b.county = n.county_2020 AND b.key = place_key(n.name)
+LEFT JOIN census b ON b.county = n.county_2020 AND b.key = place_key(regexp_replace(n.name, '\s+-\s+.*$', ''))
