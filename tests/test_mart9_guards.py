@@ -319,6 +319,9 @@ def _build_fixture_tables() -> dict[str, pa.Table]:
                 [("eavs_row_id", pa.string()), ("level", pa.string()), ("language", pa.string())]
             )
         ),
+        "dim_vcu_jurisdiction": _empty_table(
+            pa.schema([("canonical_geo_id", pa.string()), ("vcu_admin_grain", pa.string())])
+        ),
         "timeseries_codes": _empty_table(
             pa.schema(
                 [
@@ -410,7 +413,6 @@ def _run_pipeline(
                 "counted_as_sent",
                 "mail_rejections_unsure",
             )
-            con.execute("CREATE MACRO vcu_admin_grain(st, nm, res) AS res")
             guards._load_duck(con, tables)
             for name in pipeline:
                 con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")

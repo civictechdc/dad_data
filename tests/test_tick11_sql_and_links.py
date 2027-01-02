@@ -484,9 +484,14 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         "CASE WHEN flags = '' THEN list_value(regexp_extract(text, pattern, 1)) "
         "ELSE list_value(regexp_extract(text, pattern, 1, flags)) END"
     )
-    add_functions(con, "code", "place_name", "reported", "unless", "vcu_admin_grain", "office_fips")
+    add_functions(con, "code", "place_key", "place_name", "reported", "unless")
+    add_functions(con, "vcu_admin_grain", "office_fips")
     con.execute(
         """
+        CREATE TABLE census_places AS SELECT * FROM (VALUES
+          ('33011', 'Hillsborough County', 'HILLSBOROUGH'), ('3301145140', 'Manchester city', 'MANCHESTER'),
+          ('2303165725', 'Sanford city', 'SANFORD'), ('5002303175', 'Barre city', 'BARRE'), ('5002303250', 'Barre town', 'BARRE'))
+          c(place_id, place_name, place_key);
         CREATE TABLE jurisdictions AS SELECT * FROM (VALUES
           (2004, 'ME', '2004|ME|2302913610|CODYVILLE PLT|1', '2302913610', NULL::VARCHAR, 'CODYVILLE PLT', '23029', '23029', 'municipality_single_county', NULL::VARCHAR, 100.0),
           (2004, 'NH', '2004|NH|3301145140|MANCHESTER 00|1', '3301145140', NULL::VARCHAR, 'MANCHESTER 00', '33011', '33011', 'municipality_single_county', NULL::VARCHAR, 5000.0),
@@ -500,7 +505,12 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         """
     )
     con.execute("""
-        INSERT INTO dim_state VALUES ('WI', '55'), ('MI', '26'), ('CT', '09');
+        INSERT INTO dim_state VALUES ('WI', '55'), ('MI', '26'), ('CT', '09'), ('VT', '50');
+        INSERT INTO jurisdictions ("Year","State_Abbr",eavs_row_id,canonical_geo_id,"FIPSCode","Jurisdiction_Name",
+                                  county_fips_2020,geo_resolution) VALUES
+          (2024,'ME','d','2303165760','2303165760','SANFORD','23031','municipality_single_county'),
+          (2024,'VT','e','5002399999','5002399999','BARRE','50023','municipality_single_county'),
+          (2024,'VT','f','5000724400','5000724400','ESSEX JUNCTION','50007','municipality_single_county');
         INSERT INTO mi_spending VALUES ('1', 'Town', '26001', 'town');
         INSERT INTO jurisdictions ("Year","State_Abbr",eavs_row_id,canonical_geo_id,
                                   "FIPSCode","Jurisdiction_Name",geo_resolution) VALUES
@@ -529,6 +539,18 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         ("ME_OVERSEAS", None, "2004"),
         ("MI_COA_MI-1", None, None),
         ("WI_09175", None, "2004"),
+    ]
+    # Sanford is found by its name, since the survey has an old code. Two places are called Barre, so the name doesn't say.
+    assert con.execute("""
+        SELECT "Jurisdiction_Name", vcu_admin_grain FROM dim_vcu_jurisdiction
+        WHERE "State_Abbr" IN ('ME', 'NH', 'VT') AND geo_resolution <> 'statewide' ORDER BY 1
+    """).fetchall() == [
+        ("BARRE", "town"),
+        ("BERLIN 01", "ward"),
+        ("CODYVILLE PLT", "plantation"),
+        ("ESSEX JUNCTION", "city"),
+        ("MANCHESTER 00", "city"),
+        ("SANFORD", "city"),
     ]
 
 

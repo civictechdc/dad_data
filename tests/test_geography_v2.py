@@ -72,6 +72,9 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
         CREATE TABLE dim_state AS SELECT 'ME' AS "State_Abbr", '23' AS state_fips;
         CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES ('23019'), ('23031')) d(county_fips_2022);
         CREATE TABLE historical_places (canonical_geo_id VARCHAR, geo_resolution VARCHAR);
+        CREATE TABLE census_places AS SELECT * FROM (VALUES
+          ('2301955225', 'Old Town city', 'OLD'), ('2303155085', 'Old Orchard Beach town', 'OLDORCHARDBEACH'))
+          c(place_id, place_name, place_key);
         CREATE TABLE vra_sec203 AS SELECT 2021 AS determination_year, 'MCD' AS level,
           'ME' AS "State_Abbr", 'OLD TOWN' AS place_name, 'test' AS language,
           '23019' AS county_fips_2020, '55225' AS town_code;
@@ -90,6 +93,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
     add_functions(
         con,
         "code",
+        "place_key",
         "place_name",
         "reported",
         "unless",
@@ -109,7 +113,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
     assert con.sql("""
         SELECT a."Jurisdiction_Name", a."FIPSCode", d.canonical_geo_id, d.fips_10_digit, d.cousub_geoid_10,
                t.fips_10_digit, d.county_fips_2022, t.county_fips_2020, a.fips_10_digit,
-               a.verifier_jurisdiction, l.level
+               a.verifier_jurisdiction, d.vcu_admin_grain, l.level
         FROM town_offices t JOIN dim_vcu_jurisdiction d USING (canonical_geo_id)
         JOIN verified_voting_dre_audit_2024_jurisdiction a USING (eavs_row_id)
         JOIN language_coverage l USING (eavs_row_id)
@@ -123,6 +127,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
             "23031",
             "2303155085",
             "OLD ORCHARD BEACH",
+            "town",
             None,
         ),
         (
@@ -133,6 +138,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
             "23019",
             "2301955225",
             "OLD TOWN",
+            "city",
             "mcd",
         ),
     ]
