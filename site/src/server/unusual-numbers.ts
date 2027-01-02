@@ -162,9 +162,18 @@ export function countiesWithUnusualCount(
   return new Set(offices.flatMap((o) => (o.countyFips && ofOffice(all, o).some((u) => !u.question && u.count !== null && matches(u.count)) ? [o.countyFips] : [])));
 }
 
-/** The counties whose number for this measure rests on an unusual one. */
-export function countiesWithUnusual(store: CoreStore, all: UnusualByOffice, key: string, year: number): Set<string> {
-  return countiesWithUnusualCount(store, all, year, (count) => measureUses(key, (c) => c === count));
+const countiesCache = new WeakMap<CoreStore, WeakMap<UnusualByOffice, Map<string, ReadonlySet<string>>>>();
+
+/** The counties whose number for this measure rests on an unusual one. Kept, because every county's page asks, for each measure. */
+export function countiesWithUnusual(store: CoreStore, all: UnusualByOffice, key: string, year: number): ReadonlySet<string> {
+  const byList = countiesCache.get(store) ?? new WeakMap<UnusualByOffice, Map<string, ReadonlySet<string>>>();
+  countiesCache.set(store, byList);
+  const kept = byList.get(all) ?? new Map<string, ReadonlySet<string>>();
+  byList.set(all, kept);
+  const asked = `${year}:${key}`;
+  const counties = kept.get(asked) ?? countiesWithUnusualCount(store, all, year, (count) => measureUses(key, (c) => c === count));
+  kept.set(asked, counties);
+  return counties;
 }
 
 /** The ids of the places whose number for this measure rests on an unusual one, for tables that compare many places. */
@@ -176,7 +185,8 @@ export async function placesWithUnusual(store: CoreStore, level: 'county' | 'sta
     const towns = [...store.statesByAbbr.keys()].flatMap((abbr) => store.vcuByStateYear.get(`${year}:${abbr}`) ?? []);
     return new Set(towns.filter((t) => store.officeOfTown.has(t) && uses(ofOffice(all, store.officeOfTown.get(t)!))).map((t) => t.canonicalGeoId));
   }
-  return countiesWithUnusual(store, all, key, year);
+  // A copy, because callers add to it.
+  return new Set(countiesWithUnusual(store, all, key, year));
 }
 
 const RATE_UNITS: ReadonlySet<string> = new Set(['percent', 'per1k']);

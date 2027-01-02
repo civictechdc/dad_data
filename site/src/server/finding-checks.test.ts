@@ -9,7 +9,7 @@ import { checksWords, notListedWords } from '../checks-words.js';
 import { fixRuleSentence, joinMeasures, notAskedYet } from './place-notes.js';
 import { homeFindings } from '../client/home-findings.js';
 import type { FindingDetail } from './types.js';
-import { placesWithUnusual } from './unusual-numbers.js';
+import { countiesWithUnusual, loadUnusual, placesWithUnusual } from './unusual-numbers.js';
 
 /** Comparisons that are the headline itself, or only split up its number. */
 const REUSES_THE_NUMBER = ['similar-counties', 'share-rejected', 'not-voting', 'fewer-places', 'state-score', 'inventory', 'level', 'level-before', 'county-scores'];
@@ -62,6 +62,18 @@ test('no county on the list rests on a number that we call unusual', async () =>
     cleveland.context.find((c) => c.id === 'reasons')!.plainSummary,
     /That 368 were missing from the envelope is unusual, not proven wrong: the county had 0 to 2 in 6 other surveys with a number\.$/,
   );
+});
+
+test('the counties with an unusual number are looked up once for all pages, and no caller can change them', async () => {
+  const store = await getCoreStore();
+  const unusual = await loadUnusual(2024);
+  const counties = countiesWithUnusual(store, unusual, 'mail_rejection_rate', 2024);
+  const before = [...counties];
+  assert.ok(before.length > 0);
+  assert.equal(countiesWithUnusual(store, unusual, 'mail_rejection_rate', 2024), counties);
+  assert.notDeepEqual([...countiesWithUnusual(store, unusual, 'purge_rate', 2024)], before);
+  (await placesWithUnusual(store, 'county', 'mail_rejection_rate', 2024)).add('00000');
+  assert.deepEqual([...counties], before);
 });
 
 test('a finding whose only other number is its own, split by county, is not listed', async () => {
