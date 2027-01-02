@@ -315,6 +315,8 @@ export function ChangesCard({
       {cases < courtCaseTotal && (
         <p className="text-[13px] text-[var(--ink-muted)] mt-4 mb-0">
           This list has every rule change on record, but only the {cases} newest of {courtCaseTotal.toLocaleString('en-US')} court cases.
+          {/* The Federal Judicial Center's state is where the court sits, and suits against the federal government are filed in D.C. */}
+          {stateName === 'District of Columbia' && ' Most of them name a federal agency or official, and many come from states and counties elsewhere. They were filed in D.C.’s federal court, but aren’t about D.C.’s own elections.'}
         </p>
       )}
     </section>
