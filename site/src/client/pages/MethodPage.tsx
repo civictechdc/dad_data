@@ -67,7 +67,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     {
       title: 'Check it other ways',
       body: 'The headline is always a comparison with similar counties or other states. Does it stand out in other comparisons too? Some use the same federal survey. Others use separate records, such as state files, moves and deaths, and voting machine inventories.',
-      detail: 'The headline’s own comparison is shown but not counted. The others can come out either way. If we have no record for one, we say so, and it never counts in a finding’s favor. For most findings we have no second source for the number itself, and the page says so.',
+      detail: 'The headline’s own comparison is shown but not counted. The others can come out either way. When we can’t compare one — because we have no record, too few years or similar counties have a number, or a number is held back as unusual — we mark it “Not compared,” and it never counts in a finding’s favor. For most findings we have no second source for the number itself, and the page says so.',
     },
     {
       title: 'Count the comparisons',

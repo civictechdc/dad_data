@@ -19,7 +19,7 @@ import {
   isMaterialPartialCounty,
   wilsonInterval,
 } from './analytics.js';
-import { isEligibleMailReasonCounty, isGenuineSubsetMeasure, REGISTERED_DENOMINATOR_MEASURES } from './site-integrity.js';
+import { isGenuineSubsetMeasure, REGISTERED_DENOMINATOR_MEASURES } from './site-integrity.js';
 import {
   computeStateMetric,
   getMetricFromCounty,
@@ -50,7 +50,7 @@ import {
 } from './finding-rules.js';
 import { compareWithSimilar } from './peers.js';
 import { erratumAppliesTo } from './held-back.js';
-import type { MailReason } from './mail-reasons.js';
+import { ballotsFixedNote, lateTip, mailDeliveryNote, mailReasons, mailTip, topReasonSentence } from './findings-mail-notes.js';
 import { countiesWithUnusual, countiesWithUnusualCount, type UnusualByOffice } from './unusual-numbers.js';
 import { UNUSUAL } from '../inconsistent.js';
 import { activeOnlyNote, partialNote } from './missing.js';
@@ -271,94 +271,6 @@ function stateRate(store: CoreStore, p: PlaceContext, key: Metric): { value: num
   return { value, covers: coverage < MIN_FULL_STATE_COVERAGE ? ` (covering about ${Math.round(coverage * 100)}% of its voters)` : '' };
 }
 
-/** Rejection reasons the county itself gave, largest first, each as a share of its rejected ballots. Withheld when counts contradict (B8). */
-function mailReasons(c: CountyYearRecord): Array<MailReason & { share: number }> {
-  if (!isEligibleMailReasonCounty(c)) return [];
-  return c.mailRejReasons!.filter((r) => r.count > 0).map((r) => ({ ...r, share: r.count / c.mailRej! }));
-}
-
-/** Names the largest reason. When that is a catch-all, says so and gives the largest one that explains something. */
-function topReasonSentence(c: CountyYearRecord): string {
-  const reasons = mailReasons(c);
-  const top = reasons[0];
-  if (!top) return '';
-  if (top.unusual !== undefined) return `We leave out the most common reason here, because a number behind it is ${UNUSUAL.toLowerCase()}.`;
-  if (top.specific) return `The most common reason the county gave: ${perHundred(top.share)} rejected ballots ${top.clause.replace(/ by the county$/, '')}.`;
-  const named = reasons.find((r) => r.specific);
-  if (!named) return `${capitalize(perHundred(top.share))} rejected ballots ${top.clause}.`;
-  return (
-    `${capitalize(perHundred(top.share))} rejected ballots ${top.clause}.` +
-    (named.unusual !== undefined
-      ? ` We leave out the most common single reason here, because a number behind it is ${UNUSUAL.toLowerCase()}.`
-      : ` The most common single reason: ${perHundred(named.share)} ${named.clause}.`)
-  );
-}
-
-/** The largest specific reason, left out when it is marked as unusual. */
-function topSpecificReason(c: CountyYearRecord): (MailReason & { share: number }) | undefined {
-  const named = mailReasons(c).find((r) => r.specific);
-  return named?.unusual === undefined ? named : undefined;
-}
-
-/** What a voter can do about the county's largest reason. */
-function mailTip(c: CountyYearRecord): string {
-  const top = topSpecificReason(c);
-  if (top?.key === 'late') return 'send it back early, or return it in person';
-  if (top?.key === 'no-document' || /\b(id|identification)\b/i.test(top?.key ?? '')) {
-    return 'fill in every ID number and enclose every document the envelope asks for';
-  }
-  if (!top || top.key === 'unsigned' || top.key === 'mismatch' || /signature/.test(top.key)) {
-    return 'sign the envelope the way you signed your registration';
-  }
-  if (/witness/i.test(top.clause)) return 'sign the envelope yourself, get a witness to sign it too';
-  return 'follow every step on the envelope, and sign it the way you signed your registration';
-}
-
-/** A reason behind at least this share of rejected ballots is worth its own advice. */
-const LARGE_REASON = 0.25;
-
-/** Says to send the ballot early where many came too late, unless the first tip already does. */
-function lateTip(c: CountyYearRecord): string {
-  const late = mailReasons(c).find((r) => r.key === 'late');
-  if (!late || late.unusual !== undefined || late.share < LARGE_REASON || topSpecificReason(c)?.key === 'late') return '';
-  return ` Send it early: in ${c.year}, ${Math.round(late.share * 100)} in every 100 ballots rejected here arrived too late.`;
-}
-
-/**
- * How often ballot problems got fixed is background, never a comparison that counts: it is another number, and where many ballots
- * are rejected it is no lower than elsewhere.
- */
-function ballotsFixedNote(fixed: number, peersNow: CountyYearRecord[]): ContextNote {
-  const peers = computeQuantiles(peersNow.map((o) => o.mailCureSuccess));
-  const enough = peers !== null && peers.count >= 5 ? peers : null;
-  return {
-    id: 'ballots-fixed',
-    source: 'Federal election survey, ballot-fixing questions',
-    plainSummary: enough === null
-      ? `In the federal survey, ${perHundredShort(fixed)} of voters with a ballot problem got it fixed, but too few similar counties reported that to compare.`
-      : `${fixed < enough.p25 ? 'Voters with a ballot problem got it fixed less often than in at least three in four similar counties' : 'The share of voters with a ballot problem who got it fixed was not unusually low'}: ${perHundredShort(fixed)}, compared with ${perHundredShort(enough.median)} in the typical one.`,
-    technicalDetail: `eavs_mail_cure_success_rate=${formatMeasureValue(fixed, 'percent')} vs similar-county median ${formatMeasureValue(peers?.median ?? null, 'percent')}, 25th percentile ${formatMeasureValue(peers?.p25 ?? null, 'percent')} (n=${peers?.count ?? 0}).`,
-  };
-}
-
-/**
- * How often mail is on time is background, never a comparison that counts. In 2024 the Postal Service scored whole districts, so
- * in some states every county is among the slowest, and within a state slow mail doesn't go with more rejected ballots.
- */
-function mailDeliveryNote(c: CountyYearRecord, onTime: number, slowest: number): ContextNote {
-  const late = mailReasons(c).find((r) => r.key === 'late');
-  const cameLate = !late || late.unusual !== undefined ? ''
-    : ` The county said that ${num(late.count)} of its ${num(c.mailRej)} rejected ballots came too late.`;
-  return {
-    id: 'mail-delivery',
-    source: 'U.S. Postal Service delivery times',
-    plainSummary:
-      `The Postal Service scored whole districts in ${c.year}, not single counties. Around here, ${perHundredShort(onTime)} pieces of mail were on time` +
-      `${onTime < slowest ? ', a lower share than in three out of four counties' : ''}.${cameLate}`,
-    technicalDetail: `usps_spm_on_time_pct=${(onTime * 100).toFixed(2)}%; county 25th percentile ${(slowest * 100).toFixed(2)}%.`,
-  };
-}
-
 /** How many reasons a finding lists in a sentence. The numbers below it list them all. */
 const REASONS_LISTED = 4;
 
@@ -433,7 +345,7 @@ function mailRule(store: CoreStore): PlaceRule {
       }
       const reasons = mailReasons(c);
       if (c.mailCureSuccess !== null) notes.push(ballotsFixedNote(c.mailCureSuccess, peersNow));
-      if (c.uspsOnTimePct !== null && postal) notes.push(mailDeliveryNote(c, c.uspsOnTimePct, postal.p25));
+      if (c.uspsOnTimePct !== null) notes.push(mailDeliveryNote(c, c.uspsOnTimePct, postal));
       if (reasons.length > 0) {
         const listed = reasons.slice(0, REASONS_LISTED);
         const doubted = listed.filter((r) => r.unusual !== undefined)
