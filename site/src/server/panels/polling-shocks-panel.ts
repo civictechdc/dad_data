@@ -128,19 +128,19 @@ function formatShock(c: ShockCounty): string {
   if (c.heavyRain) {
     parts.push(c.prcpMm !== null && c.prcpMm > 0 ? `Heavy rain (${(c.prcpMm / MM_PER_INCH).toFixed(1)} in / ${c.prcpMm.toFixed(1)} mm)` : 'Heavy rain');
   }
-  if (c.freeze) parts.push('Freezing (≤ 32 °F / 0 °C)');
+  if (c.freeze) parts.push('Freezing');
   if (c.edStorms !== null && c.edStorms > 0) parts.push(countOf(Math.round(c.edStorms), 'storm'));
-  if (c.femaDisaster) parts.push('Pre-election disaster');
+  if (c.femaDisaster) parts.push('Disaster declared before the election');
   return parts.join('; ') || 'None recorded';
 }
 
 function formatSiteContext(c: ShockCounty): { text: string; missing?: true } {
   const parts: string[] = [];
   if (c.precinctsPerSite !== null && c.precinctsPerSite > 0) {
-    const base = `${c.precinctsPerSite.toFixed(1)} ${Math.abs(c.precinctsPerSite - 1) < 0.05 ? 'precinct' : 'precincts'}/site`;
-    parts.push(c.voteCenter ? `${base} (possible vote centers or shared sites)` : base);
+    const base = `${c.precinctsPerSite.toFixed(1)} ${Math.abs(c.precinctsPerSite - 1) < 0.05 ? 'precinct' : 'precincts'} per place`;
+    parts.push(c.voteCenter ? `${base} (maybe vote centers or shared buildings)` : base);
   } else if (c.voteCenter) {
-    parts.push('Possible vote centers or shared sites');
+    parts.push('Maybe vote centers or shared buildings');
   }
   if (c.mailShare !== null && c.mailShare >= 0 && c.mailShare <= 1) parts.push(`${Math.round(c.mailShare * 100)}% by mail`);
   return parts.length > 0 ? { text: parts.join('; ') } : { text: 'Not given', missing: true };
@@ -198,28 +198,28 @@ function buildBaselineSentence(comparable: readonly ShockCounty[], majorDrops: r
   const femaOnly = femaN - bothN;
   const voteCenterN = shockDrops.filter((c) => c.voteCenter).length;
   const bits = [
-    edOnly > 0 ? `${fmtInt(edOnly)} with Election Day heavy rain, freezing weather, or a recorded storm only` : '',
-    femaOnly > 0 ? `${fmtInt(femaOnly)} with a pre-election federal disaster declaration only` : '',
-    bothN > 0 ? `${fmtInt(bothN)} with both` : '',
+    edOnly > 0 ? `${fmtInt(edOnly)} had heavy rain, freezing weather or a recorded storm on Election Day` : '',
+    femaOnly > 0 ? `${fmtInt(femaOnly)} had a federal disaster declaration before it` : '',
+    bothN > 0 ? `${fmtInt(bothN)} had both` : '',
   ].filter(Boolean);
   const opener =
-    `Of ${countOf(comparable.length, 'county', 'counties')} with comparable Election Day counts in ${BASELINE_YEAR} and ${SHOCK_YEAR}, ` +
-    `${fmtInt(majorDrops.length)} reported at least 5% and ${MIN_DROP_FLOOR} fewer polling places, or ${MIN_DROP_COUNT} or more fewer. ` +
-    `In ${fmtInt(shockDrops.length)} of those counties, fewer polling places coincided with a weather or disaster record` +
-    (bits.length > 0 ? ` (${bits.join('; ')})` : '') + '.' +
-    (voteCenterN > 0 ? ` Of those ${fmtInt(shockDrops.length)} counties, ${fmtInt(voteCenterN)} also had more than 2 precincts per site.` : '');
+    `Of ${countOf(comparable.length, 'county', 'counties')} whose numbers of Election Day polling places in ${BASELINE_YEAR} and ${SHOCK_YEAR} we can compare, ` +
+    `${fmtInt(majorDrops.length)} had clearly fewer in ${SHOCK_YEAR}: at least ${MIN_DROP_COUNT} fewer, or at least ${MIN_DROP_FLOOR} fewer and a drop of 5% or more. ` +
+    `${fmtInt(shockDrops.length)} of them also have a record of bad weather or a disaster` +
+    (bits.length > 0 ? `: ${joinWords(bits)}` : '') + '.' +
+    (voteCenterN > 0 ? ` In ${fmtInt(voteCenterN)} of the ${fmtInt(shockDrops.length)}, more than 2 precincts share a polling place on average.` : '');
 
   const mShock = medianOf(shockDrops);
   if (!mShock) return opener;
   const peers = [
-    { m: medianOf(majorDrops.filter((c) => !c.hasShock)), label: 'with fewer polling places and no weather or disaster record' },
-    { m: medianOf(comparable.filter((c) => c.ppDelta >= 0 && c.hasShock)), label: 'with no drop and a weather or disaster record' },
-    { m: medianOf(comparable.filter((c) => c.ppDelta >= 0 && !c.hasShock)), label: 'with no drop and no weather or disaster record' },
-  ].flatMap(({ m, label }) => (m ? [`${m.median.toFixed(1)} minutes across ${countOf(m.n, 'county', 'counties')} ${label}`] : []));
+    { m: medianOf(majorDrops.filter((c) => !c.hasShock)), label: 'with clearly fewer places and no such record' },
+    { m: medianOf(comparable.filter((c) => c.ppDelta >= 0 && c.hasShock)), label: 'with no drop and such a record' },
+    { m: medianOf(comparable.filter((c) => c.ppDelta >= 0 && !c.hasShock)), label: 'with neither' },
+  ].flatMap(({ m, label }) => (m ? [`${m.median.toFixed(1)} minutes in ${countOf(m.n, 'county', 'counties')} ${label}`] : []));
   return (
-    `${opener} Among ${fmtInt(mShock.n)} of those counties with at least ${MIN_SPAE_ANSWERS} voter-survey answers, ` +
-    `the median wait was ${mShock.median.toFixed(1)} minutes${peers.length > 0 ? `, compared with ${joinWords(peers)}` : ''}. ` +
-    'Those survey samples are small and do not prove a national link.'
+    `${opener} ${fmtInt(mShock.n)} of the ${fmtInt(shockDrops.length)} have at least ${MIN_SPAE_ANSWERS} answers to a voter survey about waiting, ` +
+    `and there the typical county’s average wait was ${mShock.median.toFixed(1)} minutes${peers.length > 0 ? `. It was ${joinWords(peers)}` : ''}. ` +
+    'So few answers and counties can differ by chance.'
   );
 }
 
@@ -290,19 +290,19 @@ export async function pollingShocksPanels(
   const shown = [...shockDrops].sort(compareCounties).slice(0, MAX_ROWS);
   const hasAnyWait = shown.some((c) => c.wait?.countyMeanMin != null);
   const sortNote = hasAnyWait
-    ? `Counties with ${MIN_WAIT_ANSWERS} or more survey answers appear first, followed by 10 to 29; ` +
-      `gaps above the state average are used for sorting only when the state had at least ${MIN_WAIT_COMPARE_ANSWERS} answers.`
-    : 'No counties here had 10 or more direct survey wait answers, so rows are sorted by the largest percentage drop.';
+    ? `Counties with ${MIN_WAIT_ANSWERS} or more survey answers come first, then those with 10 to 29, ` +
+      'by how far the wait is above the state’s.'
+    : 'No county here had 10 or more survey answers about waiting, so the biggest drops in percent come first.';
 
   return [{
     id: 'polling-shocks',
     eyebrow: `Federal election survey, weather, disaster and voter-survey records, ${BASELINE_YEAR}–${SHOCK_YEAR}`,
-    heading: 'Where did fewer polling places coincide with storms or longer waits?',
+    heading: 'Where were there fewer polling places and also bad weather or a disaster?',
     text: buildBaselineSentence(comparable, majorDrops, shockDrops),
     table: {
       columns: [
         'County', `Polling places (${BASELINE_YEAR}–${String(SHOCK_YEAR).slice(-2)})`, 'Weather or disaster',
-        'Precincts/site & mail', `County wait (${SHOCK_YEAR})`, `State wait (${SHOCK_YEAR})`,
+        'Precincts per place, and mail', `Average wait, county (${SHOCK_YEAR})`, `Average wait, state (${SHOCK_YEAR})`,
       ],
       rows: shown.map((c) => [
         { text: c.name, to: countyPath(c.stateAbbr, c.fips) },
@@ -314,15 +314,12 @@ export async function pollingShocksPanels(
       ]),
     },
     note:
-      `${sortNote} Wait times are direct weighted averages from MIT’s ${SHOCK_YEAR} voter survey ` +
-      '(about 200 voters per state, scoring five time brackets as 0, 5, 20, 45, or 75 minutes) — not modeled estimates, ' +
-      'even though the wait-time table keeps “mrp” in its code name for older links. ' +
-      `County averages with fewer than 10 answers are left out, and those with 10 to 29 are marked as small samples. ` +
-      `County pages show a county’s own average only at ${MIN_WAIT_ANSWERS} or more answers. ` +
-      'Fewer polling places coincided with weather or longer waits; these records do not show cause. ' +
-      `Many counties changed sites after ${BASELINE_YEAR}’s COVID-19 adjustments, expanded mail voting, ` +
-      'or consolidated precincts into shared buildings or vote centers. ' +
-      'Counties where the change may only reflect counting precincts instead of buildings are left out, and missing storm counts are not treated as zero.',
+      'These records show what happened in the same place, not why. Counties usually choose their polling places weeks before Election Day, so its weather is rarely the reason for a drop. ' +
+      `In ${BASELINE_YEAR}, many opened extra places or moved voters to mail during the COVID-19 pandemic. ` +
+      'Heavy rain is at least 10 millimeters (0.4 inches) that day, and freezing is 0 °C (32 °F) or colder. Where a county has no record of storms, we don’t read that as no storm. ' +
+      `The waits are averages from MIT’s ${SHOCK_YEAR} survey of about 200 voters in each state, who chose one of five ranges, counted as 0, 5, 20, 45 or 75 minutes. ` +
+      `We leave out counties with fewer than 10 answers, and their own pages show a wait only from ${MIN_WAIT_ANSWERS} answers on. ` +
+      `We also leave out counties that may have counted precincts instead of buildings. ${sortNote}`,
     link: { label: 'Open polling-place changes and weather data', to: '/data/county-polling-shock-features' },
   }];
 }

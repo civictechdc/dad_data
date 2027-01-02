@@ -2,7 +2,6 @@
 // exclusions, operating-vs-capital separation, NULL/zero denominator guards, grant overlap, and empty fallback.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { UNUSUAL } from '../../inconsistent.js';
 import { buildCoreStoreFromTables } from '../data-service.js';
 import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
 import { MONEY_OUTLIERS_PANEL_ID, moneyOutliersPanels, type MoneyOutliersLoader } from './money-outliers-panel.js';
@@ -143,27 +142,27 @@ test('excludes general-government proxies, contract ceilings, null/zero voters, 
   assert.ok(low);
   assert.equal(low[0]!.to, '/places/ny/36115');
   assert.equal(low[5]!.text, '2019–2020: $1k (<1% of 2020)');
-  assert.match(low[6]!.text, new RegExp(UNUSUAL));
-  assert.match(low[6]!.text, /lower/);
+  assert.equal(low[6]!.text, 'Lower than most');
+  assert.doesNotMatch(JSON.stringify(panel), /not proven wrong/i, 'that mark is for numbers we doubt');
 
   const high = byCounty.get('Putnam County, NY');
   assert.ok(high);
-  assert.match(high[6]!.text, /higher/);
+  assert.equal(high[6]!.text, 'Higher than most');
 
   const delaware = byCounty.get('Delaware County, NY');
   assert.ok(delaware);
-  assert.match(delaware[4]!.text, /\$18\.50 op · 29% capital \(op: typical\)/);
+  assert.equal(delaware[4]!.text, '$18.50 running costs, 29% of the total is equipment');
+  assert.equal(delaware[6]!.text, 'Higher than most (running costs alone: typical)');
   assert.equal(delaware[5]!.text, '2023–2024: $1.0M; 2019–2020: $100k (20% of 2020)');
 
-  assert.match(panel.note!, /1 general-government stand-in row \(state general-government totals, not election-only\)/);
+  assert.match(panel.note!, /1 with general government spending only/);
   assert.doesNotMatch(panel.note!, /Code 89/);
-  assert.match(panel.note!, /2 contract-ceiling rows/);
-  assert.match(panel.note!, /3 missing\/zero voter or negative-spend rows/);
-  assert.match(panel.note!, /2 conflicting duplicate county rows/);
-  assert.match(panel.note!, /Center for Tech and Civic Life \(CTCL\)/);
-  assert.match(panel.note!, /never subtracted from local budgets/);
-  assert.match(panel.note!, /Help America Vote Act \(HAVA\) state grant in 2024 was \$1\.4M \(state total, not county share\)/);
-  assert.doesNotMatch(panel.note!, /Never compare across state lines/);
+  assert.match(panel.note!, /2 with the limit of a contract and not what was paid/);
+  assert.match(panel.note!, /3 without a usable number of voters or dollars/);
+  assert.match(panel.note!, /2 that contradict each other for the same county/);
+  assert.match(panel.note!, /We don’t subtract grants from a county’s spending/);
+  assert.match(panel.note!, /The federal election grant to this state in 2024 was \$1\.4M, under the Help America Vote Act/);
+  assert.doesNotMatch(panel.note!, /counties of different states/);
   assert.doesNotMatch(panel.note!, /California|Michigan|Washington/);
 });
 
@@ -202,10 +201,10 @@ test('falls back cleanly when mart-6 is empty and separates operating-only from 
   assert.ok(panel);
   assert.doesNotMatch(JSON.stringify(panel), /NaN|undefined|null/);
   const texts = panel.table!.rows.map((r) => r[4]!.text);
-  assert.ok(texts.includes('Operating only (capital left out)'));
-  assert.ok(texts.includes('Unsplit (operating + capital)'));
+  assert.ok(texts.includes('Running costs only'));
+  assert.ok(texts.includes('Not split'));
   assert.ok(panel.table!.rows.every((r) => r[5]!.text === 'No grant record'));
-  assert.match(panel.note!, /Never compare across state lines: California reports one combined total and Washington reports operating costs only\./);
+  assert.match(panel.note!, /Don’t compare counties of different states: California reports one combined total and Washington reports running costs only\./);
   assert.doesNotMatch(panel.note!, /Michigan|New York|Help America Vote Act/);
 });
 
@@ -234,9 +233,9 @@ test('uses 2020 CTCL fallback when IRS 990 is null and never drops a state peer 
   assert.ok(panel);
   const waRow = panel.table!.rows.find((r) => r[0]!.text === 'Washington County, NY');
   assert.ok(waRow);
-  assert.match(waRow[4]!.text, /net capital credit/);
+  assert.match(waRow[4]!.text, /equipment below zero/);
   assert.equal(waRow[5]!.text, '2020: $40k (10% of 2020)');
-  assert.doesNotMatch(panel.text, /Equipment buys can push/);
+  assert.doesNotMatch(panel.text, /typical without the equipment/);
 });
 
 test('small peer groups below MIN_PEERS (10 others) do not emit unusual outlier flags', async () => {
@@ -273,7 +272,7 @@ test('multi-state HAVA note avoids degenerate ranges when rounded values match a
     ...Array.from({ length: 12 }, (_, i) => nyRow(i + 1, { State_Abbr: 'WA', county_fips_2022: String(53001 + i * 2).padStart(5, '0'), cost_class: 'operating', cycle4_total_spend_per_active_voter: i === 11 ? 45 : 15, cycle4_operating_spend_per_active_voter: i === 11 ? 45 : 15 })),
   ];
   const [eq] = await moneyOutliersPanels(ms, loaderFrom(rows, [{ Year: 2024, State_Abbr: 'CA', county_fips_2022: '06001', hava_state_total_award_amount: 1_410_000 }, { Year: 2024, State_Abbr: 'WA', county_fips_2022: '53001', hava_state_total_award_amount: 1_440_000 }]));
-  assert.match(eq!.note!, /were \$1\.4M in each of these states/);
+  assert.match(eq!.note!, /were \$1\.4M each/);
   const [rng] = await moneyOutliersPanels(ms, loaderFrom(rows, [{ Year: 2024, State_Abbr: 'CA', county_fips_2022: '06001', hava_state_total_award_amount: 2_372_446 }, { Year: 2024, State_Abbr: 'WA', county_fips_2022: '53001', hava_state_total_award_amount: 1_000_000 }]));
-  assert.match(rng!.note!, /ranged from \$1\.0M to \$2\.4M across these states/);
+  assert.match(rng!.note!, /were \$1\.0M to \$2\.4M each/);
 });

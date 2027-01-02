@@ -119,17 +119,17 @@ test('uses disjoint weather/disaster counts, drop floor >= 3, 2x2 medians, and 3
   );
   assert.ok(p);
   // Disjoint arithmetic: 3 weather-only + 1 FEMA-only + 1 both === 5.
-  assert.match(p.text, /5 reported at least 5% and 3 fewer polling places, or 10 or more fewer/);
-  assert.match(p.text, /3 with Election Day heavy rain, freezing weather, or a recorded storm only; 1 with a pre-election federal disaster declaration only; 1 with both/);
-  assert.match(p.text, /Of those 5 counties, 2 also had more than 2 precincts per site\./);
-  assert.match(p.text, /14\.0 minutes across 5 counties with no drop and a weather or disaster record/);
-  assert.match(p.text, /11\.0 minutes across 5 counties with no drop and no weather or disaster record/);
-  assert.deepEqual(p.table!.columns, ['County', 'Polling places (2020–24)', 'Weather or disaster', 'Precincts/site & mail', 'County wait (2024)', 'State wait (2024)']);
+  assert.match(p.text, /5 had clearly fewer in 2024: at least 10 fewer, or at least 3 fewer and a drop of 5% or more/);
+  assert.match(p.text, /3 had heavy rain, freezing weather or a recorded storm on Election Day, 1 had a federal disaster declaration before it and 1 had both/);
+  assert.match(p.text, /In 2 of the 5, more than 2 precincts share a polling place on average\./);
+  assert.match(p.text, /14\.0 minutes in 5 counties with no drop and such a record/);
+  assert.match(p.text, /11\.0 minutes in 5 counties with neither/);
+  assert.deepEqual(p.table!.columns, ['County', 'Polling places (2020–24)', 'Weather or disaster', 'Precincts per place, and mail', 'Average wait, county (2024)', 'Average wait, state (2024)']);
   // Ranking: GA (30+) first, then comparable-state 10-29 by gap (MO 29095 +16.4, MO 29510 +11.0, AR 05119 +9.9), then small-state UT last.
   assert.deepEqual(p.table!.rows.map((r) => r[0]!.to), ['/places/ga/13121', '/places/mo/29095', '/places/mo/29510', '/places/ar/05119', '/places/ut/49035']);
   assert.equal(p.table!.rows[4]![5]!.text, '24.1 min (30 answers, small sample)');
-  assert.match(p.table!.rows[4]![2]!.text, /Freezing \(≤ 32 °F \/ 0 °C\)/);
-  assert.match(p.table!.rows[2]![3]!.text, /2\.6 precincts\/site \(possible vote centers or shared sites\)/);
+  assert.match(p.table!.rows[4]![2]!.text, /Freezing/);
+  assert.match(p.table!.rows[2]![3]!.text, /2\.6 precincts per place \(maybe vote centers or shared buildings\)/);
   assert.doesNotMatch(p.text, /drop counties|recorded shock/i);
   assert.doesNotMatch(JSON.stringify(p), /"sort":null|\bNaN\b|\bundefined\b|No years/);
 });
@@ -164,9 +164,8 @@ test('fails closed on stateN null, small-N 1-9 county cells, sentinels, and Core
   const pulaski = p.table!.rows.find((r) => r[0]!.text === 'Pulaski County, AR')!;
   assert.equal(pulaski[4]!.text, 'Not shown (1–9 answers)');
   assert.doesNotMatch(JSON.stringify(p), /99\.9|88\.8|77\.7|NaN|undefined/);
-  assert.match(p.note!, /direct weighted averages/i);
-  assert.match(p.note!, /not modeled estimates/i);
-  assert.match(p.note!, /County pages show a county’s own average only at 30 or more answers\./);
+  assert.match(p.note!, /averages from MIT’s 2024 survey/);
+  assert.match(p.note!, /their own pages show a wait only from 30 answers on\./);
   assert.doesNotMatch(`${p.heading} ${p.text} ${p.note}`, /\bcaused\b|\bled to\b|\bbecause of\b|appears to use vote centers/i);
 });
 
@@ -191,7 +190,7 @@ test('falls back to store mayBePrecincts when optional flag is absent and handle
   );
   assert.ok(fallback);
   assert.equal(fallback.table!.rows[0]![4]!.text, 'No survey answers');
-  assert.match(fallback.note!, /largest percentage drop/i);
+  assert.match(fallback.note!, /biggest drops in percent/);
   assert.doesNotMatch(JSON.stringify(fallback), /"sort":null|\bNaN\b|\bundefined\b|No years/);
 });
 
