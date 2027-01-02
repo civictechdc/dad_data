@@ -199,3 +199,79 @@ def test_bucket_sibling_bad_rejects_exact_pin_when_eff_swe_missing(
         "hid_cl": 0,
     }
     assert _bucket_sibling_bad(metrics, sib, 11) is expected_bad
+
+
+@pytest.mark.parametrize(
+    ("residual", "expected_violations"),
+    [
+        (0, 1),
+        (10, 1),
+        (11, 1),
+        (11.5, 1),
+        (12, 1),  # exact-pin: over >= 1 => under <= 11
+        (13, 0),  # safe: over >= 1 => under <= 12
+    ],
+)
+def test_cvr_forensics_contract_overvotes_k11_rejects_exact_pin_12(
+    residual: float, expected_violations: int
+) -> None:
+    contract = json.loads(
+        (ROOT / "answers/contracts/cvr_county_forensics_summary.json").read_text()
+    )
+    query = next(
+        rule["query"] for rule in contract["schema"][0]["quality"] if rule["id"] == "overvotes_k11"
+    )
+    row = f"""
+        SELECT true AS is_suppressed,
+               NULL::DOUBLE AS all_contests_overvotes,
+               NULL::DOUBLE AS all_contests_undervotes,
+               NULL::DOUBLE AS top_contest_residual_votes,
+               NULL::DOUBLE AS top_contest_residual_vote_rate,
+               CAST({residual} AS DOUBLE) AS all_contests_residual_votes,
+               CAST({residual / 100.0} AS DOUBLE) AS all_contests_residual_vote_rate
+    """
+    with duckdb.connect() as con:
+        assert (
+            con.execute(query.replace("${object}", f"({row})")).fetchone()[0] == expected_violations
+        )
+
+
+@pytest.mark.parametrize(
+    ("residual", "expected_masked"),
+    [
+        (0.0, True),
+        (11.0, True),
+        (11.5, True),
+        (12.0, True),
+        (12.5, False),
+        (13.0, False),
+    ],
+)
+def test_cvr_forensics_sql_masks_exact_pin_12_and_keeps_13(
+    residual: float, expected_masked: bool
+) -> None:
+    import answers
+
+    sql = (ROOT / "answers/tables/cvr_county_forensics_summary.sql").read_text(encoding="utf-8")
+    source = "silver_cvr_county_forensics_rollup"
+    rate = residual / 100.0
+    with duckdb.connect() as con:
+        con.execute(f"CREATE TABLE {source} AS {answers.source_sql(source, [])}")
+        con.execute(
+            f"""
+            INSERT INTO {source} (
+                residual_reporting_mode, reconciliation_grade,
+                all_contests_ballot_evaluations, all_contests_overvotes, all_contests_undervotes,
+                all_contests_residual_votes, all_contests_residual_vote_rate
+            )
+            VALUES ('separable_explicit', 'reconciled_strict_1pct', 1000, NULL, NULL, ?, ?)
+            """,
+            [residual, rate],
+        )
+        got = con.execute(
+            f"""
+            SELECT is_suppressed, all_contests_residual_votes, all_contests_residual_vote_rate
+            FROM ({sql})
+            """
+        ).fetchone()
+    assert got == (True, None, None) if expected_masked else got == (True, residual, rate)

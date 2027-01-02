@@ -161,7 +161,25 @@ def _finalize_cvr_tables(
             mask_fields.extend(("all_contests_overvotes", "all_contests_undervotes"))
         for count, rate in CVR_RESIDUAL_PAIRS:
             residual = row.get(count)
-            if residual is None or 0 < residual < DEFAULT_MIN_CELL_K:
+            # all_contests_residual_votes = over + under (2 hidden components), so 1..12 pins
+            # at least one component <= 11; top_contest_residual_votes covers a single contest.
+            upper_bound = (
+                DEFAULT_MIN_CELL_K + 1
+                if count == "all_contests_residual_votes"
+                else DEFAULT_MIN_CELL_K - 1
+            )
+            if (
+                residual is None
+                or 0 < residual <= upper_bound
+                or (
+                    residual == 0
+                    and count == "all_contests_residual_votes"
+                    and (
+                        over is not None
+                        or row.get("residual_reporting_mode") == "separable_explicit"
+                    )
+                )
+            ):
                 mask_fields.extend((count, rate))
         if mask_fields:
             forensics_rows[idx] = row | dict.fromkeys(mask_fields)

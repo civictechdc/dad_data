@@ -700,8 +700,13 @@ def restore(
     tombstones_path: Path | None = None,
     external_companions: Mapping[str, Path] | None = None,
     require_fl_evid_hourly_companion: bool | None = None,
+    _verify_prior_disclosure: bool = True,
 ) -> None:
     """Make an earlier release live again, after checking that all its files are still online."""
+    if not _verify_prior_disclosure and not isinstance(storage, LocalFilesystemStorageAdapter):
+        raise ValueError(
+            "_verify_prior_disclosure=False is only allowed on LocalFilesystemStorageAdapter."
+        )
     pointer = storage.get_bytes(saved_pointer(release_id))
     replaced, live = _read_pointer_with_etag(storage)
     fetch = reader(storage)
@@ -710,24 +715,25 @@ def restore(
     prior = verify_http_consumer_readback(
         fetch, destination, staged_pointer_bytes=pointer, **checks
     )
-    tables = _tables_with_contracts(prior["manifest"]["logical_tables"], prior["catalog"])
-    # Non-local restores default to failing closed; rehearse() passes True explicitly while
-    # keeping plain LocalFilesystemStorageAdapter / Rehearsal spy tests 3-arg compatible.
-    require_hourly = (
-        require_fl_evid_hourly_companion
-        if require_fl_evid_hourly_companion is not None
-        else not isinstance(storage, LocalFilesystemStorageAdapter)
-    )
-    if external_companions is not None or require_hourly:
-        check_mail_disparities(
-            tables,
-            {},
-            storage.get_bytes,
-            external_companions=external_companions,
-            require_fl_evid_hourly_companion=require_hourly,
+    if _verify_prior_disclosure:
+        tables = _tables_with_contracts(prior["manifest"]["logical_tables"], prior["catalog"])
+        # Non-local restores default to failing closed while keeping plain
+        # LocalFilesystemStorageAdapter / Rehearsal spy tests 3-arg compatible.
+        require_hourly = (
+            require_fl_evid_hourly_companion
+            if require_fl_evid_hourly_companion is not None
+            else not isinstance(storage, LocalFilesystemStorageAdapter)
         )
-    else:
-        check_mail_disparities(tables, {}, storage.get_bytes)
+        if external_companions is not None or require_hourly:
+            check_mail_disparities(
+                tables,
+                {},
+                storage.get_bytes,
+                external_companions=external_companions,
+                require_fl_evid_hourly_companion=require_hourly,
+            )
+        else:
+            check_mail_disparities(tables, {}, storage.get_bytes)
     tombstones = load_tombstones(tombstones_path or TOMBSTONES_PATH)
     if found := check_no_tombstoned_members(prior["manifest"]["logical_tables"], tombstones):
         sys.exit(
@@ -799,6 +805,8 @@ def rehearse(
     )
     before = publish(storage, folder, output, carried, inputs=inputs)
     new = storage.get_bytes(POINTER)
+    # Candidate passed disclosure gates inside publish(); test local rollback mechanics on legacy
+    # `before` without re-blocking on prior unfixed Parquets. Tombstones & readback still run.
     restore(
         storage,
         before,
@@ -809,6 +817,7 @@ def rehearse(
             if inputs.require_fl_evid_hourly_companion is not None
             else True
         ),
+        _verify_prior_disclosure=False,
     )
     storage._resolve(POINTER).write_bytes(new)
     note = {

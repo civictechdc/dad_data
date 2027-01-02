@@ -69,7 +69,7 @@
   ],
   "cvr_county_forensics_summary.overvotes_k11": [
     {"row": {"top_contest_residual_votes": null, "top_contest_residual_vote_rate": null, "is_suppressed": false, "all_contests_overvotes": 11, "all_contests_undervotes": 22, "all_contests_residual_votes": 33, "all_contests_residual_vote_rate": 0.33}, "wrong": {"is_suppressed": true, "all_contests_overvotes": 0.2}},
-    {"row": {"top_contest_residual_votes": null, "top_contest_residual_vote_rate": null, "is_suppressed": true, "all_contests_overvotes": null, "all_contests_undervotes": null, "all_contests_residual_votes": null, "all_contests_residual_vote_rate": null}, "wrong": {"top_contest_residual_votes": 5, "top_contest_residual_vote_rate": 0.005, "all_contests_overvotes": 20, "all_contests_undervotes": 20, "all_contests_residual_votes": 1, "all_contests_residual_vote_rate": 0.1}}
+    {"row": {"top_contest_residual_votes": null, "top_contest_residual_vote_rate": null, "is_suppressed": true, "all_contests_overvotes": null, "all_contests_undervotes": null, "all_contests_residual_votes": null, "all_contests_residual_vote_rate": null}, "wrong": {"top_contest_residual_votes": 5, "top_contest_residual_vote_rate": 0.005, "all_contests_overvotes": 20, "all_contests_undervotes": 20, "all_contests_residual_votes": 12, "all_contests_residual_vote_rate": 0.1}}
   ],
   "cvr_county_forensics_summary.privacy_masked_row_clean": [
     {

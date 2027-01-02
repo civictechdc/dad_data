@@ -17,8 +17,8 @@ SELECT "Year", "State_Abbr", geo_code, election_type, trust_lane, county_fips_20
        all_contests_ballot_evaluations,
        CASE WHEN NOT is_suppressed THEN all_contests_undervotes END AS all_contests_undervotes,
        CASE WHEN NOT is_suppressed THEN all_contests_overvotes END AS all_contests_overvotes,
-       CASE WHEN NOT is_suppressed OR all_contests_residual_votes >= 11 THEN all_contests_residual_votes END AS all_contests_residual_votes,
-       CASE WHEN NOT is_suppressed OR all_contests_residual_votes >= 11 THEN all_contests_residual_vote_rate END AS all_contests_residual_vote_rate,
+       CASE WHEN NOT is_suppressed OR all_contests_residual_votes > 12 THEN all_contests_residual_votes END AS all_contests_residual_votes,
+       CASE WHEN NOT is_suppressed OR all_contests_residual_votes > 12 THEN all_contests_residual_vote_rate END AS all_contests_residual_vote_rate,
        writein_votes, n_contests, official_benchmark_votes, benchmark_eavs_turnout_tot,
        reconciliation_grade, cvr_vs_official_ratio, source_r2_key_count, is_suppressed
 FROM protected
