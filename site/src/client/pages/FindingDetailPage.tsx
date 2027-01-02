@@ -25,7 +25,7 @@ import { percent } from '../../percent';
 const VERDICTS: Record<CheckVerdict, { label: string; bg: string; fg: string }> = {
   agrees: { label: 'Agrees', bg: 'var(--orange-soft)', fg: 'var(--orange-deep)' },
   differs: { label: 'Differs', bg: 'var(--blue-soft)', fg: 'var(--blue-deep)' },
-  no_data: { label: 'No data', bg: 'var(--neutral-tag)', fg: 'var(--ink-soft)' },
+  no_data: { label: 'Not compared', bg: 'var(--neutral-tag)', fg: 'var(--ink-soft)' },
 };
 
 /** Facts beside the checks, each with the record it comes from. */
@@ -247,7 +247,7 @@ export function FindingDetailPage({
               ? "These comparisons show whether the number stands out. They can't rule out a reporting mistake."
               : "These comparisons look for the same pattern in other records and other years. They can't show why it happened."}
             {finding.secondSource && ` ${finding.secondSource}`}
-            {noData > 0 && finding.checks.length > 1 ? ` We had too little data for ${noData === 1 ? 'one of them' : `${noData} of them`}.` : ''}
+            {noData > 0 && finding.checks.length > 1 ? ` We couldn't compare ${noData === 1 ? 'one of them' : `${noData} of them`}.` : ''}
           </p>
 
           <ol className="list-none p-0 m-0 space-y-3">

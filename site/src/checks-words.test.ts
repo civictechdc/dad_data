@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { checksWords, notListedWords } from './checks-words.js';
 import { ChecksAgree } from './client/components/UiPrimitives.js';
+import { FindingDetailPage } from './client/pages/FindingDetailPage.js';
 import { byChecks } from './server/finding-rules.js';
 import { fixRuleSentence, notAskedYet } from './server/place-notes.js';
 import { toCardSummary } from './server/views.js';
@@ -12,13 +14,13 @@ import type { FindingDetail } from './server/types.js';
 test('checksWords and notListedWords handle zero-data comparisons and singular/plural counts', () => {
   const counts = (kind: 'place' | 'pattern', checksAgree: number, checksTotal: number, checksNoData: number) => ({ kind, checksAgree, checksTotal, checksNoData });
   for (const none of [counts('place', 0, 0, 0), counts('pattern', 0, 1, 1), counts('place', 0, 2, 2)]) {
-    assert.equal(checksWords(none), 'No data to compare with');
-    assert.equal(notListedWords(none), 'Not on our findings list: no data to compare with');
+    assert.equal(checksWords(none), 'Nothing compared');
+    assert.equal(notListedWords(none), 'Not on our findings list: nothing compared');
   }
   assert.equal(checksWords(counts('place', 1, 1, 0)), 'Stands out in 1 of 1 comparison');
-  assert.equal(checksWords(counts('place', 0, 2, 1)), 'Stands out in 0 of 1 comparison, no data for 1 more');
-  assert.equal(checksWords(counts('place', 4, 5, 1)), 'Stands out in 4 of 4 comparisons, no data for 1 more');
-  assert.equal(checksWords(counts('place', 3, 5, 1)), 'Stands out in 3 of 4 comparisons, no data for 1 more');
+  assert.equal(checksWords(counts('place', 0, 2, 1)), 'Stands out in 0 of 1 comparison, 1 not compared');
+  assert.equal(checksWords(counts('place', 4, 5, 1)), 'Stands out in 4 of 4 comparisons, 1 not compared');
+  assert.equal(checksWords(counts('place', 3, 5, 1)), 'Stands out in 3 of 4 comparisons, 1 not compared');
   assert.equal(checksWords(counts('place', 4, 5, 0)), 'Stands out in 4 of 5 comparisons');
   assert.equal(checksWords(counts('pattern', 2, 2, 0)), 'Holds up in 2 of 2 comparisons');
 
@@ -88,6 +90,61 @@ test('toCardSummary preserves listed flag and ChecksAgree respects dark prop whe
   const darkHtml = renderToStaticMarkup(React.createElement(ChecksAgree, { finding: summary, dark: true }));
   const lightHtml = renderToStaticMarkup(React.createElement(ChecksAgree, { finding: summary, dark: false }));
   assert.match(darkHtml, /text-\[var\(--on-night-muted\)\]/);
-  assert.match(darkHtml, /no data to compare with/);
+  assert.match(darkHtml, /nothing compared/);
   assert.match(lightHtml, /text-\[var\(--ink-soft\)\]/);
+
+  const withNoData = {
+    ...detail,
+    id: 'mail-48157-2024',
+    kind: 'place' as const,
+    listed: true,
+    subtitle: 'Sample subtitle.',
+    secondSource: null,
+    measureKey: 'mail_rejection_rate',
+    measureLabel: 'Mail ballots rejected',
+    measureUnit: 'percent' as const,
+    value: 0.05,
+    peerMedian: 0.01,
+    peerP25: 0.005,
+    peerP75: 0.02,
+    peerGroupLabel: 'similar counties',
+    peerCount: 40,
+    wilsonCI: null,
+    zScore: 3,
+    numerator: 100,
+    denominator: 2000,
+    reportingScore: 0.95,
+    checksAgree: 1,
+    checksTotal: 2,
+    checksNoData: 1,
+    series: [],
+    basis: [],
+    context: [],
+    unknowns: [],
+    action: { heading: 'What can I do?', body: 'Check with your office.', links: [] },
+    glossary: [],
+    nextLinks: [],
+    checks: [
+      { id: 'same-state', source: 'Same state', verdict: 'agrees' as const, plainSummary: 'Higher.', technicalDetail: 'x' },
+      { id: 'state-records', source: 'State files', verdict: 'no_data' as const, plainSummary: 'No separate state file.', technicalDetail: 'y' },
+    ],
+  } as unknown as FindingDetail;
+  const pageHtml = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      { initialEntries: ['/findings/mail-48157-2024'] },
+      React.createElement(
+        Routes,
+        null,
+        React.createElement(Route, {
+          path: '/findings/:id',
+          element: React.createElement<{ initialData?: FindingDetail | null }>(FindingDetailPage, { initialData: withNoData }),
+        }),
+      ),
+    ),
+  );
+  assert.match(pageHtml, />Not compared</);
+  assert.match(pageHtml, /We couldn(?:&#x27;|')t compare one of them\./);
+  assert.match(pageHtml, /Stands out in 1 of 1 comparison, 1 not compared/);
+  assert.doesNotMatch(pageHtml, /Too little data|too little data/);
 });

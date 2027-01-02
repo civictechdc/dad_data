@@ -6,6 +6,7 @@ import { getMetricFromCounty } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { exploreCsv, exploreData } from './explore.js';
 import { buildFindings } from './findings.js';
+import { mailDeliveryNote } from './findings-mail-notes.js';
 import { mailReasonsByCounty, withUnusual } from './mail-reasons.js';
 import { adjustedRate, adjustedValue, fitTypical, isAdjustable, lowEnd, priorWeight, typicalCounty } from './small-counties.js';
 import type { FindingDetail } from './types.js';
@@ -218,26 +219,79 @@ test('rejected ballots of voters whose other ballot was accepted make no finding
   );
 });
 
-test('ballots-fixed check distinguishes a reported county cure rate with too few peers from a missing county figure', () => {
+test('how often ballot problems got fixed is background, and says so when too few similar counties reported it', () => {
   const [noCountyRate] = placeFindings(70_000);
-  const missingCheck = noCountyRate!.checks.find((c) => c.id === 'ballots-fixed')!;
-  assert.equal(missingCheck.verdict, 'no_data');
-  assert.equal(
-    missingCheck.plainSummary,
-    'The federal survey has no number from the county of voters who fixed a problem with their ballot.',
-  );
+  assert.deepEqual(noCountyRate!.checks.map((c) => c.id), ['same-state', 'own-past', 'state-records']);
+  assert.ok(!noCountyRate!.context.some((c) => c.id === 'ballots-fixed'));
 
   // County reports 40% cure success, while only 4 similar counties (< 5 peer minimum) report a cure rate.
   const [fewPeers] = placeFindings(70_000, [], undefined, (i, year) =>
     year !== 2024 ? {} : i === 40 ? { eavs_mail_cure_success_rate: 0.4 } : i < 4 ? { eavs_mail_cure_success_rate: 0.8 } : {},
   );
-  const fewPeersCheck = fewPeers!.checks.find((c) => c.id === 'ballots-fixed')!;
-  assert.equal(fewPeersCheck.verdict, 'no_data');
+  assert.ok(!fewPeers!.checks.some((c) => c.id === 'ballots-fixed'));
+  const note = fewPeers!.context.find((c) => c.id === 'ballots-fixed')!;
   assert.equal(
-    fewPeersCheck.plainSummary,
-    'In the federal survey, 40 in 100 of voters with a ballot problem got it fixed, but too few similar counties reported that to compare.',
+    note.plainSummary,
+    'In the federal survey, 40 in 100 voters with a ballot problem got it fixed, but too few similar counties reported that to compare.',
   );
-  assert.match(fewPeersCheck.technicalDetail, /eavs_mail_cure_success_rate=40\.0%.*\(n=4\)/);
+  assert.match(note.technicalDetail, /eavs_mail_cure_success_rate=40\.0%.*\(n=4\)/);
+});
+
+test('slow mail is background too, next to how many rejected ballots came too late', () => {
+  const late = (rejected: number) => ({ mail_rej_late: Math.round(rejected * 0.1), mail_rej_novotersign: Math.round(rejected * 0.9) });
+  const mailAt = (
+    here: number,
+    reasons: (rejected: number) => Record<string, unknown> = late,
+    unusual: Array<Record<string, unknown>> = [],
+    tableExtra?: (index: number, year: number) => Record<string, unknown>,
+  ) => placeFindings(70_000, unusual, reasons, (i, year) => ({ usps_spm_on_time_pct: i === 40 ? here : 90, ...tableExtra?.(i, year) }))[0]!;
+  const note = (here: number, reasons?: (rejected: number) => Record<string, unknown>, unusual?: Array<Record<string, unknown>>) =>
+    mailAt(here, reasons, unusual).context.find((c) => c.id === 'mail-delivery')!.plainSummary;
+  assert.ok(!mailAt(80).checks.some((c) => /postal|mail-delivery/.test(c.id)));
+  assert.match(
+    note(80),
+    /^The Postal Service scored whole districts in 2024, not single counties\. Around here, 80 in 100 pieces of mail were on time, a lower share than in three out of four counties\. The county said that [\d,]+ of its [\d,]+ rejected ballots came too late\.$/,
+  );
+  assert.match(note(95), /^The Postal Service scored .* Around here, 95 in 100 pieces of mail were on time\. The county said/);
+
+  // Explicit mail_rej_late === 0 must be preserved as "none", 1 as "1", and missing or unusual omitted.
+  assert.match(
+    note(80, (rejected) => ({ mail_rej_late: 0, mail_rej_novotersign: rejected })),
+    /The county said that none of its 2,660 rejected ballots came too late\.$/,
+  );
+  assert.match(
+    note(80, (rejected) => ({ mail_rej_late: 1, mail_rej_novotersign: rejected - 1 })),
+    /The county said that 1 of its 2,660 rejected ballots came too late\.$/,
+  );
+  assert.doesNotMatch(
+    note(80, (rejected) => ({ mail_rej_novotersign: rejected })),
+    /came too late/,
+  );
+  const unusualLate = [{
+    Year: 2024, level: 'office', eavs_row_id: '2024|IL|40', State_Abbr: 'IL',
+    question: 'mail_rej_late', number: 266, lowest_other: 0, highest_other: 2, other_surveys: 6, reason: 'far_from_other_surveys', evidence: '',
+  }];
+  assert.doesNotMatch(note(80, late, unusualLate), /came too late/);
+
+  // Fewer than MIN_PEERS (5) counties with USPS scores must withhold the quartile claim.
+  const [fewPostal] = placeFindings(70_000, [], late, (i) => ({ usps_spm_on_time_pct: i === 40 ? 80 : i < 3 ? 95 : null }));
+  const fewPostalNote = fewPostal!.context.find((c) => c.id === 'mail-delivery')!;
+  assert.doesNotMatch(fewPostalNote.plainSummary, /lower share than in three out of four counties/);
+  assert.match(fewPostalNote.technicalDetail, /county 25th percentile withheld \(n=4\)/);
+
+  // USPS scoring granularity switches from whole districts (<= 2024) to postal areas (> 2024).
+  const sampleCounty = {
+    year: 2024,
+    mailRet: 70_000,
+    mailRej: 2_660,
+    mailRejReasons: [{ key: 'late', count: 0, clause: 'arrived too late', item: 'C9b', specific: true }],
+    rates: { mail_rejection_rate: { value: 0.038, numerator: 2_660, denominator: 70_000, coverage: 1, missing: null } },
+  } as unknown as Parameters<typeof mailDeliveryNote>[0];
+  assert.match(mailDeliveryNote(sampleCounty, 0.8, { p25: 0.9, count: 40 }).plainSummary, /^The Postal Service scored whole districts in 2024, not single counties\./);
+  assert.match(
+    mailDeliveryNote({ ...sampleCounty, year: 2026 }, 0.8, { p25: 0.9, count: 40 }).plainSummary,
+    /^The Postal Service scored postal areas in 2026, not single counties\./,
+  );
 });
 
 test('polling and removals findings keep unusual sub-claims and checks off the page', () => {
