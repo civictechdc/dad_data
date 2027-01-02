@@ -108,7 +108,7 @@ import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState,
 import { buildZipArea } from './zip-codes.js';
 import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, reportingBars } from './topic-pages.js';
-import { countyLanguageHelp, formatTribalLandValue } from './equal-access-panels.js';
+import { countyLanguageHelp, formatTribalLandValue, LANGUAGE_HELP_COLUMNS, languageTowns } from './equal-access-panels.js';
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
 import { behindEstimate } from './survey-estimates.js';
@@ -181,7 +181,7 @@ export async function withCoreStoreForTest<T>(
   }
 }
 
-const MART7_OPTIONAL_COLUMNS = [...MART7_FJC_OPTIONAL_COLUMNS, ...CENSUS_MARGIN_COLUMNS];
+const MART7_OPTIONAL_COLUMNS = [...MART7_FJC_OPTIONAL_COLUMNS, ...CENSUS_MARGIN_COLUMNS, ...LANGUAGE_HELP_COLUMNS];
 
 export const PARQUET_TABLE_COLUMNS = {
   'dim-state': [
@@ -1093,6 +1093,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.sviThemes = cleanNumeric(r.svi_rpl_themes, { maxRate: 1 });
     rec.vraCaseCount = cleanNumeric(r.state_vra_case_count ?? r.vra_case_count);
     rec.censusShares = censusShares(r);
+    rec.languageTowns = languageTowns(r);
     rec.hasTribalLand = boolVal(r.has_aiannh_overlap);
     rec.tribalLandShare = cleanNumeric(r.aiannh_land_area_share, { maxRate: 1 });
     // A state figure, repeated on each of the state's counties.
@@ -2072,14 +2073,9 @@ export async function getStateDetail(
 
 /** Facts about a county that help read its numbers. They are never compared or ranked. */
 function localContextFor(store: CoreStore, rec: CountyYearRecord): CountyDetailResponse['localContext'] {
-  const languages = countyLanguageHelp(store, rec.fips);
   const facts: Array<{ label: string; value: string | null; detail: string }> = [
     ...censusFacts(rec.censusShares),
-    {
-      label: 'Voting help in another language',
-      value: languages.length > 0 ? joinWords(languages) : 'Not required',
-      detail: 'Federal law, for the whole county',
-    },
+    { label: 'Voting help in another language', ...countyLanguageHelp(store, rec) },
     {
       label: 'Tribal land',
       value: formatTribalLandValue(rec.hasTribalLand, rec.tribalLandShare),

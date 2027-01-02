@@ -13,6 +13,7 @@ import {
 } from './analytics.js';
 import type { DdkCatalogState } from './catalog.js';
 import type { CensusShare } from './census-shares.js';
+import type { LanguageTowns } from './equal-access-panels.js';
 import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
@@ -337,6 +338,8 @@ export interface CountyYearRecord extends RegistryMetrics {
   /** Only where the budget covers elections alone and can be compared with other counties. */
   spendingPerVoter: number | null;
   censusShares: CensusShare[];
+  /** Cities and towns that must offer voting help in another language. Null before the first list we have. */
+  languageTowns: LanguageTowns | null;
   hasTribalLand: boolean | null;
   /** Tribal land as a share of the county's land, from 0 to 1. */
   tribalLandShare: number | null;
@@ -355,6 +358,7 @@ export const NO_LOCAL_DETAIL = {
   dropboxes: null,
   spendingPerVoter: null,
   censusShares: [],
+  languageTowns: null,
   hasTribalLand: null,
   tribalLandShare: null,
   disasterCount: null,

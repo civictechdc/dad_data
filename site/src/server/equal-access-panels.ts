@@ -28,15 +28,56 @@ export function plainLanguage(label: string): string {
     .replace(OTHER_TRIBES, 'Other American Indian languages');
 }
 
-/** Distinct plain-English Section 203 languages required county-wide for a county FIPS. */
-export function countyLanguageHelp(store: CoreStore, fips: string): string[] {
-  return [
-    ...new Set(
-      store.languageHelp
-        .filter((r) => r.LEVEL === 'County' && `${r.ST}${r.CNTY}` === fips)
-        .map((r) => plainLanguage(String(r.LANGUAGE))),
-    ),
-  ];
+/** Where a county has to offer voting help in another language, from the access table (`mart_7`). */
+export const LANGUAGE_HELP_COLUMNS = ['vra_sec203_scope', 'vra_sec203_covered_mcd_count', 'vra_sec203_languages', 'vra_sec203_covered_places'];
+
+/** The cities and towns of a county that must offer help, where the whole county doesn't have to. */
+export interface LanguageTowns {
+  count: number;
+  /** Empty in a release that gives only the count. */
+  places: string[];
+  languages: string[];
+}
+
+const listOf = (v: unknown) => str(v).split(';').map((s) => s.trim()).filter(Boolean);
+
+/** Null where the table says nothing, as before the first list we have. */
+export function languageTowns(row: Record<string, any>): LanguageTowns | null {
+  if (!str(row.vra_sec203_scope)) return null;
+  const some = row.vra_sec203_scope === 'mcd_subset';
+  return {
+    count: some ? Number(row.vra_sec203_covered_mcd_count) : 0,
+    places: some ? listOf(row.vra_sec203_covered_places) : [],
+    languages: some ? listOf(row.vra_sec203_languages).map(plainLanguage) : [],
+  };
+}
+
+/** "Boston city" in the Census list is the city of Boston to a reader, and "Methuen Town city" the city of Methuen. */
+const placeWords = (name: string) =>
+  name.replace(/^(.+?)(?: Town)? (city|town|village)$/, 'the $2 of $1').replace(/ township$/, ' Township');
+
+/** What federal law asks of a county: help in all of it, only in some of its cities and towns, or none. */
+export function countyLanguageHelp(store: CoreStore, rec: CountyYearRecord): { value: string | null; detail: string } {
+  const towns = rec.languageTowns;
+  const whole = new Set(
+    store.languageHelp
+      .filter((r) => r.LEVEL === 'County' && `${r.ST}${r.CNTY}` === rec.fips)
+      .map((r) => plainLanguage(String(r.LANGUAGE))),
+  );
+  if (!towns) return { value: null, detail: '' };
+  if (whole.size > 0) return { value: joinWords([...whole]), detail: 'Federal law, for the whole county' };
+  if (towns.count === 0) return { value: 'Not required', detail: 'Federal law' };
+  const { count, places, languages } = towns;
+  return {
+    value:
+      places.length > 0 && places.length <= 3
+        ? `Only in ${joinWords(places.map(placeWords))}`
+        : `Only in ${count === 1 ? 'one' : n(count)} of its cities and towns`,
+    detail:
+      languages.length > 0
+        ? `Federal law requires help in ${joinWords(languages.map((l) => l.replace(/^Other /, '')))} there, not in the whole county`
+        : 'Federal law, for part of the county',
+  };
 }
 
 /**
