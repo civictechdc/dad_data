@@ -6,7 +6,7 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom';
-import ts from 'typescript';
+import { resolveRelativeRuntimeImport, runtimeImportSpecifiers } from '../__tests__/imports.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { CITY_BY_ZIP, parseDistrictQuery, searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
@@ -653,64 +653,6 @@ test('sesw4dd-iqwt: underscore-delimited EAVS columns and erratum IDs match jarg
     assert.equal(res.bestMatch, null, partial);
   }
 });
-
-function runtimeImportSpecifiers(code: string, filePath: string): string[] {
-  const scriptKind = filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(filePath, code, ts.ScriptTarget.Latest, false, scriptKind);
-  const specifiers: string[] = [];
-  const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      const typeOnly =
-        clause !== undefined &&
-        (clause.isTypeOnly ||
-          (!clause.name &&
-            clause.namedBindings !== undefined &&
-            ts.isNamedImports(clause.namedBindings) &&
-            clause.namedBindings.elements.length > 0 &&
-            clause.namedBindings.elements.every((el) => el.isTypeOnly)));
-      if (!typeOnly) specifiers.push(node.moduleSpecifier.text);
-    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
-      const clause = node.exportClause;
-      const typeOnly =
-        node.isTypeOnly ||
-        (clause !== undefined &&
-          ts.isNamedExports(clause) &&
-          clause.elements.length > 0 &&
-          clause.elements.every((el) => el.isTypeOnly));
-      if (!typeOnly) specifiers.push(node.moduleSpecifier.text);
-    } else if (
-      ts.isImportEqualsDeclaration(node) &&
-      !node.isTypeOnly &&
-      ts.isExternalModuleReference(node.moduleReference) &&
-      ts.isStringLiteralLike(node.moduleReference.expression)
-    ) {
-      specifiers.push(node.moduleReference.expression.text);
-    } else if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length >= 1 &&
-      ts.isStringLiteralLike(node.arguments[0]!)
-    ) {
-      specifiers.push(node.arguments[0]!.text);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return specifiers;
-}
-
-const isExistingFile = (p: string): boolean => fs.statSync(p, { throwIfNoEntry: false })?.isFile() === true;
-
-function resolveRelativeRuntimeImport(fromFile: string, specifier: string): string | undefined {
-  const clean = specifier.replace(/[?#].*$/, '');
-  const base = path.resolve(path.dirname(fromFile), clean);
-  const candidates = /\.jsx?$/.test(base)
-    ? [base.replace(/\.jsx?$/, '.ts'), base.replace(/\.jsx?$/, '.tsx'), base]
-    : [base, `${base}.ts`, `${base}.tsx`, `${base}.json`];
-  candidates.push(path.join(base, 'index.ts'), path.join(base, 'index.tsx'));
-  return candidates.find(isExistingFile);
-}
 
 test('Search downloads its own code only, not the data and lists of corrections behind the numbers', () => {
   assert.deepEqual(

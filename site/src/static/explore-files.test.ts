@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { gzipSync } from 'node:zlib';
+import { resolveRelativeRuntimeImport, runtimeImportSpecifiers } from '../__tests__/imports.js';
 import { createStaticTransport } from '../client/transport.js';
 import { buildCoreStoreFromTables } from '../server/data-service.js';
 import { exploreCsv, exploreData, exploreSheet, exploreYears } from '../server/explore.js';
@@ -122,13 +123,14 @@ test('A rough measure opens by name, from A to Z, and its other orders are not t
 test('The code that reads these files brings no tables or lists of corrections with it', () => {
   const reached = new Set([path.resolve(import.meta.dirname, 'explore-files.ts')]);
   for (const file of reached) {
-    for (const [, names, source] of fs.readFileSync(file, 'utf-8').matchAll(/^(?:import|export) ([^;]*?) from '(\.[^']+)';/gms)) {
-      if (names!.startsWith('type ')) continue;
-      const target = path.resolve(path.dirname(file), source!).replace(/\.js$/, '');
-      reached.add(fs.existsSync(`${target}.ts`) ? `${target}.ts` : target);
+    if (!/\.tsx?$/.test(file)) continue;
+    for (const specifier of runtimeImportSpecifiers(fs.readFileSync(file, 'utf-8'), file)) {
+      const found = resolveRelativeRuntimeImport(file, specifier);
+      assert.ok(found, `${specifier} in ${file}`);
+      reached.add(found);
     }
   }
   const names = [...reached].map((f) => path.basename(f));
   assert.ok(names.includes('analytics.ts'), 'the imports were followed');
-  for (const heavy of ['sources.ts', 'core-store.ts', 'ddk-client.ts']) assert.ok(!names.includes(heavy), `${heavy} in ${names.join(', ')}`);
+  assert.deepEqual(names.filter((n) => /^(sources|core-store|ddk-client)\.ts$|\.(csv|json)$/.test(n)), []);
 });

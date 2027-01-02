@@ -96,6 +96,6 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 ## Refactor Backlog
 
 - **God-file no-growth ratchets:** `site/src/server/data-service.ts` (`2,597L`) and `site/src/client/components/Charts.tsx` (`1,289L`). Watch near-cap files: `site/src/server/analytics.ts` (`999L` — only `1L` headroom left!), `site/src/server/wait-times.test.ts` (`992L`), `site/src/server/types.ts` (`987L`), `site/src/server/topic-pages.ts` (`975L`), `site/src/normalize.ts` (`933L`), `site/src/server/ddk-search-client.ts` (`931L`), `site/src/server/topic-panels.ts` (`920L`), `site/src/server/findings.ts` (`905L`).
-- **Static engine chunk weight:** The browser's engine (`/explore` with a state or year) still downloads `corrections.csv` and `upstream_errata.csv` (1.4 MB compressed), over half of it `evidence_summary`.
+- **Static engine chunk weight:** The browser's engine (a state's page with another measure chosen) still downloads `corrections.csv` and `upstream_errata.csv` (1.4 MB compressed), over half of it `evidence_summary`.
 - **Wave 4C follow-up (`dd-gi9y`):** Once Wave 4C publishes `federated_cisa_dotgov_coverage`, `federated_openstates_summary`, and citation tables, render CISA `.gov` scope-framed domain registration coverage and OpenStates legislator context on county/state pages.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging outside CI.
