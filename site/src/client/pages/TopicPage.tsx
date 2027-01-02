@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import type { QuestionDetailResponse, TopicDetailResponse } from '../../server/types';
 import { TOPICS, topicOfQuestion } from '../../server/topics';
-import { CompanionDatasets, DataPanels, TableCards } from '../components/DataPanels';
+import { CompanionDatasets, DataPanels, PanelQuestions, TableCards } from '../components/DataPanels';
 import { ElectionResultsBox } from '../components/ElectionResultsBox';
 import { EricEssayAct2, MailEssayAct1 } from '../components/MailVoterRollEssay';
 import { VendorLedger } from '../components/CountyPressKit';
@@ -295,6 +295,7 @@ export function TopicPage({
             </section>
           )}
 
+          {topic && <PanelQuestions groups={topic.mailEssay ? [topic.panels.filter(isReasons), topic.panels.filter((p) => !isReasons(p))] : [topic.panels]} />}
           {topic?.mailEssay && <>
             <DataPanels panels={topic.panels.filter(isReasons)} showNumbers={showNumbers} />
             <MailEssayAct1 input={topic.mailEssay} />

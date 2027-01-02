@@ -395,7 +395,8 @@ export function AccessibleTabs({
     <div
       role="tablist"
       aria-label={label}
-      className="flex flex-wrap gap-1 border-b border-[var(--line)] bg-[var(--paper)] sticky top-[var(--header-height)] z-30 pt-2"
+      // One row that scrolls sideways on a phone. Three rows that stay in view would cover a quarter of its screen.
+      className="flex max-md:overflow-x-auto md:flex-wrap gap-1 border-b border-[var(--line)] bg-[var(--paper)] sticky top-[var(--header-height)] z-30 pt-2"
     >
       {tabs.map((tab, idx) => {
         const selected = tab.id === activeId;
@@ -410,7 +411,7 @@ export function AccessibleTabs({
             aria-controls={`panel-${tab.id}`}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(tab.id)}
-            className={`inline-flex items-center gap-2 min-h-[44px] px-4 text-[15px] font-medium border-b-[3px] transition-colors cursor-pointer bg-transparent border-x-0 border-t-0 ${
+            className={`inline-flex items-center gap-2 min-h-[44px] px-4 max-md:px-3 max-md:shrink-0 max-md:whitespace-nowrap max-md:focus-visible:shadow-[inset_0_0_0_2px_var(--blue)] text-[15px] font-medium border-b-[3px] transition-colors cursor-pointer bg-transparent border-x-0 border-t-0 ${
               selected
                 ? 'border-b-[var(--orange)] text-[var(--ink)] font-semibold'
                 : 'border-b-transparent text-[var(--ink-soft)] hover:text-[var(--ink)]'

@@ -143,6 +143,14 @@ def _sample_pdf_summary_row(**overrides: object) -> dict[str, object]:
         "table_rows_extracted": 1,
         "title_preview": "2024 Audit Report",
         "extractor_tool": "poppler-pdftotext-layout",
+        "complete": True,
+        "truncated": False,
+        "pages_total": 4,
+        "pages_processed": 4,
+        "incomplete_pages": [],
+        "timed_out_pages": [],
+        "unreadable_pages": [],
+        "page_failure_status": "none",
     }
     base.update(overrides)
     return base

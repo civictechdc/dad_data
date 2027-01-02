@@ -510,7 +510,7 @@ test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, Abo
       ? [{ Year: 2026, election_id: '2026_general', State_Abbr: 'GA', county_fips_2022: '13001', mail_channel: 'electronic_accessible_other', stage_4_returned: 400, stage_7_counted: 396, stage_8_rejected_total: 4, funnel_identity_ok: true }]
       : [],
   );
-  assert.equal(mailPanel!.heading, 'What the available mail-ballot records show');
+  assert.equal(mailPanel!.heading, 'What do the states’ own files say about mail ballots?');
   assert.doesNotMatch(mailPanel!.note!, /understate lost votes/);
   assert.match(mailPanel!.note!, /Key: Hidden = hidden for privacy/);
   assert.match(mailPanel!.table!.rows[0]![5]!.text, /statutory subset, not all mail/);

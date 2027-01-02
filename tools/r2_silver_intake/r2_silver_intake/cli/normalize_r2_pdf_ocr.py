@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
@@ -46,7 +46,15 @@ from r2_silver_intake.cli._pdf_ocr_checkpoint import (
 )
 from r2_silver_intake.cli._pdf_ocr_checkpoint import build_remap_meta as _build_remap_meta
 from r2_silver_intake.cli._pdf_ocr_checkpoint import doc_checkpoint_event as _doc_checkpoint_event
-from r2_silver_intake.cli._pdf_ocr_selection import PII_DENIALS, select_ocr_candidates
+from r2_silver_intake.cli._pdf_ocr_selection import (
+    PII_DENIALS,
+    load_source_catalog,
+    select_ocr_candidates,
+)
+from r2_silver_intake.cli._pdf_ocr_selection import precheck_pdf_for_ocr as _precheck_pdf_for_ocr
+from r2_silver_intake.cli._pdf_ocr_selection import (
+    truncated_deferred_event as _truncated_deferred_event,
+)
 from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
@@ -56,7 +64,6 @@ from r2_silver_intake.common import assert_disk_headroom
 from r2_silver_intake.intake.adapters.pdf_integrity import (
     MAX_PDF_BYTES,
     classify_pdf_error_reason,
-    validate_pdf_file,
 )
 from r2_silver_intake.intake.adapters.pdf_ocr import (
     OCR_EXTRACTOR_TOOL,
@@ -64,7 +71,6 @@ from r2_silver_intake.intake.adapters.pdf_ocr import (
     VALID_OCR_ENGINES,
     PdfOcrJob,
     fast_ocr_extractor_tool,
-    get_pdf_page_count,
     ocr_pdf_batch_fast_ocr,
     ocr_pdf_to_tables,
     resolve_ocr_engine,
@@ -95,42 +101,6 @@ def load_pdf_summary_frames(paths: Sequence[Path]) -> pd.DataFrame:
     if len(non_empty) == 1:
         return non_empty[0]
     return pd.concat(non_empty, ignore_index=True, sort=False)
-
-
-def _precheck_pdf_for_ocr(
-    pdf_path: Path,
-    *,
-    max_pdf_bytes: int,
-    max_pages: int,
-) -> tuple[str, int]:
-    """Validate integrity and page cap before GPU/CPU OCR; return ``(err_reason, pg_total)``."""
-    try:
-        validate_pdf_file(pdf_path, max_bytes=int(max_pdf_bytes))
-        pg_total = get_pdf_page_count(pdf_path)
-    except Exception as exc:
-        return _classify_error_reason(exc), 0
-    if pg_total > int(max_pages):
-        return "pdf_exceeds_max_pages", int(pg_total)
-    return "", int(pg_total)
-
-
-def _truncated_deferred_event(rk: str, sha: str, pg_total: int, max_pages: int) -> dict[str, Any]:
-    ev = _doc_checkpoint_event(
-        source_r2_key=rk,
-        source_sha256=sha,
-        disposition="truncated_deferred",
-        reason="pdf_exceeds_max_pages",
-    )
-    ev.update(
-        {
-            "truncated": True,
-            "pages_total": int(pg_total),
-            "pages_processed": 0,
-            "max_pages": int(max_pages),
-            "page_failure_status": "truncated",
-        }
-    )
-    return ev
 
 
 def _record_and_maybe_upload_silver(
@@ -249,6 +219,9 @@ def run_pdf_ocr_batch(
     prior_catalog_path: Path | None = None,
     upload: bool = False,
     keep_local: bool = True,
+    schema_catalog_path: Path | None = None,
+    source_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    allow_empty_catalog: bool = False,
     extra_quarantine: dict[str, str] | None = None,
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
@@ -256,6 +229,16 @@ def run_pdf_ocr_batch(
     """Run local OCR across eligible scanned official PDFs with O(N) batch checkpointing."""
     if batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {batch_size}")
+    eff_catalog = (
+        source_catalog
+        if source_catalog is not None
+        else load_source_catalog(schema_catalog_path, client=client)
+    )
+    if not eff_catalog and not allow_empty_catalog:
+        raise ValueError(
+            "source_catalog must be non-empty for public OCR candidate selection "
+            "(pass a populated schema_catalog.parquet or allow_empty_catalog=True in tests)."
+        )
 
     stage_dir.mkdir(parents=True, exist_ok=True)
     assert_disk_headroom(stage_dir, min_free_gib=min_free_gib)
@@ -286,6 +269,8 @@ def run_pdf_ocr_batch(
 
     candidates, pre_skipped = select_ocr_candidates(
         summary_df,
+        source_catalog=eff_catalog,
+        allow_empty_catalog=allow_empty_catalog,
         extra_quarantine=extra_quarantine,
         completed_resume_keys=completed_resume_keys,
         ocr_engine=extractor_tool,
@@ -773,6 +758,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output JSON catalog receipt path (default: <stage-dir>/pdf_ocr_catalog.v1.json).",
     )
     p.add_argument(
+        "--schema-catalog",
+        type=Path,
+        default=None,
+        help=(
+            "schema_catalog.parquet for license/quarantine screening "
+            "(else R2 manifests/schema_catalog.parquet)."
+        ),
+    )
+    p.add_argument(
         "--audit-json",
         type=Path,
         default=None,
@@ -911,8 +905,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         completed_resume_keys = rstate.completed_resume_keys
 
+    client: R2Client | None = None
+    if args.schema_catalog is not None:
+        source_catalog = load_source_catalog(args.schema_catalog)
+    else:
+        token = load_r2_token(env_file=args.env_file)
+        client = R2Client(
+            account_id=args.account_id, bucket=args.bucket, token=token, max_rps=float(args.max_rps)
+        )
+        source_catalog = load_source_catalog(None, client=client)
+
     candidates, _ = select_ocr_candidates(
         summary_df,
+        source_catalog=source_catalog,
         extra_quarantine=extra_quarantine,
         completed_resume_keys=completed_resume_keys,
         ocr_engine=eff_engine,
@@ -930,15 +935,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         is None
         for row in candidates
     )
-
-    client: R2Client | None = None
-    if needs_remote_r2:
+    if needs_remote_r2 and client is None:
         token = load_r2_token(env_file=args.env_file)
         client = R2Client(
-            account_id=args.account_id,
-            bucket=args.bucket,
-            token=token,
-            max_rps=float(args.max_rps),
+            account_id=args.account_id, bucket=args.bucket, token=token, max_rps=float(args.max_rps)
         )
 
     catalog = run_pdf_ocr_batch(
@@ -962,6 +962,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         prior_catalog_path=out_cat,
         upload=bool(args.upload),
         keep_local=bool(args.keep_local) or not bool(args.upload),
+        schema_catalog_path=args.schema_catalog,
+        source_catalog=source_catalog,
         extra_quarantine=extra_quarantine,
         eavs_data_dir=args.eavs_data_dir,
         corpora_root=args.corpora_root,

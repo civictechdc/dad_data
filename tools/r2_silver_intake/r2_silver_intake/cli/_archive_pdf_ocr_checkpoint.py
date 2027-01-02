@@ -27,6 +27,7 @@ from r2_silver_intake.cli._pdf_ocr_checkpoint import (
     PARQUET_COMPRESSION,
     PARQUET_COMPRESSION_LEVEL,
     ResumeKey,
+    align_table_to_schema,
     make_resume_key,
     write_parquet_bounded,
 )
@@ -400,9 +401,9 @@ def _stream_latest_parquet_sources(
             for batch in pf.iter_batches(batch_size=PARQUET_BATCH_ROW_GROUP_SIZE):
                 if batch.num_rows == 0:
                     continue
-                tbl = pa.Table.from_batches([batch], schema=pf.schema_arrow).select(schema.names)
-                if tbl.schema != schema:
-                    tbl = tbl.cast(schema)
+                tbl = align_table_to_schema(
+                    pa.Table.from_batches([batch], schema=pf.schema_arrow), schema
+                )
                 keys_col = tbl.column("source_r2_key").to_pylist()
                 keep_idx = [
                     i

@@ -232,7 +232,7 @@ export async function buildFederalBenchPanel(
   return {
     id: 'federal-voting-judges',
     eyebrow: `Federal Judicial Center, ${chosenYear}`,
-    heading: 'Voting-rights lawsuits and federal judges by state',
+    heading: 'Where are voting-rights lawsuits filed, and who appointed the judges there?',
     text: `Voting-rights lawsuits filed in federal trial courts in ${chosenYear}, alongside the state’s federal trial judges and the party of the president who appointed the active ones.`,
     table: {
       columns: ['State', 'Lawsuits filed', 'Active judges', 'Semi-retired judges', 'Share appointed by a Democrat', 'Share appointed by a Republican'],

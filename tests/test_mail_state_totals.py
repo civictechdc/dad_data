@@ -15,7 +15,7 @@ CONTRACT = json.loads((ROOT / "answers/contracts/mail_ballot_state_totals.json")
 RULES = {rule["id"]: rule["query"] for rule in CONTRACT["schema"][0]["quality"]}
 
 SHOWN = (1000, 800, 750, 50, True)
-HIDDEN = (None, None, None, None, True)
+HIDDEN = (None, None, None, None, None)
 COUNTS = ("ballots_sent", "ballots_returned", "ballots_counted", "ballots_rejected")
 
 
@@ -420,8 +420,8 @@ def test_blocker6_nc_upstream_null_never_understates_whole_state_sum() -> None:
             );
             INSERT INTO mail_lifecycle_funnel_7state VALUES
               ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37001', true, 1000, 800, 50, 0, 0, 750, 50),
-              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37003', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37005', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37003', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+              ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37005', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
             -- County 2 has an upstream NULL ballots_sent (would understate state sum if sum() were unguarded).
             INSERT INTO north_carolina_mail_ballots VALUES
               (2026, 'domestic_mail', 1000, 800, 750, 50),
@@ -637,8 +637,8 @@ def test_r2_blocker1_substituted_in_person_blocks_mb_rb_and_not_back_leaks() -> 
         (1000, 800, 750, 50, None, 0, 0, True),
         (45, None, None, None, None, 0, 30, True),  # true (45,15,10,5,sub=30): m-r-sub = 0
         (55, None, None, None, None, 0, 35, True),  # true (55,20,13,7,sub=35): m-r-sub = 0
-        (None, None, None, None, None, 0, 50, True),  # true (100,50,40,10,sub=50): m-r-sub = 0
-        (None, None, None, None, None, 0, 45, True),  # true (100,50,40,10,sub=45): m-r-sub = 5
+        (None, None, None, None, None, 0, 50, None),  # true (100,50,40,10,sub=50): m-r-sub = 0
+        (None, None, None, None, None, 0, 45, None),  # true (100,50,40,10,sub=45): m-r-sub = 5
     ]
     whole_1d = (1300, 935, 853, 82)
     row_1d = totals(whole_1d, counties_1d)
@@ -655,7 +655,7 @@ def test_r2_blocker1_substituted_in_person_blocks_mb_rb_and_not_back_leaks() -> 
         (45, None, None, None, None, 0, 30, True),
         (55, None, None, None, None, 0, 35, True),
         (None, 50, 40, 10, None, 0, 50, True),  # C1: true m=100, r=50, sub=50
-        (None, None, None, None, None, 0, 45, True),  # D1: true m=100, r=50, sub=45
+        (None, None, None, None, None, 0, 45, None),  # D1: true m=100, r=50, sub=45
     ]
     whole_1e = (1300, 935, 853, 82)
     row_1e = totals(whole_1e, counties_1e)
@@ -759,7 +759,7 @@ def test_r2_blocker3_mailed_alone_safe_enforces_hidden_mailed_floor() -> None:
     counties_3_sub = [
         (1000, 800, 750, 50, None, 0, 0, True),
         (None, 32, 12, 20, None, 0, 0, True),
-        (None, None, None, None, None, 0, 50, True),
+        (None, None, None, None, None, 0, 50, None),
     ]
     row_3_sub = totals((1082, 832, 762, 70), counties_3_sub)
     assert row_3_sub["ballots_sent"] is None
@@ -865,7 +865,7 @@ def test_r3_blocker_tight_b_county_cannot_unmask_lone_d_county() -> None:
             [
                 (1000, 800, 750, 50, None, 0, 0, True),
                 (20, None, None, None, None, 0, 20, True),  # m - sub = 0
-                (None, None, None, None, None, 0, 0, True),  # lone D1 (200,150,130,20)
+                (None, None, None, None, None, 0, 0, None),  # lone D1 (200,150,130,20)
             ],
             (1220, 950, 880, 70),
         ),
@@ -873,7 +873,7 @@ def test_r3_blocker_tight_b_county_cannot_unmask_lone_d_county() -> None:
             [
                 (1000, 800, 750, 50, None, 0, 0, True),
                 (25, None, None, None, None, 25, 0, True),  # m - cured = 0
-                (None, None, None, None, None, 0, 0, True),  # lone D1 (200,150,130,20)
+                (None, None, None, None, None, 0, 0, None),  # lone D1 (200,150,130,20)
             ],
             (1225, 975, 905, 70),
         ),
@@ -881,7 +881,7 @@ def test_r3_blocker_tight_b_county_cannot_unmask_lone_d_county() -> None:
             [
                 (1000, 800, 750, 50, None, 0, 0, True),
                 (10, None, None, None, None, 0, 0, True),  # m = 10 < 11
-                (None, None, None, None, None, 0, 0, True),  # lone D1 (200,155,135,20)
+                (None, None, None, None, None, 0, 0, None),  # lone D1 (200,155,135,20)
             ],
             (1210, 955, 885, 70),
         ),

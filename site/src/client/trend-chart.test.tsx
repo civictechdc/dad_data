@@ -51,3 +51,14 @@ test('the table of a chart has a caption and every number, and says where there 
   assert.match(table, /<caption[^>]*>Answers, by year<\/caption>/);
   assert.deepEqual(['88.0%', '87.0%', '73.0%', 'No usable number', '—'].map((cell) => table.split(`>${cell}<`).length - 1), [1, 1, 1, 1, 2]);
 });
+
+test('dots of small shares say how small, and nothing is cut off at the right edge', () => {
+  const labels = (values: number[]) => {
+    const lines: TrendLine[] = [{ label: 'Signature problems', points: values.map((value, i) => ({ year: 2020 + 2 * i, value, detail: '21 states' })) }];
+    const html = renderToStaticMarkup(<TrendChart lines={lines} years={values.map((_, i) => 2020 + 2 * i)} label="Rejected" showTable={false} />);
+    return [...html.matchAll(/text-anchor="(\w+)" font-size="12.5"[^>]*>([^<]+)</g)].map((m) => `${m[2]} ${m[1]}`);
+  };
+  assert.deepEqual(labels([0.0027, 0.0021, 0.0045]), ['0.27% start', '0.21% middle', '0.45% middle']);
+  assert.deepEqual(labels([0.031, 0.045]), ['3.1% start', '4.5% middle']);
+  assert.deepEqual(labels([0.88, 0.0003]), ['88% start', 'under 1% end']);
+});
