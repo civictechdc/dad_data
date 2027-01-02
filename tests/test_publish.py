@@ -22,6 +22,7 @@ from test_publish_cas import stage_release, state_bytes, survey_bytes
 
 import answers
 import publish
+import publish_catalog
 from read import survey_inputs_digest
 
 ARCHIVES = (
@@ -344,6 +345,29 @@ def test_plain_words_are_sentences_and_replace_each_text_once():
     for text in texts:
         assert not text[0].islower() and text.endswith((".", '."')), text
     assert plain["texts"].keys().isdisjoint(texts)
+
+
+def test_links_and_places_get_plain_words():
+    plain = json.loads((publish.ROOT / "plain_words.json").read_text())["catalog"]
+    for text in plain.values():
+        assert not re.search(
+            r"foreign key|NULL|[Nn]ullable|FIPS|\bPK\b|EAVS|dim_|PASS|cycle", text
+        ), text
+    assert plain.keys().isdisjoint(plain.values())
+    old, place = "Foreign key to single-PK dim_state.", next(key for key in plain if "PASS" in key)
+    links = [{"meaning": old}, {"meaning": "The state's audit laws."}]
+    records = [{"coverage": {"geography": place}}, {"coverage": {"geography": "Utah"}}, {}]
+    descriptor = {
+        "relationships": links,
+        "extensions": {publish_catalog.DISCOVERY: {"records": records}},
+    }
+    publish_catalog.use_plain_catalog(descriptor, plain)
+    assert [link["meaning"] for link in links] == [plain[old], "The state's audit laws."]
+    assert [record.get("coverage") for record in records] == [
+        {"geography": plain[place]},
+        {"geography": "Utah"},
+        None,
+    ]
 
 
 def test_a_reworded_contract_keeps_its_plain_words():

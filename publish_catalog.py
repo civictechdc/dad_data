@@ -250,6 +250,16 @@ def use_plain_words(tables: list[dict], plain: dict[str, dict]) -> None:
                 column["description"] = own.get(column["name"], text)
 
 
+def use_plain_catalog(descriptor: dict, plain: dict[str, str]) -> None:
+    """The same for what the catalog says about links between tables, and about a table's places."""
+    for joined in descriptor["relationships"]:
+        joined["meaning"] = plain.get(joined["meaning"], joined["meaning"])
+    for record in descriptor["extensions"][DISCOVERY]["records"]:
+        coverage = record.get("coverage", {})
+        if text := plain.get(coverage.get("geography", "")):
+            coverage["geography"] = text
+
+
 def add_texts(
     descriptor: dict,
     concepts: list[dict],
@@ -280,6 +290,7 @@ def add_texts(
     drop_placeholders(tables)
     describe_columns(tables, texts["columns"])
     use_plain_words(tables, texts["plain_words"])
+    use_plain_catalog(descriptor, texts["plain_words"]["catalog"])
 
 
 def replace_file(

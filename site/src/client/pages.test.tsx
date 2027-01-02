@@ -394,10 +394,11 @@ test('DataTablePage renders BigInt cells cleanly and numeric sort preserves nega
   const rawBigInts = [-99n, -88n, -1n, 0n, 2n, 10n];
   const initialRows = rawBigInts.map((delta, i) => ({ label: `R${i}`, delta }));
   const html = renderAt(
-    <DataTablePage initialData={detail} initialRows={initialRows} />,
+    <DataTablePage initialData={detail} initialRows={{ end: 'last', rows: initialRows }} />,
     '/data/sample-int64',
     '/data/:alias',
   );
+  assert.match(html, /The last 6 of 6 rows\./);
   assert.match(html, /-99/);
   assert.match(html, /-88/);
   assert.match(html, /10/);

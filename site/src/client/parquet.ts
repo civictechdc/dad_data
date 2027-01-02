@@ -8,18 +8,49 @@ interface TableFile {
   sizeBytes: number;
 }
 
-/** The first `count` rows, or all of them. Asks the server only for the parts of the file it needs. */
-export async function readRows(file: TableFile, count?: number): Promise<Row[]> {
+/** Some rows of a table, and whether they are its first ones or its last. */
+export interface SampleRows {
+  end: 'first' | 'last';
+  rows: Row[];
+}
+
+/** Exported for its test. */
+export function fullerEnd(first: Row[], last: Row[]): SampleRows {
+  return filledCells(last) > filledCells(first) ? { end: 'last', rows: last } : { end: 'first', rows: first };
+}
+
+const filledCells = (rows: Row[]) => rows.reduce((sum, row) => sum + Object.values(row).filter((v) => cellText(v) !== '').length, 0);
+
+/**
+ * What a table looks like: its first or its last `count` rows, whichever have more values. Most tables start with their
+ * oldest election, for which many columns are empty, so their first rows would look as if the table held next to nothing.
+ */
+export const readSample = (file: TableFile, count: number): Promise<SampleRows> =>
+  readFile(file, 'parquet_preview', async (read, total) => {
+    const first = await read(0, count);
+    const last = total > count ? await read(total - count, total) : [];
+    return fullerEnd(first, last);
+  });
+
+/** All rows of a table. */
+export const readRows = (file: TableFile): Promise<Row[]> => readFile(file, 'parquet_export', (read, total) => read(0, total));
+
+type Surface = 'parquet_preview' | 'parquet_export';
+type ReadPart = (start: number, end: number) => Promise<Row[]>;
+
+/** Opens the file and asks the server only for the parts of it that are needed, each one once. */
+async function readFile<T>(file: TableFile, surface: Surface, use: (read: ReadPart, total: number) => Promise<T>): Promise<T> {
   const startedAt = typeof performance !== 'undefined' ? performance.now() : 0;
-  const surface = count !== undefined ? 'parquet_preview' : 'parquet_export';
   try {
     // The readers are big, so they load only when someone needs them.
-    const [{ asyncBufferFromUrl, parquetReadObjects }, { compressors }] = await Promise.all([
+    const [{ asyncBufferFromUrl, cachedAsyncBuffer, parquetMetadataAsync, parquetReadObjects }, { compressors }] = await Promise.all([
       import('hyparquet'),
       import('hyparquet-compressors'),
     ]);
-    const buffer = await asyncBufferFromUrl({ url: file.url, byteLength: file.sizeBytes });
-    const rows = (await parquetReadObjects({ file: buffer, compressors, rowEnd: count })) as Row[];
+    const buffer = cachedAsyncBuffer(await asyncBufferFromUrl({ url: file.url, byteLength: file.sizeBytes }));
+    const metadata = await parquetMetadataAsync(buffer);
+    const read: ReadPart = async (rowStart, rowEnd) => (await parquetReadObjects({ file: buffer, metadata, compressors, rowStart, rowEnd })) as Row[];
+    const result = await use(read, Number(metadata.num_rows));
     trackDataPerf({
       surface,
       engine_path: 'hyparquet',
@@ -27,7 +58,7 @@ export async function readRows(file: TableFile, count?: number): Promise<Row[]> 
       latency_ms: typeof performance !== 'undefined' ? Math.max(0, Math.round(performance.now() - startedAt)) : 0,
       bytes: file.sizeBytes,
     });
-    return rows;
+    return result;
   } catch (error) {
     trackDataPerf({
       surface,
