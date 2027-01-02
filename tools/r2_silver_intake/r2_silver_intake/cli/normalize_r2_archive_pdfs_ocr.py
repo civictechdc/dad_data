@@ -47,8 +47,11 @@ from r2_silver_intake.cli._archive_pdf_ocr_checkpoint import (
     split_archive_member_key,
 )
 from r2_silver_intake.cli._pdf_ocr_checkpoint import doc_checkpoint_event
-from r2_silver_intake.cli._pdf_ocr_selection import PII_DENIALS, public_ocr_denials
-from r2_silver_intake.cli._ring0_clearance import catalog_by_key
+from r2_silver_intake.cli._pdf_ocr_selection import (
+    PII_DENIALS,
+    load_source_catalog,
+    public_ocr_denials,
+)
 from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.probe_r2_archive import (
@@ -325,6 +328,8 @@ def run_archive_pdfs_ocr(
     tables_filename: str,
     client: R2Client | None,
     schema_catalog_path: Path | None = None,
+    source_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    allow_empty_catalog: bool = False,
     bucket: str = DEFAULT_RAW_BUCKET,
     engine: str = "auto",
     fast_ocr_bin: Path | str | None = None,
@@ -344,6 +349,21 @@ def run_archive_pdfs_ocr(
     max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
 ) -> dict[str, Any]:
     """Run ``fast-ocr`` across archive-embedded or enclave PDFs grouped by parent archive."""
+    if source_catalog is not None:
+        eff_catalog: Mapping[str, Mapping[str, Any]] = source_catalog
+    elif schema_catalog_path is not None:
+        eff_catalog = load_source_catalog(schema_catalog_path, client=client)
+    elif private_enclave or allow_empty_catalog:
+        eff_catalog = {}
+    else:
+        eff_catalog = load_source_catalog(None, client=client)
+    if not private_enclave and not eff_catalog and not allow_empty_catalog:
+        raise ValueError(
+            "source_catalog must be non-empty for public archive PDF OCR "
+            "(pass --schema-catalog, an R2 client with manifests/schema_catalog.parquet, "
+            "or allow_empty_catalog=True in tests)."
+        )
+
     out_dir.mkdir(parents=True, exist_ok=True)
     assert_disk_headroom(out_dir, min_free_gib=min_free_gib)
 
@@ -395,12 +415,7 @@ def run_archive_pdfs_ocr(
     blocked_extra_keys = _canonical_key_set(extra_quarantine or ())
     mislabeled_keys = _canonical_key_set(KNOWN_MISLABELED_MIRROR_KEYS)
     manual_gate_keys = _canonical_key_set(KNOWN_MANUAL_REVIEW_GATES)
-    source_catalog = (
-        catalog_by_key(pd.read_parquet(schema_catalog_path).to_dict("records"))
-        if schema_catalog_path is not None
-        else {}
-    )
-    chunk_parts_map = _build_chunk_parts_map(source_catalog)
+    chunk_parts_map = _build_chunk_parts_map(eff_catalog)
 
     # Group eligible rows by parent archive key. Run PII, ballot-image, and quarantine checks
     # BEFORE --resume short-circuiting so newly flagged keys always evict prior public outputs.
@@ -418,7 +433,7 @@ def run_archive_pdfs_ocr(
         else public_ocr_denials(
             raw_records,
             prior_keys=rstate["previous_summary_keys"] if resume else (),
-            source_catalog=source_catalog,
+            source_catalog=eff_catalog,
             parts=chunk_parts_map,
         )
     )
@@ -779,6 +794,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     frames = [pd.read_parquet(p) for p in args.pdf_summary_parquet]
     summary_df = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     extra_q = load_extra_quarantine_keys(args.audit_json)
+    if args.schema_catalog is not None:
+        source_catalog: Mapping[str, Mapping[str, Any]] | None = load_source_catalog(
+            args.schema_catalog
+        )
+    else:
+        source_catalog = None
     token = load_r2_token(env_file=args.env_file)
     client = R2Client(
         account_id=args.account_id,
@@ -786,6 +807,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         token=token,
         max_rps=float(args.max_rps),
     )
+    if source_catalog is None and not args.private_enclave:
+        source_catalog = load_source_catalog(None, client=client)
     catalog = run_archive_pdfs_ocr(
         summary_df,
         out_dir=args.out_dir,
@@ -793,6 +816,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         tables_filename=args.tables_filename,
         client=client,
         schema_catalog_path=args.schema_catalog,
+        source_catalog=source_catalog,
         bucket=args.bucket,
         engine=args.engine,
         fast_ocr_bin=args.fast_ocr_bin,

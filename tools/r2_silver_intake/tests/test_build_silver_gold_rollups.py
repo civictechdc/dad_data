@@ -1531,7 +1531,7 @@ def test_k11_multirow_residual_and_slack_closure_and_gate_06() -> None:
     errs_slack = mod.validate_gate_06_k11_and_complementary_suppression(
         _tampered_method_table(leaked_slack), None
     )
-    assert any("residual slack 10 < 11" in e for e in errs_slack)
+    assert any("residual slack 10 <= 11" in e for e in errs_slack)
 
 
 @pytest.mark.parametrize("bad_min_k", [10, 0, -5, True, False, 11.0])

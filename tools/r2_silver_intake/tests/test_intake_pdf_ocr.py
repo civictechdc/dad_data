@@ -872,6 +872,7 @@ def test_normalize_r2_archive_pdfs_ocr_provenance_public_private_and_empty_runs(
             summary_filename="arch_pdf_ocr_summary.parquet",
             tables_filename="arch_pdf_ocr_tables.parquet",
             client=fake_client,  # type: ignore[arg-type]
+            allow_empty_catalog=not private_enclave,
             engine=engine,
             fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
             fast_ocr_backend="apple-vision",
@@ -907,6 +908,7 @@ def test_normalize_r2_archive_pdfs_ocr_provenance_public_private_and_empty_runs(
             summary_filename="arch_pdf_ocr_summary.parquet",
             tables_filename="arch_pdf_ocr_tables.parquet",
             client=fake_client,  # type: ignore[arg-type]
+            allow_empty_catalog=not private_enclave,
             engine=engine,
             fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
             fast_ocr_backend="apple-vision",

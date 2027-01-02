@@ -100,7 +100,7 @@ def exposed_methods(
                 # Give every other unseen method one ballot. Could this one still have 11?
                 # A visible zero costs nothing. Count every hidden row, even a hidden zero.
                 most = total - sum(n if n is not None else 1 for n in others)
-                if (exact and None not in others) or most < 11:
+                if (exact and None not in others) or most <= 11:
                     exposed.add(name)
             elif 1 <= count <= 10 or (exact and 1 <= total - count <= 10):
                 exposed.add(name)

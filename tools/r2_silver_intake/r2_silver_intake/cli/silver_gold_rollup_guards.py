@@ -221,7 +221,7 @@ def _apply_k11_and_complementary_suppression(
         while any(suppressed) and not all(suppressed):
             sup_cnt = sum(suppressed)
             hidden_sum = sum(n for n, hidden in zip(counts, suppressed, strict=True) if hidden)
-            if sup_cnt > 1 and _residual_slack(hidden_sum, sup_cnt) >= min_k:
+            if sup_cnt > 1 and _residual_slack(hidden_sum, sup_cnt) > min_k:
                 break
             # Prefer the smallest positive companion, breaking ties in method order.
             candidates = [(n, i) for i, n in enumerate(counts) if n > 0 and not suppressed[i]]
@@ -233,7 +233,7 @@ def _apply_k11_and_complementary_suppression(
 
         # With nothing published to subtract, the total itself is the residual.
         hide_total = 0 < total < min_k or (
-            all(suppressed) and total > 0 and _residual_slack(total, len(grp)) < min_k
+            all(suppressed) and total > 0 and _residual_slack(total, len(grp)) <= min_k
         )
         out_total = None if hide_total else total
         for r, n, is_sup in zip(grp, counts, suppressed, strict=True):
@@ -388,9 +388,9 @@ def validate_gate_06_k11_and_complementary_suppression(
                         )
                         break
                     slack = _residual_slack(residual, sup_cnt)
-                    if slack < min_k:
+                    if slack <= min_k:
                         g6_errors.append(
-                            f"ballot_method residual slack {slack} < {min_k} "
+                            f"ballot_method residual slack {slack} <= {min_k} "
                             f"across {sup_cnt} suppressed rows in {gk}"
                         )
                         break

@@ -99,7 +99,7 @@ def test_gate_06_catches_full_suppressed_count_slack_two_rows() -> None:
         ),
     ]
     errs = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(rows), None)
-    assert any("residual slack 10 < 11 across 2 suppressed rows" in e for e in errs)
+    assert any("residual slack 10 <= 11 across 2 suppressed rows" in e for e in errs)
 
 
 def test_gate_06_catches_three_suppressed_slack_10() -> None:
@@ -147,7 +147,7 @@ def test_gate_06_catches_three_suppressed_slack_10() -> None:
         ),
     ]
     errs = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(rows), None)
-    assert any("residual slack 10 < 11 across 3 suppressed rows" in e for e in errs)
+    assert any("residual slack 10 <= 11 across 3 suppressed rows" in e for e in errs)
 
 
 def test_suppression_engine_satisfies_full_suppressed_count_slack() -> None:
@@ -277,8 +277,10 @@ def test_sub_k11_county_total_masked_and_gate_06_total_checks() -> None:
         ((5, 6), 11, None),
         ((3, 4, 5), 11, None),
         ((0, 5, 6), 11, None),
-        ((5, 7), 11, 12),
-        ((3, 4, 6), 11, 13),
+        ((5, 7), 11, None),
+        ((3, 4, 6), 11, None),
+        ((5, 8), 11, 13),
+        ((3, 4, 7), 11, 14),
         ((5, 7), 12, None),
     ],
 )
@@ -290,9 +292,12 @@ def test_gate_06_checks_slack_even_when_no_method_is_shown(
     )
     assert all(r["is_suppressed"] and r["county_total_ballots"] == expected for r in rows)
     assert mod.validate_gate_06_k11_and_complementary_suppression(_mtbl(rows), None, min_k=k) == []
-    unsafe = [r | {"county_total_ballots": k + len(rows) - 2} for r in rows]
-    errors = mod.validate_gate_06_k11_and_complementary_suppression(_mtbl(unsafe), None, min_k=k)
-    assert any("slack" in e for e in errors)
+    for bad_total in (k + len(rows) - 2, k + len(rows) - 1):
+        unsafe = [r | {"county_total_ballots": bad_total} for r in rows]
+        errors = mod.validate_gate_06_k11_and_complementary_suppression(
+            _mtbl(unsafe), None, min_k=k
+        )
+        assert any("slack" in e for e in errors), bad_total
 
 
 @pytest.mark.parametrize(

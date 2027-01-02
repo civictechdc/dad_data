@@ -43,7 +43,11 @@ COUNTIES = {
         (None, 0.75, None),
     ),
     "two that add up to 11 are each under 11": ({"B": 6, "A": 5, "W": 489}, (None, None, None)),
-    "of two that add up to 12 one could be 11": ({"B": 6, "A": 6, "W": 588}, (None, 0.98, None)),
+    "of two that add up to 12 one could be 11": ({"B": 6, "A": 6, "W": 588}, (None, None, None)),
+    "of two that add up to 13 slack exceeds 11": (
+        {"B": 6, "A": 7, "W": 587},
+        (None, 587 / 600, None),
+    ),
     "the other races are few themselves": (
         {"B": 100, "W": 250, "A": 46, "O": 4},
         (0.25, 0.625, None),
@@ -172,10 +176,10 @@ def test_no_sum_that_a_reader_can_do_finds_a_small_group() -> None:
         held_back = [n for race, n in voters.items() if race in "BWA" and race not in shown and n]
         if any(shown.values()):
             left_over = whole - sum(shown.values())
-            # What is left over is nobody, or it leaves room for 11 people in any one of the groups held back.
-            assert left_over == 0 or left_over - max(sum(n < 11 for n in held_back) - 1, 0) >= 11, (
-                voters
-            )
+            # What is left over is nobody, or leaves > 11 slack for >= 2 hidden groups (or >= 11 for 1).
+            small_held = sum(n < 11 for n in held_back)
+            slack = left_over - max(small_held - 1, 0)
+            assert left_over == 0 or (slack > 11 if small_held >= 2 else slack >= 11), voters
         kind = "some held back" if held_back else "none held back"
         seen[f"some shares, {kind}" if any(shown.values()) else "none"] += 1
     assert len(found) == 3000 and min(seen.values()) > 100, seen

@@ -1,0 +1,165 @@
+"""Planted exact-pin (<= 11) negative controls for enough_left_over, CVR contract, and birdie gate."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+
+import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from test_answer_tables import add_functions
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS_SRC = ROOT / "tools" / "r2_silver_intake"
+if str(TOOLS_SRC) not in sys.path:
+    sys.path.insert(0, str(TOOLS_SRC))
+
+from r2_silver_intake.k11_birdie_gate import (
+    _needs_margin_slack,
+    _sibling_diff_leaks,
+    _three_way_leaks,
+    check_birdie_sibling_nc_race,
+)
+
+
+def _parquet_file(tmp_path: Path, name: str, rows: list[dict[str, object]]) -> pq.ParquetFile:
+    path = tmp_path / name
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    return pq.ParquetFile(path)
+
+
+@pytest.mark.parametrize(
+    ("left_over", "hidden_groups", "expected"),
+    [
+        (0, 0, True),
+        (11, 0, True),
+        (11, 1, True),
+        (11, 2, False),
+        (12, 2, False),  # exact-pin: 12 - 1 == 11
+        (13, 2, True),  # 13 - 1 == 12 > 11
+        (13, 3, False),  # exact-pin: 13 - 2 == 11
+        (14, 3, True),  # 14 - 2 == 12 > 11
+        (12, None, False),
+    ],
+)
+def test_enough_left_over_exact_pin_boundary(
+    left_over: int, hidden_groups: int | None, expected: bool
+) -> None:
+    with duckdb.connect() as con:
+        add_functions(con, "enough_voters", "enough_left_over")
+        got = con.execute(
+            "SELECT enough_left_over(CAST(? AS DOUBLE), CAST(? AS BIGINT))",
+            [left_over, hidden_groups],
+        ).fetchone()[0]
+    assert got is expected
+
+
+def test_cvr_contract_k11_stratum_slack_rejects_exact_pin_12() -> None:
+    contract = json.loads(
+        (ROOT / "answers/contracts/cvr_county_ballot_method_summary.json").read_text()
+    )
+    query = next(
+        rule["query"]
+        for rule in contract["schema"][0]["quality"]
+        if rule["id"] == "k11_stratum_slack"
+    )
+    with duckdb.connect() as con:
+        for total, expected in ((11, 1), (12, 1), (13, 0)):
+            rows = f"""
+                SELECT 2024 AS "Year", 'MI' AS "State_Abbr", '26045' AS geo_code,
+                       'general' AS election_type, 'official' AS trust_lane,
+                       true AS is_suppressed, NULL::BIGINT AS ballots_cast,
+                       {total} AS county_total_ballots
+                FROM range(2)
+            """
+            assert con.execute(query.replace("${object}", f"({rows})")).fetchone()[0] == expected
+
+
+@pytest.mark.parametrize(
+    ("residual", "n_hidden", "expected_bad"),
+    [
+        (11.0, 2, True),
+        (12.0, 2, True),  # exact-pin: 12 - 1 == 11
+        (13.0, 2, False),
+        (13.0, 3, True),  # exact-pin: 13 - 2 == 11
+        (14.0, 3, False),
+    ],
+)
+def test_birdie_gate_helpers_reject_exact_pin_slack(
+    residual: float, n_hidden: int, expected_bad: bool
+) -> None:
+    assert _needs_margin_slack(residual, n_hidden, 11) is expected_bad
+    assert _sibling_diff_leaks(100.0 + residual, 100.0, n_hidden, 11) is expected_bad
+    assert _three_way_leaks(100.0 + residual, 60.0, 40.0, n_hidden, 0, 11) is expected_bad
+    assert _three_way_leaks(100.0 + residual, 60.0, 40.0, 0, n_hidden, 11) is expected_bad
+
+
+@pytest.mark.parametrize(
+    ("stage_4_returned", "expected_ok"),
+    [
+        (112, False),  # vis_b=100, n_hid_b=2 -> rem=12, 12 - 1 == 11 exact-pin -> FAIL
+        (113, True),  # vis_b=100, n_hid_b=2 -> rem=13, 13 - 1 == 12 > 11 -> PASS
+    ],
+)
+def test_birdie_gate_end_to_end_exact_pin_against_funnel(
+    tmp_path: Path, stage_4_returned: int, expected_ok: bool
+) -> None:
+    birdie_pf = _parquet_file(
+        tmp_path,
+        f"birdie_{stage_4_returned}.parquet",
+        [
+            {
+                "year": 2024,
+                "state_abbr": "NC",
+                "geo_level": "county",
+                "geo_id": "37001",
+                "outcome_metric": "rej_postal_late_rate",
+                "race_group": "white_nh",
+                "is_k11_suppressed": False,
+                "denominator_n": 100,
+                "numerator_n": 20.0,
+            },
+            {
+                "year": 2024,
+                "state_abbr": "NC",
+                "geo_level": "county",
+                "geo_id": "37001",
+                "outcome_metric": "rej_postal_late_rate",
+                "race_group": "black_nh",
+                "is_k11_suppressed": True,
+                "denominator_n": None,
+                "numerator_n": None,
+            },
+            {
+                "year": 2024,
+                "state_abbr": "NC",
+                "geo_level": "county",
+                "geo_id": "37001",
+                "outcome_metric": "rej_postal_late_rate",
+                "race_group": "hispanic",
+                "is_k11_suppressed": True,
+                "denominator_n": None,
+                "numerator_n": None,
+            },
+        ],
+    )
+    funnel_pf = _parquet_file(
+        tmp_path,
+        f"funnel_{stage_4_returned}.parquet",
+        [
+            {
+                "year": 2024,
+                "state_abbr": "NC",
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "stage_4_returned": stage_4_returned,
+            }
+        ],
+    )
+    ok, reason, _ = check_birdie_sibling_nc_race(birdie_pf, None, funnel_pf=funnel_pf)
+    assert ok is expected_ok
+    if not expected_ok:
+        assert reason == "birdie_funnel_county_total_disclosure"

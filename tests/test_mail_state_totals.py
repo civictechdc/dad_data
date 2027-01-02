@@ -149,10 +149,11 @@ def test_a_state_has_its_totals_although_some_counties_are_hidden(state: str) ->
         # Seven ballots rejected, or seven neither counted nor rejected, in two hidden counties.
         ((3000, 2400, 2343, 57), [SHOWN, HIDDEN, HIDDEN], (True, False, False, False)),
         ((3000, 2400, 2273, 120), [SHOWN, HIDDEN, HIDDEN], (True, False, False, False)),
-        # Residual slack boundary on rejected (|S| = 2): R = 11 -> 11 - 1 = 10 < 11 (hidden);
-        # R = 12 -> 12 - 1 = 11 >= 11 (shown).
+        # Residual slack boundary on rejected (|S| = 2): R = 11 (slack 10) and R = 12 (slack 11, exact-pin)
+        # are hidden; R = 13 (slack 12 > 11) is shown.
         ((3000, 2400, 2339, 61), [SHOWN, HIDDEN, HIDDEN], (True, False, False, False)),
-        ((3000, 2400, 2338, 62), [SHOWN, HIDDEN, HIDDEN], (True, True, True, True)),
+        ((3000, 2400, 2338, 62), [SHOWN, HIDDEN, HIDDEN], (True, False, False, False)),
+        ((3000, 2400, 2337, 63), [SHOWN, HIDDEN, HIDDEN], (True, True, True, True)),
         # Seven of the ballots sent didn't come back. Without ballots_sent, nobody can tell.
         ((3000, 2793, 2673, 120), [SHOWN, HIDDEN, HIDDEN], (False, True, True, True)),
         # The ballots sent are shown for every county (|B| = 2, |D| = 0), so returned would reveal M_B - R_B = 7.
@@ -258,14 +259,17 @@ def test_blocker2_residual_slack_enforced_including_nc_uocava_mail_case() -> Non
     ) == (20000, None, None, None)
     assert _rule_violations("no_total_gives_a_hidden_count_away", counties_35, whole_35_leak) == 1
 
-    # Exact threshold check for |S| = 35: R_rejected = 44 (slack 10) fails; R_rejected = 45 (slack 11) passes.
+    # Exact threshold check for |S| = 35: R_rejected = 44 (slack 10) and 45 (slack 11, exact-pin) fail;
+    # R_rejected = 46 (slack 12 > 11) passes.
     whole_35_44 = (20000, 15000, 14906, 94)  # J_hidden = 44
     assert totals(whole_35_44, counties_35, state="NC")["ballots_rejected"] is None
     assert _rule_violations("no_total_gives_a_hidden_count_away", counties_35, whole_35_44) == 1
-    whole_35_45 = (20000, 15000, 14905, 95)  # J_hidden = 45 -> 45 - 34 = 11
-    row_35_ok = totals(whole_35_45, counties_35, state="NC")
-    assert [row_35_ok[name] for name in COUNTS] == [20000, 15000, 14905, 95]
-    assert _rule_violations("no_total_gives_a_hidden_count_away", counties_35, whole_35_45) == 0
+    whole_35_45 = (20000, 15000, 14905, 95)  # J_hidden = 45 -> 45 - 34 = 11 (exact-pin rejected)
+    assert totals(whole_35_45, counties_35, state="NC")["ballots_rejected"] is None
+    whole_35_46 = (20000, 15000, 14904, 96)  # J_hidden = 46 -> 46 - 34 = 12 > 11
+    row_35_ok = totals(whole_35_46, counties_35, state="NC")
+    assert [row_35_ok[name] for name in COUNTS] == [20000, 15000, 14904, 96]
+    assert _rule_violations("no_total_gives_a_hidden_count_away", counties_35, whole_35_46) == 0
 
 
 def test_blocker3_zero_residual_unmasking_and_cured_chain_blocked() -> None:

@@ -51,6 +51,7 @@ def test_archive_runner_checks_parent_member_and_standalone_before_fetch(
         summary_filename="summary.parquet",
         tables_filename="tables.parquet",
         client=client,
+        allow_empty_catalog=not private,
         engine="tesseract",
         private_enclave=private,
         min_free_gib=0,
@@ -85,6 +86,7 @@ def test_resume_evicts_held_sources_from_ocr_output_and_receipts(
                 out_dir=out,
                 summary_filename="pdf_ocr_summary.parquet",
                 tables_filename="pdf_ocr_tables.parquet",
+                allow_empty_catalog=True,
                 **opts,
             )
         return run_pdf_ocr_batch(
@@ -135,7 +137,17 @@ def test_archive_respects_review_hold_on_parent_or_part(tmp_path: Path, suffix: 
     client = _FakeR2({})
     key = "raw/tx/canvass.zip"
     schema = tmp_path / "schema.parquet"
-    pd.DataFrame([{"r2_key": key + suffix, "allow_public_silver": False}]).to_parquet(schema)
+    pd.DataFrame(
+        [
+            {
+                "r2_key": key + suffix,
+                "license_class": "public_domain_state",
+                "route": "pdf_needs_ocr",
+                "quarantine_reason": "",
+                "allow_public_silver": False,
+            }
+        ]
+    ).to_parquet(schema)
     cat = run_archive_pdfs_ocr(
         pd.DataFrame([_make_summary_row(key + "::scan.pdf", sha256="a" * 64)]),
         out_dir=tmp_path,

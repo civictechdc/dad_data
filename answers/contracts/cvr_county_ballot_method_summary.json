@@ -49,9 +49,9 @@
         {
           "id": "k11_stratum_slack",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM (SELECT COUNT(*) AS methods, COUNT(CASE WHEN is_suppressed THEN 1 END) AS hidden, COUNT(county_total_ballots) AS totals, MIN(county_total_ballots) AS total, MAX(county_total_ballots) AS largest, COALESCE(SUM(ballots_cast), 0) AS shown FROM ${object} GROUP BY \"Year\", \"State_Abbr\", geo_code, election_type, trust_lane) AS strata WHERE totals NOT IN (0, methods) OR total <> largest OR (hidden = 1 AND (methods > 1 OR totals > 0)) OR (hidden > 0 AND total - shown - (hidden - 1) < 11) OR (hidden = 0 AND shown <> total)",
+          "query": "SELECT COUNT(*) FROM (SELECT COUNT(*) AS methods, COUNT(CASE WHEN is_suppressed THEN 1 END) AS hidden, COUNT(county_total_ballots) AS totals, MIN(county_total_ballots) AS total, MAX(county_total_ballots) AS largest, COALESCE(SUM(ballots_cast), 0) AS shown FROM ${object} GROUP BY \"Year\", \"State_Abbr\", geo_code, election_type, trust_lane) AS strata WHERE totals NOT IN (0, methods) OR total <> largest OR (hidden = 1 AND (methods > 1 OR totals > 0)) OR (hidden > 0 AND total - shown - (hidden - 1) <= 11) OR (hidden = 0 AND shown <> total)",
           "mustBe": 0,
-          "description": "Each group shares one total or leaves it empty. Fully visible counts must add up to that total. A visible total must leave room for at least 11 ballots in any hidden method after allowing one for each other hidden method."
+          "description": "Each group shares one total or leaves it empty. Fully visible counts must add up to that total. A visible total must leave more than 11 ballots of slack for hidden methods after allowing one for each other hidden method."
         }
       ]
     }

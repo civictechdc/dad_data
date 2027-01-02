@@ -39,7 +39,7 @@ def _needs_margin_slack(residual: float, n_hidden: int, k_min: int) -> bool:
         return False
     if residual < float(k_min) - 1e-9:
         return True
-    if n_hidden >= 2 and (residual - float(n_hidden - 1)) < float(k_min) - 1e-9:
+    if n_hidden >= 2 and (residual - float(n_hidden - 1)) <= float(k_min) + 1e-9:
         return True
     return False
 
@@ -79,7 +79,7 @@ def _sibling_diff_leaks(total: float, vis_sub: float, n_hid: int, k_min: int) ->
         return n_hid >= 1 and vis_sub > 0.0
     if rem < float(k_min) - 1e-9 or n_hid == 1:
         return True
-    return n_hid >= 2 and (rem - float(n_hid - 1)) < float(k_min) - 1e-9
+    return n_hid >= 2 and (rem - float(n_hid - 1)) <= float(k_min) + 1e-9
 
 
 def _two_way_funnel_leaks(ct_val: float, vis_b: float, n_hid_b: int, k_min: int) -> bool:
@@ -107,9 +107,9 @@ def _three_way_leaks(
         return h_out >= 1 and (vis_b > 0.0 or s_out > 0.0)
     if rem < float(k_min) - 1e-9 or h_out == 1:
         return True
-    if h_out >= 2 and (rem - float(h_out - 1)) < float(k_min) - 1e-9:
+    if h_out >= 2 and (rem - float(h_out - 1)) <= float(k_min) + 1e-9:
         return True
-    return n_hid_b >= 2 and (rem - float(n_hid_b - 1)) < float(k_min) - 1e-9
+    return n_hid_b >= 2 and (rem - float(n_hid_b - 1)) <= float(k_min) + 1e-9
 
 
 def _load_sibling_buckets(
