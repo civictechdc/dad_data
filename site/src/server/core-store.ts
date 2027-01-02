@@ -18,6 +18,7 @@ import type { LawsByRule } from './law-in-force.js';
 import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
 import type { RejectedFor } from './provisional-reasons.js';
+import { isPaperlessForAll } from './paperless.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { published, ratioOf, weightedRatio, type Place, type Unit } from './state-rate-math.js';
 import { extractRegistryMetrics } from './registry-context.js';
@@ -620,6 +621,8 @@ export interface DreAuditRow {
   stateName: string;
   eavsPaperless: number | null;
   verifiedStandalone: number;
+  /** Of those, the offices where everyone who votes in person uses such a machine. In the others, only some voters do. */
+  forAllVoters: number;
   verifiedHybrid: number;
   agreePaperless: number;
   eavsOnly: number;
@@ -633,7 +636,8 @@ export interface DreAuditRow {
 /**
  * Canonical EAVS vs Verified Voting paperless DRE audit builder (50 states + D.C.).
  * Keeps standalone paperless DREs strictly separated from hybrid optical-scan/assistive DREs
- * (which are NOT counted as discrepancies in the upstream audit) and exposes the two-way
+ * (which are NOT counted as discrepancies in the upstream audit), tells offices where all voters use them
+ * from those that keep some for voters with a disability, and exposes the two-way
  * EAVS-only vs Verified-Voting-only breakdown plus states with missing EAVS equipment items.
  */
 export function buildDreAuditSummary(store: CoreStore) {
@@ -644,11 +648,18 @@ export function buildDreAuditSummary(store: CoreStore) {
       const comparable = cleanNumeric(r.comparable_jurisdictions) ?? 0;
       const rawEavs = cleanNumeric(r.eavs_paperless_dre_count);
       const rawAgree = cleanNumeric(r.overall_agreement_rate, { maxRate: 1 });
+      const standalone = cleanNumeric(r.verifier_standalone_paperless_dre_count) ?? 0;
+      // Without the list of offices (with valid FIPS and marking method), the count can't be split.
+      const listed = store.vvInventory.filter(
+        (o) => str(o.State_Abbr).toUpperCase() === abbr && str(o.fips_10_digit) && str(o.verifier_ed_marking_method),
+      );
+      const forAll = listed.length > 0 ? new Set(listed.filter(isPaperlessForAll).map((o) => str(o.fips_10_digit))).size : standalone;
       return {
         stateAbbr: abbr,
         stateName: store.statesByAbbr.get(abbr)?.name ?? abbr,
         eavsPaperless: comparable > 0 ? (rawEavs ?? 0) : null,
-        verifiedStandalone: cleanNumeric(r.verifier_standalone_paperless_dre_count) ?? 0,
+        verifiedStandalone: standalone,
+        forAllVoters: Math.min(forAll, standalone),
         verifiedHybrid: cleanNumeric(r.verifier_hybrid_paperless_dre_count) ?? 0,
         agreePaperless: cleanNumeric(r.agree_paperless_dre) ?? 0,
         eavsOnly: cleanNumeric(r.eavs_only_paperless_dre) ?? 0,
@@ -679,6 +690,8 @@ export function buildDreAuditSummary(store: CoreStore) {
 
   const standaloneTotal = allRows.reduce((s, r) => s + r.verifiedStandalone, 0);
   const standaloneStates = allRows.filter((r) => r.verifiedStandalone > 0);
+  const forAllTotal = allRows.reduce((s, r) => s + r.forAllVoters, 0);
+  const forAllStates = allRows.filter((r) => r.forAllVoters > 0);
   const hybridTotal = allRows.reduce((s, r) => s + r.verifiedHybrid, 0);
   const hybridStates = allRows.filter((r) => r.verifiedHybrid > 0);
   const totalDiscrepancies = allRows.reduce((s, r) => s + r.discrepancyCount, 0);
@@ -690,6 +703,8 @@ export function buildDreAuditSummary(store: CoreStore) {
     notableRows,
     standaloneTotal,
     standaloneStates,
+    forAllTotal,
+    forAllStates,
     hybridTotal,
     hybridStates,
     totalDiscrepancies,

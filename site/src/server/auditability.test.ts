@@ -7,7 +7,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { AuditabilityBackdrop } from '../client/components/AuditabilityBackdrop.js';
 import { auditabilityFor, auditabilityForFinding, indexAuditability, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
+import { buildDreAuditSummary } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
+import { isPaperlessForAll, paperlessAuditCsv } from './paperless.js';
 import { validateParquetColumns } from './ddk-client.js';
 import type { AuditabilityDetails, FindingCardSummary } from './types.js';
 
@@ -113,14 +115,14 @@ test('county equipment preserves flags, marking methods and mail delivery on mat
   });
 
   const first = render(auditabilityFor(store, 2024, 'CO', '08001'));
-  assert.match(first, /Is there paper to check\? Not for every vote\. Some voting machines here keep no paper record\. Paper ballots that voters fill in by hand Machines that mark a paper ballot for the voter Touch-screen machines that keep no paper record Do/);
+  assert.match(first, /Is there paper to check\? For most votes\. Voters with a disability can use a machine that keeps no paper record\. Paper ballots that voters fill in by hand Machines that mark a paper ballot for the voter Machines for voters with a disability that keep no paper record Do/);
   assert.match(first, /In the whole state Yes, a check of some of the ballots\. What/);
   assert.match(first, /Not in our tables\. That doesn’t mean that nobody checked\. Are there records of each ballot\? Not in our tables\./);
   assertPlain(first);
 
   const second = render(auditabilityFor(store, 2024, 'CO', '08003'));
   assert.match(second, /Yes\. Verified Voting, a nonprofit, lists no voting machines without a paper record here\. .* A mail ballot for every voter Do/);
-  assert.match(render(auditabilityFor(store, 2024, 'CO')), /In 2 of 3 election offices, some or all voting machines keep no paper record\. .* keep no paper record: 2 of 3 offices/);
+  assert.match(render(auditabilityFor(store, 2024, 'CO')), /In 1 of 3 election offices, the voting machines keep no paper record\. In 1 more, only the machine for voters with a disability keeps none\. .* keep no paper record: 1 of 3 offices/);
   assert.match(render(auditabilityFor(store, 2022, 'CO', '08003')), /Is there paper to check\? Not in our tables\./);
 
   const finding = { year: 2024, stateAbbr: 'CO', statesNamed: ['CO', 'UT'], countyFips: null } as FindingCardSummary;
@@ -199,9 +201,11 @@ test('Texas county with both universal BMD label and standalone paperless DRE ne
   });
 
   const fortBend = render(auditabilityFor(store, 2024, 'TX', '48157'));
-  assert.match(fortBend, /Not for every vote\. Some voting machines here keep no paper record\./);
+  // Verified Voting: Fort Bend's touch screens without paper were "used for curbside voting", next to machines that print a ballot.
+  assert.match(fortBend, /For most votes\. Voters with a disability can use a machine that keeps no paper record\./);
   assert.match(fortBend, /Machines that mark a paper ballot for the voter/);
-  assert.match(fortBend, /Touch-screen machines that keep no paper record/);
+  assert.match(fortBend, /Machines for voters with a disability that keep no paper record/);
+  assert.doesNotMatch(fortBend, /Touch-screen machines that keep no paper record/);
   assert.doesNotMatch(fortBend, /for all voters/);
   assertPlain(fortBend);
 
@@ -218,13 +222,84 @@ test('a machine without paper that is there for voters with a disability is told
     }), 2024, 'OK').paper;
   const scanner = 'Hand marked paper ballots; Direct recording assistive interface without VVPAT for accessibility';
   const everyone = 'DREs without VVPAT for all voters';
-  const both = 'Hand marked paper ballots; DREs without VVPAT; Direct recording assistive interface without VVPAT for accessibility';
+  const nextToPaper = 'Hand marked paper ballots and DREs without VVPAT';
   assert.equal(paper(scanner), 'For most votes. Voters with a disability can use a machine that keeps no paper record.');
   assert.equal(paper(scanner, scanner), 'For most votes. In all 2 election offices, voters with a disability can use a machine that keeps no paper record.');
   assert.equal(paper(everyone), 'Not for every vote. The voting machines here keep no paper record.');
-  assert.equal(paper(both), 'Not for every vote. Some voting machines here keep no paper record.');
-  assert.equal(paper(scanner, everyone), 'Not for every vote. In 1 of 2 election offices, some or all voting machines keep no paper record.');
+  assert.equal(paper(nextToPaper), 'For most votes. Voters with a disability can use a machine that keeps no paper record.');
+  assert.equal(paper(scanner, everyone, nextToPaper), 'Not for every vote. In 1 of 3 election offices, the voting machines keep no paper record. In 2 more, only the machine for voters with a disability keeps none.');
   assert.equal(paper(''), 'Not recorded for this office.');
+
+  // Blank marking method with verifier_has_paperless_dre=true must never fabricate "For most votes".
+  const blankFlagDetails = auditabilityFor(buildCoreStoreFromTables({
+    vvInventory: [
+      { State_Abbr: 'OK', fips_10_digit: '4000100000', verifier_ed_marking_method: '', verifier_has_paperless_dre: true },
+      { State_Abbr: 'OK', fips_10_digit: '4000300000', verifier_ed_marking_method: null, verifier_has_paperless_dre: true },
+    ],
+  }), 2024, 'OK');
+  assert.equal(blankFlagDetails.paper, 'Not for every vote. In all 2 election offices, the voting machines keep no paper record.');
+  assert.doesNotMatch(blankFlagDetails.paper, /For most votes/);
+  assert.ok(blankFlagDetails.marking.some((m) => m.startsWith('Touch-screen machines that keep no paper record')));
+  assert.ok(!blankFlagDetails.marking.some((m) => m.includes('voters with a disability')));
+});
+
+test('buildDreAuditSummary ignores blank FIPS/marking rows, matches case-insensitively, and pattern finding deduplicates mixed-type states', () => {
+  assert.equal(isPaperlessForAll({ verifier_ed_marking_method: 'dres without  vvpat for all voters' }), true);
+  assert.equal(isPaperlessForAll({ verifier_ed_marking_method: 'Hand marked paper ballots and DREs without VVPAT' }), false);
+
+  const dimStates = [
+    { State_Abbr: 'LA', state_full: 'Louisiana', state_fips: '22', is_territory: false },
+    { State_Abbr: 'TX', state_full: 'Texas', state_fips: '48', is_territory: false },
+  ];
+  const store = buildCoreStoreFromTables({
+    dimStates,
+    mart4: [
+      { Year: 2020, State_Abbr: 'TX', county_fips_2022: '48001' },
+      { Year: 2024, State_Abbr: 'TX', county_fips_2022: '48001' },
+    ],
+    mart5: [
+      { Year: 2020, State_Abbr: 'TX', eavs_jurisdiction_count: 254, eavs_paperless_dre_jurisdictions: 40 },
+      { Year: 2024, State_Abbr: 'TX', eavs_jurisdiction_count: 254, eavs_paperless_dre_jurisdictions: 14 },
+      { Year: 2020, State_Abbr: 'LA', eavs_jurisdiction_count: 64, eavs_paperless_dre_jurisdictions: 64 },
+      { Year: 2024, State_Abbr: 'LA', eavs_jurisdiction_count: 64, eavs_paperless_dre_jurisdictions: 64 },
+    ],
+    vvDreAudit: [
+      // LA has only blank-method/blank-FIPS inventory rows -> must fall back to standalone (64), NOT 0.
+      { Year: 2024, State_Abbr: 'LA', verifier_standalone_paperless_dre_count: 64, verifier_hybrid_paperless_dre_count: 0, comparable_jurisdictions: 64, overall_agreement_rate: 1 },
+      // TX has both standalone-accessible (4 - 1 = 3) and hybrid (2) -> merged to 5 once in finding context.
+      { Year: 2024, State_Abbr: 'TX', verifier_standalone_paperless_dre_count: 4, verifier_hybrid_paperless_dre_count: 2, comparable_jurisdictions: 254, overall_agreement_rate: 1 },
+    ],
+    vvInventory: [
+      { State_Abbr: 'LA', fips_10_digit: '2200100000', verifier_ed_marking_method: '' },
+      { State_Abbr: 'LA', fips_10_digit: '', verifier_ed_marking_method: 'DREs without VVPAT for all voters' },
+      { State_Abbr: 'TX', fips_10_digit: '4800100000', verifier_ed_marking_method: 'dres without  vvpat for all voters' },
+      // Blank FIPS must not count '' as a second TX forAll office; blank method must be ignored.
+      { State_Abbr: 'TX', fips_10_digit: '', verifier_ed_marking_method: 'DREs without VVPAT for all voters' },
+      { State_Abbr: 'TX', fips_10_digit: '4800300000', verifier_ed_marking_method: '' },
+    ],
+  });
+  const dre = buildDreAuditSummary(store);
+  assert.equal(dre.allRows.find((r) => r.stateAbbr === 'LA')?.forAllVoters, 64);
+  assert.equal(dre.allRows.find((r) => r.stateAbbr === 'TX')?.forAllVoters, 1);
+
+  const csvLines = paperlessAuditCsv(dre).trim().split(/\r?\n/);
+  const csvHeaders = csvLines[0]!.split(',');
+  assert.equal(csvHeaders.length, 13);
+  assert.equal(csvHeaders[10], 'discrepancy_count');
+  assert.equal(csvHeaders[12], 'verifier_paperless_for_all_voters');
+  const csvRowFor = (abbr: string) => csvLines.slice(1).map((line) => line.split(',')).find((cols) => cols[0] === abbr);
+  assert.equal(csvRowFor('LA')?.[12], '64');
+  assert.equal(csvRowFor('TX')?.[12], '1');
+
+  const finding = store.findingsById.get('pattern-paperless-dre-audit-2024');
+  assert.ok(finding);
+  assert.match(finding.seriesDescription ?? '', /at least one machine without paper/);
+  const trendNote = finding.context.find((c) => c.id === 'trend');
+  assert.match(trendNote?.plainSummary ?? '', /at least one machine without paper/);
+  const hybridNote = finding.context.find((c) => c.id === 'hybrid');
+  assert.ok(hybridNote);
+  assert.equal(hybridNote.plainSummary.match(/Texas/g)?.length, 1, 'Texas must appear only once when it has both standalone-accessible and hybrid offices');
+  assert.match(hybridNote.plainSummary, /5 other election offices in Texas/);
 });
 
 test('mart-5 fallback keeps a non-empty paper lead when office-by-office inventory is absent', () => {

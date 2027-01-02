@@ -2,6 +2,7 @@ import { boolVal, cleanNumeric, str } from './analytics.js';
 import type { CoreStore } from './core-store.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { AuditabilityDetails, FindingCardSummary } from './types.js';
+import { isPaperlessForAll } from './paperless.js';
 
 type Row = Record<string, unknown>;
 
@@ -64,15 +65,16 @@ type Marking = { offices: number; methods: Map<Method, number> };
 function methodsOf(row: Row): Method[] {
   const method = str(row.verifier_ed_marking_method);
   const methods: Method[] = [];
-  // In Oklahoma, voters fill in paper ballots, and the ballot scanner also lets voters with a disability vote without paper.
-  const paperlessHelp = /Direct recording assistive interface without VVPAT/.test(method);
-  // The equipment flag can cover machines omitted from the office's marking description,
-  // while explicit DREs-without-VVPAT text still marks general-use paperless machines alongside an assistive interface.
-  const paperless = /DREs without VVPAT/.test(method) || (!paperlessHelp && boolVal(row.verifier_has_paperless_dre) === true);
+  const hasPaperlessFlag = boolVal(row.verifier_has_paperless_dre) === true;
+  // Without a recorded primary marking method, a paperless flag cannot claim "For most votes".
+  const paperless = isPaperlessForAll(row) || (!method && hasPaperlessFlag);
+  // Elsewhere the machine without paper is there for voters with a disability: a part of the ballot scanner (Oklahoma), or
+  // a touch screen at the polling place or the curb (14 counties of Texas in 2024, 9 of them named only by the equipment flag).
+  const paperlessHelp = !paperless && Boolean(method) && (/without VVPAT/.test(method) || hasPaperlessFlag);
   if (method.startsWith('Hand marked paper ballots')) methods.push('hand');
   if (/Ballot Marking Devices|\bBMDs\b/.test(method)) methods.push('machine');
-  // Never claim paper-marking machines are "for all voters" when standalone paperless machines are also used here (e.g., 9 TX counties).
-  if (/^Ballot Marking Devices for all voters$/i.test(method) && !paperless) methods.push('universalMachine');
+  // Never claim paper-marking machines are "for all voters" when machines without paper are also used here (e.g., 9 TX counties).
+  if (/^Ballot Marking Devices for all voters$/i.test(method) && !paperlessHelp) methods.push('universalMachine');
   if (paperlessHelp) methods.push('paperlessHelp');
   if (paperless) methods.push('paperless');
   if (/DREs with VVPAT/.test(method)) methods.push('paperRecord');
@@ -116,7 +118,8 @@ export function indexAuditability(store: EquipmentStore, inputs?: Awaited<Return
     inventory.set(id, methods);
   }
   for (const [id, methods] of inventory) {
-    if (methods.has('paperless')) methods.delete('universalMachine');
+    if (methods.has('paperless') || methods.has('paperlessHelp')) methods.delete('universalMachine');
+    if (methods.has('paperless')) methods.delete('paperlessHelp');
     const state = id.split(':')[0]!;
     const county = counties.get(id);
     for (const key of county ? [state, `${state}:${county}`] : [state]) {
@@ -198,7 +201,8 @@ function paperAnswer({ offices, methods }: Marking): string {
   const where = (count: number) => (count === offices ? `In all ${n(offices)} election offices` : `In ${n(count)} of ${n(offices)} election offices`);
   if (of('paperless')) {
     const alone = !of('hand') && !of('machine') && !of('paperRecord');
-    return `Not for every vote. ${offices > 1 ? `${where(of('paperless'))}, some or all voting machines` : alone ? 'The voting machines here' : 'Some voting machines here'} keep no paper record.`;
+    const answer = `Not for every vote. ${offices > 1 ? `${where(of('paperless'))}, the voting machines` : alone ? 'The voting machines here' : 'Some voting machines here'} keep no paper record.`;
+    return of('paperlessHelp') ? `${answer} In ${n(of('paperlessHelp'))} more, only the machine for voters with a disability keeps none.` : answer;
   }
   if (of('paperlessHelp')) return `For most votes. ${offices > 1 ? `${where(of('paperlessHelp'))}, voters` : 'Voters'} with a disability can use a machine that keeps no paper record.`;
   if (of('unknown')) return `Not recorded for ${offices === 1 ? 'this office' : `${n(of('unknown'))} of ${n(offices)} election offices`}.`;
