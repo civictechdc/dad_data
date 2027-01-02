@@ -431,6 +431,27 @@ def test_k11_unknown_schema_fails_closed_on_publish_gates() -> None:
             publish_gates.check_mail_disparities([table], {}, {"r": raw}.__getitem__)
 
 
+@pytest.mark.parametrize("is_replaced", [True, False])
+def test_flag_missing_from_the_contract_still_triggers_the_privacy_gate(
+    tmp_path: Path, is_replaced: bool
+) -> None:
+    import hashlib
+
+    def check(rows: list[dict[str, object]]) -> None:
+        raw = _pq_bytes(rows)
+        (tmp_path / "t.parquet").write_bytes(raw)
+        member = {"remote_key": "r", "sha256": hashlib.sha256(raw).hexdigest()}
+        files = {"r": tmp_path / "t.parquet"} if is_replaced else {}
+        publish_gates.check_mail_disparities(
+            [{"contract_object": "site_counts", "members": [member]}], files, {"r": raw}.__getitem__
+        )
+
+    row = {"county_fips_2022": "37001", "State_Abbr": "NC", "stratum_id": "s1", "voters": None}
+    with pytest.raises(SystemExit, match="site_counts failed"):
+        check([row | {"demographic_group": "A", "is_suppressed": True}])
+    check([row | {"demographic_group": "A"}])
+
+
 def test_external_hourly_companion_di_and_env_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -160,6 +160,15 @@ def _load_single_member(
     return data
 
 
+def _has_suppression_flag(file: Path | bytes) -> bool:
+    """Whether a Parquet file has a column that says which counts are hidden."""
+    with pa.BufferReader(file) if isinstance(file, bytes) else pa.OSFile(str(file)) as source:
+        if source.read(4) != b"PAR1":
+            return False
+        names = pq.read_schema(source).names
+    return any(name.casefold() in _SUPPRESSION_FLAG_COLS for name in names)
+
+
 def _find_table_bytes(
     tables: list[dict],
     names: frozenset[str],
@@ -289,20 +298,15 @@ def check_mail_disparities(
         if wide_name is None and not contract_is_wide and not suffix_is_k11 and not contract_flags:
             if len(table.get("members") or ()) != 1:
                 continue
-            cand = _load_single_member(
+            # Most tables hide nothing. Of a file on this machine, read only the column names.
+            local = replacements.get(table["members"][0]["remote_key"])
+            if local is not None and not _has_suppression_flag(local):
+                continue
+            data = _load_single_member(
                 table, str(obj or tname).replace("-", "_"), replacements, read
             )
-            if not cand.startswith(b"PAR1"):
+            if local is None and not _has_suppression_flag(data):
                 continue
-            with pq.ParquetFile(pa.BufferReader(cand)) as pf_probe:
-                probe_flags = {
-                    c.casefold()
-                    for c in pf_probe.schema_arrow.names
-                    if c.casefold() in _SUPPRESSION_FLAG_COLS
-                }
-            if not probe_flags:
-                continue
-            data = cand
         name = wide_name or str(obj or tname).replace("-", "_")
         if data is None:
             data = _load_single_member(table, name, replacements, read)
