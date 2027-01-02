@@ -720,9 +720,9 @@ export function ReportingBarsChart({
         <div className="font-mono-data text-[13px] text-[var(--ink)] min-h-[20px]" aria-live="polite">
           {active ? (
             <>
-              <strong>{active.stateName}</strong>: {active.reportedPct.toFixed(1)}% answered ({active.notAvailablePct.toFixed(1)}% marked “not available”
+              <strong>{active.stateName}</strong>: {percent(active.reportedPct / 100, 1)} answered ({percent(active.notAvailablePct / 100, 1)} marked “not available”
               {active.notApplicablePct !== undefined && active.notApplicablePct > 0
-                ? `; ${active.notApplicablePct.toFixed(1)}% of asked items marked “does not apply”, excluded from score`
+                ? `; ${percent(active.notApplicablePct / 100, 1)} of asked items marked “does not apply”, excluded from score`
                 : ''}
               )
             </>
@@ -748,7 +748,7 @@ export function ReportingBarsChart({
                 onMouseEnter={() => setActive(b)}
                 onFocus={() => setActive(b)}
                 onMouseLeave={() => setActive(null)}
-                aria-label={`${b.stateName}: ${b.reportedPct.toFixed(1)}% of questions answered`}
+                aria-label={`${b.stateName}: ${percent(b.reportedPct / 100, 1)} of questions answered`}
                 className="flex-1 flex flex-col items-center justify-end h-full group no-underline min-w-[11px]"
               >
                 <div
@@ -763,9 +763,9 @@ export function ReportingBarsChart({
           })}
         </div>
         <div className="flex justify-between font-mono-data text-[12px] text-[var(--ink-muted)] mt-2 min-w-[660px]">
-          <span>Highest: {bars[0] && <BarState bar={bars[0]} />} ({bars[0]?.reportedPct.toFixed(0)}%)</span>
+          <span>Highest: {bars[0] && <BarState bar={bars[0]} />} ({percent((bars[0]?.reportedPct ?? 0) / 100)})</span>
           <span>50 states and D.C. sorted highest to lowest</span>
-          <span>Lowest: {bars.length > 0 && <BarState bar={bars[bars.length - 1]!} />} ({bars[bars.length - 1]?.reportedPct.toFixed(0)}%)</span>
+          <span>Lowest: {bars.length > 0 && <BarState bar={bars[bars.length - 1]!} />} ({percent((bars[bars.length - 1]?.reportedPct ?? 0) / 100)})</span>
         </div>
       </div>
 
@@ -790,11 +790,11 @@ export function ReportingBarsChart({
                     {b.stateName} ({b.stateAbbr})
                   </Link>
                 </td>
-                <td className="font-mono-data font-semibold">{b.reportedPct.toFixed(1)}%</td>
-                <td className="font-mono-data">{b.notAvailablePct.toFixed(1)}%</td>
-                <td className="font-mono-data">{b.blankPct.toFixed(1)}%</td>
+                <td className="font-mono-data font-semibold">{percent(b.reportedPct / 100, 1)}</td>
+                <td className="font-mono-data">{percent(b.notAvailablePct / 100, 1)}</td>
+                <td className="font-mono-data">{percent(b.blankPct / 100, 1)}</td>
                 <td className="font-mono-data text-[var(--ink-muted)]">
-                  {b.notApplicablePct !== undefined ? `${b.notApplicablePct.toFixed(1)}%` : '—'}
+                  {b.notApplicablePct !== undefined ? percent(b.notApplicablePct / 100, 1) : '—'}
                 </td>
                 <td className="font-mono-data">{b.jurisdictions.toLocaleString('en-US')}</td>
               </tr>
