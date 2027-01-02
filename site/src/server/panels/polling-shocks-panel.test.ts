@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CoreStore, CountyYearRecord } from '../core-store.js';
+import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
 import type { Office } from '../offices.js';
 import { pollingShocksPanels, type OptionalTableLoader } from './polling-shocks-panel.js';
 
@@ -130,6 +131,7 @@ test('uses disjoint weather/disaster counts, drop floor >= 3, 2x2 medians, and 3
   assert.match(p.table!.rows[4]![2]!.text, /Freezing \(≤ 32 °F \/ 0 °C\)/);
   assert.match(p.table!.rows[2]![3]!.text, /2\.6 precincts\/site \(possible vote centers or shared sites\)/);
   assert.doesNotMatch(p.text, /drop counties|recorded shock/i);
+  assert.doesNotMatch(JSON.stringify(p), /"sort":null|\bNaN\b|\bundefined\b|No years/);
 });
 
 test('fails closed on stateN null, small-N 1-9 county cells, sentinels, and CoreStore-blanked Rule-3 counties', async () => {
@@ -190,4 +192,25 @@ test('falls back to store mayBePrecincts when optional flag is absent and handle
   assert.ok(fallback);
   assert.equal(fallback.table!.rows[0]![4]!.text, 'No survey answers');
   assert.match(fallback.note!, /largest percentage drop/i);
+  assert.doesNotMatch(JSON.stringify(fallback), /"sort":null|\bNaN\b|\bundefined\b|No years/);
+});
+
+test('default loader makes zero HTTP fetches when store.catalog omits shock tables', async () => {
+  let fetchCalls = 0;
+  clearDdkCacheForTest();
+  configureDdkClientForTest({
+    fetchFn: async () => {
+      fetchCalls += 1;
+      throw new Error('Unexpected network fetch');
+    },
+  });
+  try {
+    const emptyCatalogStore = makeStore([['29510', 'MO', 'St. Louis city']], {
+      catalog: { tableMap: new Map() } as unknown as CoreStore['catalog'],
+    });
+    assert.deepEqual(await pollingShocksPanels(emptyCatalogStore), []);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    clearDdkCacheForTest();
+  }
 });

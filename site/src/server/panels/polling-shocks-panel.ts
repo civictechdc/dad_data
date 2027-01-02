@@ -228,10 +228,14 @@ export async function pollingShocksPanels(
   store: CoreStore,
   loadOptional: OptionalTableLoader = loadOptionalParquetTable,
 ): Promise<DataPanel[]> {
+  const isDefaultLoader = loadOptional === loadOptionalParquetTable;
+  const hasTable = (alias: string) => !isDefaultLoader || Boolean(store.catalog?.tableMap.has(alias));
+  // Short-circuit default loader when an offline synthetic CoreStore lacks the catalog table.
+  if (!hasTable('county-polling-shock-features')) return [];
   const [shockRows, waitRows, mart6Rows] = await Promise.all([
     loadOptional('county-polling-shock-features', SHOCK_COLUMNS, { year: SHOCK_YEAR, optionalColumns: SHOCK_OPTIONAL_COLUMNS }),
-    loadOptional('polling-wait-times-mrp-county', WAIT_COLUMNS, { year: SHOCK_YEAR }),
-    loadOptional('mart-6-governance-finance-shocks', MART6_COLUMNS, { year: SHOCK_YEAR }),
+    hasTable('polling-wait-times-mrp-county') ? loadOptional('polling-wait-times-mrp-county', WAIT_COLUMNS, { year: SHOCK_YEAR }) : Promise.resolve([]),
+    hasTable('mart-6-governance-finance-shocks') ? loadOptional('mart-6-governance-finance-shocks', MART6_COLUMNS, { year: SHOCK_YEAR }) : Promise.resolve([]),
   ]);
   if (shockRows.length === 0) return [];
 
