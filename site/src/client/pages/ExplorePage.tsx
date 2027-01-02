@@ -12,7 +12,7 @@ import { ScatterPlot, StateTileMap } from '../components/Charts';
 import { SortHeader } from '../components/SortableTable';
 import { YearNotice } from '../components/PlaceSections';
 import { YearOptions } from '../components/YearOptions';
-import { countyPath, statePath, townPath } from '../../places';
+import { countyPath, STATE_ABBR_BY_NAME, statePath, townPath } from '../../places';
 import { nextSort } from '../sort';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -393,15 +393,17 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                 <label htmlFor="ex-state" className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
                   State
                 </label>
-                <input
+                <select
                   id="ex-state"
-                  type="text"
-                  maxLength={2}
-                  value={stateFilter}
-                  onChange={(e) => setParam({ state: e.target.value.toUpperCase() })}
-                  placeholder="All"
-                  className="dd-input w-full font-mono-data uppercase"
-                />
+                  value={stateFilter.toUpperCase()}
+                  onChange={(e) => setParam({ state: e.target.value })}
+                  className="dd-select w-full"
+                >
+                  <option value="">All states</option>
+                  {Object.entries(STATE_ABBR_BY_NAME).map(([name, abbr]) => (
+                    <option key={abbr} value={abbr}>{name}</option>
+                  ))}
+                </select>
               </div>
             </div>
 

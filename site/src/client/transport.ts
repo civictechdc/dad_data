@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react';
 import type { ApiResult } from '../server/api-routes';
 import { createDdkSearchClient, isLiveDdkSearchEnabled } from '../server/ddk-search-client';
 import type { SearchIndex } from '../server/search';
+import type { createExploreFiles } from '../static/explore-files';
 import { fits, savedAnswer, type SavedAnswer } from '../static/files';
 import { answerFrom, pastYearsFile, readPastYears } from '../static/past-years';
 import { trackDataPerf } from './telemetry';
@@ -45,6 +46,22 @@ async function savedPastYear(saved: SavedAnswer, fetchImpl: typeof fetch): Promi
     // An older browser can't unpack it. The tables give the same answer, only slower.
     return null;
   }
+}
+
+const exploreFiles = new WeakMap<typeof fetch, Promise<ReturnType<typeof createExploreFiles>>>();
+
+/** Reads "Chart and compare" once something is chosen there. Its code loads only then. */
+function openExplore(fetchImpl: typeof fetch) {
+  const files =
+    exploreFiles.get(fetchImpl) ??
+    import('../static/explore-files')
+      .then((m) => m.createExploreFiles(fetchImpl))
+      .catch((e) => {
+        exploreFiles.delete(fetchImpl);
+        throw e;
+      });
+  exploreFiles.set(fetchImpl, files);
+  return files;
 }
 
 let working = 0;
@@ -180,6 +197,9 @@ export function createStaticTransport(options: StaticOptions = {}) {
       if (!answer && url.search === '') throw new Error('Not found');
       const past = await savedPastYear(saved, fetchImpl);
       if (past) return past as T;
+    } else if (pathname === '/api/explore') {
+      const answer = await (await openExplore(fetchImpl)).answer(q);
+      if (answer) return answer as T;
     }
 
     const result = await workOut(url);
@@ -201,7 +221,8 @@ export async function saveDownload(address: string): Promise<void> {
   let blob: Blob;
   let name: string;
   if (url.pathname.endsWith('.csv')) {
-    const result = await workOut(url);
+    const saved = url.pathname === '/api/explore/export.csv' ? await (await openExplore(globalThis.fetch)).csv(url.searchParams) : null;
+    const result = saved ?? (await workOut(url));
     if (!('csv' in result)) throw new Error('error' in result ? result.error : 'Not found');
     blob = new Blob([result.csv], { type: 'text/csv;charset=utf-8' });
     name = result.filename;

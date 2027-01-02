@@ -954,7 +954,7 @@ export interface CountyDetailResponse extends RegistryMetrics {
   errata: KnownError[];
 }
 
-export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore.js';
+export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore-sheet.js';
 
 export interface SearchResponse {
   query: string;

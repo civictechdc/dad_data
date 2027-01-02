@@ -1,13 +1,13 @@
 // How a place compares with others like it: a county with similar counties anywhere, a town with the other offices in
 // its state. Every page, chart, ranking and download asks here, so none labels the same number differently.
 
-import { classifyVsPeers, cleanNumeric, minGapFor } from './analytics.js';
+import { classifyVsPeers, cleanNumeric, computeQuantiles, minGapFor } from './analytics.js';
 import { getMetricFromCounty, getMetricFromVcu, is50StateOrDc, MEASURE_SPECS, MIN_TOWN_BASE, peerGroupOf, type CoreStore, type CountyYearRecord } from './core-store.js';
 import { isWithinState, WITHIN_STATE_STATE_PEERS } from '../within-state.js';
 import { missingTag, showMetric } from './missing.js';
 import type { Metric } from './offices.js';
 import { isSmallWaitState, withoutRoughLabel } from './survey-estimates.js';
-import type { PeerComparison, VcuJurisdictionRow } from './types.js';
+import type { PeerComparison, QuantileSummary, VcuJurisdictionRow } from './types.js';
 
 /** Counties in the same year, in any state, in the same group by voters and by how rural they are. */
 export function similarCounties(store: CoreStore, rec: CountyYearRecord): CountyYearRecord[] {
@@ -72,20 +72,40 @@ export function mailingEveryone(store: CoreStore, year: number): ReadonlySet<str
   return new Set([...allMailByState(store, year)].flatMap(([abbr, mailed]) => (mailed === true ? [abbr] : [])));
 }
 
+/** A county's number in the group it is compared with. */
+interface PeerNumber {
+  fips: string;
+  value: number;
+  mailed: boolean | null | undefined;
+}
+
+const groupNumbersCache = new WeakMap<CoreStore, Map<string, PeerNumber[]>>();
+
 /**
- * The counties that a county is compared with on a measure. Each state's budgets count different costs as election
- * spending, so that is compared with all other counties of the same state. Few states have enough similar ones.
+ * The numbers of the counties that a county is compared with on a measure, lowest first, with its own. Each state's
+ * budgets count different costs as election spending, so that is compared with all other counties of the same state.
+ * Few states have enough similar ones. Kept, because each county of a group is compared with the same numbers.
  */
-function peersFor(
-  store: CoreStore,
-  rec: CountyYearRecord,
-  measureKey: string,
-  excludeFips?: ReadonlySet<string>,
-): CountyYearRecord[] {
-  const base = isWithinState(measureKey)
-    ? (store.countiesByYear.get(rec.year) ?? []).filter((p) => p.stateAbbr === rec.stateAbbr && p.fips !== rec.fips)
-    : similarCounties(store, rec).filter((p) => isAlike(measureKey, rec.lifAllMail, p.lifAllMail));
-  return excludeFips ? base.filter((p) => !excludeFips.has(p.fips)) : base;
+function groupNumbers(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerNumber[] {
+  const withinState = isWithinState(measureKey);
+  const group = withinState ? rec.stateAbbr : peerGroupOf(rec)?.bucketKey;
+  if (!group) return [];
+  const cache = groupNumbersCache.get(store) ?? new Map<string, PeerNumber[]>();
+  groupNumbersCache.set(store, cache);
+  const key = `${rec.year}:${measureKey}:${group}`;
+  const kept = cache.get(key);
+  if (kept) return kept;
+  const members = withinState
+    ? (store.countiesByYear.get(rec.year) ?? []).filter((p) => p.stateAbbr === group)
+    : similarGroups(store, rec.year).get(group) ?? [];
+  const numbers = members
+    .flatMap((p) => {
+      const { value } = getMetricFromCounty(p, measureKey);
+      return value === null ? [] : [{ fips: p.fips, value, mailed: p.lifAllMail }];
+    })
+    .sort((x, y) => x.value - y.value);
+  cache.set(key, numbers);
+  return numbers;
 }
 
 /** The same in words, for a page that lists many counties. */
@@ -115,10 +135,15 @@ export function compareWithSimilar(
   const metric = { ...own, value: value ?? own.value };
   const tooFew = unit === 'percent' && metric.value !== null && metric.denominator !== null && metric.denominator < MIN_TOWN_BASE;
   // Most counties show their state's average wait, so comparing counties would compare states.
-  const peers = tooFew || measureKey === 'wait_minutes' ? [] : peersFor(store, rec, measureKey, excludeFips);
+  const peers =
+    tooFew || measureKey === 'wait_minutes'
+      ? []
+      : groupNumbers(store, rec, measureKey).filter(
+          (p) => p.fips !== rec.fips && !excludeFips?.has(p.fips) && (isWithinState(measureKey) || isAlike(measureKey, rec.lifAllMail, p.mailed)),
+        );
   return classifyVsPeers(
     metric.value,
-    peers.map((p) => getMetricFromCounty(p, measureKey).value),
+    peers.map((p) => p.value),
     { minAbsoluteDiff: minGapFor(unit) },
   );
 }
@@ -140,7 +165,8 @@ export function compareWithStates(store: CoreStore, abbr: string, year: number, 
   return withoutRoughLabel(store, abbr, year, measureKey, classifyVsPeers(value, peers.map(([, m]) => m.value), { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) }));
 }
 
-const townValuesCache = new WeakMap<CoreStore, Map<string, Array<number | null>>>();
+/** What the offices of a state filed, summed up once for all of them. */
+const townSummaries = new WeakMap<CoreStore, Map<string, QuantileSummary | null>>();
 
 /** One comparison for every page that shows a city or town: the other offices in its state that year. */
 export function compareWithState(
@@ -149,13 +175,12 @@ export function compareWithState(
   measureKey: string,
   value = getMetricFromVcu(town, measureKey).value,
 ): PeerComparison {
-  const cache = townValuesCache.get(store) ?? new Map<string, Array<number | null>>();
-  townValuesCache.set(store, cache);
+  const cache = townSummaries.get(store) ?? new Map<string, QuantileSummary | null>();
+  townSummaries.set(store, cache);
   const place = `${town.year}:${town.stateAbbr}`;
-  const values =
-    cache.get(`${place}:${measureKey}`) ?? (store.vcuByStateYear.get(place) ?? []).map((o) => getMetricFromVcu(o, measureKey).value);
-  cache.set(`${place}:${measureKey}`, values);
-  return classifyVsPeers(value, values, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
+  const key = `${place}:${measureKey}`;
+  if (!cache.has(key)) cache.set(key, computeQuantiles((store.vcuByStateYear.get(place) ?? []).map((o) => getMetricFromVcu(o, measureKey).value)));
+  return classifyVsPeers(value, cache.get(key)!, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
 }
 
 /** The parts of a compared number that a page, the charts and a download share. */
