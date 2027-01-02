@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 from collections import defaultdict
-import math
 from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from ._k11_strata_margins import (
+    _check_county_t0_total_margin_slack,
+    _check_grouped_base_counts,
+    _check_overall_dim_margin_slack,
+    _finite_float,
+    _is_present_value,
+    _needs_margin_slack,
+    check_flagged_suppression_margins,
+)
 from .k11_birdie_gate import (
     DEFAULT_K11_THRESHOLD,
     RETURNED_DENOM_UNION_METRICS,
@@ -94,6 +102,7 @@ __all__ = [
     "RETURNED_DENOM_UNION_METRICS",
     "SHARED_REJECTION_BREAKDOWN_METRICS",
     "check_birdie_sibling_nc_race",
+    "check_flagged_suppression_margins",
     "check_grouped_disclosure",
 ]
 
@@ -107,40 +116,6 @@ def _columns(names: list[str]) -> tuple[list[str], list[str], list[str], list[st
     return present(_GROUPS), present(_FLAGS), present(_KEYS), present(_BASES)
 
 
-def _finite_float(val: Any) -> float | None:
-    if val is None or isinstance(val, bool):
-        return None
-    if isinstance(val, (int, float)):
-        f = float(val)
-        return f if math.isfinite(f) else None
-    try:
-        f = float(val)
-    except (TypeError, ValueError):
-        return None
-    return f if math.isfinite(f) else None
-
-
-def _is_present_value(val: Any) -> bool:
-    if val is None:
-        return False
-    if isinstance(val, float) and math.isnan(val):
-        return False
-    return True
-
-
-def _needs_margin_slack(residual: float, n_hidden: int, k_min: int) -> bool:
-    if residual <= 1e-9:
-        return False
-    if residual < float(k_min) - 1e-9:
-        return True
-    if n_hidden >= 2 and (residual - float(n_hidden - 1)) <= float(k_min) + 1e-9:
-        return True
-    return False
-
-
-_TOTAL_LABELS = frozenset({"all", "total", "overall"})
-
-
 def _has_unrecognized_numeric_col(schema: pa.Schema, known: set[str]) -> bool:
     for field in schema:
         if field.name.casefold() in known:
@@ -151,159 +126,8 @@ def _has_unrecognized_numeric_col(schema: pa.Schema, known: set[str]) -> bool:
     return False
 
 
-def _row_labels(data: dict[str, list[Any]], labels: list[str], i: int) -> tuple[str, ...]:
-    return tuple(str(data[name][i] or "").strip().casefold() for name in labels)
-
-
-def _is_rollover(lbls: tuple[str, ...]) -> bool:
-    return bool(lbls) and all(lbl == "all_suppressed" for lbl in lbls)
-
-
-def _margin_violation(rem: float, n_sup: int, pub_sum: float, k_min: int) -> bool:
-    return (
-        rem < -1e-9
-        or (n_sup == 1 and rem >= -1e-9)
-        or (n_sup == 0 and rem > 1e-9)
-        or (abs(rem) <= 1e-9 and n_sup >= 1 and pub_sum > 0.0)
-        or (n_sup >= 2 and _needs_margin_slack(rem, n_sup, k_min))
-    )
-
-
-def _check_grouped_base_counts(
-    table: pa.Table,
-    *,
-    labels: list[str],
-    flags: list[str],
-    keys: list[str],
-    bases: list[str],
-    k_min: int,
-) -> tuple[bool, str, dict[str, int]]:
-    """Enforce direct k>=k_min, suppressed-null, and non-null total checks on grouped bases."""
-    if not bases or not flags or table.num_rows == 0:
-        return True, "", {}
-    dim_col = next((k for k in keys if k.casefold() == "stratification_dim"), None)
-    needed = list(dict.fromkeys([*flags, *bases, *labels, *([dim_col] if dim_col else [])]))
-    data = table.select(needed).to_pydict()
-    sup_non_null = small_cnt = null_overall = neg_cnt = 0
-    for i in range(table.num_rows):
-        sup = any(bool(data[fc][i]) for fc in flags)
-        is_total_row = (
-            dim_col is not None and str(data[dim_col][i] or "").strip().casefold() == "overall"
-        ) or any(lbl in _TOTAL_LABELS for lbl in _row_labels(data, labels, i))
-        for bcol in bases:
-            raw_val = data[bcol][i]
-            if sup:
-                if _is_present_value(raw_val):
-                    sup_non_null += 1
-                continue
-            val = _finite_float(raw_val)
-            if raw_val is None or val is None:
-                if is_total_row:
-                    null_overall += 1
-            elif val < -1e-9:
-                neg_cnt += 1
-            elif 0.0 < val < float(k_min) - 1e-9:
-                small_cnt += 1
-    if sup_non_null:
-        return False, "suppressed_non_null_base_count", {"suppressed_non_null_cells": sup_non_null}
-    if null_overall:
-        return False, "k11_unverifiable_strata", {"null_overall_base_rows": null_overall}
-    if neg_cnt:
-        return False, "k11_unverifiable_strata", {"negative_base_rows": neg_cnt}
-    if small_cnt:
-        return False, "grouped_small_count_below_k11", {"small_count_rows": small_cnt}
-    return True, "", {}
-
-
-def _check_overall_dim_margin_slack(
-    table: pa.Table,
-    *,
-    keys: list[str],
-    flags: list[str],
-    bases: list[str],
-    k_min: int,
-    labels: list[str] | None = None,
-) -> tuple[bool, str, dict[str, int]]:
-    """Block exact-pin / small-residual subtraction against ``overall`` or ``ALL``/``total``."""
-    if not bases or not flags or table.num_rows == 0:
-        return True, "", {}
-    base_col = bases[0]
-    eff_labels = list(labels) if labels is not None else _columns(table.column_names)[0]
-    dim_col = next((k for k in keys if k.casefold() == "stratification_dim"), None)
-    if dim_col is not None:
-        margin_keys = [k for k in keys if k != dim_col]
-        cols = list(dict.fromkeys([*margin_keys, dim_col, base_col, *flags, *eff_labels]))
-        data = table.select(cols).to_pydict()
-        overall_vals: dict[tuple[Any, ...], float] = {}
-        dim_slices: dict[tuple[tuple[Any, ...], str], list[tuple[bool, float | None, bool]]] = (
-            defaultdict(list)
-        )
-        for i in range(table.num_rows):
-            mk = tuple(data[k][i] for k in margin_keys)
-            dim = str(data[dim_col][i] or "").strip().casefold()
-            sup = any(bool(data[fc][i]) for fc in flags)
-            val = _finite_float(data[base_col][i])
-            if dim == "overall":
-                if not sup and val is not None:
-                    if mk in overall_vals and abs(overall_vals[mk] - val) > 1e-9:
-                        return False, "k11_unverifiable_strata", {}
-                    overall_vals[mk] = val
-            elif dim:
-                is_ro = _is_rollover(_row_labels(data, eff_labels, i))
-                dim_slices[(mk, dim)].append((sup, val, is_ro))
-        unsafe = 0
-        for (mk, _), rows in dim_slices.items():
-            if mk not in overall_vals:
-                continue
-            # Exempt sole/pure ALL_SUPPRESSED whole-stratum rollover (no visible or real rows).
-            if rows and all(sup and is_ro for sup, _, is_ro in rows):
-                continue
-            ov_val = overall_vals[mk]
-            n_sup = sum(sup for sup, _, _ in rows)
-            pub_sum = sum(v for sup, v, _ in rows if not sup and v is not None)
-            if _margin_violation(ov_val - pub_sum, n_sup, pub_sum, k_min):
-                unsafe += 1
-        if unsafe:
-            return False, "exact_pin_margin_slack_disclosure", {"unsafe_margin_slices": unsafe}
-        return True, "", {}
-
-    if not eff_labels:
-        return True, "", {}
-    cols = list(dict.fromkeys([*keys, base_col, *flags, *eff_labels]))
-    data = table.select(cols).to_pydict()
-    strata: dict[tuple[Any, ...], list[int]] = defaultdict(list)
-    for i in range(table.num_rows):
-        strata[tuple(data[k][i] for k in keys)].append(i)
-    unsafe = 0
-    for idxs in strata.values():
-        ov_val: float | None = None
-        detail_rows: list[tuple[bool, float | None, bool]] = []
-        for i in idxs:
-            lbls = _row_labels(data, eff_labels, i)
-            sup = any(bool(data[fc][i]) for fc in flags)
-            val = _finite_float(data[base_col][i])
-            if any(lbl in _TOTAL_LABELS for lbl in lbls):
-                if not sup and val is not None:
-                    if ov_val is not None and abs(ov_val - val) > 1e-9:
-                        return False, "k11_unverifiable_strata", {}
-                    ov_val = val
-            else:
-                detail_rows.append((sup, val, _is_rollover(lbls)))
-        if ov_val is None or not detail_rows:
-            continue
-        if all(sup and is_ro for sup, _, is_ro in detail_rows):
-            continue
-        n_sup = sum(sup for sup, _, _ in detail_rows)
-        pub_sum = sum(v for sup, v, _ in detail_rows if not sup and v is not None)
-        if _margin_violation(ov_val - pub_sum, n_sup, pub_sum, k_min):
-            unsafe += 1
-    if unsafe:
-        return False, "exact_pin_margin_slack_disclosure", {"unsafe_margin_slices": unsafe}
-    return True, "", {}
-
-
 def _sparse_rows(table: pa.Table, *, before_export: bool) -> tuple[set[int], int]:
-    """Find strata without two distinct nonempty groups, across all row groups."""
+    """Find strata without two distinct nonempty groups, across all row groups and bases."""
     labels, flags, keys, bases = _columns(table.column_names)
     if not labels or not keys or (not before_export and not flags):
         raise ValueError("Missing group, stratum or suppression column")
@@ -312,33 +136,40 @@ def _sparse_rows(table: pa.Table, *, before_export: bool) -> tuple[set[int], int
     for i in range(table.num_rows):
         strata[tuple(data[name][i] for name in keys)].append(i)
 
+    base_cols: tuple[str | None, ...] = tuple(bases) if bases else (None,)
     unsafe: set[int] = set()
     failures = 0
     for indices in strata.values():
-        groups = set()
-        hidden_groups = set()
-        has_hidden = False
-        for i in indices:
-            group = tuple(str(data[name][i] or "").strip().casefold() for name in labels)
-            # A whole-stratum rollover discloses no group identity.
-            if all(label == "all_suppressed" for label in group):
-                continue
-            suppressed = any(data[name][i] for name in flags)
-            has_hidden |= suppressed
-            if not all(group) or any(
-                label in {"all", "total", "all_suppressed"} for label in group
-            ):
-                continue
-            # A hidden denominator is unknown. A published zero is not a companion.
-            if bases:
-                base = data[bases[0]][i]
-                if base in (0, "0") or (base is None and not suppressed):
+        stratum_failed = False
+        for base_col in base_cols:
+            groups = set()
+            hidden_groups = set()
+            has_hidden = False
+            for i in indices:
+                group = tuple(str(data[name][i] or "").strip().casefold() for name in labels)
+                # Whole-stratum rollovers and total/ALL rows disclose no individual group identity;
+                # cross-transition total margins are checked separately against county_t0_total.
+                if all(label in {"all", "total", "all_suppressed"} for label in group):
                     continue
-            groups.add(group)
-            if suppressed:
-                hidden_groups.add(group)
-        # A reader can subtract visible groups from a published total.
-        if (has_hidden and len(hidden_groups) < 2) or (before_export and len(groups) < 2):
+                suppressed = any(data[name][i] for name in flags)
+                has_hidden |= suppressed
+                if not all(group) or any(
+                    label in {"all", "total", "all_suppressed"} for label in group
+                ):
+                    continue
+                # A hidden denominator is unknown. A published zero is not a companion.
+                if base_col is not None:
+                    base = data[base_col][i]
+                    if base in (0, "0") or (base is None and not suppressed):
+                        continue
+                groups.add(group)
+                if suppressed:
+                    hidden_groups.add(group)
+            # A reader can subtract visible groups from a published total.
+            if (has_hidden and len(hidden_groups) < 2) or (before_export and len(groups) < 2):
+                stratum_failed = True
+                break
+        if stratum_failed:
             unsafe.update(indices)
             failures += 1
     return unsafe, failures
@@ -836,7 +667,7 @@ def check_grouped_disclosure(
         )
     extra_cols = [
         by_name[c]
-        for c in (*_NUMERATORS, *_PROTECTED_DISPARITY_COLS, "suppression_reason")
+        for c in (*_NUMERATORS, *_PROTECTED_DISPARITY_COLS, "suppression_reason", "county_t0_total")
         if c in by_name
     ]
     cols_to_read = list(dict.fromkeys([*labels, *flags, *keys, *bases, *extra_cols]))
@@ -862,4 +693,9 @@ def check_grouped_disclosure(
     )
     if not ok_margin:
         return False, m_reason, m_detail
+    ok_t0, t0_reason, t0_detail = _check_county_t0_total_margin_slack(
+        table, keys=keys, flags=flags, bases=bases, k_min=k_min
+    )
+    if not ok_t0:
+        return False, t0_reason, t0_detail
     return True, "", {}

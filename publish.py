@@ -403,6 +403,8 @@ class PublishInputs:
     prior_release_id: str | None = None  # the live release this rehearsal was built on
     tombstones_path: Path | None = None  # defaults to TOMBSTONES_PATH when omitted
     verify_tombstones: Callable[[Sequence[PrivacyTombstone]], list[str]] | None = None
+    external_companions: Mapping[str, Path] | None = None
+    require_fl_evid_hourly_companion: bool | None = None
 
 
 _UNFINISHED = (
@@ -592,7 +594,22 @@ def publish_copies(
     if found := inputs.check_rows(folder):
         sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
     retire_tables(descriptor, settings["retired"])
-    check_mail_disparities(descriptor["tables"], new, storage.get_bytes)
+    require_hourly = (
+        inputs.require_fl_evid_hourly_companion
+        if inputs.require_fl_evid_hourly_companion is not None
+        else (
+            not isinstance(storage, LocalFilesystemStorageAdapter)
+            or isinstance(storage, Rehearsal)
+            or (inputs.root / "sources" / "silver_fl_evid_hourly_checkins.json").is_file()
+        )
+    )
+    check_mail_disparities(
+        descriptor["tables"],
+        new,
+        storage.get_bytes,
+        external_companions=inputs.external_companions,
+        require_fl_evid_hourly_companion=require_hourly,
+    )
     tombstones = load_tombstones(inputs.tombstones_path or TOMBSTONES_PATH)
     if found := check_no_tombstoned_members(descriptor["tables"], tombstones):
         sys.exit(
@@ -677,7 +694,12 @@ def _read_pointer_with_etag(storage: ObjectStoragePort) -> tuple[bytes, str]:
 
 
 def restore(
-    storage: ObjectStoragePort, release_id: str, *, tombstones_path: Path | None = None
+    storage: ObjectStoragePort,
+    release_id: str,
+    *,
+    tombstones_path: Path | None = None,
+    external_companions: Mapping[str, Path] | None = None,
+    require_fl_evid_hourly_companion: bool | None = None,
 ) -> None:
     """Make an earlier release live again, after checking that all its files are still online."""
     pointer = storage.get_bytes(saved_pointer(release_id))
@@ -689,7 +711,21 @@ def restore(
         fetch, destination, staged_pointer_bytes=pointer, **checks
     )
     tables = _tables_with_contracts(prior["manifest"]["logical_tables"], prior["catalog"])
-    check_mail_disparities(tables, {}, storage.get_bytes)
+    require_hourly = (
+        require_fl_evid_hourly_companion
+        if require_fl_evid_hourly_companion is not None
+        else not isinstance(storage, LocalFilesystemStorageAdapter)
+    )
+    if external_companions is not None or require_hourly:
+        check_mail_disparities(
+            tables,
+            {},
+            storage.get_bytes,
+            external_companions=external_companions,
+            require_fl_evid_hourly_companion=require_hourly,
+        )
+    else:
+        check_mail_disparities(tables, {}, storage.get_bytes)
     tombstones = load_tombstones(tombstones_path or TOMBSTONES_PATH)
     if found := check_no_tombstoned_members(prior["manifest"]["logical_tables"], tombstones):
         sys.exit(
@@ -761,7 +797,17 @@ def rehearse(
     )
     before = publish(storage, folder, output, carried, inputs=inputs)
     new = storage.get_bytes(POINTER)
-    restore(storage, before, tombstones_path=inputs.tombstones_path)
+    restore(
+        storage,
+        before,
+        tombstones_path=inputs.tombstones_path,
+        external_companions=inputs.external_companions,
+        require_fl_evid_hourly_companion=(
+            inputs.require_fl_evid_hourly_companion
+            if inputs.require_fl_evid_hourly_companion is not None
+            else True
+        ),
+    )
     storage._resolve(POINTER).write_bytes(new)
     note = {
         "release_id": json.loads(new)["release_id"],

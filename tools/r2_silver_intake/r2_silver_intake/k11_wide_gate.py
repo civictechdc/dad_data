@@ -70,6 +70,7 @@ class HourlyState:
     demo_published: dict[tuple[Any, ...], dict[str, float]]
     demo_suppressed: set[tuple[Any, ...]]
     demo_suppressed_cols: set[tuple[tuple[Any, ...], str]]
+    small_after7_complement: set[tuple[Any, ...]]
 
 
 def wide_k11_columns(schema_names: Sequence[str]) -> tuple[str, ...]:
@@ -129,6 +130,22 @@ def _residual_leaks(residual: float, n_hidden: int, k_min: int, vis_sum: float) 
     return (residual - float(n_hidden - 1)) <= float(k_min) + 1e-9
 
 
+def _county_year_leaks(rem_cy: float, n_rem_sup: int, vis_cy: float, k_min: int) -> bool:
+    return (
+        rem_cy < -1e-9
+        or (abs(rem_cy) <= 1e-9 and n_rem_sup >= 1 and vis_cy > 0.0)
+        or (
+            rem_cy > 1e-9
+            and (
+                rem_cy < float(k_min) - 1e-9
+                or n_rem_sup == 0
+                or n_rem_sup == 1
+                or (n_rem_sup >= 2 and (rem_cy - float(n_rem_sup - 1)) <= float(k_min) + 1e-9)
+            )
+        )
+    )
+
+
 def _no_bucket_residual_leaks(residual: float, n_hid: int, k_min: int, vis_sum: float) -> bool:
     if n_hid > 0:
         return _residual_leaks(residual, n_hid, k_min, vis_sum)
@@ -168,6 +185,7 @@ def _load_hourly_state(hourly_pf: pq.ParquetFile, k_min: int) -> tuple[HourlySta
     demo_published: dict[tuple[Any, ...], dict[str, float]] = {}
     demo_suppressed: set[tuple[Any, ...]] = set()
     demo_suppressed_cols: set[tuple[tuple[Any, ...], str]] = set()
+    small_after7_complement: set[tuple[Any, ...]] = set()
     seen_keys: set[tuple[Any, ...]] = set()
     for rg in range(hourly_pf.num_row_groups):
         data = hourly_pf.read_row_group(rg, columns=cols).to_pydict()
@@ -218,6 +236,11 @@ def _load_hourly_state(hourly_pf: pq.ParquetFile, k_min: int) -> tuple[HourlySta
                 return None, "invalid_hourly_after7pm"
             if _is_small(h_aft, k_min):
                 return None, "unsuppressed_hourly_small_after7pm"
+            if h_aft is not None:
+                if h_aft > h_tot + 1e-9:
+                    return None, "invalid_hourly_after7pm_exceeds_total"
+                if _is_small(h_tot - h_aft, k_min):
+                    small_after7_complement.add(key)
             h_bkt: int | None = None
             if bkt_c is not None and data[bkt_c][i] is not None:
                 ok_b, bkt_num = _parse_count(data[bkt_c][i])
@@ -255,6 +278,7 @@ def _load_hourly_state(hourly_pf: pq.ParquetFile, k_min: int) -> tuple[HourlySta
             demo_published=demo_published,
             demo_suppressed=demo_suppressed,
             demo_suppressed_cols=demo_suppressed_cols,
+            small_after7_complement=small_after7_complement,
         ),
         "",
     )
@@ -338,24 +362,22 @@ def _check_hourly_closure(
         sum_5m_sup = sum(float(groups[k][1]) for k in unmasked_keys)
         n_rem_sup = len(sup_in_cy) - len(unmasked_keys)
         vis_cy = sum_hr + sum_5m_sup
-        rem_cy = h_cy - vis_cy
-        if (
-            rem_cy < -1e-9
-            or (abs(rem_cy) <= 1e-9 and n_rem_sup >= 1 and vis_cy > 0.0)
-            or (
-                rem_cy > 1e-9
-                and (
-                    rem_cy < float(k_min) - 1e-9
-                    or (n_rem_sup == 0 and rem_cy > 1e-9)
-                    or (n_rem_sup == 1 and vis_cy > 0.0)
-                    or (n_rem_sup >= 2 and (rem_cy - float(n_rem_sup - 1)) <= float(k_min) + 1e-9)
-                )
-            )
-        ):
+        if _county_year_leaks(h_cy - vis_cy, n_rem_sup, vis_cy, k_min):
             cy_leaks += 1
 
-    if tot_leaks or aft_leaks or sup_unmask or cy_leaks or demo_leaks or demo_sup_unmask:
+    aft_comp_leaks = len(state.small_after7_complement)
+    if (
+        tot_leaks
+        or aft_leaks
+        or sup_unmask
+        or cy_leaks
+        or demo_leaks
+        or demo_sup_unmask
+        or aft_comp_leaks
+    ):
         parts = [f"total_hour_leaks={tot_leaks}", f"after7pm_hour_leaks={aft_leaks}"]
+        if aft_comp_leaks:
+            parts.append(f"hourly_after7pm_complement_leaks={aft_comp_leaks}")
         if sup_unmask:
             parts.append(f"suppressed_hour_unmasking={sup_unmask}")
         if cy_leaks:
@@ -385,6 +407,16 @@ def check_wide_k11_disclosure(
     demo_fc = next((by_name[c] for c in _DEMO_FLAGS if c in by_name), None)
     k_sup_c, tot_c = by_name.get("k_suppressed"), _resolve_total_column(by_name)
     aft_c, aft_fc = by_name.get("after_7pm_checkins"), by_name.get("after_7pm_flag")
+    cy_c = by_name.get("sqlite_county_year_total") if hourly_pf is None else None
+    cy_key_cols: list[str] = []
+    if cy_c is not None:
+        if tot_c is None or not all(k in by_name for k in ("county_fips_2022", "election_year")):
+            return (
+                False,
+                "wide_k11_unverifiable_county_year_total",
+                "detail=missing_county_year_column",
+            )
+        cy_key_cols = [by_name["county_fips_2022"], by_name["election_year"]]
     for fc in (demo_fc, k_sup_c):
         if fc is not None and not pa.types.is_boolean(schema.field(fc).type):
             return False, "wide_k11_invalid_flag_type", f"column={fc}"
@@ -397,7 +429,8 @@ def check_wide_k11_disclosure(
                 *k11_cols,
                 *paired_cols,
                 *j_cols,
-                *(c for c in (demo_fc, k_sup_c, tot_c, aft_c, aft_fc) if c),
+                *cy_key_cols,
+                *(c for c in (demo_fc, k_sup_c, tot_c, aft_c, aft_fc, cy_c) if c),
             ]
         )
     )
@@ -406,6 +439,8 @@ def check_wide_k11_disclosure(
     counts: dict[str, int] = {k: 0 for k, _ in _ORDERED_CHECKS}
     groups: dict[tuple[Any, ...], list[float | int]] = {}
     demo_groups: dict[tuple[Any, ...], dict[str, list[float | int]]] = {}
+    standalone_cy_totals: dict[tuple[Any, Any], float] = {}
+    standalone_cy_acc: dict[tuple[Any, Any], list[float | int]] = {}
     shared_demo_pairs: tuple[tuple[str, str], ...] = ()
     if hourly_pf is not None:
         h_k11_cf = {c.casefold() for c in wide_k11_columns(hourly_pf.schema_arrow.names)}
@@ -489,12 +524,38 @@ def check_wide_k11_disclosure(
                             d_acc[2] = int(d_acc[2]) + 1
                         else:
                             d_acc[1] = int(d_acc[1]) + 1
+            elif cy_c is not None:
+                cy_key = (data[cy_key_cols[0]][i], data[cy_key_cols[1]][i])
+                if data[cy_c][i] is not None:
+                    ok_cy, cy_num = _parse_count(data[cy_c][i])
+                    if not ok_cy or cy_num is None:
+                        return (
+                            False,
+                            "wide_k11_unverifiable_county_year_total",
+                            "detail=invalid_county_year_total",
+                        )
+                    if (
+                        cy_key in standalone_cy_totals
+                        and abs(standalone_cy_totals[cy_key] - cy_num) > 1e-9
+                    ):
+                        return (
+                            False,
+                            "wide_k11_unverifiable_county_year_total",
+                            "detail=conflicting_county_year_total",
+                        )
+                    standalone_cy_totals[cy_key] = cy_num
+                cy_acc = standalone_cy_acc.setdefault(cy_key, [0.0, 0])
+                is_sup_row = bool(k_sup_c and data[k_sup_c][i]) or tot is None
+                if is_sup_row:
+                    cy_acc[1] = int(cy_acc[1]) + 1
+                elif tot is not None:
+                    cy_acc[0] = float(cy_acc[0]) + tot
 
     hits = [(k, r) for k, r in _ORDERED_CHECKS if counts[k]]
     if hits:
         return False, hits[0][1], " ".join(f"{k}={counts[k]}" for k, _ in hits)
-    return (
-        _check_hourly_closure(
+    if hourly_pf is not None:
+        return _check_hourly_closure(
             hourly_pf,
             groups,
             demo_groups,
@@ -502,6 +563,16 @@ def check_wide_k11_disclosure(
             has_after7=has_after7,
             k_min=k_min,
         )
-        if hourly_pf is not None
-        else (True, "", "")
-    )
+    if standalone_cy_totals:
+        cy_leaks = 0
+        for cy_key, h_cy in standalone_cy_totals.items():
+            vis_cy, n_sup = standalone_cy_acc.get(cy_key, [0.0, 0])
+            if _county_year_leaks(h_cy - float(vis_cy), int(n_sup), float(vis_cy), k_min):
+                cy_leaks += 1
+        if cy_leaks:
+            return (
+                False,
+                "wide_k11_hourly_subtraction_leak",
+                f"county_year_leaks={cy_leaks}",
+            )
+    return True, "", ""

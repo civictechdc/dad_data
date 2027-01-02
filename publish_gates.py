@@ -18,6 +18,7 @@ import pyarrow.parquet as pq
 from answers_io import file_sha256
 from tools.r2_silver_intake.r2_silver_intake.k11_strata import (
     check_birdie_sibling_nc_race,
+    check_flagged_suppression_margins,
     check_grouped_disclosure,
 )
 from tools.r2_silver_intake.r2_silver_intake.k11_wide_gate import (
@@ -118,6 +119,16 @@ WIDE_K11_GATED_TABLES: tuple[str, ...] = (
 )
 _FL_HOURLY_NAMES = frozenset({"silver_fl_evid_hourly_checkins", "silver-fl-evid-hourly-checkins"})
 _HOURLY_COMPANION_ENV = "DAD_SILVER_FL_EVID_HOURLY_PATH"
+_SUPPRESSION_FLAG_COLS: frozenset[str] = frozenset(
+    {
+        "k_suppressed",
+        "is_suppressed",
+        "is_k11_suppressed",
+        "suppression_flag",
+        "demographic_suppressed",
+        "demographic_suppressed_flag",
+    }
+)
 
 
 def _contract_schema_names(table: dict) -> list[str]:
@@ -194,6 +205,7 @@ def _check_wide_k11_tables(
     read: Callable[[str], bytes],
     *,
     external_companions: Mapping[str, Path] | None = None,
+    require_fl_evid_hourly_companion: bool = False,
 ) -> None:
     hourly_raw = wide_bytes.get("silver_fl_evid_hourly_checkins")
     if hourly_raw is None and "fl_2012_2016_evid_5min_checkins" in wide_bytes:
@@ -202,6 +214,16 @@ def _check_wide_k11_tables(
         )
     if hourly_raw is None and "fl_2012_2016_evid_5min_checkins" in wide_bytes:
         hourly_raw = _read_external_companion("silver_fl_evid_hourly_checkins", external_companions)
+    if (
+        hourly_raw is None
+        and "fl_2012_2016_evid_5min_checkins" in wide_bytes
+        and require_fl_evid_hourly_companion
+    ):
+        raise SystemExit(
+            "fl_2012_2016_evid_5min_checkins requires silver_fl_evid_hourly_checkins "
+            "for cross-table k>=11 hourly closure (include it in the catalog, pass "
+            f"external_companions, or set {_HOURLY_COMPANION_ENV})."
+        )
     for name, raw in wide_bytes.items():
         use_hourly = name == "fl_2012_2016_evid_5min_checkins" and hourly_raw is not None
         with pq.ParquetFile(pa.BufferReader(raw)) as pf:
@@ -226,6 +248,7 @@ def check_mail_disparities(
     read: Callable[[str], bytes],
     *,
     external_companions: Mapping[str, Path] | None = None,
+    require_fl_evid_hourly_companion: bool = False,
 ) -> None:
     """Verify explicit, wide, and schema-discovered k>=11 tables pass privacy gates before upload."""
     gated = {k: (n, req) for n, req in K11_GATED_TABLES for k in (n, n.replace("_", "-"))}
@@ -252,11 +275,15 @@ def check_mail_disparities(
             continue
 
         wide_name = wide_gated.get(obj) or wide_gated.get(tname)
-        contract_is_wide = has_wide_k11_columns(_contract_schema_names(table))
+        contract_cols = _contract_schema_names(table)
+        contract_is_wide = has_wide_k11_columns(contract_cols)
+        contract_flags = {
+            c.casefold() for c in contract_cols if c.casefold() in _SUPPRESSION_FLAG_COLS
+        }
         suffix_is_k11 = any(
             isinstance(n, str) and n.casefold().endswith(("_k11", "-k11")) for n in (obj, tname)
         )
-        if wide_name is None and not contract_is_wide and not suffix_is_k11:
+        if wide_name is None and not contract_is_wide and not suffix_is_k11 and not contract_flags:
             continue
         name = wide_name or str(obj or tname).replace("-", "_")
         data = _load_single_member(table, name, replacements, read)
@@ -267,10 +294,34 @@ def check_mail_disparities(
                 or has_wide_k11_columns(pf.schema_arrow.names)
             ):
                 wide_bytes[name] = data
-            else:
+            elif suffix_is_k11:
                 ok, reason, detail = check_grouped_disclosure(
                     pf, require_disparities=False, require_grouped=True
                 )
+                if not ok:
+                    raise SystemExit(
+                        f"{name} failed {reason} {detail}. Rebuild {name} with "
+                        "all k>=11 privacy gates satisfied before publishing."
+                    )
+            else:
+                present_flags = {
+                    c.casefold()
+                    for c in pf.schema_arrow.names
+                    if c.casefold() in _SUPPRESSION_FLAG_COLS
+                }
+                if not contract_flags.issubset(present_flags):
+                    raise SystemExit(
+                        f"{name} failed k11_unverifiable_strata "
+                        f"missing_flags={sorted(contract_flags - present_flags)}. Rebuild {name} "
+                        "with all k>=11 privacy gates satisfied before publishing."
+                    )
+                ok, reason, detail = check_grouped_disclosure(
+                    pf, require_disparities=False, require_grouped=False
+                )
+                if ok:
+                    ok, reason, detail = check_flagged_suppression_margins(
+                        pf, flag_cols=tuple(sorted(present_flags))
+                    )
                 if not ok:
                     raise SystemExit(
                         f"{name} failed {reason} {detail}. Rebuild {name} with "
@@ -284,6 +335,7 @@ def check_mail_disparities(
             replacements,
             read,
             external_companions=external_companions,
+            require_fl_evid_hourly_companion=require_fl_evid_hourly_companion,
         )
 
     funnel_names = frozenset({"mail_lifecycle_funnel_7state", "mail-lifecycle-funnel-7state"})
