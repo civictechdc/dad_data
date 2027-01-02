@@ -360,6 +360,15 @@ test('Explore JSON & CSV, Wait Times, Method, and Search endpoints return valid 
   const method = await getJson('/api/method');
   assert.equal(method.status, 200);
   assert.equal(method.body.datasetCount, method.body.datasets.length);
+  // The long lists have addresses of their own, so that these two pages open quickly.
+  const { errata } = (await getJson('/api/method/errata')).body;
+  assert.deepEqual(method.body.errataCount, { all: errata.length, judged: errata.filter((e: any) => e.basis === 'judgment').length });
+  assert.deepEqual(method.body.errata, errata.slice(0, 10).map(({ offices: _, ...e }: any) => e));
+  const { mailEssay } = (await getJson('/api/topics/mail-voting')).body;
+  const { counties } = (await getJson('/api/topics/mail-voting/counties')).body;
+  assert.equal(mailEssay.counties.length, 0);
+  assert.ok(counties.length > 3000 && counties.every((c: any) => c.zipCodes), 'every county, with its ZIP codes');
+  assert.equal(mailEssay.cells.reduce((sum: number, c: any) => sum + c.countyCount, 0), counties.filter((c: any) => c.deadlineRule).length);
 
   const search = await getJson('/api/search?q=DRE');
   assert.equal(search.status, 200);

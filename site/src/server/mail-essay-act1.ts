@@ -87,6 +87,8 @@ export interface CureGroup extends CureComparison {
 
 export interface Act1MailEssayInput {
   readonly counties: readonly CountyMailExposureRow[];
+  /** The comparisons of all counties, where the counties themselves come later. */
+  readonly cells?: readonly DeadlineDistanceCell[];
   readonly ncRaceRows: readonly NcMailRaceInputRow[];
   readonly ncElectionYear?: number | null;
   readonly upstreamSuppressedGroupCount?: number;
@@ -330,6 +332,9 @@ function cureAnswer(groups: readonly CureGroup[]): string | null {
 }
 
 /** Builds the complete Act 1 (Mail Voting) view model from county exposure and NC race rows. */
+/** All counties with their ZIP codes are most of the page's download, so they are only sent to readers who open them. */
+export const withoutCounties = (input: Act1MailEssayInput): Act1MailEssayInput => ({ ...input, counties: [], cells: buildAct1MailEssay(input).cells });
+
 export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayModel {
   const national = input.nationalNoCureSummary ?? null;
 
@@ -350,7 +355,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     })
     .sort((a, b) => a.countyName.localeCompare(b.countyName) || a.stateAbbr.localeCompare(b.stateAbbr) || a.countyFips.localeCompare(b.countyFips));
 
-  const cells = buildDeadlineCells(counties);
+  const cells = input.cells ?? buildDeadlineCells(counties);
 
   const suppression = applyK11CureSuppression(input.ncRaceRows, K_SUPPRESSION_THRESHOLD);
   const cureRows = compareCures(suppression.rows);

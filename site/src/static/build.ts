@@ -118,6 +118,8 @@ async function saveAnswers(): Promise<Page[]> {
   const home = await save<HomeSummaryResponse>('/api/ddk/summary');
   await save('/api/findings');
   await save('/api/method');
+  await save('/api/method/errata');
+  await save('/api/topics/mail-voting/counties');
   await save('/api/post-release-reviews.json');
   const postReleaseCsv = await handleApi('/api/post-release-reviews.csv', new URLSearchParams());
   if (postReleaseCsv && 'csv' in postReleaseCsv) {

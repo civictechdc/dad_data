@@ -24,6 +24,7 @@ export {
   lateByDistance,
   pairedBallotRate,
   lookupZipMailExposure,
+  withoutCounties,
   LOST_VOTES_UNDERSTATEMENT_NOTE,
   SELF_REPORTED_RACE_FOOTER,
   WITNESS_NOTARY_CAVEAT,

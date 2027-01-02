@@ -9,5 +9,8 @@ export const HIGH_REPORTING_THRESHOLD = 0.9;
  */
 export const SURVEY_ITEM_YEAR = 2024;
 
+/** How many known errors "How we know" opens with. The full list is long, so it has an answer of its own. */
+export const FIRST_ERRATA = 10;
+
 /** The Congress whose lines the ZIP code and county district lists use (browser-safe constant). */
 export const MATCHED_CONGRESS = 120;

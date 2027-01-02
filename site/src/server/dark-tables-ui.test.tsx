@@ -666,6 +666,12 @@ test('MethodPage links transparency scorecards when present in data.datasets', (
   const html = renderAt(<MethodPage initialData={payload} />, '/how-we-know', '/how-we-know');
   assert.match(html, /\/data\/transparency-scorecard-state/);
   assert.match(html, /State reporting scorecard \(167\)/);
+  // The list of known errors comes in two parts. The counts are those of the whole list.
+  const first = renderAt(<MethodPage initialData={{ ...payload, errata: [{ erratum_id: 'A', basis: 'judgment' }], errataCount: { all: 1234, judged: 56 } }} />, '/how-we-know', '/how-we-know');
+  assert.match(first, /1,234 documented issues so far/);
+  assert.match(first, /Of the 1,234 problems in our public list, 56 rest on a judgment call/);
+  assert.match(first, /Loading the other 1,233/);
+  assert.doesNotMatch(html, /Loading the other/);
   assert.match(html, /\/data\/transparency-scorecard-jurisdiction/);
   assert.match(html, /Local office scorecard \(19,375\)/);
 });
