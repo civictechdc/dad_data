@@ -160,6 +160,8 @@ test('Every place, topic, finding and table has a page and an answer', () => {
   assert.deepEqual(rawLaws.tableCorrections?.appliedInAliases, ['law-in-force-master-panel']);
 
   const method = read('/api/method.json');
+  assert.equal(read('/api/method/errata.json').errata.length, method.errataCount.all, 'the whole list of known errors has a file of its own');
+  assert.ok(read('/api/topics/mail-voting/counties.json').counties.length > 3000, 'and so do the counties of the mail page');
   assert.ok(Array.isArray(method.tableCorrections), 'method.json must include tableCorrections summary array');
   assert.equal(method.tableCorrections.length, 8, 'method.json tableCorrections must cover 8 effective tables without double-counting');
   assert.equal(
