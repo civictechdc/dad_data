@@ -477,6 +477,8 @@ def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
         base / "functions" / "without_contacts" / "function.json",
         base / "functions" / "survey_public_text" / "function.json",
         base / "functions" / "survey_comment_key" / "function.json",
+        base / "read.py",
+        *sorted(base.glob("read_*.py")),
         *sorted((base / "sources").glob("survey_*.sql")),
         *sorted((base / "sources").glob("survey_*.json")),
         *sorted((base / "sources").glob("survey_*.csv")),

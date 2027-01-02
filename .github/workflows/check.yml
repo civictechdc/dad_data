@@ -122,7 +122,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: out/data
-          key: survey-tables-v2-${{ hashFiles('sources/**', 'shared/**', 'functions/**', 'answers/assets/**', 'read.py', 'read_http.py', 'publish_gates.py', 'project.ddk.json', 'limits.json', 'uv.lock', '.github/actions/docspec/action.yml') }}
+          key: survey-tables-v2-${{ hashFiles('sources/**', 'shared/**', 'functions/**', 'answers/assets/**', 'read.py', 'read_*.py', 'publish_gates.py', 'project.ddk.json', 'limits.json', 'uv.lock', '.github/actions/docspec/action.yml') }}
       # The files behind them, as the survey check on main last kept them (survey.yml asks every publisher again once a
       # week). Without them, one publisher that turns this download away fails a change that has nothing to do with it.
       - name: Get the publishers' files that the survey check on main kept

@@ -100,7 +100,7 @@ def test_survey_workflow_paths_cover_inputs():
     sources = {path.stem for path in (HERE / "sources").glob("*.json")}
     required = {
         "read.py",
-        "read_http.py",
+        *(path.name for path in sorted(HERE.glob("read_*.py"))),
         "project.ddk.json",
         "pyproject.toml",
         "uv.lock",
@@ -112,13 +112,14 @@ def test_survey_workflow_paths_cover_inputs():
         for ref in re.findall(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z]\w*)", text):
             if ref in sources and ref not in own and not ref.startswith("survey_"):
                 required.add(f"sources/{ref}.json")
+    assert "read_*.py" in patterns, f"survey.yml paths must glob read_*.py: {patterns}"
     missing = sorted(
         item for item in required if not any(fnmatch.fnmatch(item, pat) for pat in patterns)
     )
     assert not missing, f"survey.yml paths missing: {missing}"
     check_yml = (HERE / ".github" / "workflows" / "check.yml").read_text()
     cache_line = next(line for line in check_yml.splitlines() if "key: survey-tables-" in line)
-    for required_file in ("read.py", "read_http.py", "publish_gates.py"):
+    for required_file in ("read.py", "read_*.py", "publish_gates.py"):
         assert f"'{required_file}'" in cache_line, (
             f"check.yml survey cache key missing {required_file}"
         )
