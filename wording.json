@@ -1488,8 +1488,9 @@
     "limitations": [
       "Eleven counties can't stand for the whole country. In 60 of 6,680 rows for 2024, at least one reported racial or ethnic share exceeds 100%. We show the filed values. Exclude those shares from calculations and comparisons.",
       "The percent of rejected ballots isn't a share of all ballots. It covers absentee ballots, provisional ballots or both, depending on the county and year. The publisher warns against comparing states.",
-      "Most of the rejected ballots here are provisional ones. In 11 of 14 counties and years, the sum is near the federal survey's count of those, and far from its count of rejected mail ballots.",
-      "Allegheny, Milwaukee and Wayne counties have no count of rejected ballots. For 2024, only Cuyahoga and Philadelphia counties have one.",
+      "In Maricopa County in 2020, the percent of rejected ballots is stored as a 0-to-1 share rather than 0 to 100.",
+      "Most of the rejected ballots here are provisional ones. In 11 of 15 counties and years, the sum is near the federal survey's count of those, and far from its count of rejected mail ballots.",
+      "Allegheny, Milwaukee and Wayne counties have no count of rejected ballots. For 2024, only Cuyahoga and Philadelphia counties have one. Fulton County in 2016 records only 1 rejected ballot across 366 precincts, which is likely incomplete.",
       "The Wisconsin county has no 2024 rows.",
       "In 123 rows for 2016 and 2020, the county's name and its code belong to different counties. Check them before you add up a county.",
       "Precinct lines change between elections, so the same name can cover another area.",
