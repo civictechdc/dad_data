@@ -29,7 +29,16 @@ WITH whole_states AS (
   -- Partition counties by (stage_3_mailed IS NULL, stage_4_returned IS NULL) into:
   -- A (both shown), B (mailed shown, returned hidden), C (mailed hidden, returned shown), D (both hidden).
   SELECT "State_Abbr", "Year", election_id, min(election_date) AS election_date, mail_channel, min(issuance_regime) AS issuance_regime,
-         min(source_dataset_id) AS source_dataset_id, count(*) AS counties, bool_and(funnel_identity_ok) AS shown_counts_fit,
+         -- All-NULL suppressed rows carry funnel_identity_ok = false; rely on raw_counts_fit for those
+         -- pre-suppression counts so suppressed counties do not wipe out verified state totals.
+         min(source_dataset_id) AS source_dataset_id, count(*) AS counties,
+         bool_and(funnel_identity_ok OR (
+           stage_1_requested IS NULL AND stage_2_issued IS NULL AND stage_3_mailed IS NULL
+           AND stage_4_returned IS NULL AND stage_5_flagged_defect IS NULL AND stage_6a_cured_accepted IS NULL
+           AND stage_7_counted IS NULL AND stage_8_rejected_total IS NULL
+           AND arrival_share_by_t7 IS NULL AND arrival_share_by_t3 IS NULL AND arrival_share_by_t1 IS NULL
+           AND arrival_share_by_t0 IS NULL AND arrival_share_post_t0 IS NULL
+         )) AS shown_counts_fit,
          count(*) - count(stage_3_mailed + stage_4_returned + stage_7_counted + stage_8_rejected_total) AS counties_with_blanks,
          count(*) - count(stage_3_mailed) AS no_mailed, count(*) - count(stage_4_returned) AS no_returned,
          count(*) - count(stage_7_counted) AS no_counted, count(*) - count(stage_8_rejected_total) AS no_rejected,

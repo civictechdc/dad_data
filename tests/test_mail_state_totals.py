@@ -47,9 +47,12 @@ def totals(
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, election_date VARCHAR,
               mail_channel VARCHAR, issuance_regime VARCHAR, source_dataset_id VARCHAR,
               county_fips_2022 VARCHAR, funnel_identity_ok BOOLEAN,
+              stage_1_requested BIGINT, stage_2_issued BIGINT,
               stage_3_mailed BIGINT, stage_4_returned BIGINT, stage_5_flagged_defect BIGINT,
               stage_6a_cured_accepted BIGINT, stage_6b_substituted_in_person BIGINT,
-              stage_7_counted BIGINT, stage_8_rejected_total BIGINT
+              stage_7_counted BIGINT, stage_8_rejected_total BIGINT,
+              arrival_share_by_t7 DOUBLE, arrival_share_by_t3 DOUBLE, arrival_share_by_t1 DOUBLE,
+              arrival_share_by_t0 DOUBLE, arrival_share_post_t0 DOUBLE
             );
             CREATE TABLE mail_ballots_by_status (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
@@ -65,7 +68,13 @@ def totals(
             m, r, c, j, flagged, cured, sub, fits = _unpack_county(county)
             con.execute(
                 """
-                INSERT INTO mail_lifecycle_funnel_7state
+                INSERT INTO mail_lifecycle_funnel_7state (
+                  "State_Abbr", "Year", election_id, election_date, mail_channel,
+                  issuance_regime, source_dataset_id, county_fips_2022, funnel_identity_ok,
+                  stage_3_mailed, stage_4_returned, stage_5_flagged_defect,
+                  stage_6a_cured_accepted, stage_6b_substituted_in_person,
+                  stage_7_counted, stage_8_rejected_total
+                )
                 VALUES (?, 2026, '2026_general', '2026-11-03', 'domestic_mail',
                         'no_excuse_absentee', 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
@@ -107,10 +116,14 @@ def _rule_violations(
         con.execute("""
             CREATE TABLE mail_lifecycle_funnel_7state (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
-              funnel_identity_ok BOOLEAN, stage_3_mailed BIGINT, stage_4_returned BIGINT,
+              funnel_identity_ok BOOLEAN,
+              stage_1_requested BIGINT, stage_2_issued BIGINT,
+              stage_3_mailed BIGINT, stage_4_returned BIGINT,
               stage_5_flagged_defect BIGINT, stage_6a_cured_accepted BIGINT,
               stage_6b_substituted_in_person BIGINT, stage_7_counted BIGINT,
-              stage_8_rejected_total BIGINT
+              stage_8_rejected_total BIGINT,
+              arrival_share_by_t7 DOUBLE, arrival_share_by_t3 DOUBLE, arrival_share_by_t1 DOUBLE,
+              arrival_share_by_t0 DOUBLE, arrival_share_post_t0 DOUBLE
             );
             CREATE TABLE answer (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
@@ -122,7 +135,12 @@ def _rule_violations(
         for county in counties:
             m, r, c, j, flagged, cured, sub, fits = _unpack_county(county)
             con.execute(
-                "INSERT INTO mail_lifecycle_funnel_7state VALUES ('GA', 2026, 'e', 'm', ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO mail_lifecycle_funnel_7state ("
+                '"State_Abbr", "Year", election_id, mail_channel, funnel_identity_ok, '
+                "stage_3_mailed, stage_4_returned, stage_5_flagged_defect, "
+                "stage_6a_cured_accepted, stage_6b_substituted_in_person, "
+                "stage_7_counted, stage_8_rejected_total"
+                ") VALUES ('GA', 2026, 'e', 'm', ?, ?, ?, ?, ?, ?, ?, ?)",
                 [fits, m, r, flagged, cured, sub, c, j],
             )
         con.execute(
@@ -405,9 +423,12 @@ def test_blocker6_nc_upstream_null_never_understates_whole_state_sum() -> None:
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, election_date VARCHAR,
               mail_channel VARCHAR, issuance_regime VARCHAR, source_dataset_id VARCHAR,
               county_fips_2022 VARCHAR, funnel_identity_ok BOOLEAN,
+              stage_1_requested BIGINT, stage_2_issued BIGINT,
               stage_3_mailed BIGINT, stage_4_returned BIGINT, stage_5_flagged_defect BIGINT,
               stage_6a_cured_accepted BIGINT, stage_6b_substituted_in_person BIGINT,
-              stage_7_counted BIGINT, stage_8_rejected_total BIGINT
+              stage_7_counted BIGINT, stage_8_rejected_total BIGINT,
+              arrival_share_by_t7 DOUBLE, arrival_share_by_t3 DOUBLE, arrival_share_by_t1 DOUBLE,
+              arrival_share_by_t0 DOUBLE, arrival_share_post_t0 DOUBLE
             );
             CREATE TABLE mail_ballots_by_status (
               "State_Abbr" VARCHAR, "Year" INT, election_id VARCHAR, mail_channel VARCHAR,
@@ -418,7 +439,13 @@ def test_blocker6_nc_upstream_null_never_understates_whole_state_sum() -> None:
               "Year" INT, mail_channel VARCHAR, ballots_sent DOUBLE, ballots_returned DOUBLE,
               ballots_accepted DOUBLE, ballots_rejected_total DOUBLE
             );
-            INSERT INTO mail_lifecycle_funnel_7state VALUES
+            INSERT INTO mail_lifecycle_funnel_7state (
+              "State_Abbr", "Year", election_id, election_date, mail_channel,
+              issuance_regime, source_dataset_id, county_fips_2022, funnel_identity_ok,
+              stage_3_mailed, stage_4_returned, stage_5_flagged_defect,
+              stage_6a_cured_accepted, stage_6b_substituted_in_person,
+              stage_7_counted, stage_8_rejected_total
+            ) VALUES
               ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37001', true, 1000, 800, 50, 0, 0, 750, 50),
               ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37003', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
               ('NC', 2026, '2026_general', '2026-11-03', 'domestic_mail', 'no_excuse_absentee', 'nc', '37005', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL);

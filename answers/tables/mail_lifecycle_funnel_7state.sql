@@ -10,11 +10,15 @@ WITH steps AS (
              greatest(0.0, mailed - returned - coalesce(undeliverable, 0.0) - coalesce(spoiled, 0.0) - coalesce(substituted, 0.0)) END) AS outstanding),
          late + signature + unsigned + envelope AS explained,
          coalesce(late, 0.0) + coalesce(signature, 0.0) + coalesce(unsigned, 0.0) + coalesce(envelope, 0.0) + coalesce(other, 0.0) <= rejected AS parts_fit,
-         -- A missing outcome cannot excuse an excess in the other one.
-         (returned > mailed OR mailed > issued OR issued > requested OR cured > flagged
-          OR counted > returned OR rejected > returned OR counted + rejected > returned
-          OR least(by_t7, by_t3, by_t1, by_t0, after_t0) < 0
-          OR greatest(by_t7, by_t3, by_t1, by_t0, after_t0) > 1) IS NOT TRUE AS funnel_identity_ok
+         -- A missing outcome cannot excuse an excess in the other one, and an all-NULL
+         -- (suppressed/empty) row cannot be stamped verified.
+         (requested IS NOT NULL OR issued IS NOT NULL OR mailed IS NOT NULL OR returned IS NOT NULL
+          OR flagged IS NOT NULL OR cured IS NOT NULL OR counted IS NOT NULL OR rejected IS NOT NULL
+          OR by_t7 IS NOT NULL OR by_t3 IS NOT NULL OR by_t1 IS NOT NULL OR by_t0 IS NOT NULL OR after_t0 IS NOT NULL)
+         AND (returned > mailed OR mailed > issued OR issued > requested OR cured > flagged
+              OR counted > returned OR rejected > returned OR counted + rejected > returned
+              OR least(by_t7, by_t3, by_t1, by_t0, after_t0) < 0
+              OR greatest(by_t7, by_t3, by_t1, by_t0, after_t0) > 1) IS NOT TRUE AS funnel_identity_ok
   FROM mail_ballot_totals
 ), funnel AS (
   SELECT "Year", election_id, election_date, "State_Abbr", county_fips_2022, regexp_replace(county_name, ' COUNTY$', '') AS county_name,
