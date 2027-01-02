@@ -165,6 +165,9 @@ export function equalAccessPanels(
 ): DataPanel[] {
   const gaps = disabilityGaps(store, yr).sort((a, b) => a.name.localeCompare(b.name));
   const priorYear = earlierGapYears(store, yr).at(-1);
+  const gapOf = (abbr: string, year = yr) => store.disabilityByStateYear.get(`${year}:${abbr}`);
+  const withMargin = gaps.flatMap((s) => gapOf(s.abbr)?.margin ?? []).length;
+  const maybeNone = gaps.filter((s) => Math.abs(s.value) <= (gapOf(s.abbr)?.margin ?? -1)).length;
   const languages = groupSum(store.languageHelp, (r) => str(r.LANGUAGE), () => 1);
   const [shown, rest] = [languages.slice(0, MAX_ROWS), languages.slice(MAX_ROWS)];
   const namedTotal = languages.filter((l) => !OTHER_TRIBES.test(l.key)).length;
@@ -202,22 +205,26 @@ export function equalAccessPanels(
       heading: 'Turnout by disability, state by state',
       text: 'Estimated turnout for people with and without a disability, listed alphabetically rather than ranked.',
       table: {
-        columns: ['State', 'With a disability', 'Without one', priorYear ? `${yr} gap` : 'Gap', ...(priorYear ? [`${priorYear} gap`] : [])],
+        columns: ['State', 'With a disability', 'Without one', priorYear ? `${yr} gap` : 'Gap', ...(withMargin ? ['Give or take'] : []), ...(priorYear ? [`${priorYear} gap`] : [])],
         rows: gaps.map((s) => {
-          const d = store.disabilityByStateYear.get(`${yr}:${s.abbr}`)!;
-          const prev = priorYear ? (store.disabilityByStateYear.get(`${priorYear}:${s.abbr}`)?.gap ?? null) : null;
+          const d = gapOf(s.abbr)!;
+          const prev = priorYear ? (gapOf(s.abbr, priorYear)?.gap ?? null) : null;
+          const noNumber = { text: 'No number', missing: true as const };
           return [
             { text: s.name, to: statePath(s.abbr) },
             { text: pct(d.withDisability), sort: d.withDisability },
             { text: pct(d.without), sort: d.without },
             { text: formatMeasureValue(s.value, 'points'), sort: s.value },
-            ...(priorYear
-              ? [prev !== null ? { text: formatMeasureValue(prev, 'points'), sort: prev } : { text: 'No number', missing: true as const }]
-              : []),
+            ...(withMargin ? [d.margin !== null ? { text: formatMeasureValue(d.margin, 'points'), sort: d.margin } : noNumber] : []),
+            ...(priorYear ? [prev !== null ? { text: formatMeasureValue(prev, 'points'), sort: prev } : noNumber] : []),
           ];
         }),
       },
-      note: 'A minus sign means that people with a disability voted more often. These are rough survey estimates from a small sample in each state, so a state’s gap often swings several points from one election to the next.',
+      note: `A minus sign means that people with a disability voted more often. These are rough survey estimates from a small sample in each state, so a state’s gap often swings several points from one election to the next.${
+        withMargin
+          ? ` “Give or take” is the survey’s 95% margin: the real gap is likely that close to the number. In ${n(maybeNone)} of ${n(withMargin)} states the margin is as large as the gap or larger, so there may be no gap. The survey asks whole households, which makes the real margin a little wider.`
+          : ''
+      }`,
     },
     {
       id: 'languages',

@@ -20,7 +20,8 @@ import {
 import { buildTopicDetail } from './topic-pages.js';
 import { buildStateTileMap } from './views.js';
 
-function makeSurveyStore() {
+/** `margins`: the 95% margin and the number of people for some states in 2024, as the tables have them since January 2027. */
+function makeSurveyStore(margins: Record<string, [number, number]> = {}) {
   const abbrs = ['AL', 'AZ', 'CA', 'CO', 'DC', 'FL', 'GA', 'ID', 'IL', 'MA', 'MI', 'NE', 'OH', 'TX', 'UT', 'VT', 'WA'];
   const names: Record<string, string> = {
     AL: 'Alabama', AZ: 'Arizona', CA: 'California', CO: 'Colorado', DC: 'District of Columbia',
@@ -45,6 +46,7 @@ function makeSurveyStore() {
     county_fips_2022: fipsOf(i),
     cps_raked_nondisability_turnout_rate: 0.65,
     cps_raked_disability_turnout_rate: 0.65 - gap,
+    ...(yr === 2024 && margins[abbr] ? { cps_raked_disability_turnout_gap_margin: margins[abbr][0], cps_disability_people: margins[abbr][1] } : {}),
   });
   const mart7 = [
     ...abbrs.map((abbr, i) =>
@@ -114,6 +116,22 @@ test('Equal Access topic page omits ranked choropleth and replaces widest-gap le
   const stateNames = panel.table!.rows.map((r) => r[0]!.text);
   assert.deepEqual(stateNames, [...stateNames].sort((a, b) => a.localeCompare(b)));
   assert.equal(stateNames.length, 17, 'includes every state with a number, not top 10');
+});
+
+test('A state’s turnout gap comes with its margin, and says when there may be no gap', async () => {
+  const store = makeSurveyStore({ DC: [0.1047, 109], AZ: [0.0986, 1132] });
+  assert.match(
+    behindEstimate(store, 'DC', 2024, 'disability_turnout_gap'),
+    /^This rests on survey answers about 109 people with disabilities, so the real gap is likely within 10\.5 points of this number\. In earlier/,
+  );
+  assert.match(behindEstimate(store, 'AZ', 2024, 'disability_turnout_gap'), /about 1,132 people .* within 9\.9 points of this number, and there may be none\./);
+
+  const panel = (await buildTopicDetail(store, 'equal-access'))!.panels.find((p) => p.id === 'disability-gap')!;
+  assert.deepEqual(panel.table!.columns, ['State', 'With a disability', 'Without one', '2024 gap', 'Give or take', '2020 gap']);
+  const shown = (name: string) => panel.table!.rows.find((r) => r[0]!.text === name)!.map((c) => c.text);
+  assert.deepEqual(shown('Arizona').slice(3, 5), ['-4.9 points', '9.9 points']);
+  assert.equal(shown('Vermont')[4], 'No number');
+  assert.match(panel.note!, /In 1 of 2 states the margin is as large as the gap or larger/);
 });
 
 test('Explore defaults to alphabetical sort and renders rough-estimate note for disability_turnout_gap', () => {
