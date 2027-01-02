@@ -90,7 +90,7 @@ test('audit laws panel handles exact categories, null binding honesty, D.C. upda
   assert.match(laws.text, /6 states and D\.C\./);
   assert.match(laws.text, /can change the official result in 2 states and D\.C\./);
   assert.doesNotMatch(laws.text, /\.\./);
-  assert.match(laws.note ?? '', /Nevada \(not recorded whether it can change the result\)/);
+  assert.match(laws.note ?? '', /Nevada and Pennsylvania \(not listed as able to change the result\)/);
   assert.match(laws.note ?? '', /Pennsylvania.*state directive/);
   assert.match(laws.note ?? '', /Louisiana’s 2022 audit law/);
   assert.match(laws.note ?? '', /changed its pages on 1 state and D\.C\. since 2024\./);

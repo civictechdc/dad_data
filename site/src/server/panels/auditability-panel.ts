@@ -58,8 +58,8 @@ function exactAuditCategory(row?: Row): string | null {
 
 function bindingSuffix(row?: Row, category?: string | null): string {
   if (category === 'No Post-Election Audit Law') return '';
-  const binding = boolVal(row?.vv_audit_is_binding);
-  return binding === null ? '' : binding ? ', can change the result' : ', can’t change the result';
+  // A no here also covers states whose rules don't say, such as Georgia, so only a yes says something.
+  return boolVal(row?.vv_audit_is_binding) ? ', can change the result' : '';
 }
 
 function auditLawsLink(store: CoreStore): NonNullable<DataPanel['link']> {
@@ -77,7 +77,6 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
   const allStates: string[] = [];
   const rlaBinding: string[] = [];
   const rlaNotBinding: string[] = [];
-  const rlaUnknownBinding: string[] = [];
   let paInRla = false;
   let laInNone = false;
 
@@ -93,9 +92,7 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
     if (binding === true) bindingStates.push(abbr);
     const code = str(row.vv_audit_main_code).toUpperCase();
     if (code === 'ARLA' || category === 'Risk-Limiting Audit') {
-      if (binding === true) rlaBinding.push(abbr);
-      else if (binding === false) rlaNotBinding.push(abbr);
-      else rlaUnknownBinding.push(abbr);
+      (binding === true ? rlaBinding : rlaNotBinding).push(abbr);
       if (abbr === 'PA') paInRla = true;
     }
     if (abbr === 'LA' && (code === 'ANON' || category === 'No Post-Election Audit Law')) laInNone = true;
@@ -114,8 +111,7 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
     )];
     const rlaParts = [
       rlaBinding.length ? `${listNames(rlaBinding)} (can change the result)` : '',
-      rlaNotBinding.length ? `${listNames(rlaNotBinding)} (can’t change the result)` : '',
-      rlaUnknownBinding.length ? `${listNames(rlaUnknownBinding)} (not recorded whether it can change the result)` : '',
+      rlaNotBinding.length ? `${listNames(rlaNotBinding)} (not listed as able to change the result)` : '',
     ].filter(Boolean);
     const notes = [
       rlaParts.length ? `A risk-limiting audit compares as many paper ballots with the count as it takes to be confident in the winner. States with one in ${yr}: ${rlaParts.join('; ')}.` : '',
