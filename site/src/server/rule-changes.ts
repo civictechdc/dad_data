@@ -4,8 +4,8 @@
  * Entry points: rulesElection, rulesChangedBetween, ruleChangesPanel.
  */
 import { formatAuditRule, formatPolicyName, formatPolicyRuleValue } from './analytics.js';
-import { str } from './core-store.js';
-import { electionDayOf, formatDay, type LawEvent } from './law-status.js';
+import { boolVal, str } from './core-store.js';
+import { electionDayOf, formatDay, isIsoDay, type LawEvent } from './law-status.js';
 import { countOf } from './narrative.js';
 import type { DataPanel } from './types.js';
 
@@ -37,8 +37,18 @@ const AUDIT = ['vv_audit_statute_required_flag', 'vv_rla_authorized_or_required_
 export const RULE_COLUMNS: readonly string[] = ['State_Abbr', 'Year', ...RULES.flatMap((r) => [r.column, ...(r.days ? [r.days] : [])]), ...AUDIT];
 
 /** The newest federal election that has been held and that the table of rules covers. */
-export function rulesElection(years: Iterable<number>, today = new Date().toISOString().slice(0, 10)): number {
-  return Math.max(...[...years].filter((y) => electionDayOf(y) <= today));
+export function rulesElection(years: Iterable<number>, today: string | undefined, fallback: number): number;
+export function rulesElection(years: Iterable<number>, today?: string): number | null;
+export function rulesElection(
+  years: Iterable<number>,
+  today = new Date().toISOString().slice(0, 10),
+  fallback?: number,
+): number | null {
+  const finite = [...years].filter((y) => Number.isFinite(y));
+  const held = finite.filter((y) => electionDayOf(y) <= today);
+  if (held.length > 0) return Math.max(...held);
+  if (fallback !== undefined && Number.isFinite(fallback)) return fallback;
+  return finite.length > 0 ? Math.min(...finite) : null;
 }
 
 export interface RuleChange {
@@ -53,8 +63,14 @@ export interface RuleChange {
 
 /** Each rule that read differently on two election days. A law that leaves the rule as it was isn't one. */
 export function rulesChangedBetween(rows: readonly Row[], events: readonly LawEvent[], from: number, to: number): RuleChange[] {
-  const at = (year: number) => new Map(rows.filter((r) => Number(r.Year) === year).map((r) => [str(r.State_Abbr), r]));
+  const at = (year: number) =>
+    new Map(
+      rows
+        .filter((r) => Number(r.Year) === year && str(r.State_Abbr))
+        .map((r) => [str(r.State_Abbr).toUpperCase(), r]),
+    );
   const [older, newer] = [at(from), at(to)];
+  const [fromDay, toDay] = [electionDayOf(from), electionDayOf(to)];
   const changes: RuleChange[] = [];
   for (const [abbr, after] of [...newer].sort(([a], [b]) => a.localeCompare(b))) {
     const before = older.get(abbr);
@@ -63,8 +79,19 @@ export function rulesChangedBetween(rows: readonly Row[], events: readonly LawEv
       const says = (r: Row) => formatPolicyRuleValue(r[column], days && r[days], policy);
       if (!str(before[column]) || !str(after[column]) || says(before) === says(after)) continue;
       const started = events
-        .filter((e) => str(e.State_Abbr) === abbr && str(e.policy) === policy && str(e.value) === str(after[column]))
-        .filter((e) => str(e.effective_date) > electionDayOf(from) && str(e.effective_date) <= electionDayOf(to))
+        .filter((e) => {
+          const eff = str(e.effective_date);
+          const end = str(e.end_date);
+          return (
+            str(e.State_Abbr).toUpperCase() === abbr &&
+            str(e.policy) === policy &&
+            str(e.value) === str(after[column]) &&
+            isIsoDay(eff) &&
+            eff > fromDay &&
+            eff <= toDay &&
+            (!end || (isIsoDay(end) && end > toDay))
+          );
+        })
         .sort((a, b) => str(b.effective_date).localeCompare(str(a.effective_date)))[0];
       // Hawaii gives five business days, which is 8 days in one year and 7 in another. Nothing changed there.
       if (!started && str(before[column]) === str(after[column])) continue;
@@ -74,7 +101,7 @@ export function rulesChangedBetween(rows: readonly Row[], events: readonly LawEv
         before: says(before),
         after: says(after),
         since: started ? str(started.effective_date) : null,
-        isTemporary: started?.is_temporary === true,
+        isTemporary: boolVal(started?.is_temporary) === true,
       });
     }
     const audit = (r: Row) => formatAuditRule(r[AUDIT[0]], r[AUDIT[1]]);
@@ -87,11 +114,19 @@ export function rulesChangedBetween(rows: readonly Row[], events: readonly LawEv
 
 /** The changes as a table, one row for each state and rule. */
 export function ruleChangesPanel(changes: readonly RuleChange[], from: number, to: number, state: (abbr: string) => { name: string; to: string }): DataPanel {
+  const sinceCell = (c: RuleChange) => {
+    if (!c.since) return { text: 'No date on our list', missing: true as const };
+    const ts = Date.parse(c.since);
+    return {
+      text: `${formatDay(c.since)}${c.isTemporary ? ', for a limited time' : ''}`,
+      ...(Number.isFinite(ts) ? { sort: ts } : {}),
+    };
+  };
   return {
     id: 'rule-changes',
     eyebrow: `Times, Places and Manner and Verified Voting, ${from} and ${to}`,
     heading: `Which rules were different in ${to}?`,
-    text: `We compared the rules of each state on Election Day ${from} with those on Election Day ${to}. ${countOf(changes.length, 'rule')} had changed.`,
+    text: `We compared the rules of each state and D.C. on Election Day ${from} with those on Election Day ${to}. ${countOf(changes.length, 'rule')} had changed.`,
     table: {
       columns: ['State', 'Rule', `In ${from}`, `In ${to}`, 'Since'],
       rows: [...changes].sort((a, b) => state(a.abbr).name.localeCompare(state(b.abbr).name)).map((c) => [
@@ -99,7 +134,7 @@ export function ruleChangesPanel(changes: readonly RuleChange[], from: number, t
         { text: c.rule },
         { text: c.before },
         { text: c.after },
-        c.since ? { text: `${formatDay(c.since)}${c.isTemporary ? ', for a limited time' : ''}`, sort: Date.parse(c.since) } : { text: 'No date on our list', missing: true as const },
+        sinceCell(c),
       ]),
     },
     note: "Many laws change only the details of a rule, or write a rule that already applied into law. Those aren't here. This isn't legal advice, so check with your election office before you vote.",

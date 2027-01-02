@@ -497,7 +497,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'States that allow or require the strongest audits',
         value: withRule((r) => Boolean(r.vv_rla_authorized_or_required_flag)),
-        detail: 'Officials call these “risk-limiting audits”',
+        detail: `In ${t.yr}. Officials call these “risk-limiting audits”`,
         technical: 'vv_rla_authorized_or_required_flag = true',
       },
       {

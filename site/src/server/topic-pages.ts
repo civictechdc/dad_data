@@ -49,7 +49,7 @@ import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, prov
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { darkGoldLawsPanels } from './bench-context.js';
 import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
-import { RULE_COLUMNS, ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
+import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
@@ -225,9 +225,15 @@ const CONFIGS: Record<string, PageConfig> = {
 };
 
 /** Which states had each rule at the newest election that the table of rules covers, which can be newer than the survey's. */
-function stateRules(store: CoreStore) {
-  const year = rulesElection([...store.lawPanelByStateYear.keys()].map((k) => Number(k.split(':')[0])));
-  const laws = [...store.lawPanelByStateYear].filter(([k]) => k.startsWith(`${year}:`) && is50StateOrDc(store, k.slice(5))).map(([, r]) => r);
+export function stateRules(store: CoreStore) {
+  const year = rulesElection(
+    [...store.lawPanelByStateYear.keys()].map((k) => Number(k.split(':')[0])),
+    undefined,
+    store.latestYear,
+  );
+  const laws = [...store.lawPanelByStateYear]
+    .filter(([k]) => k.startsWith(`${year}:`) && is50StateOrDc(store, k.split(':')[1] ?? ''))
+    .map(([, r]) => r);
   const having = (f: (r: Row) => boolean) => laws.filter(f).map((r) => str(r.State_Abbr));
   return {
     year,
@@ -240,9 +246,9 @@ function stateRules(store: CoreStore) {
 }
 
 /** The rules that read differently than at the election before, in the 50 states and D.C. */
-async function changedSinceLastElection(store: CoreStore, year: number) {
-  const rows = await loadParquetTable<Row>('law-in-force-master-panel', [...RULE_COLUMNS]);
-  return rulesChangedBetween(rows.filter((r) => is50StateOrDc(store, str(r.State_Abbr))), store.lawEvents, year - 2, year);
+export function changedSinceLastElection(store: CoreStore, year: number) {
+  const rows = [...store.lawPanelByStateYear.values()].filter((r) => is50StateOrDc(store, str(r.State_Abbr).toUpperCase()));
+  return rulesChangedBetween(rows, store.lawEvents, year - 2, year);
 }
 
 function stateValues(store: CoreStore, key: string, year = store.latestYear) {
@@ -542,7 +548,7 @@ async function newTopicSpec(
       const urgent = urgentRequests(await loadSupremeCourt());
       const rules = stateRules(store);
       const changes = ruleChanges(store);
-      const sinceLast = await changedSinceLastElection(store, rules.year);
+      const sinceLast = changedSinceLastElection(store, rules.year);
       const purcell = store.purcellCases.filter((c) => boolVal(c.purcell_mentioned_flag)).length;
       return {
         ...base,
@@ -790,7 +796,8 @@ async function panelsFor(
 
     case 'laws': {
       const rules = stateRules(store);
-      const [urgentRows, lawsPanels, changes] = await Promise.all([loadSupremeCourt(), darkGoldLawsPanels(store), changedSinceLastElection(store, rules.year)]);
+      const [urgentRows, lawsPanels] = await Promise.all([loadSupremeCourt(), darkGoldLawsPanels(store)]);
+      const changes = changedSinceLastElection(store, rules.year);
       const urgent = urgentRequests(urgentRows).slice(0, MAX_ROWS);
       return [
         {

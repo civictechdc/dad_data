@@ -60,6 +60,45 @@ test('the deadline for mail ballots says how late they may arrive, and that it c
   });
 });
 
+test('days-only changes to mail ballot deadline and cure window ignore ended, enjoined, or mismatched events', () => {
+  const dc2022 = { ...law, tpm_mail_receipt_deadline: 'postmark_grace', tpm_mail_receipt_deadline_days: 7 };
+  const dc2024 = { ...law, tpm_mail_receipt_deadline: 'postmark_grace', tpm_mail_receipt_deadline_days: 10 };
+  const panel = new Map([['2022:DC', dc2022], ['2024:DC', dc2024]]);
+  const activeEvent = event('dc-1', 'postmark_grace', '2023-07-01', 'mail_receipt_deadline', 'DC');
+  assert.equal(
+    rulesOfState(history({ lawPanelByStateYear: panel, lawEvents: [activeEvent] }), 'DC', 2022, '2026-12-29').find((r) => r.label === 'Mail ballot deadline')?.since,
+    'Changed by the 2024 election: Can arrive up to 10 days after Election Day if mailed on time',
+  );
+  // Ended before Election Day 2024, listed in endedRules, or mismatched value -> no since note
+  const blockedCases: Array<[string, Partial<RuleHistory>]> = [
+    ['ended before Election Day', { lawPanelByStateYear: panel, lawEvents: [{ ...activeEvent, end_date: '2024-06-01', ends_kind: 'enjoined' }] }],
+    ['ended on Election Day', { lawPanelByStateYear: panel, lawEvents: [{ ...activeEvent, end_date: '2024-11-05', ends_kind: 'expired' }] }],
+    ['in endedRules', { lawPanelByStateYear: panel, lawEvents: [activeEvent], endedRules: new Map([['dc-1', 'Blocked by a court']]) }],
+    [
+      'mismatched value in window (with later same-value event so changedSince defers)',
+      {
+        lawPanelByStateYear: panel,
+        lawEvents: [
+          event('dc-2', 'election_day', '2023-07-01', 'mail_receipt_deadline', 'DC'),
+          event('dc-3', 'postmark_grace', '2025-01-01', 'mail_receipt_deadline', 'DC'),
+        ],
+      },
+    ],
+    ['malformed effective_date', { lawPanelByStateYear: panel, lawEvents: [event('dc-4', 'postmark_grace', '2024-11', 'mail_receipt_deadline', 'DC')] }],
+  ];
+  for (const [why, more] of blockedCases) {
+    assert.equal(
+      rulesOfState(history(more), 'DC', 2022, '2026-12-29').find((r) => r.label === 'Mail ballot deadline')?.since,
+      undefined,
+      why,
+    );
+  }
+  // Mail cure days-only change also ignores events stayed/ended before Election Day
+  const curePanel = new Map([['2024:NH', law], ['2026:NH', { ...law, tpm_mail_cure_days: 6 }]]);
+  const endedCure = { ...event('c-1', 'notice_and_cure', '2026-01-01', 'mail_cure'), end_date: '2026-08-01', ends_kind: 'stayed' };
+  assert.equal(sinceOf(history({ lawPanelByStateYear: curePanel, lawEvents: [endedCure] }), 'Fixing a mail ballot problem'), undefined);
+});
+
 test('a presidential year is only ever compared with presidential years', () => {
   assert.deepEqual([2024, 2022, 2008, 2010].map(kindOfElection), ['presidential', 'midterm', 'presidential', 'midterm']);
   assert.ok(isSameKindOfElection(2024, 2020) && !isSameKindOfElection(2024, 2022));

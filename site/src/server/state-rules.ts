@@ -4,7 +4,7 @@
  */
 import { formatAuditRule, formatPolicyRuleValue } from './analytics.js';
 import { str } from './core-store.js';
-import { electionDayOf, formatDay, inEricOn, wasInEric, type LawEvent } from './law-status.js';
+import { electionDayOf, formatDay, inEricOn, isIsoDay, wasInEric, type LawEvent } from './law-status.js';
 import type { StateRule } from './types.js';
 
 /** What a rule of an earlier election is now, for a page that shows the old one. */
@@ -22,23 +22,66 @@ export interface RuleHistory {
  */
 function changedSince(h: RuleHistory, abbr: string, year: number, policy: string, before: unknown, today: string): string | undefined {
   const day = electionDayOf(year);
+  const targetAbbr = abbr.toUpperCase();
   const now = h.lawEvents
-    .filter((e) => str(e.State_Abbr) === abbr && str(e.policy) === policy && str(e.effective_date) > day && str(e.effective_date) <= today && !h.endedRules.has(str(e.event_id)))
+    .filter((e) => {
+      const eff = str(e.effective_date);
+      return (
+        str(e.State_Abbr).toUpperCase() === targetAbbr &&
+        str(e.policy) === policy &&
+        isIsoDay(eff) &&
+        eff > day &&
+        eff <= today &&
+        !h.endedRules.has(str(e.event_id))
+      );
+    })
     .sort((a, b) => str(b.effective_date).localeCompare(str(a.effective_date)))[0];
   if (!now) return undefined;
   const says = formatPolicyRuleValue(now.value, undefined, policy);
   return says === formatPolicyRuleValue(before, undefined, policy) ? undefined : `Changed ${formatDay(str(now.effective_date))}: ${says}`;
 }
 
-/** The same for the days to fix a mail ballot, which only the table of each election's rules has. */
-function daysChangedSince(h: RuleHistory, abbr: string, year: number, law: LawEvent, today: string): string | undefined {
-  const years = [...h.lawPanelByStateYear.keys()].filter((k) => k.endsWith(`:${abbr}`)).map((k) => Number(k.split(':')[0]));
-  const newest = Math.max(...years.filter((y) => electionDayOf(y) <= today));
+/** The same for rules whose day count is only in the table of each election's rules (mail cure and postmark grace). */
+function daysChangedSince(
+  h: RuleHistory,
+  abbr: string,
+  year: number,
+  law: LawEvent,
+  policy: string,
+  col: string,
+  daysCol: string,
+  today: string,
+): string | undefined {
+  const targetAbbr = abbr.toUpperCase();
+  const held = [...h.lawPanelByStateYear.keys()]
+    .filter((k) => (k.split(':')[1] ?? '').toUpperCase() === targetAbbr)
+    .map((k) => Number(k.split(':')[0]))
+    .filter((y) => Number.isFinite(y) && electionDayOf(y) <= today);
+  if (held.length === 0) return undefined;
+  const newest = Math.max(...held);
   const later = newest > year ? h.lawPanelByStateYear.get(`${newest}:${abbr}`) : undefined;
+  if (!later || !str(later[col]) || str(later[col]) !== str(law[col]) || !later[daysCol] || later[daysCol] === law[daysCol]) return undefined;
+  const fromDay = electionDayOf(year);
+  const toDay = electionDayOf(newest);
   // Hawaii gives five business days, which is 8 days in one year and 7 in another. Only a new law changes the rule.
-  const hasNewLaw = h.lawEvents.some((e) => str(e.State_Abbr) === abbr && str(e.policy) === 'mail_cure' && str(e.effective_date) > electionDayOf(year) && str(e.effective_date) <= electionDayOf(newest));
-  if (!later || !hasNewLaw || later.tpm_mail_cure !== law.tpm_mail_cure || !later.tpm_mail_cure_days || later.tpm_mail_cure_days === law.tpm_mail_cure_days) return undefined;
-  return `Changed by the ${newest} election: ${formatPolicyRuleValue(later.tpm_mail_cure, later.tpm_mail_cure_days, 'mail_cure')}`;
+  const hasNewLaw = h.lawEvents.some((e) => {
+    const eff = str(e.effective_date);
+    const end = str(e.end_date);
+    return (
+      str(e.State_Abbr).toUpperCase() === targetAbbr &&
+      str(e.policy) === policy &&
+      str(e.value) === str(later[col]) &&
+      isIsoDay(eff) &&
+      eff > fromDay &&
+      eff <= toDay &&
+      (!end || (isIsoDay(end) && end > toDay)) &&
+      !h.endedRules.has(str(e.event_id))
+    );
+  });
+  if (!hasNewLaw) return undefined;
+  const beforeText = formatPolicyRuleValue(law[col], law[daysCol], policy);
+  const afterText = formatPolicyRuleValue(later[col], later[daysCol], policy);
+  return beforeText === afterText ? undefined : `Changed by the ${newest} election: ${afterText}`;
 }
 
 function ericChangedSince(h: RuleHistory, abbr: string, year: number, today: string): string | undefined {
@@ -64,11 +107,16 @@ export function rulesOfState(h: RuleHistory, abbr: string, year: number, today =
     {
       ...rule('Fixing a mail ballot problem', 'mail_cure', law.tpm_mail_cure),
       value: formatPolicyRuleValue(law.tpm_mail_cure, law.tpm_mail_cure_days, 'mail_cure'),
-      since: changedSince(h, abbr, year, 'mail_cure', law.tpm_mail_cure, today) ?? daysChangedSince(h, abbr, year, law, today),
+      since:
+        changedSince(h, abbr, year, 'mail_cure', law.tpm_mail_cure, today) ??
+        daysChangedSince(h, abbr, year, law, 'mail_cure', 'tpm_mail_cure', 'tpm_mail_cure_days', today),
     },
     {
       ...rule('Mail ballot deadline', 'mail_receipt_deadline', law.tpm_mail_receipt_deadline),
       value: formatPolicyRuleValue(law.tpm_mail_receipt_deadline, law.tpm_mail_receipt_deadline_days, 'mail_receipt_deadline'),
+      since:
+        changedSince(h, abbr, year, 'mail_receipt_deadline', law.tpm_mail_receipt_deadline, today) ??
+        daysChangedSince(h, abbr, year, law, 'mail_receipt_deadline', 'tpm_mail_receipt_deadline', 'tpm_mail_receipt_deadline_days', today),
     },
     // The table's number of days counts different things in different states, so the page leaves it out.
     rule('Early in-person voting', 'early_voting', law.tpm_early_voting),
