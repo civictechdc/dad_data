@@ -79,7 +79,8 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
     case 'not_available':
       return {
         label,
-        sentence: `${place} marked this as “not available” in the ${year} federal survey. That is not the same as zero.`,
+        // An area can hold many offices, and the survey's form fills in some answers itself. So this doesn't say who wrote it.
+        sentence: `The ${year} federal survey has “not available” here for ${place}. That is not the same as zero.`,
       };
     case 'not_asked':
       return {

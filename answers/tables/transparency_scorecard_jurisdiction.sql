@@ -2,6 +2,7 @@
 -- An answer that the federal file lost counts as not asked, because the office may have given it.
 -- An empty row for "other" kinds (`prov_oth`) isn't a missing answer: most offices have nothing to put in it. The file
 -- marks it as skipped in 2020 and leaves it blank from 2022 on. `n_blank_other` is 1 for an office with such a row.
+-- An answer that the survey's own form filled in (`n_filled_in`) counts as a question that doesn't apply.
 WITH cells AS (
   SELECT row, no_other, unnest(answers) AS answer, unnest(reasons) AS reason
   FROM (
@@ -40,11 +41,19 @@ WITH cells AS (
   FROM lost_answer_errors
   WHERE variable IN (SELECT variable FROM scorecard_questions)
   GROUP BY eavs_row_id
+), filled AS (
+  SELECT eavs_row_id AS row, count(*) AS n_filled_in
+  FROM filled_in_answers
+  WHERE variable IN (SELECT variable FROM scorecard_questions)
+  GROUP BY eavs_row_id
 ), sorted AS (
   SELECT c.* REPLACE (n_not_asked + coalesce(l.n_lost, 0) AS n_not_asked, n_blank - coalesce(l.n_lost, 0) AS n_blank,
-                      n_blank_other - coalesce(l.n_lost_other, 0) AS n_blank_other)
+                      n_blank_other - coalesce(l.n_lost_other, 0) AS n_blank_other, n_not_available - coalesce(f.n_filled_in, 0) AS n_not_available,
+                      n_not_applicable + coalesce(f.n_filled_in, 0) AS n_not_applicable),
+         coalesce(f.n_filled_in, 0) AS n_filled_in
   FROM counted c
   LEFT JOIN lost l ON l.row = c.row
+  LEFT JOIN filled f ON f.row = c.row
 ), totals AS (
   SELECT *, cells - n_not_asked AS n_asked, cells - n_not_asked - n_not_applicable - n_valid_skip - n_blank_other AS n_applicable
   FROM sorted
