@@ -1,11 +1,12 @@
-// Search over a small index: names of places, topics, findings, questions, measures and tables.
+// Search over a small index: names of places, topics, findings, questions, measures and tables, and what the pages say.
 // The index is one small file, so the static site can search without the full data.
 
 import { expandSearchQuery } from './analytics.js';
 import { checksWords } from '../checks-words.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { formatVcuAdminGrain, STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR, townPath } from '../places.js';
-import { LAYER_LABELS, safeQuestionPath, safeTopicOfQuestion, type LayerKey } from './topics.js';
+import { asksAboutOwnVote, matchWords, rankByWords, readWords, splitPlace, textOf, type Ranked } from './search-words.js';
+import { ELECTION_OFFICE_LINK, LAYER_LABELS, safeQuestionPath, safeTopicOfQuestion, type LayerKey } from './topics.js';
 import type { FindingCardSummary, QuestionOverview, SearchResponse } from './types.js';
 
 export interface SearchIndex {
@@ -25,6 +26,8 @@ export interface SearchIndex {
   }>;
   districts?: Array<{ code: string; stateAbbr: string; name: string; path: string }>;
   topics?: Array<{ slug: string; name: string; title: string; shortDesc: string; sources: string; path: string }>;
+  /** What the pages say, under their own headings. `from` is the page. `words` and `names` help to find it but aren't shown. */
+  answers?: Array<{ title: string; from: string; text: string; words?: string; names?: string[]; to: string; onStatePage?: { section: string; texts: Record<string, string> } }>;
   findings: Array<{ card: FindingCardSummary; text: string }>;
   questions: QuestionOverview[];
   datasets: Array<{ alias: string; name: string; layer: string; rows: number; description: string }>;
@@ -35,6 +38,14 @@ export const CITY_BY_ZIP = 'Found by name. For a city, use its ZIP code.';
 
 /** Registered voters from which a town that is alone with its name is taken to be the one meant. */
 const MIN_CITY_VOTERS = 25_000;
+
+/** Registered voters from which a county or city is known by its bare name, as in "philadelphia wait times". */
+const MIN_KNOWN_VOTERS = 100_000;
+const MAX_ANSWERS = 8;
+/** A topic page is the overview, so it comes before one of its charts that fits as well. */
+const TOPIC_BOOST = 1.25;
+/** An answer with less than this share of the best one's score is about something else. */
+const MIN_ANSWER_SHARE = 0.4;
 
 const COUNTY_SUFFIX_RE =
   /\s+(?:county|parish|borough|census area|municipality|city and borough|planning region|municipio|island|district|city)$/i;
@@ -113,13 +124,67 @@ export function parseDistrictQuery(rawQuery: string): { stateAbbr: string; code:
   return null;
 }
 
+interface PlaceNames {
+  /** Names that can only mean a place: a state, "Harris County", "Austin TX". */
+  sure: ReadonlySet<string>;
+  /** Bare names, such as "Orange" or "Early", with the most voters that a place of that name has. */
+  bare: ReadonlyMap<string, number>;
+  /** The words of the headings. A bare name that is one of them is taken as that word. */
+  headings: string;
+}
+const PLACE_NAMES = new WeakMap<SearchIndex, PlaceNames>();
+
+function placeNamesOf(index: SearchIndex): PlaceNames {
+  const known = PLACE_NAMES.get(index);
+  if (known) return known;
+  const sure = new Set(index.states.flatMap((s) => [normalizeExact(s.name), s.abbr.toLowerCase()]));
+  const bare = new Map<string, number>();
+  const add = (full: string, base: string, abbr: string, voters: number | null | undefined) => {
+    const state = normalizeExact(STATE_NAME_BY_ABBR.get(abbr.toUpperCase()) ?? '');
+    if (full !== base) sure.add(full);
+    for (const name of [full, base]) for (const st of [abbr.toLowerCase(), state]) if (name && st) sure.add(`${name} ${st}`);
+    bare.set(base, Math.max(bare.get(base) ?? 0, voters ?? 0));
+  };
+  for (const c of index.counties) add(normalizeExact(c.name), countyBaseName(c.name), c.stateAbbr, c.voters);
+  for (const v of index.vcus ?? []) add(normalizeExact(v.surveyName ?? v.name), normalizeExact(v.base), v.stateAbbr, v.voters);
+  const headings = textOf(
+    [
+      ...(index.topics ?? []).flatMap((t) => [t.name, t.title, t.shortDesc]),
+      ...(index.answers ?? []).map((a) => a.title),
+      ...Object.values(MEASURE_SPECS).map((m) => m.label),
+    ].join(' '),
+  );
+  const names = { sure, bare, headings };
+  PLACE_NAMES.set(index, names);
+  return names;
+}
+
+/** "Wait times in Georgia" is about a place and a subject. Null for a search that is only a place, or has none. */
+function placeAndSubject(index: SearchIndex, query: string): { place: string; rest: string } | null {
+  const names = placeNamesOf(index);
+  const whole = normalizeExact(query);
+  if (names.sure.has(whole) || names.bare.has(whole)) return null;
+  return splitPlace(query, (name) => {
+    const n = normalizeExact(name);
+    if (names.sure.has(n)) return true;
+    return (names.bare.get(n) ?? 0) >= MIN_KNOWN_VOTERS && !matchWords(names.headings, readWords(n));
+  });
+}
+
 export function searchIndex(index: SearchIndex, rawQuery: string): SearchResponse {
   const query = rawQuery.trim();
   const parsedDistrict = parseDistrictQuery(query);
-  const jargonQuery = query.replace(/_/g, ' ');
+  const split = query && !parsedDistrict ? placeAndSubject(index, query) : null;
+  const subject = split?.rest ?? query;
+  const words = readWords(subject);
+  const jargonQuery = subject.replace(/_/g, ' ');
   const { jargon: rawJargon } = expandSearchQuery(jargonQuery);
-  const qLower = query.replace(/[\u2018\u2019]/g, "'").toLowerCase();
-  const qNorm = normalizeExact(query);
+  const subjectLower = subject.replace(/[\u2018\u2019]/g, "'").toLowerCase();
+  const subjectNorm = normalizeExact(subject);
+  // The words that places are matched with. Without a subject beside it, that is the whole search.
+  const placeQuery = split?.place ?? query;
+  const qLower = placeQuery.replace(/[\u2018\u2019]/g, "'").toLowerCase();
+  const qNorm = normalizeExact(placeQuery);
   const rawTokens = qLower.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
 
   if (!query) {
@@ -205,23 +270,27 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
     };
   }
 
-  const matchesText = (haystack: string): boolean => {
-    const h = haystack.toLowerCase();
-    if (h.includes(qLower)) return true;
-    return rawTokens.length > 0 && rawTokens.every((t) => h.includes(t));
+  // Part of a place's name is enough, from the start of a word: "philadel", but not "api" in Capitol. With a subject beside it,
+  // the place was named in full.
+  const matchesPlace = (haystack: string): boolean => {
+    if (split || words.length === 0) return false;
+    const h = ` ${haystack.toLowerCase().replace(/[^a-z0-9]+/g, ' ')}`;
+    return rawTokens.length > 0 && rawTokens.every((t) => h.includes(` ${t}`));
   };
+  const matchesSubject = (haystack: string): boolean => matchWords(textOf(haystack), words);
 
   // Places: states, congressional districts, counties, and latest-year VCUs (sort exact before slicing!)
   const stateMatches = index.states
     .map((s) => {
       const exact = s.abbr.toLowerCase() === qNorm || normalizeExact(s.name) === qNorm;
-      const matched = exact || matchesText(`${s.name} ${s.abbr}`);
+      const matched = exact || matchesPlace(`${s.name} ${s.abbr}`);
       return matched
         ? {
             title: s.name,
             subtitle: `State overview · ${s.abbr}`,
             to: `/places/${s.abbr.toLowerCase()}`,
             badge: 'State',
+            abbr: s.abbr,
             exact,
           }
         : null;
@@ -234,7 +303,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       const shortCode = /^\d+$/.test(d.code)
         ? `${d.stateAbbr}-${d.code.padStart(2, '0')}`
         : `${d.stateAbbr}-AL`;
-      const matched = matchesText(`${d.name} ${shortCode} ${d.stateAbbr}-${d.code} ${d.stateAbbr} congressional district`);
+      const matched = matchesPlace(`${d.name} ${shortCode} ${d.stateAbbr}-${d.code} ${d.stateAbbr} congressional district`);
       return matched
         ? {
             title: d.name,
@@ -270,7 +339,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       } else if (cBase.length > 0 && qNorm === cBase) {
         exactRank = 1;
       }
-      const matched = exactRank > 0 || matchesText(`${c.name} ${stateName} ${c.stateAbbr} ${c.fips}`);
+      const matched = exactRank > 0 || matchesPlace(`${c.name} ${stateName} ${c.stateAbbr} ${c.fips}`);
       return matched
         ? {
             title: `${c.name}, ${c.stateAbbr}`,
@@ -303,7 +372,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
         vcuNameNorm === qNorm ||
         (vcuBaseNorm.length > 0 && vcuBaseNorm === qNorm) ||
         qualified;
-      const matched = exact || matchesText(`${v.surveyName ?? v.name} ${v.base} ${vcuStateName} ${v.stateAbbr} ${v.geoId}`);
+      const matched = exact || matchesPlace(`${v.surveyName ?? v.name} ${v.base} ${vcuStateName} ${v.stateAbbr} ${v.geoId}`);
       if (!matched) return null;
       const grainLabel = formatVcuAdminGrain(v.grain).replace(/^\w/, (ch) => ch.toUpperCase());
       const detailParts = [
@@ -347,11 +416,14 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
     ...countyMatches.filter((x) => x.exactRank > 0).slice(0, 8).map((c) => ({ ...c, qualified: c.exactRank === 3 })),
     ...vcuMatches.filter((x) => x.exact).slice(0, 8),
   ].sort((a, b) => Number(b.qualified) - Number(a.qualified) || b.voters - a.voters);
-  for (const p of namesakes) pushPlace(p);
-  for (const s of stateMatches) pushPlace(s);
-  for (const d of districtMatches.slice(0, 8)) pushPlace(d);
-  for (const c of countyMatches.slice(0, 8)) pushPlace(c);
-  for (const v of vcuMatches.slice(0, 8)) pushPlace(v);
+  // "Texas voter ID" is about the state, not the two counties and the town that share its name.
+  if (!split || combinedPlaces.length === 0) {
+    for (const p of namesakes) pushPlace(p);
+    for (const s of stateMatches) pushPlace(s);
+    for (const d of districtMatches.slice(0, 8)) pushPlace(d);
+    for (const c of countyMatches.slice(0, 8)) pushPlace(c);
+    for (const v of vcuMatches.slice(0, 8)) pushPlace(v);
+  }
   const places = combinedPlaces.slice(0, 18);
   // "Dallas" is the name of five counties and of a city that has no office of its own. No one of them is the best match.
   const isStateSearch = Boolean(stateMatches[0]?.exact);
@@ -360,10 +432,13 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
   const isShared = !isNamedFully && (namesakes.length > 1 || namesakes.some((p) => p.badge !== 'County' && p.voters < MIN_CITY_VOTERS));
   const isByName = !isNamedFully && (isShared || countyMatches.length + vcuMatches.length > 1);
 
+  // With a place beside the subject, only findings about that place's state.
+  const statesMeant = new Set(places.map((p) => p.to.split('/')[2]?.toUpperCase()));
   const findings = index.findings
+    .filter((f) => !split || f.card.statesNamed.some((abbr) => statesMeant.has(abbr)))
     .filter(
       (f) =>
-        matchesText(f.text) ||
+        matchesSubject(f.text) ||
         (jargon?.questionSlug
           ? f.card.questionSlug === jargon.questionSlug
           : Boolean(jargonTopicSlug && f.card.topicSlug === jargonTopicSlug)),
@@ -373,20 +448,59 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
   const questions = index.questions.filter(
     (q) =>
       safeQuestionPath(q.slug) !== null &&
-      (matchesText(`${q.title} ${q.shortDesc} ${q.sourceLabel}`) ||
+      (matchesSubject(`${q.title} ${q.shortDesc} ${q.sourceLabel}`) ||
         Boolean(jargon?.questionSlug && q.slug === jargon.questionSlug)),
   );
 
-  const qSlug = qNorm.replace(/[\s_]+/g, '-');
+  // What the pages say, ranked together with the topics. A search of filler words alone only matches an explicit page name, such as "about".
+  const stateMeant = split && stateMatches[0]?.exact ? { abbr: stateMatches[0].abbr, name: stateMatches[0].title } : null;
+  // "Washington County" is a place, not a search for pages with those words. A state's name can be in a chart's text.
+  const isOneOffice = !split && !stateMatches[0]?.exact && placeNamesOf(index).sure.has(qNorm);
+  type RankedEntry = { topic: NonNullable<SearchIndex['topics']>[number] } | { answer: NonNullable<SearchIndex['answers']>[number] };
+  const ranked: Ranked<RankedEntry>[] = isOneOffice
+    ? []
+    : words.length > 0
+      ? rankByWords<RankedEntry>(
+          [
+            ...(index.topics ?? []).map((topic) => ({ item: { topic }, titles: [topic.name, topic.title], text: `${topic.shortDesc} ${topic.sources}`, boost: TOPIC_BOOST })),
+            ...(index.answers ?? []).map((answer) => ({ item: { answer }, titles: [answer.title, ...(answer.names ?? [])], text: `${answer.from} ${answer.text} ${answer.words ?? ''}` })),
+          ],
+          words,
+        )
+      : (index.answers ?? [])
+          .filter((answer) => (answer.names ?? []).some((name) => normalizeExact(name) === subjectNorm))
+          .map((answer) => ({ item: { answer }, score: 1, isFull: true, isNamed: true }));
+  const topicRankScore = new Map<string, number>();
+  for (const r of ranked) if ('topic' in r.item) topicRankScore.set(r.item.topic.slug, r.score);
+  const bestScore = ranked[0]?.score ?? 0;
+  const isPartOnly = ranked.length > 0 && !ranked[0]!.isFull;
+  const answers = ranked
+    .filter((r) => r.score >= bestScore * MIN_ANSWER_SHARE)
+    .flatMap(({ item }) => {
+      if (!('answer' in item)) return isPartOnly ? [{ title: item.topic.title, from: item.topic.name, text: item.topic.shortDesc, to: item.topic.path }] : [];
+      const { title, from, text, to, onStatePage } = item.answer;
+      return [
+        stateMeant && onStatePage?.texts[stateMeant.abbr]
+          ? { title: `${title}: ${stateMeant.name}`, from, text: onStatePage.texts[stateMeant.abbr]!, to: `/places/${stateMeant.abbr.toLowerCase()}#${onStatePage.section}` }
+          : { title, from, text, to },
+      ];
+    })
+    .slice(0, MAX_ANSWERS);
+  // A chart that has the words only in its text is listed, but isn't the best match.
+  const top = ranked[0]?.isFull && ranked[0].isNamed ? ranked[0].item : undefined;
+  const topAnswer = top && 'answer' in top ? { ...answers[0]!, isOfState: Boolean(stateMeant && top.answer.onStatePage?.texts[stateMeant.abbr]) } : undefined;
+  const topTopic = top && 'topic' in top ? top.topic : undefined;
+
+  const qSlug = subjectNorm.replace(/[\s_]+/g, '-');
   const allMatchedTopics = (index.topics ?? [])
     .map((t) => {
       const exact =
         t.slug.toLowerCase() === qSlug ||
-        normalizeExact(t.name) === qNorm ||
-        normalizeExact(t.title) === qNorm;
+        normalizeExact(t.name) === subjectNorm ||
+        normalizeExact(t.title) === subjectNorm;
       const matched =
         exact ||
-        matchesText(`${t.slug} ${t.slug.replace(/-/g, ' ')} ${t.name} ${t.title} ${t.shortDesc} ${t.sources}`) ||
+        matchesSubject(`${t.name} ${t.title} ${t.shortDesc} ${t.sources}`) ||
         Boolean(jargonTopicSlug && t.slug === jargonTopicSlug);
       return matched
         ? {
@@ -401,7 +515,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
         : null;
     })
     .filter((t): t is NonNullable<typeof t> => t !== null)
-    .sort((a, b) => Number(b.exact) - Number(a.exact));
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || (topicRankScore.get(b.slug) ?? -1) - (topicRankScore.get(a.slug) ?? -1));
 
   const matchedQuestionPaths = new Set(
     questions.flatMap((q) => {
@@ -416,28 +530,28 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
   const measures = Object.values(MEASURE_SPECS)
     .filter(
       (m) =>
-        matchesText(`${m.label} ${m.description} ${m.eavsItems} ${m.formula}`) ||
+        matchesSubject(`${m.label} ${m.description} ${m.eavsItems} ${m.formula}`) ||
         Boolean(jargonTopicSlug && m.topicSlug === jargonTopicSlug),
     )
     .map((m) => ({
       key: m.key,
       title: m.label,
       subtitle: m.description,
-      to: `/explore?measure=${m.key}`,
+      to: `/explore?measure=${m.key}${stateMeant && m.levelSupport === 'both' ? `&state=${stateMeant.abbr}` : ''}`,
       officialCode: m.eavsItems,
     }));
 
-  const qAlias = qLower.replace(/_/g, '-');
+  const qAlias = subjectLower.replace(/_/g, '-');
   const datasetMatches = index.datasets
     .map((d) => {
       const exactRank =
         qAlias && d.alias.toLowerCase() === qAlias
           ? 2
-          : normalizeExact(d.name) === qNorm
+          : normalizeExact(d.name) === subjectNorm
             ? 1
             : 0;
       const matched =
-        exactRank > 0 || matchesText(`${d.alias} ${d.alias.replace(/-/g, '_')} ${d.name} ${d.description}`);
+        exactRank > 0 || matchesSubject(`${d.alias} ${d.name} ${d.description}`);
       return matched
         ? {
             alias: d.alias,
@@ -457,9 +571,15 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
   // Best Match cascade: Stage-0 Exact > Stage-1 Jargon > Stage-2 Partial
   const jargonQuestion = jargon?.questionSlug ? questions.find((q) => q.slug === jargon.questionSlug) : undefined;
   const jargonTopic = jargonTopicSlug ? allMatchedTopics.find((t) => t.slug === jargonTopicSlug) : undefined;
+  const ownVote = asksAboutOwnVote(query) ? ELECTION_OFFICE_LINK : null;
+  // "Early" is a small county in Georgia, and also a word in "early voting".
+  const isAlsoASubject = !split && namesakes.length > 0 && Math.max(...namesakes.map((p) => p.voters)) < MIN_KNOWN_VOTERS && matchWords(placeNamesOf(index).headings, words);
   let bestMatch: SearchResponse['bestMatch'] = null;
+  const asBest = (a: (typeof answers)[number]): SearchResponse['bestMatch'] => ({ kind: a.from, title: a.title, subtitle: a.text, to: a.to, badge: '' });
   if (isShared) {
     // The list of places answers, largest first.
+  } else if (topAnswer?.isOfState) {
+    bestMatch = asBest(topAnswer);
   } else if (stateMatches[0]?.exact) {
     bestMatch = {
       kind: 'State overview',
@@ -468,6 +588,10 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       to: stateMatches[0].to,
       badge: 'State',
     };
+  } else if (ownVote && !isNamedFully) {
+    // No page answers that, so the link to the election office comes first and nothing is called the best match.
+  } else if (topAnswer && !isNamedFully && isAlsoASubject) {
+    bestMatch = asBest(topAnswer);
   } else if (countyMatches[0] && countyMatches[0].exactRank > 0) {
     bestMatch = {
       kind: 'County profile',
@@ -543,6 +667,16 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       to: districtMatches[0].to,
       badge: districtMatches[0].shortCode,
     };
+  } else if (topAnswer) {
+    bestMatch = asBest(topAnswer);
+  } else if (topTopic) {
+    bestMatch = {
+      kind: 'Topic',
+      title: topTopic.name,
+      subtitle: topTopic.shortDesc,
+      to: topTopic.path,
+      badge: 'Topic',
+    };
   } else if (allMatchedTopics[0]) {
     bestMatch = {
       kind: 'Topic',
@@ -585,13 +719,24 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
     };
   }
 
+  const subjectCount = topics.length + findings.length + questions.length + measures.length + datasets.length;
+  // Entries with only some of the words are a fallback, so they step aside where a page has them all.
+  const shownAnswers = isPartOnly && findings.length + questions.length + topics.length + measures.length > 0 ? [] : answers;
+  const wordsNote =
+    isPartOnly && shownAnswers.length > 0
+      ? 'No page has all of these words. These have some of them. For a city, use its ZIP code.'
+      : split && subjectCount + shownAnswers.length === 0
+        ? `Nothing else here matched “${split.rest}”. If that is a city, try its ZIP code.`
+        : null;
+
   return {
     query,
+    wordsNote,
+    ownVote,
     jargonNote: jargon?.note ?? null,
     placesNote: isShared || (isByName && !bestMatch) ? CITY_BY_ZIP : null,
     bestMatch,
-    groups: { places, topics, findings, questions, measures, datasets },
-    totalCount:
-      places.length + topics.length + findings.length + questions.length + measures.length + datasets.length,
+    groups: { places, answers: shownAnswers.filter((a) => a.to !== bestMatch?.to || a.title !== bestMatch.title), topics, findings, questions, measures, datasets },
+    totalCount: places.length + shownAnswers.length + subjectCount,
   };
 }

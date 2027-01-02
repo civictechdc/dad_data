@@ -83,7 +83,7 @@ export function SearchPage() {
         <h1 className="sr-only">Search results</h1>
 
         <div>
-          <p className="eyebrow m-0 mb-2">Search ZIP codes, places, findings and measures</p>
+          <p className="eyebrow m-0 mb-2">Search ZIP codes, places, topics and voting rules</p>
           <form onSubmit={handleSubmit} role="search" className="flex flex-wrap sm:flex-nowrap gap-2.5 max-w-2xl">
             <label htmlFor="search-page-input" className="sr-only">
               Search {SITE_NAME}

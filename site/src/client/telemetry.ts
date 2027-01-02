@@ -20,6 +20,7 @@ export type VoteResultKind =
   | 'question'
   | 'measure'
   | 'dataset'
+  | 'answer'
   | 'live_record';
 
 export interface TelemetryEventPayload {
