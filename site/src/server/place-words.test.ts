@@ -12,7 +12,7 @@ import { lateByDistance, type DeadlineDistanceCell } from './mail-essay-act1.js'
 import { MIN_TOWN_BASE } from './core-store.js';
 import { timesAs } from './narrative.js';
 import type { Metric } from './offices.js';
-import { answeredWords, areaOfStatewideReport, perMany, sayYears, summaryOf, tooFewToCompare } from './place-words.js';
+import { answeredWords, areaOfStatewideReport, perMany, sayYears, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
 import { provisionalSentence, type Totals } from './question-pages.js';
 import type { StateMeasureCompare } from './types.js';
 
@@ -32,7 +32,21 @@ test('a summary says what is higher and what is lower, and leaves doubtful numbe
   const measures = [measure('a', 'Mail ballots rejected', 'higher'), measure('b', 'Wait to vote', 'lower'), measure('c', 'Drop boxes', 'higher')];
   const said = summaryOf('Test County', 2024, 'similar counties', measures, new Set(['c']), '');
   assert.equal(said, 'In 2024, Test County was higher than most similar counties on mail ballots rejected. It was lower than most on wait to vote.');
-  assert.match(summaryOf('Test County', 2024, 'similar counties', [], new Set(), ''), /looked typical next to similar counties on everything we could compare\.$/);
+  const typical = (n: number, setAside = '') => summaryOf('Test County', 2024, 'similar counties', Array.from({ length: n }, (_, i) => measure(`m${i}`, `M${i}`, 'typical')), new Set(), setAside);
+  assert.equal(typical(8), 'In 2024, Test County looked typical next to similar counties on all 8 measures we could compare.');
+  assert.match(typical(2), /on both measures we could compare\.$/, 'two measures are not "everything"');
+  assert.match(typical(1), /on the one measure we could compare\.$/);
+  assert.match(typical(4, 'We also show drop boxes below.'), /on the 4 other measures we could compare\. We also show drop boxes below\.$/);
+  assert.equal(typical(0), 'We have no number for Test County in 2024 that we can call typical or not next to similar counties.');
+});
+
+test('a state that looks typical counts the measures its page calls typical', () => {
+  const said = (score: StateMeasureCompare['status']) => {
+    const measures = ['mail_rejection_rate', 'purge_rate', 'turnout_rate'].map((key) => ({ ...measure(key, key, 'typical'), value: 0.1 }) as StateMeasureCompare);
+    return stateSummary('Ohio', 2024, [...measures, { ...measure('reporting_score', 'Reporting score', score), value: 0.9 } as StateMeasureCompare], new Set(), '', { answered: '', moreBallotsThanVoters: false });
+  };
+  assert.equal(said('typical'), 'In 2024, Ohio looked typical next to other states on all 4 measures we could compare.');
+  assert.equal(said('lower'), 'In 2024, Ohio looked typical next to other states on all 3 measures we could compare, apart from the share of survey questions it answered.');
 });
 
 test('a page opens with the one number that stands out, and a small place shows its counts', () => {
@@ -86,7 +100,7 @@ test('spending says that it is compared within the state across single, same-dir
   // peerCount === 0 county where only spending_per_voter has a peerMedian and is typical
   assert.equal(
     said(spending('typical')),
-    'In 2024, Test County looked typical next to other counties in its state on everything we could compare.',
+    'In 2024, Test County looked typical next to other counties in its state on the one measure we could compare.',
   );
 });
 

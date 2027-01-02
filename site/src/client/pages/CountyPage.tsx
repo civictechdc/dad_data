@@ -1,6 +1,7 @@
 import { possibleExplanations, voteCountExplanation } from '../../server/epistemic-signals';
 import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import { withArticle } from '../../place-name';
+import { canCompare, similarWords } from '../../peer-words';
 import { isWithinState } from '../../within-state';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -97,8 +98,8 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                 {data.statewideEavsOnly
                   ? `Borough or county area · ${data.stateName}`
                   : data.isStatisticalCountyRollup
-                    ? `Statistical county area · ${data.stateName} · grouped from town reports${data.peerCount ? ` · compared with ${data.peerCount.toLocaleString('en-US')} similar ${data.peerGroupLabel}` : ''}`
-                    : `County · ${data.stateName}${data.peerCount ? ` · compared with ${data.peerCount.toLocaleString('en-US')} similar counties` : ''}`}
+                    ? `Statistical county area · ${data.stateName} · grouped from town reports${canCompare(data) ? ` · compared with ${data.peerCount.toLocaleString('en-US')} similar areas` : ''}`
+                    : `County · ${data.stateName}${canCompare(data) ? ` · compared with ${data.peerCount.toLocaleString('en-US')} similar counties` : ''}`}
               </p>
               <h1 className="font-serif text-[clamp(30px,4.5vw,44px)] font-semibold m-0 mb-3">
                 {data.countyName}, {data.stateAbbr}
@@ -210,7 +211,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
             >
               Cities and towns run elections in {data.stateName} and file separate federal reports.
               Numbers on this page group local reports inside {withArticle(data.countyName)} and compare them
-              only with other town-grouped county areas.
+              only with other county areas added up that way.
             </div>
           )}
         </div>
@@ -258,9 +259,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
                 {data.statewideEavsOnly
                   ? `${data.stateName} reports as a whole, not area by area.${data.measures.some((m) => m.value !== null) ? ` The only number here is the average wait to vote in ${data.waitYear}.` : ''}`
-                  : data.peerCount === 0
-                    ? `We don't know how many voters ${data.countyName} had in ${data.year}, so we can't say which counties are similar.${spendingNote}`
-                    : `The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means ${data.peerGroupLabel}.${spendingNote}`}
+                  : `${similarWords({ ...data, name: withArticle(data.countyName) })}${spendingNote}`}
               </p>
             );
           })()}
@@ -283,7 +282,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                   to={`/places/compare?p=${[data.fips, ...data.similarCounties.slice(0, 3).map((c) => c.fips)].join(',')}&year=${data.year}`}
                   className="text-[var(--blue)] underline"
                 >
-                  Compare the closest three side by side
+                  Compare the closest ones side by side
                 </Link>
               </p>
               <ul className="list-none m-0 p-0 flex flex-wrap gap-2">

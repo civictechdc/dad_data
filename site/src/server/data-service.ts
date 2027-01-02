@@ -2192,8 +2192,8 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     const officeCount = constituentVcus.length > 0 ? constituentVcus.length : rec.eavsJurisdictionCount;
     unknowns.push(
       officeCount && officeCount > 1
-        ? `Cities and towns run elections in ${st?.name ?? rec.stateAbbr}, not a single county office. This page groups ${officeCount} local election offices inside ${rec.countyName} and compares it only with other town-grouped county areas.`
-        : `Cities and towns run elections in ${st?.name ?? rec.stateAbbr}, not a single county office. This page groups town reports inside ${rec.countyName} and compares it only with other town-grouped county areas.`,
+        ? `Cities and towns run elections in ${st?.name ?? rec.stateAbbr}, not a single county office. This page groups ${officeCount} local election offices inside ${rec.countyName} and compares it only with other county areas added up that way.`
+        : `Cities and towns run elections in ${st?.name ?? rec.stateAbbr}, not a single county office. This page groups town reports inside ${rec.countyName} and compares it only with other county areas added up that way.`,
     );
   } else if (MUNICIPALITY_AND_COUNTY_ADMIN_STATES.has(rec.stateAbbr)) {
     unknowns.push(
@@ -2303,6 +2303,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     missingYear,
     waitYear: store.waitYear,
     peerGroupLabel: peerGroupOf(rec)?.label ?? null,
+    peerGroupRange: peerGroupOf(rec)?.range,
     peerCount: peers.length,
     similarCounties: statewideEavsOnly || rec.groupVoters === null
       ? []

@@ -7,6 +7,7 @@ import { classifyEavsSentinel, EAVS_SENTINEL_LABELS, formatMeasureValue, formatW
 import { DDK_CATALOG_ID, DDK_VIEWER_ORIGIN, type DdkCatalogState } from './catalog.js';
 import { STATE_NAME_BY_ABBR } from '../places.js';
 import { withArticle } from '../place-name.js';
+import { canCompare } from '../peer-words.js';
 import { INCONSISTENT, UNUSUAL } from '../inconsistent.js';
 import { comparisonGroupFor, isWithinState } from '../within-state.js';
 import { plainErratum } from './errata-text.js';
@@ -438,7 +439,7 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
     ? `Election spending is compared with the other counties in ${withArticle(input.stateName)}.`
     : '';
   const peerSummary =
-    Number.isFinite(input.peerCount) && input.peerCount > 0 && input.peerGroupLabel
+    canCompare(input)
       ? `Compared with ${input.peerCount.toLocaleString('en-US')} ${input.peerGroupLabel}${spendingNote ? `. ${spendingNote}` : ''}`
       : spendingNote
         ? `No comparison with similar counties is available. ${spendingNote}`

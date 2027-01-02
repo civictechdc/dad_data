@@ -176,7 +176,7 @@ test('a blank count is never shown as zero voters or zero ballots, while valid N
 test('a county is compared with the same kind of county in every year', async () => {
   const now = (await getCountyDetail('06081', 2024))!;
   const then = (await getCountyDetail('06081', 2018))!;
-  assert.match(now.peerGroupLabel!, /major metro urban/);
+  assert.match(now.peerGroupLabel!, /very large urban/);
   assert.equal(then.peerGroupLabel, now.peerGroupLabel);
   // It reported more ballots than voters that year.
   assert.equal(then.turnoutTotal, null);
@@ -318,7 +318,7 @@ test('Michigan in 2024: typical among states once such ballots are left out, and
   const kentMail = kent.measures.find((x) => x.key === 'mail_rejection_rate')!;
   assert.equal(kentMail.onlyByRepeats, true);
   assert.match(kentMail.plainSentence, /Without those, about 3\.3 in every 100 were rejected\.$/);
-  assert.match(kent.summarySentence, /typical .* on everything else\. Here we leave out the rate of rejected mail ballots\./);
+  assert.match(kent.summarySentence, /typical .* on the \d+ other measures we could compare\. Here we leave out the rate of rejected mail ballots\./);
 
   // Dallas County TX (48113): (2567 - 1286) / (34035 - 1286) = 3.91% ("about 3.9 in every 100"), still higher without repeats.
   const dallas = (await getCountyDetail('48113', 2024))!;

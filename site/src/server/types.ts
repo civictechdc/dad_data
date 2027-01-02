@@ -884,6 +884,8 @@ export interface CountyDetailResponse extends RegistryMetrics {
   availableYears: number[];
   /** Null when we don't know the county's size, so there is nothing to compare it with. */
   peerGroupLabel: string | null;
+  /** What the label means in numbers, such as "75,000 to 250,000 voters, and under 25% of people in rural areas". */
+  peerGroupRange?: string;
   peerCount: number;
   /** The similar counties nearest in number of voters, nearest first. */
   similarCounties: Array<{ fips: string; name: string; stateAbbr: string }>;
