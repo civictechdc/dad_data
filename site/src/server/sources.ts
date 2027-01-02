@@ -2,7 +2,7 @@
 // The static site swaps this file for src/static/sources.ts, which has the same exports.
 
 import { loadCsvFile, loadJsonFile, loadSharedCsvFile } from '../csv-data.js';
-import { withRetiredMarks } from '../csv-parse.js';
+import { keep, withRetiredMarks } from '../csv-parse.js';
 
 export { mockStore } from '../mock-storage.js';
 export { FEED_REGISTRY } from '../poller.js';
@@ -13,9 +13,9 @@ const retired = (name: string) =>
   process.env.DAD_REHEARSAL_DIR?.trim() ? [] : loadCsvFile(`until_release/${name}`);
 
 export const loadDoubtfulRows = () => loadCsvFile('doubtful_numbers.csv');
-export const loadErrata = () => withRetiredMarks(loadCsvFile('upstream_errata.csv'), retired('upstream_errata.csv'));
+export const loadErrata = keep(() => withRetiredMarks(loadCsvFile('upstream_errata.csv'), retired('upstream_errata.csv')));
 /** Survey numbers that are left out, one line per place. */
-export const loadCorrections = () => withRetiredMarks(loadCsvFile('corrections.csv'), retired('corrections.csv'));
+export const loadCorrections = keep(() => withRetiredMarks(loadCsvFile('corrections.csv'), retired('corrections.csv')));
 /** ZIP codes and the counties and districts they reach. Built by scripts. */
 export const loadZipPlaces = async () => loadCsvFile('zip_places.csv');
 /** Adults in each county's part of each congressional district. Built by scripts. */

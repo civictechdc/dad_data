@@ -74,7 +74,7 @@ export function mergeDoubtful(published: Row[], reviewed: readonly DoubtfulNumbe
 // survey questions against the same release, reading only the named offices for all years in one pass.
 const needsSurvey = (n: DoubtfulNumber) => n.level === 'office' && !COUNT_OF.has(n.question) && n.question !== 'remov_death';
 
-export function matchingNotes(reviewed: readonly DoubtfulNumber[], survey: Row[], corrections: Row[]): DoubtfulNumber[] {
+export function matchingNotes(reviewed: readonly DoubtfulNumber[], survey: Row[], corrections: readonly Row[]): DoubtfulNumber[] {
   const byId = new Map(survey.map((row) => [officeRow(row), row]));
   const excluded = blankedNumbers(corrections, [...new Set(reviewed.map((n) => n.question))]);
   return reviewed.filter((n) => {

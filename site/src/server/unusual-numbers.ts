@@ -70,7 +70,7 @@ export async function loadUnusual(year: number): Promise<UnusualByOffice> {
 }
 
 /** Keep comparisons for the filed death count only, after row and place exclusions. */
-export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Row[] = []): UnusualByOffice {
+export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: readonly Row[] = []): UnusualByOffice {
   const blanked = blankedNumbers(corrections, ['remov_death']);
   const deaths = new Map(deathRows.filter((row) => !blanked.onRow(row).size).map((row) => [officeRow(row), cleanNumeric(row.remov_death)]));
   const byOffice = new Map<string, Unusual[]>();

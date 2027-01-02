@@ -59,6 +59,12 @@ export function parseCsv(content: string): Array<Record<string, string>> {
   });
 }
 
+/** Reads a list once, for the lists of 5 MB that several pages' answers ask for. Nobody may change the lines. */
+export function keep(read: () => Array<Record<string, string>>): () => ReadonlyArray<Readonly<Record<string, string>>> {
+  let lines: Array<Record<string, string>> | undefined;
+  return () => (lines ??= read());
+}
+
 /**
  * Adds the marks in `answers/assets/until_release/`. Their numbers are right in the tables that main builds,
  * but still wrong in the live ones. An error that is still partly there has one line in each list: the older one counts.

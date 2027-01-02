@@ -321,9 +321,13 @@ function rangeAt(steps: readonly { below: number }[], at: number, unit = ''): st
   return below === Infinity ? `${say(from)}${unit} or more` : `${say(from)}${unit} to ${say(below)}${unit}`;
 }
 
+/** Written out once. One page asks for the groups of 200,000 counties and years, and formatting a number is slow. */
+const SIZE_RANGES = PEER_SIZES.map((_, i) => rangeAt(PEER_SIZES, i));
+const SETTING_RANGES = PEER_SETTINGS.map((_, i) => rangeAt(PEER_SETTINGS, i, '%'));
+
 /** The groups in words, for the page on how we work. */
-export const PEER_SIZE_WORDS = PEER_SIZES.map((s, i) => `${s.label} (${rangeAt(PEER_SIZES, i)})`);
-export const PEER_SETTING_WORDS = PEER_SETTINGS.map((s, i) => `${s.label} (${rangeAt(PEER_SETTINGS, i, '%')})`);
+export const PEER_SIZE_WORDS = PEER_SIZES.map((s, i) => `${s.label} (${SIZE_RANGES[i]})`);
+export const PEER_SETTING_WORDS = PEER_SETTINGS.map((s, i) => `${s.label} (${SETTING_RANGES[i]})`);
 
 /**
  * The group of similar counties that a county is compared within: its size and how rural it is. `range` says both in numbers.
@@ -343,10 +347,11 @@ export function computePeerBucket(
   const settingAt = hasRural ? PEER_SETTINGS.findIndex((s) => ruralPct < s.below) : 1;
   const setting = PEER_SETTINGS[settingAt]!;
   const settingLabel = hasRural ? setting.label : 'mixed urban-rural';
-  const ruralRange = rangeAt(PEER_SETTINGS, settingAt, '%');
+  const sizeRange = SIZE_RANGES[sizeAt]!;
+  const ruralRange = SETTING_RANGES[settingAt]!;
   const range = hasRural
-    ? `${rangeAt(PEER_SIZES, sizeAt)} voters, and ${ruralRange} of people in rural areas`
-    : `${rangeAt(PEER_SIZES, sizeAt)} voters; no Census rural share here, so grouped with ${ruralRange} rural ${options?.isStatisticalCountyRollup ? 'county areas' : 'counties'}`;
+    ? `${sizeRange} voters, and ${ruralRange} of people in rural areas`
+    : `${sizeRange} voters; no Census rural share here, so grouped with ${ruralRange} rural ${options?.isStatisticalCountyRollup ? 'county areas' : 'counties'}`;
   return options?.isStatisticalCountyRollup
     ? { bucketKey: `statistical_rollup_${size.key}_${setting.key}`, label: `${size.label} ${settingLabel} county areas added up from town reports`, range }
     : { bucketKey: `${size.key}_${setting.key}`, label: `${size.label} ${settingLabel} counties`, range };

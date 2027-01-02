@@ -54,7 +54,7 @@ const tell = (e: Erratum, issue: string, heldBack: HeldBack | null = null): Know
   shownInNotice: heldBack?.erratumIds.includes(e.erratum_id ?? '') ?? false,
 });
 
-export const errorsOfState = (errata: Erratum[]): KnownError[] =>
+export const errorsOfState = (errata: readonly Erratum[]): KnownError[] =>
   activeErrata(errata).map((e) => tell(e, withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || NO_WORDS), e)));
 
 interface Place {
@@ -64,7 +64,7 @@ interface Place {
   heldBack: HeldBack | null;
 }
 
-const errorsAt = (errata: Erratum[], place: Place & { canonicalGeoId: string }): KnownError[] =>
+const errorsAt = (errata: readonly Erratum[], place: Place & { canonicalGeoId: string }): KnownError[] =>
   errata
     .filter((e) => erratumAppliesTo(e, place))
     .map((e) =>
@@ -76,11 +76,11 @@ const errorsAt = (errata: Erratum[], place: Place & { canonicalGeoId: string }):
     );
 
 /** Errors in other counties of the state don't belong here. */
-export const errorsOfCounty = (errata: Erratum[], county: Place & { fips: string }): KnownError[] =>
+export const errorsOfCounty = (errata: readonly Erratum[], county: Place & { fips: string }): KnownError[] =>
   errorsAt(activeErrata(errata), { ...county, canonicalGeoId: county.fips });
 
 /** Only the errors that name this town. Its state's page tells those of every office, its county's page the neighbors'. */
-export const errorsOfTown = (errata: Erratum[], town: Omit<Place, 'fips'> & { countyFips: string | null; canonicalGeoId: string }): KnownError[] => {
+export const errorsOfTown = (errata: readonly Erratum[], town: Omit<Place, 'fips'> & { countyFips: string | null; canonicalGeoId: string }): KnownError[] => {
   const townId = normalizeTownId(town.canonicalGeoId);
   if (isInvalidTownId(townId)) return [];
   const townPlace = { ...town, canonicalGeoId: townId, fips: null };

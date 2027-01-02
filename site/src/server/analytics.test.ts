@@ -86,6 +86,23 @@ test('classifyVsPeers distinguishes higher, lower, typical, and not_reported', (
   assert.equal(fewPeers.peerMedian, null);
 });
 
+test('The words of a group of similar counties are written out once, not for each county', () => {
+  // One page asks for 200,000 groups. Writing the numbers out each time made pages 5 seconds slower on a small machine.
+  const write = Number.prototype.toLocaleString;
+  let written = 0;
+  Number.prototype.toLocaleString = function (...args: Parameters<typeof write>) {
+    written += 1;
+    return write.apply(this, args);
+  };
+  try {
+    assert.match(computePeerBucket(20_000, 40)!.range, /^15,000 to 75,000 voters, and 25% to 65% of people/);
+    assert.match(computePeerBucket(300_000, null)!.range, /^250,000 or more voters; no Census rural share here/);
+  } finally {
+    Number.prototype.toLocaleString = write;
+  }
+  assert.equal(written, 0);
+});
+
 test('computePeerBucket treats pdb_pct_rural_pop_cen_2020 strictly as 0-100 percent', () => {
   const ruralSmall = computePeerBucket(8_000, 82)!;
   assert.equal(ruralSmall.bucketKey, 'small_rural');

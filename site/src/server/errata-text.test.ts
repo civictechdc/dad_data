@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadDoubtfulRows, loadErrata } from './sources.js';
+import { loadCorrections, loadDoubtfulRows, loadErrata } from './sources.js';
 import { plainErratum, withBasis } from './errata-text.js';
+
+test('The long lists of errors are read once, since several answers on one page ask for them', () => {
+  assert.equal(loadErrata(), loadErrata());
+  assert.equal(loadCorrections(), loadCorrections());
+});
 
 const said = loadErrata().map((e) => plainErratum(e.evidence_summary || e.pipeline_handling || ''));
 
