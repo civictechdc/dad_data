@@ -36,14 +36,14 @@
         {"name": "is_judicial_override", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a court made the change.", "required": true, "transformLogic": "code(raw.source_type) IN ('court_order', 'court_stay', 'consent_decree')"},
         {"name": "source_type", "logicalType": "string", "physicalType": "Utf8", "description": "What made the change, such as a statute or a court order.", "required": true, "transformLogic": "code(raw.source_type)"},
         {"name": "citation_raw", "logicalType": "string", "physicalType": "Utf8", "description": "The law or court case, as the publisher cites it.", "transformLogic": "raw.citation"},
-        {"name": "source_url", "logicalType": "string", "physicalType": "Utf8", "description": "The page the publisher used as its source.", "transformLogic": "raw.url"},
+        {"name": "source_url", "logicalType": "string", "logicalTypeOptions": {"pattern": "^https?://"}, "physicalType": "Utf8", "description": "The page the publisher used as its source.", "required": true, "transformLogic": "raw.url"},
         {"name": "enacted_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day the change was passed. Empty when not given.", "transformLogic": "raw.enacted"},
         {"name": "first_election", "logicalType": "string", "physicalType": "Utf8", "description": "The first general election it applied to. Empty when not given.", "transformLogic": "raw.first_election"},
         {"name": "supersedes_event_id", "logicalType": "string", "physicalType": "Utf8", "description": "The records it replaces, with semicolons between them.", "transformLogic": "raw.supersedes"},
         {"name": "direction", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the publisher says that the change makes voting easier (expands), harder (restricts), both (mixed) or neither (neutral).", "transformLogic": "code(raw.direction)"},
         {"name": "locations", "logicalType": "string", "physicalType": "Utf8", "description": "Details about places, such as how many drop boxes each county needs, written as JSON.", "transformLogic": "raw.locations"},
         {"name": "notes", "logicalType": "string", "physicalType": "Utf8", "description": "The publisher's notes.", "transformLogic": "raw.notes"},
-        {"name": "source_name", "logicalType": "string", "physicalType": "Utf8", "description": "The publisher's short name for that source.", "transformLogic": "raw.source_name"}
+        {"name": "source_name", "logicalType": "string", "physicalType": "Utf8", "description": "The publisher's short name for that source.", "required": true, "transformLogic": "raw.source_name"}
       ]
     }
   ]

@@ -271,7 +271,7 @@ test('every rule change names the law or record behind it, and links to it', asy
   const onPage = (await getStateDetail('VA', 2024))!.changeLog.filter((c) => c.category === 'law');
   assert.ok(listed.length > 0 && onPage.length > 0);
   for (const { source } of [...listed, ...onPage]) {
-    assert.ok(source?.name);
+    assert.ok(source && source.name);
     assert.match(source.url, /^https?:\/\/[^/]+\./);
   }
 });

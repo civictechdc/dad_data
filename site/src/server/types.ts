@@ -506,7 +506,7 @@ export interface QuestionDetailResponse {
       /** When and how the rule stopped, or empty while it is in force. */
       ended: string;
       /** The law, court order or other record behind the change. */
-      source: { name: string; url: string };
+      source?: { name: string; url: string };
       notes: string;
     }>;
     courtCases: Array<{
