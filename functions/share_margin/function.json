@@ -15,7 +15,7 @@
     {
       "name": "the handbook's example: 203,119 (±5,070) of 630,498 (±831) is 32.2%, ±0.8",
       "arguments": [[203119, 5070, 630498, 831]],
-      "expected": [0.008030031988]
+      "expected": [0.008030044578210323]
     },
     {
       "name": "adds where the difference would be below zero, as the handbook says",
