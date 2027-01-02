@@ -339,6 +339,8 @@ export interface CountyYearRecord extends RegistryMetrics {
   limitedEnglishRate: number | null;
   noInternetRate: number | null;
   hasTribalLand: boolean | null;
+  /** Tribal land as a share of the county's land, from 0 to 1. */
+  tribalLandShare: number | null;
   /** Major disasters declared before the election that year. */
   disasterCount: number | null;
 }
@@ -356,6 +358,7 @@ export const NO_LOCAL_DETAIL = {
   limitedEnglishRate: null,
   noInternetRate: null,
   hasTribalLand: null,
+  tribalLandShare: null,
   disasterCount: null,
 } satisfies Partial<CountyYearRecord>;
 

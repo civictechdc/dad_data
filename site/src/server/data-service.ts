@@ -106,7 +106,8 @@ import { buildDataLibrary, buildTableDetail, companionTablesFor, loadCompanionCo
 import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState, newestCongress } from './districts.js';
 import { buildZipArea } from './zip-codes.js';
 import { buildElectionResults } from './election-results.js';
-import { buildTopicCards, buildTopicDetail, plainLanguage, reportingBars } from './topic-pages.js';
+import { buildTopicCards, buildTopicDetail, reportingBars } from './topic-pages.js';
+import { countyLanguageHelp, formatTribalLandValue } from './equal-access-panels.js';
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
 import { behindEstimate } from './survey-estimates.js';
@@ -1095,6 +1096,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.limitedEnglishRate = cleanNumeric(r.acs_adult_18plus_lep_share, { maxRate: 1 });
     rec.noInternetRate = cleanNumeric(r.acs_no_internet_share, { maxRate: 1 });
     rec.hasTribalLand = boolVal(r.has_aiannh_overlap);
+    rec.tribalLandShare = cleanNumeric(r.aiannh_land_area_share, { maxRate: 1 });
     // A state figure, repeated on each of the state's counties.
     const withDisability = cleanNumeric(r.cps_raked_disability_turnout_rate, { maxRate: 1 });
     const without = cleanNumeric(r.cps_raked_nondisability_turnout_rate, { maxRate: 1 });
@@ -2072,13 +2074,7 @@ export async function getStateDetail(
 
 /** Facts about a county that help read its numbers. They are never compared or ranked. */
 function localContextFor(store: CoreStore, rec: CountyYearRecord): CountyDetailResponse['localContext'] {
-  const languages = [
-    ...new Set(
-      store.languageHelp
-        .filter((r) => r.LEVEL === 'County' && `${r.ST}${r.CNTY}` === rec.fips)
-        .map((r) => plainLanguage(String(r.LANGUAGE))),
-    ),
-  ];
+  const languages = countyLanguageHelp(store, rec.fips);
   const share = (v: number | null) => (v === null ? null : formatMeasureValue(v, 'percent'));
   const facts: Array<{ label: string; value: string | null; detail: string }> = [
     { label: 'Adults with a disability', value: share(rec.disabilityRate), detail: 'Census estimate' },
@@ -2091,8 +2087,8 @@ function localContextFor(store: CoreStore, rec: CountyYearRecord): CountyDetailR
     },
     {
       label: 'Tribal land',
-      value: rec.hasTribalLand === null ? null : rec.hasTribalLand ? 'Yes' : 'No',
-      detail: 'Any part of the county, from Census maps',
+      value: formatTribalLandValue(rec.hasTribalLand, rec.tribalLandShare),
+      detail: 'From Census maps',
     },
     {
       label: 'Major disasters before the election',
