@@ -47,7 +47,7 @@ import { ericRctOutreachPanels } from './panels/eric-rct-outreach-panel.js';
 import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
 import { churnEricPanels } from './panels/churn-eric-panel.js';
 import { buildAccessGapsPanels } from './panels/access-gaps-panel.js';
-import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
+import { appendSentence, buildPage, buildQuestionOverviews, nationalTotals, pollingPlacesTechnical, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { darkGoldLawsPanels } from './bench-context.js';
 import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
@@ -400,7 +400,7 @@ const outcome = (r: Row) => {
   return granted && /denied/i.test(relief) ? 'Granted in part' : granted ? 'Granted' : /denied/i.test(relief) ? 'Denied' : relief || 'Not recorded';
 };
 
-async function newTopicSpec(
+export async function newTopicSpec(
   store: CoreStore,
   slug: string,
   t: Totals,
@@ -425,12 +425,13 @@ async function newTopicSpec(
       const boxes = t.counties.reduce((sum, c) => sum + (c.dropboxes ?? 0), 0);
       const boxCounties = t.counties.filter((c) => (c.dropboxes ?? 0) > 0).length;
       const wait = getTypicalWait(store);
+      const places = t.together('pollingPlaces', total, ' polling places', n);
       const kpis: Kpis = [
         {
           label: 'Polling places open',
           value: n(total),
-          detail: `On Election Day ${t.yr}, in ${n(reported)} counties that reported`,
-          technical: `Sum of eavs_pollplace_ed_${t.yr}`,
+          detail: `On Election Day ${t.yr}, in ${countOf(reported, 'county', 'counties')} with a usable number`,
+          technical: pollingPlacesTechnical(store, t.yr, total, places),
         },
         {
           label: 'Voters for each one',
@@ -478,6 +479,8 @@ async function newTopicSpec(
           for (const o of offices) cast += o.ballots ?? 0;
         }
       }
+      const ballots = t.together('ballots', cast, ' ballots');
+      const ballotScope = ballots.said && !ballots.hasStatesDcGap ? '' : ', from the offices with usable numbers';
       const prov = provisionalSentence(t).replace(/^In \d{4},\s+/, '');
       const provText = prov ? ` ${prov[0]!.toUpperCase()}${prov.slice(1)}` : '';
       return {
@@ -490,8 +493,8 @@ async function newTopicSpec(
           {
             label: 'Ballots cast',
             value: formatCompactNumber(cast),
-            detail: `In ${countStates(reporting)}, from the offices that gave a number we can use, ${t.yr}`,
-            technical: `${n(cast)} (EAVS ${SURVEY_ITEM_YEAR} F1a, without the numbers marked as inconsistent)`,
+            detail: appendSentence(`In ${countStates(reporting)}${ballotScope}, ${t.yr}`, ballots.said),
+            technical: `${n(cast)} (EAVS ${SURVEY_ITEM_YEAR} F1a, without the numbers marked as inconsistent)${ballots.exact}`,
           },
           {
             label: 'Typical turnout',
