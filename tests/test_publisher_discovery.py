@@ -13,6 +13,8 @@ from publish_catalog import ROOT, SETTINGS, add_sources
 from publisher_discovery import (
     ASSEMBLY,
     DISCOVERY,
+    EARLIER_NOTES,
+    LONG_NOTE,
     MAX_DISCOVERY_BYTES,
     WARNING_RATIO,
     _check_size,
@@ -99,7 +101,7 @@ def test_licenses_survive_a_refresh_without_duplicating_legacy_credits():
     result = apply_review(data, review(), previous)
     record = next(r for r in result["records"] if r["target"]["datasetId"] == key)
     assert "license" not in record
-    assert {"summary": "Earlier notice."} in record["cautions"]
+    assert {"summary": EARLIER_NOTES, "details": "Earlier notice."} in record["cautions"]
     assert record["publishers"] == previous[key]["publishers"]
     assert all(set(p) <= {"name", "url"} for p in record["publishers"])
     assert record["terms"] == previous[key]["terms"]
@@ -397,7 +399,7 @@ def test_superseded_technical_notes_are_replaced_while_preserving_other_cautions
     result = apply_review(data, review(), previous)
     record = next(r for r in result["records"] if r["target"]["datasetId"] == key)
     summaries = [c["summary"] for c in record["cautions"]]
-    assert {"summary": "Earlier notice."} in record["cautions"]
+    assert {"summary": EARLIER_NOTES, "details": "Earlier notice."} in record["cautions"]
     assert {
         "summary": "Publisher technical notes, part 1.",
         "details": "Updated technical notes.",
@@ -490,3 +492,48 @@ def test_unreplaced_survey_table_keeps_prior_technical_notes_instead_of_duplicat
     d4, r4, w4 = make_case("Updated survey notes.", prior_plain_cautions=prior_cautions)
     add_sources(d4, w4, sources)
     assert r4["technicalNotes"] == "Updated survey notes."
+
+
+def test_replaced_notes_stand_apart_from_current_ones():
+    data = review()
+    current = data["records"][0]
+    key = current["target"]["datasetId"]
+    previous = {r["target"]["datasetId"]: deepcopy(r) for r in data["records"]}
+    terms = {"summary": "Source terms.", "details": "CC BY 4.0"}
+    previous[key]["cautions"] = [
+        {"summary": "Covers 42 states."},
+        {"summary": "Connecticut is missing."},
+        {"summary": LONG_NOTE, "details": "An old long note."},
+        terms,
+        {"summary": EARLIER_NOTES, "details": "Covers 41 states.\nCovers 39 states."},
+    ]
+    current["cautions"] = [
+        {"summary": "Covers 41 states."},
+        {"summary": "Connecticut is missing. So is Alaska."},
+    ]
+    result = apply_review(data, review(), previous)
+    cautions = next(r for r in result["records"] if r["target"]["datasetId"] == key)["cautions"]
+    # A note that still stands, alone or within a longer one, isn't an earlier one.
+    earlier = "Covers 42 states.\nAn old long note.\nCovers 39 states."
+    assert cautions == [
+        *current["cautions"],
+        terms,
+        {"summary": EARLIER_NOTES, "details": earlier},
+    ]
+
+    previous[key]["cautions"] = [{"summary": f"{n} " + "x" * 200} for n in range(30)]
+    result = apply_review(data, review(), previous)
+    cautions = next(r for r in result["records"] if r["target"]["datasetId"] == key)["cautions"]
+    assert cautions[-1]["details"].startswith("0 x") and 3600 < len(cautions[-1]["details"]) <= 3900
+
+
+def test_catalog_shows_our_notes_in_full():
+    """The catalog hides a longer note behind "Read the full publisher warning"."""
+    words = json.loads((ROOT / "wording.json").read_text(encoding="utf-8"))
+    assert not [
+        note
+        for table in words.values()
+        if isinstance(table, dict)
+        for note in table.get("limitations", [])
+        if len(note) > 256
+    ]
