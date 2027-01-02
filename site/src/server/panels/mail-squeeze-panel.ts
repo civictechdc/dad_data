@@ -8,7 +8,7 @@ import { countyPath } from '../../places.js';
 import { cleanNumeric } from '../analytics.js';
 import { boolVal, is50StateOrDc, normalizeFips, str, type CoreStore } from '../core-store.js';
 import { wrongCounts } from '../held-back.js';
-import { countOf, joinWords } from '../narrative.js';
+import { countOf, countStates, joinWords } from '../narrative.js';
 import { isEligibleMailReasonRow } from '../site-integrity.js';
 import { loadOptionalParquetTable } from '../sources.js';
 import type { OptionalPanelLoader, Row } from '../topic-panels.js';
@@ -237,7 +237,11 @@ export async function mailSqueezePanel(
 
     const rec = store.countyYearMap.get(`${histYear}:${fips}`);
     const held = wrongCounts(rec?.heldBack);
-    const mailHeld = held.has('mail') || held.has('mail_returned') || held.has('mail_rejected');
+    const mailHeld =
+      held.has('mail') ||
+      held.has('mail_returned') ||
+      held.has('mail_rejected') ||
+      Boolean(rec?.heldBack?.counts.includes('mail_rejected'));
     const eligibleHist =
       !contradicted.has(fips) && !mailHeld && rec != null && isEligibleMailReasonRow(rec) &&
       rec.mailRet !== null && rec.mailRet > 0 &&
@@ -275,9 +279,17 @@ export async function mailSqueezePanel(
       const total = triple.filter((c) => c.stateAbbr === abbr).length;
       return `${store.statesByAbbr.get(abbr)?.name ?? abbr} (${total} of ${total} not reported)`;
     });
-  const slowest = [...triple]
-    .filter((c) => c.spm?.avgDays !== null && c.spm?.avgDays !== undefined)
+  const scoredSpm = triple.filter((c) => c.spm?.avgDays != null);
+  const slowest = [...scoredSpm]
     .sort((a, b) => (b.spm!.avgDays! - a.spm!.avgDays!) || a.fips.localeCompare(b.fips))[0];
+  const spmGranularityNote =
+    spmYear === null || scoredSpm.length === 0
+      ? ''
+      : scoredSpm.every((c) => c.spm!.avgZcta3Share === 0)
+        ? `${spmYear} postal scores cover whole postal districts, so counties in the same district show the same delivery score.`
+        : scoredSpm.some((c) => c.spm!.avgZcta3Share !== null && c.spm!.avgZcta3Share < 1)
+          ? `${spmYear} postal scores are weighted mainly by three-digit ZIP area (falling back to the wider postal district where a ZIP area has no score), so neighboring counties sharing an area can show the same delivery score.`
+          : `${spmYear} postal scores are averaged by three-digit ZIP area, so neighboring counties sharing one three-digit ZIP area show the same delivery score.`;
   const shown = [...triple]
     .sort((a, b) =>
       (b.histLate ?? -1) - (a.histLate ?? -1) ||
@@ -286,21 +298,26 @@ export async function mailSqueezePanel(
     )
     .slice(0, MAX_ROWS);
 
+  const scopeRef = triple.length === 1 ? 'that county' : `those ${fmtInt(triple.length)} counties`;
   const histSummary =
     histPaired.length > 0 && histRetSum > 0
-      ? ` Of those ${fmtInt(triple.length)} counties, ${fmtInt(histPaired.length)} reported consistent ${histYear} returned and late-arrival counts (${fmtInt(histLateSum)} late out of ${fmtInt(histRetSum)} returned, ${fmtLatePct(histLateSum, histRetSum)}).`
-      : ` None of those ${fmtInt(triple.length)} counties had consistent ${histYear} returned and late-arrival counts.`;
+      ? ` Of ${scopeRef}, ${fmtInt(histPaired.length)} reported consistent ${histYear} returned and late-arrival counts (${fmtInt(histLateSum)} late out of ${fmtInt(histRetSum)} returned, ${fmtLatePct(histLateSum, histRetSum)}).`
+      : ` ${triple.length === 1 ? 'That county had no' : `None of those ${fmtInt(triple.length)} counties had`} consistent ${histYear} returned and late-arrival counts.`;
+  const showingNote =
+    histPaired.length === 0
+      ? `Showing ${shown.length === triple.length ? (shown.length === 1 ? 'the 1 qualifying county' : `all ${shown.length} qualifying counties`) : `${shown.length} of ${fmtInt(triple.length)} qualifying counties`}.`
+      : `Showing ${shown.length === triple.length ? (shown.length === 1 ? 'the 1 county' : `all ${shown.length} counties`) : `the ${shown.length} of ${fmtInt(triple.length)} counties`} with the most late-arriving ballots rejected in ${histYear}.`;
   const note = [
-    `Showing ${shown.length === triple.length ? `all ${shown.length}` : `the ${shown.length} of ${fmtInt(triple.length)}`} counties with the most late-arriving ballots rejected in ${histYear}.`,
+    showingNote,
     'Each factor stands side by side, with no combined score.',
     `Across all ${fmtInt(compared)} compared ${compared === 1 ? 'county' : 'counties'}, ${countOf(postmarkExcluded, 'county', 'counties')} ${postmarkExcluded === 1 ? 'allows' : 'allow'} later arrival with a timely postmark under ${lawYear} rules and ${countOf(cureExcluded, 'county', 'counties')} ${cureExcluded === 1 ? 'lets' : 'let'} voters fix a ballot problem${bothExcluded > 0 ? ` (${fmtInt(bothExcluded)} ${bothExcluded === 1 ? 'has' : 'have'} both)` : ''}.`,
     unknownExposureOrLaw > 0 ? `${countOf(unknownExposureOrLaw, 'county', 'counties')} lacked complete distance or rule records and ${unknownExposureOrLaw === 1 ? 'is' : 'are'} excluded.` : '',
     nonReportingStates.length > 0 ? `States where none of these counties reported usable ${histYear} late counts: ${joinWords(nonReportingStates)}.` : '',
     slowest && spmYear !== null
-      ? `By ${spmYear} postal delivery averages alone, the slowest score among these counties was ${slowest.name}, ${slowest.stateAbbr} (${slowest.spm!.avgDays!.toFixed(1)} days${slowest.spm!.avgOnTimePct !== null ? `, ${slowest.spm!.avgOnTimePct.toFixed(1)}% on time` : ''}).`
+      ? `By ${spmYear} postal delivery averages alone, the slowest score ${triple.length === 1 ? 'for that county' : 'among these counties'} was ${slowest.name}, ${slowest.stateAbbr} (${slowest.spm!.avgDays!.toFixed(1)} days${slowest.spm!.avgOnTimePct !== null ? `, ${slowest.spm!.avgOnTimePct.toFixed(1)}% on time` : ''}).`
       : '',
-    spmYear !== null ? `${spmYear} postal scores are averaged by three-digit ZIP area, so neighboring counties sharing one prefix show the same delivery score.` : '',
-    `Distance and rules show where delays could matter in ${lawYear}, not why past ballots arrived late. Postal routes come from 2026 while ballot rejections come from ${histYear}.`,
+    spmGranularityNote,
+    `Distance and rules show where delays could matter in ${lawYear}, not why past ballots arrived late. Postal routes come from 2026 while ballot rejections come from ${histYear}. State rules are summarized for reference, not legal advice.`,
   ].filter(Boolean).join(' ');
 
   return [{
@@ -308,14 +325,15 @@ export async function mailSqueezePanel(
     eyebrow: `Postal routes, ${lawYear} state rules and ${histYear} mail ballots`,
     heading: `Which counties face all three mail-ballot pressures in ${lawYear}?`,
     text:
-      `${fmtInt(triple.length)} of ${fmtInt(compared)} ${compared === 1 ? 'county' : 'counties'} across ${countOf(tripleStates.length, 'state')} ${triple.length === 1 ? 'sits' : 'sit'} where most residents live more than 50 straight-line miles from a mail plant, ` +
+      `${fmtInt(triple.length)} of ${fmtInt(compared)} ${compared === 1 ? 'county' : 'counties'} across ${countStates(tripleStates)} ${triple.length === 1 ? 'sits' : 'sit'} where most residents live more than 50 straight-line miles from a mail plant, ` +
       'ballots must arrive on or before Election Day with no postmark grace period, and state law offers no right to fix a ballot problem.' +
-      (criticalCount > 0 ? ` ${fmtInt(criticalCount)} of those ${triple.length === 1 ? 'county' : 'counties'} also ${criticalCount === 1 ? 'sits' : 'sit'} where within-state first-class mail standards are three days or longer.` : '') +
+      (criticalCount > 0 ? (triple.length === 1 ? ' That county also sits where within-state first-class mail standards are three days or longer.' : ` ${fmtInt(criticalCount)} of those counties also ${criticalCount === 1 ? 'sits' : 'sit'} where within-state first-class mail standards are three days or longer.`) : '') +
       histSummary,
     table: {
-      columns: ['County', 'Over 50 mi from plant', spmYear !== null ? `${spmYear} mail delivery` : 'Mail delivery', `${lawYear} deadline`, 'Fix-a-ballot rule', `Late ballots (${histYear})`],
+      columns: ['County', 'Over 50 miles from plant', spmYear !== null ? `${spmYear} mail delivery` : 'Mail delivery', `${lawYear} deadline`, 'Fix-a-ballot rule', `Late ballots (${histYear})`],
       rows: shown.map((c) => {
-        const outOfState = c.crossStateShare !== null && c.crossStateShare >= 0.5 && c.facilityState && c.facilityState !== c.stateAbbr ? ` · sorted in ${c.facilityState}` : '';
+        const facilityStateName = store.statesByAbbr.get(c.facilityState)?.name ?? c.facilityState;
+        const outOfState = c.crossStateShare !== null && c.crossStateShare >= 0.5 && c.facilityState && c.facilityState !== c.stateAbbr ? ` · sorted in ${facilityStateName}` : '';
         const spmText = c.spm?.avgDays != null ? `${c.spm.avgDays.toFixed(1)} days${c.spm.avgOnTimePct !== null ? ` · ${c.spm.avgOnTimePct.toFixed(1)}% on time` : ''}` : null;
         const lateCell = c.histLate !== null && c.histReturned !== null && c.histReturned > 0
           ? { text: `${fmtInt(c.histLate)} of ${fmtInt(c.histReturned)} (${fmtLatePct(c.histLate, c.histReturned)})`, sort: c.histLate }
@@ -324,7 +342,7 @@ export async function mailSqueezePanel(
             : { text: 'Not reported', missing: true as const };
         return [
           { text: `${c.name}, ${c.stateAbbr}`, to: countyPath(c.stateAbbr, c.fips) },
-          { text: `${Math.round(c.rtoShare * 100)}% (${Math.round(c.distMiles)} mi avg)${c.tier === 'critical' ? ' · 3+ day std.' : ''}${outOfState}`, sort: c.rtoShare },
+          { text: `${Math.round(c.rtoShare * 100)}% (${Math.round(c.distMiles)} miles avg.)${c.tier === 'critical' ? ' · 3+ day mail standard' : ''}${outOfState}`, sort: c.rtoShare },
           spmText !== null ? { text: spmText, sort: c.spm!.avgDays! } : { text: 'Not recorded', missing: true as const },
           { text: c.rules.deadlineRaw === 'before_election_day' ? 'Before Election Day' : 'On Election Day' },
           { text: c.rules.cureRaw === 'notice_only' ? 'Notice only, no fix' : 'No notice or fix' },

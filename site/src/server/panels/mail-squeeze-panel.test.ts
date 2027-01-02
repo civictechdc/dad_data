@@ -31,15 +31,18 @@ function makeStore(counties: CountyYearRecord[], contradictedFips: string[] = []
   const states = new Map([
     ['AL', { abbr: 'AL', name: 'Alabama', isTerritory: false }],
     ['CA', { abbr: 'CA', name: 'California', isTerritory: false }],
+    ['DC', { abbr: 'DC', name: 'District of Columbia', isTerritory: false }],
     ['FL', { abbr: 'FL', name: 'Florida', isTerritory: false }],
     ['NV', { abbr: 'NV', name: 'Nevada', isTerritory: false }],
     ['PA', { abbr: 'PA', name: 'Pennsylvania', isTerritory: false }],
+    ['UT', { abbr: 'UT', name: 'Utah', isTerritory: false }],
     ['WI', { abbr: 'WI', name: 'Wisconsin', isTerritory: false }],
     ['WY', { abbr: 'WY', name: 'Wyoming', isTerritory: false }],
   ]);
   const countiesByFips = new Map([
     ['01071', { fips: '01071', name: 'Jackson County', stateAbbr: 'AL' }],
     ['06001', { fips: '06001', name: 'Alameda County', stateAbbr: 'CA' }],
+    ['11001', { fips: '11001', name: 'District of Columbia', stateAbbr: 'DC' }],
     ['12001', { fips: '12001', name: 'Alachua County', stateAbbr: 'FL' }],
     ['32031', { fips: '32031', name: 'Washoe County', stateAbbr: 'NV' }],
     ['42049', { fips: '42049', name: 'Erie County', stateAbbr: 'PA' }],
@@ -72,9 +75,9 @@ const law = (state: string, deadline: string | null, cure: string | null, year =
   State_Abbr: state, Year: year, tpm_mail_receipt_deadline: deadline, tpm_mail_cure: cure,
 });
 
-const spm = (fips: string, days: number | null, onTime: number | null, year = 2026, mailClass = 'election_mail'): Row => ({
+const spm = (fips: string, days: number | null, onTime: number | null, year = 2026, mailClass = 'election_mail', zcta3Share: number | null = 1): Row => ({
   Year: year, county_fips_2022: fips, mail_class: mailClass,
-  weighted_avg_days_to_deliver: days, weighted_on_time_pct: onTime, native_zcta3_weight_share: 1,
+  weighted_avg_days_to_deliver: days, weighted_on_time_pct: onTime, native_zcta3_weight_share: zcta3Share,
 });
 
 const loaderFor = (tables: Partial<Record<string, Row[]>>): OptionalPanelLoader => async (alias) => tables[alias] ?? [];
@@ -119,16 +122,19 @@ test('identifies strict triple-squeeze counties and excludes postmark-grace, cur
   assert.match(panel.text, /66 late out of 12,000 returned, 0\.55%/);
   assert.match(panel.note!, /Alabama \(1 of 1 not reported\)/);
   assert.match(panel.note!, /Across all 6 compared counties, 1 county allows later arrival with a timely postmark under 2026 rules and 1 county lets voters fix a ballot problem\./);
+  assert.match(panel.note!, /2026 postal scores are averaged by three-digit ZIP area, so neighboring counties sharing one three-digit ZIP area show the same delivery score\./);
+  assert.match(panel.note!, /State rules are summarized for reference, not legal advice\./);
   assert.doesNotMatch(`${panel.text} ${panel.note}`, /\bcaused\b|\brisk score\b/i);
   assert.doesNotMatch(JSON.stringify(panels), /\bNaN\b|\bundefined\b|\bnull\b|No years/);
 
+  assert.equal(panel.table!.columns[1], 'Over 50 miles from plant');
   const rows = panel.table!.rows;
   assert.deepEqual(rows.map((r) => r[0]!.text), ['Erie County, PA', 'Teton County, WY', 'Jackson County, AL']);
   assert.equal(rows[0]![0]!.to, '/places/pa/42049');
   assert.equal(rows[0]![2]!.text, '2.6 days · 85.4% on time');
   assert.equal(rows[0]![4]!.text, 'Notice only, no fix');
   assert.equal(rows[0]![5]!.text, '50 of 10,000 (0.50%)');
-  assert.match(rows[1]![1]!.text, /3\+ day std\. · sorted in UT/);
+  assert.equal(rows[1]![1]!.text, '100% (192 miles avg.) · 3+ day mail standard · sorted in Utah');
   assert.equal(rows[1]![4]!.text, 'No notice or fix');
   assert.equal(rows[2]![5]!.text, 'Not reported');
   assert.equal(rows[2]![5]!.missing, true);
@@ -139,7 +145,7 @@ test('never coerces NULL, heldBack, missing postal/law/SPM, or contradicted coun
     countyRec('55063', 'WI', { ret: 5000, rej: 30, late: 20 }),
     countyRec('42049', 'PA', {
       ret: 1000, rej: 20, late: 10,
-      heldBack: { counts: ['mail_rejected'], note: 'post-release erratum', erratumIds: ['E1'] },
+      heldBack: { counts: ['mail_rejected'], official: { mail_rejected: 20 }, note: 'post-release erratum', erratumIds: ['E1'] },
     }),
   ], ['55063']);
   const panels = await mailSqueezePanel(store, loaderFor({
@@ -168,6 +174,33 @@ test('never coerces NULL, heldBack, missing postal/law/SPM, or contradicted coun
   assert.equal(wiRow[5]!.text, 'Not reported');
   assert.equal(paRow[5]!.text, 'Not reported');
   assert.equal(paRow[5]!.missing, true);
+  assert.doesNotMatch(panel.note!, /postal scores (?:cover|are weighted|are averaged)/i);
+});
+
+test('adapts postal granularity note for district-only, mixed fallback, and single D.C. critical county', async () => {
+  const store = makeStore([countyRec('11001', 'DC', { ret: null, rej: null, late: null, rate: null })]);
+  const baseTables = {
+    'usps-rto-county-exposure-2026': [rto('11001', 'DC', 'DISTRICT OF COLUMBIA', { rto_postmark_lag_risk_tier: 'critical' })],
+    'law-in-force-master-panel': [law('DC', 'election_day', 'no_notice')],
+  };
+  const [dcDistrict] = await mailSqueezePanel(store, loaderFor({
+    ...baseTables,
+    'usps-spm-county-rollup': [spm('11001', 2.4, 88.0, 2024, 'election_mail', 0)],
+  }));
+  assert.ok(dcDistrict);
+  assert.match(dcDistrict.text, /1 of 1 county across D\.C\. sits where/);
+  assert.match(dcDistrict.text, /That county also sits where within-state first-class mail standards are three days or longer\./);
+  assert.match(dcDistrict.text, /That county had no consistent 2024 returned and late-arrival counts\./);
+  assert.match(dcDistrict.note!, /^Showing the 1 qualifying county\./);
+  assert.match(dcDistrict.note!, /2024 postal scores cover whole postal districts, so counties in the same district show the same delivery score\./);
+
+  const [dcMixed] = await mailSqueezePanel(store, loaderFor({
+    ...baseTables,
+    'usps-spm-county-rollup': [spm('11001', 2.1, 90.0, 2026, 'election_mail', 0.5)],
+  }));
+  assert.ok(dcMixed);
+  assert.match(dcMixed.note!, /2026 postal scores are weighted mainly by three-digit ZIP area \(falling back to the wider postal district where a ZIP area has no score\), so neighboring counties sharing an area can show the same delivery score\./);
+  assert.doesNotMatch(JSON.stringify([dcDistrict, dcMixed]), /\bNaN\b|\bundefined\b|\bnull\b|No years/);
 });
 
 test('guards against Washoe 32031 all-NULL funnel rows with funnel_identity_ok = true (V4-11-M3)', async () => {
