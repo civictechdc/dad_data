@@ -575,8 +575,8 @@ def test_mart5_general_archive_counts_preserve_state_years() -> None:
         ) m("Year", "State_Abbr", verifier_ed_marking_method);
         CREATE TABLE verified_voting_audit_laws ("Year" INT, "State_Abbr" VARCHAR,
             has_audit_law BOOLEAN, has_rla BOOLEAN, is_binding BOOLEAN,
-            all_ballots_audited BOOLEAN, audit_main_text VARCHAR, audit_main_code VARCHAR);
-        INSERT INTO verified_voting_audit_laws VALUES (2022, 'MN', true, false, true, true, 'Traditional audit', 'ATRA');
+            all_ballots_audited BOOLEAN, audit_main_text VARCHAR, audit_main_code VARCHAR, audit_binding_text VARCHAR);
+        INSERT INTO verified_voting_audit_laws VALUES (2022, 'MN', true, false, true, true, 'Traditional audit', 'ATRA', 'Binding');
         CREATE TABLE certified_equipment ("Year" INT, systems INT, vvsg_2 INT, notices INT);
         CREATE TABLE test_labs ("Year" INT, "State_Abbr" VARCHAR, total INT, in_state INT);
         CREATE TABLE state_recount_audits ("Year" INT, "State_Abbr" VARCHAR, contests INT, batches INT, variance DOUBLE, source VARCHAR, manifest_abs_variance DOUBLE, tally_abs_variance DOUBLE, margin_abs_variance DOUBLE);
@@ -616,13 +616,13 @@ def test_mart5_general_archive_counts_preserve_state_years() -> None:
     assert con.execute("""
         SELECT "Year", "State_Abbr", vv_hmpb_jurisdiction_count, vv_universal_bmd_jurisdiction_count,
                vv_audit_main_code, state_rla_manifest_abs_variance, state_rla_tally_abs_variance,
-               state_rla_margin_abs_variance
+               state_rla_margin_abs_variance, vv_audit_binding_text
         FROM mart ORDER BY 1, 2
     """).fetchall() == [
-        (2022, "MN", None, None, "ATRA", None, None, None),
-        (2024, "MN", 1, 1, None, None, None, None),
-        (2024, "RI", 0, 0, None, None, None, 2.0),
-        (2024, "VT", None, None, None, None, None, None),
+        (2022, "MN", None, None, "ATRA", None, None, None, "Binding"),
+        (2024, "MN", 1, 1, None, None, None, None, None),
+        (2024, "RI", 0, 0, None, None, None, 2.0, None),
+        (2024, "VT", None, None, None, None, None, None, None),
     ]
 
 
