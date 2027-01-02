@@ -49,6 +49,7 @@ import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, prov
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { darkGoldLawsPanels } from './bench-context.js';
 import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
+import { RULE_COLUMNS, ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
@@ -223,15 +224,25 @@ const CONFIGS: Record<string, PageConfig> = {
   },
 };
 
-function stateRules(t: Totals) {
-  const having = (f: (r: Row) => boolean) => t.laws.filter(f).map((r) => str(r.State_Abbr));
+/** Which states had each rule at the newest election that the table of rules covers, which can be newer than the survey's. */
+function stateRules(store: CoreStore) {
+  const year = rulesElection([...store.lawPanelByStateYear.keys()].map((k) => Number(k.split(':')[0])));
+  const laws = [...store.lawPanelByStateYear].filter(([k]) => k.startsWith(`${year}:`) && is50StateOrDc(store, k.slice(5))).map(([, r]) => r);
+  const having = (f: (r: Row) => boolean) => laws.filter(f).map((r) => str(r.State_Abbr));
   return {
+    year,
     fix: having((r) => hasBallotCuring(r.tpm_mail_cure)),
     sameDay: having((r) => r.tpm_same_day_registration === 'yes'),
     sameDayEarlyOnly: having((r) => r.tpm_same_day_registration === 'early_voting_only'),
     noRegistration: having((r) => r.tpm_same_day_registration === 'no_registration'),
     audit: having((r) => Boolean(r.vv_audit_statute_required_flag)),
   };
+}
+
+/** The rules that read differently than at the election before, in the 50 states and D.C. */
+async function changedSinceLastElection(store: CoreStore, year: number) {
+  const rows = await loadParquetTable<Row>('law-in-force-master-panel', [...RULE_COLUMNS]);
+  return rulesChangedBetween(rows.filter((r) => is50StateOrDc(store, str(r.State_Abbr))), store.lawEvents, year - 2, year);
 }
 
 function stateValues(store: CoreStore, key: string, year = store.latestYear) {
@@ -529,17 +540,14 @@ async function newTopicSpec(
 
     default: {
       const urgent = urgentRequests(await loadSupremeCourt());
-      const rules = stateRules(t);
+      const rules = stateRules(store);
       const changes = ruleChanges(store);
+      const sinceLast = await changedSinceLastElection(store, rules.year);
       const purcell = store.purcellCases.filter((c) => boolVal(c.purcell_mentioned_flag)).length;
-      const thisCycle = store.lawEvents.filter((e) => {
-        const y = Number(str(e.effective_date).slice(0, 4));
-        return y > t.yr - 2 && y <= t.yr;
-      });
       return {
         ...base,
         caseLimit: 60,
-        intro: `In the two years up to the ${t.yr} election, ${countOf(thisCycle.length, 'voting rule')} changed in ${countOf(new Set(thisCycle.map((e) => str(e.State_Abbr))).size, 'state')}. On Election Day, ${countStates(rules.fix)} had to let voters fix a mail ballot problem, and ${countStates(rules.sameDay)} let people register and vote that day.`,
+        intro: `Between the ${rules.year - 2} and ${rules.year} elections, ${countOf(sinceLast.length, 'voting rule')} changed in ${countStates([...new Set(sinceLast.map((c) => c.abbr))])}. On Election Day ${rules.year}, ${countStates(rules.fix)} had to let voters fix a mail ballot problem, and ${countStates(rules.sameDay)} let people register and vote that day.`,
         kpis: [
           {
             label: 'Rule changes on record',
@@ -781,13 +789,13 @@ async function panelsFor(
       ];
 
     case 'laws': {
-      const rules = stateRules(t);
-      const [urgentRows, lawsPanels] = await Promise.all([loadSupremeCourt(), darkGoldLawsPanels(store)]);
+      const rules = stateRules(store);
+      const [urgentRows, lawsPanels, changes] = await Promise.all([loadSupremeCourt(), darkGoldLawsPanels(store), changedSinceLastElection(store, rules.year)]);
       const urgent = urgentRequests(urgentRows).slice(0, MAX_ROWS);
       return [
         {
           id: 'in-force',
-          eyebrow: `State voting rules on Election Day ${t.yr}`,
+          eyebrow: `State voting rules on Election Day ${rules.year}`,
           heading: 'How many states had each rule?',
           text: 'Counting the 50 states and D.C.',
           bars: [
@@ -806,6 +814,7 @@ async function panelsFor(
               .join(' ') || undefined,
           link: { label: 'See the rules in your state', to: '/places#states' },
         },
+        ruleChangesPanel(changes, rules.year - 2, rules.year, (abbr) => ({ name: nameOf(store, abbr), to: statePath(abbr) })),
         {
           id: 'supreme-court',
           eyebrow: 'Supreme Court orders',

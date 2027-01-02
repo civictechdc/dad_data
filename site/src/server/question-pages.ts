@@ -491,7 +491,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'States that require an audit',
         value: withRule((r) => Boolean(r.vv_audit_statute_required_flag)),
-        detail: 'A law requires checking results after the election',
+        detail: `A law required checking results after the ${t.yr} election`,
         technical: 'vv_audit_statute_required_flag = true',
       },
       {

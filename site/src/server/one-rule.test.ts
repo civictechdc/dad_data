@@ -312,6 +312,12 @@ test('Election Day registration counts D.C. by name and leaves out early voting 
   assert.equal(rule.bars!.find((b) => /Election Day/.test(b.label))!.formatted, '21 states and D.C.');
   assert.match(rule.note!, /North Carolina/);
   assert.match(rule.note!, /North Dakota either way/);
+  // The tables of laws already have the rules of 2026, before the federal survey has its numbers.
+  assert.match(rule.eyebrow, /Election Day 2026/);
+  assert.match(laws.plainIntro, /^Between the 2024 and 2026 elections, \d+ voting rules changed in \d+ states/);
+  const changed = laws.panels.find((p) => p.id === 'rule-changes')!.table!.rows.map((r) => r.map((c) => c.text));
+  assert.ok(changed.some((r) => r[0] === 'Ohio' && r[1] === 'Mail ballot deadline' && r[3] === 'Must arrive by Election Day' && r[4] === 'March 20, 2026'));
+  assert.ok(!changed.some((r) => r[0] === 'Hawaii'), 'five business days are 8 days in 2024 and 7 in 2026');
 });
 
 test("a county lists its own reporting errors, not another county's, and names a town missing from its totals", async () => {

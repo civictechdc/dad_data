@@ -398,6 +398,8 @@ export const PARQUET_TABLE_COLUMNS = {
     'tpm_mail_eligibility', 'tpm_mail_automatic', 'covi_no_all_mail_voting',
     'tpm_mail_cure',
     'tpm_mail_cure_days',
+    'tpm_mail_receipt_deadline',
+    'tpm_mail_receipt_deadline_days',
     'tpm_voter_identification',
     'tpm_early_voting',
     'tpm_same_day_registration',
