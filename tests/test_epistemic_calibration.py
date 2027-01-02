@@ -1,13 +1,11 @@
 """Calibrate audit and survey evidence with small, explicit input records."""
 
 import json
-from pathlib import Path
 import shutil
 
 from conftest import source
 import duckdb
 import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 from test_answer_guards import _empty, _run_docspec
 from test_answer_tables import duck_sql
@@ -253,51 +251,3 @@ def test_audit_variances_keep_their_units_and_legacy_total(run_answer):
         (2024, "NM", 1, 0.0, None, 0.0, None),
         (2024, "RI", 1, 2.0, None, None, 2.0),
     ]
-
-
-def test_annual_marking_is_selected_without_replacing_the_historical_panel(tmp_path: Path):
-    external = tmp_path / "external"
-    external.mkdir()
-    panel = external / "verified_voting_panel.parquet"
-    annual = external / "verified_voting_2024.parquet"
-    pq.write_table(pa.table({"Year": [2022, 2024], "State_Abbr": ["WA", "WA"]}), panel)
-    pq.write_table(
-        pa.table(
-            {
-                "Year": [2024],
-                "State_Abbr": ["WA"],
-                "verifier_ed_marking_method": ["Hand marked paper ballots and BMDs"],
-                "verifier_has_barcode": [False],
-                "verifier_has_day_standard": [True],
-            }
-        ),
-        annual,
-    )
-
-    equipment = "verified_voting_equipment"
-    marking = "verified_voting_marking"
-    assert answers.source_files(equipment, tmp_path) == [panel]
-    assert answers.source_files(marking, tmp_path) == [annual]
-    assert answers.newest(answers.SOURCES[marking], [panel]) == [panel]
-
-    def normalize(con, name, path):
-        con.register("raw_equipment", pq.read_table(path))
-        sql = answers.source_sql(name, [("raw_equipment", pq.read_schema(path), path)])
-        return con.sql(sql).to_arrow_table().to_pylist()
-
-    with duckdb.connect(config={"threads": 1}) as con:
-        con.execute("CREATE MACRO regexp_like(s, p) AS regexp_matches(s, p)")
-        old = normalize(con, equipment, panel)
-        [new] = normalize(con, equipment, annual)
-        [selected_marking] = normalize(con, marking, annual)
-    measurements = (
-        "verifier_ed_marking_method",
-        "verifier_ed_tabulation",
-        "verifier_has_barcode",
-        "verifier_has_day_standard",
-        "verifier_has_early_standard",
-    )
-    assert {row["Year"] for row in old} == {2022, 2024}
-    assert all(row[column] is None for row in old for column in measurements)
-    assert selected_marking["verifier_ed_marking_method"] == "Hand marked paper ballots and BMDs"
-    assert [new[column] for column in measurements[2:]] == [False, True, None]

@@ -325,6 +325,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
     name: 'Voting machines and audits',
     description: 'What people vote on in each place, where votes leave no paper record, each state’s laws on audits and recounts, blank or over-marked ballots by voting method, and how often ballot scanners jammed in Rhode Island in 2018.',
     aliases: [
+      'voting-methods-state',
       'verified-voting-dre-audit-2024-jurisdiction',
       'verified-voting-dre-audit-2024-state',
       'verified-voting-2024',
@@ -417,6 +418,7 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
   ],
   machines: [
     'verified-voting-dre-audit-2024-jurisdiction',
+    'voting-methods-state',
     'verified-voting-dre-audit-2024-state',
     'verified-voting-audit-recount-laws',
     'silver-ga-rla-audit-summary',
@@ -536,6 +538,7 @@ const STATE_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'state-election-legislation', excludeStates: TERRITORIES },
   { alias: 'disability-turnout-state', excludeStates: TERRITORIES },
   { alias: 'state-turnout', excludeStates: TERRITORIES },
+  { alias: 'voting-methods-state' },
   { alias: 'federal-voting-judges-summary', excludeStates: NON_PR_TERRITORIES },
   { alias: 'federated-openstates-summary', excludeStates: NON_PR_TERRITORIES },
   { alias: 'cd-zcta-manski-bounds', excludeStates: NON_PR_TERRITORIES },

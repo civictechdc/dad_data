@@ -445,7 +445,7 @@ export interface CoreStoreTableInputs {
   catalog?: DdkCatalogState;
   companionCoverage?: CoreStore['companionCoverage'];
   equipmentYear?: number;
-  auditabilityInputs?: Awaited<ReturnType<typeof loadAuditabilityInputs>>;
+  auditabilityInputs?: Parameters<typeof indexAuditability>[1];
   dimStates?: Array<Record<string, any>>;
   dimCounties?: Array<Record<string, any>>;
   dimVcu?: Array<Record<string, any>>;

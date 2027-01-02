@@ -10,6 +10,7 @@ import { auditabilityFor, auditabilityForFinding, indexAuditability, MART5_COLUM
 import { buildDreAuditSummary } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { isPaperlessForAll, paperlessAuditCsv } from './paperless.js';
+import { paperInState, readVotingMethods } from './voting-methods.js';
 import { validateParquetColumns } from './ddk-client.js';
 import type { AuditabilityDetails, FindingCardSummary } from './types.js';
 
@@ -73,9 +74,8 @@ test('both mart schemas render actual results and preserve required-column check
 
   const splitDetails = auditabilityFor(buildCoreStoreFromTables({ mart5: await martRows(SPLIT) }), 2024, 'CO');
   const split = render(splitDetails);
-  assert.match(split, /Is there paper to check\? Our tables list marking methods below, not whether every machine keeps a paper record\. Offices where voters fill in paper ballots by hand: 200/);
+  assert.match(split, /Is there paper to check\? Not in our tables\. Do state rules/);
   assert.match(split, /Yes, a risk-limiting audit\. [^.]+\. What did/, 'a no can mean that the rules do not say, so it is not repeated');
-  assert.match(split, /Offices where voters fill in paper ballots by hand: 200/);
   assert.equal(split.match(/Difference between the ballots listed and the ballots recorded: 0/g)?.length, 1);
   assert.match(split, /Votes that people and machines counted differently: 3/);
   assert.match(split, /Votes by which the winning margin changed: 9/);
@@ -302,23 +302,44 @@ test('buildDreAuditSummary ignores blank FIPS/marking rows, matches case-insensi
   assert.match(hybridNote.plainSummary, /5 other election offices in Texas/);
 });
 
-test('mart-5 fallback keeps a non-empty paper lead when office-by-office inventory is absent', () => {
-  const paperFor = (mart5Row: Record<string, unknown>) =>
-    auditabilityFor(buildCoreStoreFromTables({ mart5: [{ Year: 2024, State_Abbr: 'OK', ...mart5Row }] }), 2024, 'OK').paper;
-  assert.equal(
-    paperFor({ vv_jurisdiction_count: 77, vv_standalone_paperless_dre_count: 0, vv_hybrid_paperless_dre_count: 77, vv_paperless_dre_count: 77 }),
-    'For most votes. In all 77 election offices, voters with a disability can use a machine that keeps no paper record.',
-  );
-  assert.equal(
-    paperFor({ vv_jurisdiction_count: 254, vv_standalone_paperless_dre_count: 17, vv_hybrid_paperless_dre_count: 0, vv_paperless_dre_count: 17 }),
-    'Not for every vote. In 17 of 254 election offices, some or all voting machines keep no paper record.',
-  );
-  assert.equal(
-    paperFor({ vv_jurisdiction_count: 64, vv_standalone_paperless_dre_count: 0, vv_hybrid_paperless_dre_count: 0, vv_paperless_dre_count: 0 }),
-    'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.',
-  );
-  const emptyLead = render({ paper: '', marking: ['Offices where voters fill in paper ballots by hand: 20'], law: 'Not in our tables.', results: [], countyResults: [], records: 'Not in our tables.', county: false, voteCountDifference: null });
-  assert.match(emptyLead, /Is there paper to check\? Not in our tables\. Offices where voters fill in paper ballots by hand: 20/);
+test('a state page for an earlier election says what Verified Voting lists for the state then, lever machines included', () => {
+  const on = (voting_method: string, offices: number, offices_some_without_paper = 0, leaves_paper: boolean | null = true) =>
+    ({ Year: 2008, State_Abbr: 'NY', voting_method, leaves_paper, offices, offices_some_without_paper, registered_voters: 1000 });
+  const answer = (...methods: Array<Record<string, unknown>>) =>
+    auditabilityFor(buildCoreStoreFromTables({ auditabilityInputs: { methods } }), 2008, 'NY');
+  const levers = answer(on('Lever machine', 62, 0, false));
+  assert.equal(levers.paper, 'Not for every vote. In all 62 election offices, voting in person left no paper record.');
+  assert.deepEqual(levers.marking, ['Lever machine: 62 of 62 offices']);
+  const mixed = answer(on('Lever machine', 2, 0, false), on('Paper ballot marked by hand', 10, 3));
+  assert.equal(mixed.paper, 'Not for every vote. In 2 of 12 election offices, voting in person left no paper record. In 3 more, some voters could use a machine without one.');
+  assert.deepEqual(mixed.marking, ['Paper ballot marked by hand: 10 of 12 offices', 'Lever machine: 2 of 12 offices']);
+  assert.equal(answer(on('Paper ballot marked by hand', 77, 77)).paper, 'For most votes. In all 77 election offices, some voters could use a machine that kept no paper record.');
+  assert.equal(answer(on('Paper ballot marked by hand', 4), on('Not recorded', 1, 0, null)).paper, 'Not recorded for 1 of 5 election offices.');
+  assert.equal(answer(on('Paper ballot marked by hand', 5)).paper, 'Yes. Verified Voting, a nonprofit, lists no voting machines without a paper record here.');
+  assert.deepEqual(answer(on('Lever machine', 1, 0, false)), { ...levers, paper: 'Not for every vote. Here, voting in person left no paper record.', marking: ['Lever machine'] });
+  assert.deepEqual([answer().paper, answer().marking], ['Not in our tables.', []]);
+  const emptyLead = render({ paper: '', marking: ['Lever machine: 20 of 20 offices'], law: 'Not in our tables.', results: [], countyResults: [], records: 'Not in our tables.', county: false, voteCountDifference: null });
+  assert.match(emptyLead, /Is there paper to check\? Not in our tables\. Lever machine: 20 of 20 offices/);
+
+  // Lowercase state_abbr is normalized; malformed/zero-office rows are skipped; empty input returns "Not in our tables.".
+  const normalized = readVotingMethods([
+    { Year: 2008, State_Abbr: 'ny', voting_method: 'Lever machine', leaves_paper: false, offices: 62, offices_some_without_paper: 5, registered_voters: 1000 },
+    { Year: 0, State_Abbr: 'ny', voting_method: 'Lever machine', leaves_paper: false, offices: 10, offices_some_without_paper: 0, registered_voters: 100 },
+    { Year: 2008, State_Abbr: '', voting_method: 'Lever machine', leaves_paper: false, offices: 10, offices_some_without_paper: 0, registered_voters: 100 },
+    { Year: 2008, State_Abbr: 'ny', voting_method: 'Paper ballot marked by hand', leaves_paper: true, offices: 0, offices_some_without_paper: 0, registered_voters: 100 },
+  ]);
+  assert.equal(normalized.size, 1);
+  assert.ok(normalized.has('2008:NY'));
+  // Lever rows with a stray offices_some_without_paper count must never be double-counted as "In N more".
+  const leverFromLower = paperInState(normalized.get('2008:NY')!);
+  assert.equal(leverFromLower.paper, 'Not for every vote. In all 62 election offices, voting in person left no paper record.');
+  assert.doesNotMatch(leverFromLower.paper, /more/);
+  assert.deepEqual(paperInState([]), { paper: 'Not in our tables.', marking: [] });
+
+  // "Not recorded" (leavesPaper: null) alongside someWithout > 0 must never fabricate "For most votes".
+  const unrecordedWithSome = answer(on('Not recorded', 5, 2, null));
+  assert.equal(unrecordedWithSome.paper, 'Not recorded for 5 of 5 election offices.');
+  assert.doesNotMatch(unrecordedWithSome.paper, /For most votes/);
 });
 
 test('what the law says follows the kind of check, whether it is required, and whether it can change the result', () => {

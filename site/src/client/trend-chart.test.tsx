@@ -63,6 +63,20 @@ test('dots of small shares say how small, and nothing is cut off at the right ed
   assert.deepEqual(labels([0.88, 0.0003]), ['88% start', 'under 1% end']);
 });
 
+test('the lower of two numbers goes under its dot, unless it would cover the year below the axis', () => {
+  const one = (label: string, value: number): TrendLine => ({ label, points: [{ year: 2020, value, detail: '' }, { year: 2022, value, detail: '' }] });
+  /** How far the second line's first number stands below its dot. */
+  const below = (upper: number, lower: number) => {
+    const html = renderToStaticMarkup(<TrendChart lines={[one('By hand', upper), one('By machine', lower)]} years={[2020, 2022]} label="Ways" showTable={false} />);
+    const dots = [...html.matchAll(/<circle cx="[\d.]+" cy="([\d.]+)" r="5.5"/g)].map((m) => Number(m[1]));
+    const numbers = [...html.matchAll(/y="([\d.]+)" text-anchor="\w+" font-size="12.5"/g)].map((m) => Number(m[1]));
+    return Math.round(numbers[2]! - dots[2]!);
+  };
+  assert.equal(below(0.7, 0.27), 21);
+  assert.equal(below(0.7, 0), -11);
+  assert.equal(below(0.7, 0.68), 21, 'two lines close together keep their numbers on either side');
+});
+
 test('non-finite point values never poison highest or SVG coordinates, and wide under-1% labels expand spacing (#354)', () => {
   const nanLines: TrendLine[] = [
     {

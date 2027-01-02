@@ -158,6 +158,12 @@
       "topics": ["turnout-benchmarks"],
       "links": {"State_Abbr": "dim_state"},
       "made_from": ["dim_state"]
+    },
+    "voting_methods_state": {
+      "like": "mart_5_tech_audits_certification",
+      "topics": ["voting-equipment-audits"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["dim_state"]
     }
   },
   "concepts": {
@@ -488,7 +494,6 @@
     "tenex_hourly_checkins_2024_2026": "The published file also has early voting. The answers read only Election Day.",
     "usps_fast_facility_routing_2026": "Built from saved copies, because the Postal Service asks programs to stay out. Nobody has compared it with the published file yet.",
     "usps_spm_zcta3": "Read from a saved copy, because the Postal Service asks programs to stay out. Nobody has compared it with the published file yet.",
-    "verified_voting_2024": "The published file also has the makers and models of the machines, which the answers don't read.",
     "verified_voting_audit_recount_laws": "The website shows texts and links from this table that its contract lacks (issue 331)."
   },
   "retired": {
