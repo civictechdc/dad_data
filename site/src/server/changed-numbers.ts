@@ -6,8 +6,8 @@
 import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
 import { countyPath, townPath } from '../places.js';
-import { COUNT_WORDS, listOf, OWN_COUNT } from './held-back.js';
-import { CHECK_COLUMNS, kindOf, OFFICE_COLUMNS, officeRow, surveyNumber, type Count, type Office } from './offices.js';
+import { COUNT_WORDS, listOf, OWN_COUNT, type HeldCount } from './held-back.js';
+import { CHECK_COLUMNS, kindOf, OFFICE_COLUMNS, officeRow, surveyNumber, type Count, type Office, type OfficeCounts } from './offices.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { ChangedNumbers, ChangeList, InconsistentNumbers, VcuJurisdictionRow } from './types.js';
 
@@ -67,6 +67,36 @@ export function unansweredCounts(rows: Row[]): Map<string, Count[]> {
   const counts = new Map<string, Count[]>();
   for (const r of rows) counts.set(officeRow(r), [...(counts.get(officeRow(r)) ?? []), COUNT_OF.get(String(r.question))!]);
   return counts;
+}
+
+/** The counts that the answer tables read as no answer, by survey row and reason (`legal_minimum`, `whole_state`, etc.). */
+export function unansweredByReason(rows: Row[]): Map<string, Map<Count, string>> {
+  const byRow = new Map<string, Map<Count, string>>();
+  for (const r of rows) {
+    const count = COUNT_OF.get(String(r.question));
+    if (!count) continue;
+    const row = officeRow(r);
+    const map = byRow.get(row) ?? new Map<Count, string>();
+    map.set(count, String(r.reason ?? ''));
+    byRow.set(row, map);
+  }
+  return byRow;
+}
+
+/** Clears unanswered survey counts that aren't held back, returning worked-out (`legal_minimum`) counts separately from zero placeholders. */
+export function applyUnanswered(
+  survey: OfficeCounts,
+  byCount: ReadonlyMap<Count, string> | undefined,
+  held: ReadonlySet<HeldCount>,
+): Set<Count> {
+  const readAsNone = new Set<Count>();
+  if (!byCount) return readAsNone;
+  for (const [count, reason] of byCount) {
+    if (held.has(kindOf(count))) continue;
+    survey[count] = null;
+    if (reason === 'legal_minimum') readAsNone.add(count);
+  }
+  return readAsNone;
 }
 
 export function mergeChanges(moved: Row[], unanswered: Row[]): Changes {

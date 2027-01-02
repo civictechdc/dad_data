@@ -186,6 +186,8 @@ export interface Office extends OfficeCounts {
   notAvailable?: Set<Count>;
   /** Counts marked EAVS -66 ("not asked"), kept distinct from -88, -77, -99, and blanks. */
   notAsked?: Set<Count>;
+  /** Counts that the office gave as worked-out (`legal_minimum`) numbers, which the answer tables read as no answer. They are null here. */
+  readAsNone?: ReadonlySet<Count>;
   /** Voters, for weighing offices against each other. */
   size: number;
 }

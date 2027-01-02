@@ -147,21 +147,21 @@ export function reportingTrendPanels(store: CoreStore): DataPanel[] {
         ' We keep the two apart, because a longer survey can look like offices that stopped answering.',
       trend: [
         {
-          label: 'All missing (−99)',
+          label: 'Count every missing answer',
           text: 'The share of questions answered with a number. A blank and “not available” (code −99) both count as missing.',
           lines: [
-            { label: 'Questions asked every cycle', points: answers(same) },
-            ...(newRows ? [{ label: 'Newly added questions, in their first survey', open: true as const, points: answers(added.map((set) => set[0]!), 'new question') }] : []),
+            { label: 'Questions in every survey', points: answers(same) },
+            ...(newRows ? [{ label: 'New questions, in their first survey', open: true as const, points: answers(added.map((set) => set[0]!), 'new question') }] : []),
           ],
           reference,
-          note: `States below ${lowPct} on questions asked every cycle: ${lowByYear(same)}.${later.join('')}`,
+          note: `States below ${lowPct} on the questions in every survey: ${lowByYear(same)}.${later.join('')}`,
         },
         {
-          label: 'True tracking loss only',
+          label: 'Count only numbers that stopped',
           text: `Here an answer is missing only if the office gave a number above zero in an earlier survey since ${first} and now says “not available”. Zero to “not available” doesn't count, because the office may only have changed how it says that it has none.`,
           lines: [
             {
-              label: 'Questions asked every cycle',
+              label: 'Questions in every survey',
               points: same.slice(1).map(([year, rows]) => ({
                 year,
                 value: typical(rows, (r) => 1 - r.stoppedShare),
