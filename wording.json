@@ -83,7 +83,7 @@
     "row_meaning": "One polling place.",
     "limitations": [
       "Building sizes come from matched map outlines, so some may belong to the wrong building.",
-      "The list covers 46 states and similar areas, not the whole country.",
+      "The list covers 45 states and D.C., not the whole country.",
       "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
     ],
     "publishers": [
@@ -1042,10 +1042,11 @@
     ]
   },
   "openfema_disasters": {
-    "title": "Major disasters declared before the 2024 election",
-    "description": "Counties and tribal areas under a federal major disaster declaration before the November 2024 election, from FEMA. Other election years aren't included.",
+    "title": "Major disasters that began before the 2024 election",
+    "description": "Counties and tribal areas under a federal major disaster declaration for a disaster that began in the 95 days before the November 2024 election, from FEMA. Other election years aren't included.",
     "row_meaning": "One area in one disaster declaration.",
     "limitations": [
+      "13 of these 33 declarations came on Election Day or later, the last in March 2025.",
       "A declaration makes a place eligible for federal aid. It doesn't show how much damage there was or whether voting was affected.",
       "Tribal areas have rows of their own. Leave them out before you count counties.",
       "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
@@ -1262,6 +1263,7 @@
     "description": "Census Bureau estimates of citizens aged 18 or older in each state, by year. Each estimate has a margin of error.",
     "row_meaning": "One state in one year.",
     "limitations": [
+      "Each election year has the estimate of the year before, so 2024 has the one from the 2023 survey.",
       "These are survey estimates, so small changes from year to year may not be real. Check the margin of error.",
       "Don't compare them with the five-year estimates for counties."
     ],
@@ -1481,11 +1483,14 @@
   },
   "ucs_7county_precinct_rejections": {
     "title": "Rejected ballots by precinct in selected counties",
-    "description": "Turnout and rejected ballots by precinct in seven counties in closely fought states, for 2016, 2020 and 2024. From the Union of Concerned Scientists.",
+    "description": "Turnout by precinct in 11 counties of seven closely fought states, for 2016, 2020 and 2024, with rejected absentee and provisional ballots for some of them. From the Union of Concerned Scientists.",
     "row_meaning": "One precinct in one election.",
     "limitations": [
-      "Seven counties can't stand for the whole country. In 60 of 6,680 rows for 2024, at least one reported racial or ethnic share exceeds 100%. We show the filed values. Exclude those shares from calculations and comparisons.",
+      "Eleven counties can't stand for the whole country. In 60 of 6,680 rows for 2024, at least one reported racial or ethnic share exceeds 100%. We show the filed values. Exclude those shares from calculations and comparisons.",
+      "The percent of rejected ballots isn't a share of all ballots. It covers absentee ballots, provisional ballots or both, depending on the county and year. The publisher warns against comparing states.",
+      "Allegheny, Milwaukee and Wayne counties have no count of rejected ballots. For 2024, only Cuyahoga and Philadelphia counties have one.",
       "The Wisconsin county has no 2024 rows.",
+      "In 123 rows for 2016 and 2020, the county's name and its code belong to different counties. Check them before you add up a county.",
       "Precinct lines change between elections, so the same name can cover another area.",
       "The license doesn't allow commercial use."
     ],
@@ -1544,7 +1549,7 @@
   },
   "usps_district_tail_variance_fy21_fy26": {
     "title": "How late the mail runs, by postal district",
-    "description": "The share of First-Class letters that arrived on time or within one, two or three days after, by postal district, for fiscal years 2021 to 2026. From Postal Service reports.",
+    "description": "The share of First-Class letters that arrived on time or within one, two or three days after, by postal district, for some quarters from fiscal 2021 to 2026. From Postal Service reports.",
     "row_meaning": "One postal district, larger area or the whole country, in one quarter.",
     "limitations": [
       "The figures cover only mail that the Postal Service could track. Its inspector general found that many stamped letters without a barcode aren't tracked.",
