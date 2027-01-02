@@ -136,6 +136,11 @@ export function DataPanels({ panels, showNumbers = false }: { panels: DataPanel[
                 {p.link.label}
               </Link>
             )}
+            {p.source && (
+              <p className="text-[14px] mt-2 mb-0">
+                <NewTabLink href={p.source.href} className="text-[var(--blue)] underline">{p.source.label}</NewTabLink>
+              </p>
+            )}
           </section>
         );
       })}

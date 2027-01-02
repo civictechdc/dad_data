@@ -110,6 +110,7 @@ import { buildTopicCards, buildTopicDetail, reportingBars } from './topic-pages.
 import { countyLanguageHelp, formatTribalLandValue } from './equal-access-panels.js';
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
+import { mayBePrecincts, precinctNote, precinctsThen } from './polling-places.js';
 import { behindEstimate } from './survey-estimates.js';
 import { COUNTY_MEASURE_KEYS, countyMeasureSource, countyPressKitFields } from './county-press-kit.js';
 import { searchIndex, type SearchIndex } from './search.js';
@@ -208,7 +209,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'vcu_admin_grain',
     'is_multi_county_vcu',
   ],
-  timeseries: ['eavs_row_id', 'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...Object.values(OFFICE_COLUMNS), ...Object.values(CHECK_COLUMNS), 'regist_inctv'],
+  timeseries: ['eavs_row_id', 'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...Object.values(OFFICE_COLUMNS), ...Object.values(CHECK_COLUMNS), 'regist_inctv', 'precinct_tot'],
   'mart-1-turnout-residual-votes': [
     'Year',
     'State_Abbr',
@@ -1049,7 +1050,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       // Zero polling places means an all-mail county, not a county nobody could vote in.
       rec.pollingPlaces = cleanNumeric(r[`eavs_pollplace_ed_${y}`]) || null;
       fromTables(y, fips, { voters_per_polling_place: rec.pollingPlaces });
-      rec.voteCenters = boolVal(r.vote_center_indicator);
+      rec.sharedPlaces = boolVal(r.vote_center_indicator);
     }
   }
 
@@ -1814,7 +1815,7 @@ const SIMILAR_SHOWN = 9;
 function stateLine(store: CoreStore, { abbr, name }: StateMeta, key: string, year: number, metric: Metric): StateMeasureCompare {
   const cmp = compareWithStates(store, abbr, year, key, metric.value, metricsByState(store, year, key, metric.denominatorBasis));
   const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
-  const more = key === 'turnout_rate' ? behindTurnout(metric, stateTotals(store, abbr, year).turnoutTotal) : key === 'dropboxes_per_100k' ? dropBoxNote(offices, 'state') : behindEstimate(store, abbr, year, key);
+  const more = key === 'turnout_rate' ? behindTurnout(metric, stateTotals(store, abbr, year).turnoutTotal) : key === 'dropboxes_per_100k' ? dropBoxNote(offices, 'state') : key === 'voters_per_polling_place' ? precinctNote(offices, name) : behindEstimate(store, abbr, year, key);
   return measureLine(store, key, year, metric, cmp, 'state', name, null, more, { spread: spreadLine(metric, key), data: dataBehindState(store, abbr, year, key, metric) }, offices);
 }
 
@@ -2147,7 +2148,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     const metric = getMetricFromCounty(rec, mk);
     const behind = { countyRollupCompletenessTier: rec.countyRollupCompletenessTier, partialAnswersExcluded, data: dataBehindCounty(store, rec, mk, metric) };
     const unusualPeers = countiesWithUnusual(store, allUnusual, mk, rec.year);
-    const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk, unusualPeers), 'county', rec.countyName, rec.heldBack, mk === 'dropboxes_per_100k' ? dropBoxNote(offices, 'county') : '', behind, offices);
+    const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk, unusualPeers), 'county', rec.countyName, rec.heldBack, mk === 'dropboxes_per_100k' ? dropBoxNote(offices, 'county') : mk === 'voters_per_polling_place' ? precinctNote(store.officesByStateYear.get(`${rec.year}:${rec.stateAbbr}`) ?? [], st?.name ?? rec.stateAbbr) : '', behind, offices);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
     if (mk === 'mail_return_rate' && line.value !== null && rec.lifAllMail) return { ...line, plainSentence: sayEveryoneMailed(line, line.denominator !== null && line.denominator < MIN_TOWN_BASE) };
     if (mk === 'wait_minutes' && line.value !== null) return { ...line, ...sayWhoseWait(line, store.waitsByFips.get(fips), st?.name ?? rec.stateAbbr) };
@@ -2265,7 +2266,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     .sort((a, b) => b.year - a.year)[0];
   if (rec.pollingPlaces !== null && placesBefore && rec.pollingPlaces * POLLING_PLACE_DROP <= placesBefore.pollingPlaces!) {
     unknowns.push(
-      `${rec.countyName} reported ${countOf(rec.pollingPlaces, 'polling place')} in ${rec.year}, down from ${placesBefore.pollingPlaces} in ${placesBefore.year}. That may be a real change or a mistake in the report, so check voters per polling place with the county.`,
+      `${rec.countyName} reported ${countOf(rec.pollingPlaces, 'polling place')} in ${rec.year}, down from ${placesBefore.pollingPlaces} in ${placesBefore.year}. ${mayBePrecincts(store, placesBefore, rec) ? precinctsThen(placesBefore.year) : 'That may be a real change or a mistake in the report, so check voters per polling place with the county.'}`,
     );
   }
 

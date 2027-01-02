@@ -358,6 +358,44 @@ def test_polling_guards_follow_the_measure_and_year(engine: str, tmp_path: Path)
         assert rows[fips]["ces_effective_n"] == 8
 
 
+def test_precincts_filed_as_polling_places_are_not_closures(engine: str, tmp_path: Path) -> None:
+    """Nearly all of Pennsylvania filed its precincts as polling places in 2020, and few there did in 2024."""
+    inputs = _polling()
+    filed = inputs["county_polling_places"].to_pylist()
+    places = {
+        "01001": (
+            20.0,
+            4.0,
+        ),  # 20 precincts in both years, so only 2020 has the number of precincts.
+        "01009": (4.0, 20.0),  # The same the other way around.
+        "06001": (20.0, 20.0),  # Nothing changed.
+        "08001": (10.0, 4.0),  # Neither number is the number of precincts.
+    }
+    for row in filed:
+        if row["county_fips_2022"] in places:
+            row["sites"] = places[row["county_fips_2022"]][row["Year"] == 2024]
+            row["active_per_site"] = row["active"] / row["sites"]
+    inputs["county_polling_places"] = pa.Table.from_pylist(filed)
+    rows = {r["county_fips_2022"]: r for r in _published(engine, tmp_path, inputs, SHOCKS)}
+    assert {f: rows[f]["eavs_pollplace_change_may_be_precincts"] for f in places} == {
+        "01001": True,
+        "01009": True,
+        "06001": False,
+        "08001": False,
+    }
+    for fips in ("01001", "01009"):
+        row = rows[fips]
+        assert row["eavs_site_load_pct_change_2020_2024"] is None
+        assert row["catchment_radius_jump_miles"] is None
+        assert row["consolidation_load_spike_gt100pct"] is None
+        # Both numbers stay as filed.
+        assert row["eavs_pollplace_ed_2020"] == places[fips][0]
+        assert row["eavs_pollplace_ed_2024"] == places[fips][1]
+        assert row["eavs_precinct_tot_2020"] == row["eavs_precinct_tot_2024"] == 20
+    assert rows["08001"]["eavs_site_load_pct_change_2020_2024"] == 200
+    assert rows["08001"]["catchment_radius_jump_miles"] > 0
+
+
 def test_official_ballots_require_every_office_after_blanking(engine: str, tmp_path: Path) -> None:
     # Supply the post-blanking rows directly. The small office accounts for only 5% of voters.
     columns = (

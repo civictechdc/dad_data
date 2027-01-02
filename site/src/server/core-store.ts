@@ -330,8 +330,8 @@ export interface CountyYearRecord extends RegistryMetrics {
   pollWorkers: number | null;
   /** Those in offices that also gave their voters, which the voters per poll worker divide by. */
   workersWithVoters: number | null;
-  /** True where any voter in the county can use any polling place. */
-  voteCenters: boolean | null;
+  /** Whether it had fewer than half as many polling places as precincts. */
+  sharedPlaces: boolean | null;
   pollingPlaces: number | null;
   dropboxes: number | null;
   /** Only where the budget covers elections alone and can be compared with other counties. */
@@ -351,7 +351,7 @@ export const NO_LOCAL_DETAIL = {
   earlyVoters: null,
   pollWorkers: null,
   workersWithVoters: null,
-  voteCenters: null,
+  sharedPlaces: null,
   pollingPlaces: null,
   dropboxes: null,
   spendingPerVoter: null,
