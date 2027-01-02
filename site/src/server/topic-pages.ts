@@ -33,7 +33,8 @@ import { officeRow } from './offices.js';
 import { pollingPlacePanels } from './polling-places.js';
 import { pollingShocksPanels } from './panels/polling-shocks-panel.js';
 import { subcountyAccessPanels } from './panels/subcounty-access-panel.js';
-import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
+import { MAIL_REASONS, type MailReason, type MailReasonKind } from './mail-reasons.js';
+import { PROVISIONAL_REASONS, rejectedForReasons } from './provisional-reasons.js';
 import { statesHighByRepeats } from './repeat-ballots.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadCorrections, loadParquetTable } from './sources.js';
@@ -613,20 +614,44 @@ const spendingByState = (counties: CountyYearRecord[]) =>
     .sort((a, b) => b.median - a.median);
 
 /** Every survey reason, plus what offices wrote in, as shares of all rejected ballots in eligible counties (B8). */
-export function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: string; value: number; formatted: string }> {
-  const answered = counties.filter((c) => isEligibleMailReasonCounty(c));
-  const rejected = answered.reduce((sum, c) => sum + c.mailRej!, 0);
+export const mailReasonShares = (counties: CountyYearRecord[]) =>
+  reasonShares(counties.filter((c) => isEligibleMailReasonCounty(c)).map((c) => ({ rejected: c.mailRej!, reasons: c.mailRejReasons! })), MAIL_REASONS);
+
+export function reasonShares(
+  places: ReadonlyArray<{ rejected: number; reasons: MailReason[] }>,
+  kinds: MailReasonKind[],
+): Array<{ label: string; value: number; formatted: string }> {
+  const rejected = places.reduce((sum, p) => sum + p.rejected, 0);
   if (rejected === 0) return [];
   const total = (matches: (r: MailReason) => boolean) =>
-    answered.reduce((sum, c) => sum + c.mailRejReasons!.filter(matches).reduce((s, r) => s + r.count, 0), 0);
-  const known = new Set(MAIL_REASONS.map((r) => r.key));
+    places.reduce((sum, p) => sum + p.reasons.filter(matches).reduce((s, r) => s + r.count, 0), 0);
+  const known = new Set(kinds.map((r) => r.key));
   return [
-    ...MAIL_REASONS.map((r) => ({ label: r.label, value: total((x) => x.key === r.key) / rejected })),
+    ...kinds.map((r) => ({ label: r.label, value: total((x) => x.key === r.key) / rejected })),
     { label: 'Another reason the office wrote in', value: total((x) => !known.has(x.key)) / rejected },
   ]
     .filter((r) => r.value >= 0.005)
     .sort((a, b) => b.value - a.value)
     .map((r) => ({ ...r, formatted: percent(r.value) }));
+}
+
+/** Panel for why provisional ballots were rejected; null when no eligible reasons exist so no empty or NaN% panel is emitted. */
+export function provisionalReasonsPanel(store: CoreStore, year: number): DataPanel | null {
+  const refused = rejectedForReasons(store, year);
+  const provBars = reasonShares(refused.places, PROVISIONAL_REASONS);
+  const provCovered = refused.places.reduce((sum, p) => sum + p.rejected, 0);
+  if (provBars.length === 0 || refused.rejected <= 0 || provCovered <= 0) return null;
+  return {
+    id: 'provisional-reasons',
+    eyebrow: `Federal election survey, ${year}`,
+    heading: 'Why were provisional ballots rejected?',
+    text: "Voters get a provisional ballot when their name or eligibility can't be confirmed at the polls. An office checks it after Election Day. Of those rejected, the share turned down for each reason.",
+    bars: provBars,
+    note:
+      `Covers ${percent(provCovered / refused.rejected)} of the rejected ballots, from counties whose reasons add up.` +
+      (refused.leftOut.length > 0 ? ` It leaves out most or all of ${joinWords(refused.leftOut)}.` : '') +
+      ' Offices can add reasons of their own, such as registering too late.',
+  };
 }
 
 async function panelsFor(
@@ -720,6 +745,7 @@ async function panelsFor(
 
     case 'votes': {
       const ways = await waysPeopleVoted(store, t.yr);
+      const provPanel = provisionalReasonsPanel(store, t.yr);
       return [
         {
           id: 'how-people-voted',
@@ -735,6 +761,7 @@ async function panelsFor(
               ? ` ${joinWords(ways.noEarly)} reported no votes cast in person before Election Day. If voters there filled in a ballot at an election office, it is in another bar, such as mail.`
               : ''),
         },
+        ...(provPanel ? [provPanel] : []),
       ];
     }
 
