@@ -1087,7 +1087,8 @@
       "Even with 10 answers or more, an average can be far off by chance. Check how many people answered (spae_direct_wait_valid_n and spae_state_wait_valid_n).",
       "These are waits that voters remembered. Nobody measured them.",
       "In states where most people vote by mail, few voters stood in line, so the state average rests on few answers too.",
-      "Only people who voted in person count here. MIT's own Elections Performance Index also counts people who dropped off a mail ballot (including in Colorado, Hawaii, Oregon, Utah and Washington) and uses exact written-in times over an hour, so its averages are lower in states where many vote by mail."
+      "Only people who voted in person count here. MIT's own Elections Performance Index also counts those who dropped off a mail ballot in Colorado, Hawaii, Oregon, Utah and Washington, so its averages are lower there.",
+      "A wait of more than an hour counts as 75 minutes here. MIT's index uses the exact time if the voter wrote one in."
     ],
     "publishers": [
       "spae",
