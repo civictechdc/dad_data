@@ -279,7 +279,7 @@ export async function buildTopicMailEssayInput(
     ncRaceRows.push({
       year: yr,
       countyFips,
-      countyName: str(r.county_name) || str(r.county_fips_2022),
+      countyName: store.countiesByFips.get(countyFips)?.name ?? (str(r.county_name) || countyFips),
       mailChannel,
       race,
       ethnicity,

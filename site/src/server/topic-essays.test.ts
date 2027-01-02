@@ -426,7 +426,7 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
   const store = makeTestStore();
   const TopicComp = TopicPage as React.ComponentType<{ kind?: 'topic' | 'question'; initialData?: TopicDetailResponse | null }>;
 
-  // 1. /topics/mail-voting -> MailEssayAct1 (shows 2024 year, omits inert controlled toggle when controlledCureRate absent)
+  // 1. /topics/mail-voting -> MailEssayAct1 (shows 2024 year, and no toggle)
   const mailEssay = await buildTopicMailEssayInput(
     store,
     (async (table: string) => {
@@ -464,8 +464,7 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
   );
   assert.match(mailHtml, /data-testid="mail-essay-act1"/);
   assert.match(mailHtml, /Who gets a flagged mail ballot fixed in time\? \(2024\)/);
-  assert.doesNotMatch(mailHtml, /Account for county and first-time mail voting|Adjusted for county/); // No inert toggle!
-  assert.doesNotMatch(mailHtml, /unadjusted only/);
+  assert.match(mailHtml, /No county has two groups large enough to show/);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(mailHtml), false);
 
   // 2. /topics/voter-rolls -> EricEssayAct2

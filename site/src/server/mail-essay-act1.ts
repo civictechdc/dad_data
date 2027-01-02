@@ -1,8 +1,8 @@
 /**
  * Act 1 (Mail Voting — postal hub distance, ballot deadlines, signature-mismatch check,
- * and self-reported NC cure-gap dumbbell) pure functional builder (dd-nw0l).
+ * and who gets a flagged ballot fixed in North Carolina) pure functional builder (dd-nw0l).
  */
-import { cleanNumeric, sumPairedRatio, wilsonInterval } from './analytics.js';
+import { cleanNumeric, computeQuantiles, sumPairedRatio, wilsonInterval } from './analytics.js';
 import { isEligibleMailReasonRow } from './site-integrity.js';
 import type { CountyYearRecord } from './core-store.js';
 import {
@@ -28,13 +28,8 @@ export const ACT1_COPY = {
   heading: 'Did ballots from far away arrive late?',
   signatureCheckHeading: 'How often did signatures fail to match?',
   privacyHeading: 'Small groups hidden to protect voter privacy',
-  adjustmentModes: {
-    unadjusted: 'Show reported rates',
-    controlled: 'Account for county and first-time mail voting',
-  },
 } as const;
 
-export type CureAdjustmentMode = 'unadjusted' | 'controlled';
 export type MailDeadlineRule = 'receipt' | 'postmark';
 
 export interface CountyMailExposureRow {
@@ -72,16 +67,20 @@ export interface DeadlineDistanceCell {
   readonly weightedSignatureMismatchRate: number | null;
 }
 
-export interface CureGapDumbbellRow {
-  readonly groupLabel: string;
-  readonly race: string;
-  readonly unadjustedCureRate: number;
-  readonly controlledCureRate: number | null;
-  readonly hasControlledRate: boolean;
-  readonly activeCureRate: number;
-  readonly unsuppressedCountyCount: number;
-  readonly flaggedCount: number;
-  readonly curedCount: number;
+export interface FixedBallots {
+  readonly fixed: number;
+  readonly flagged: number;
+}
+
+/** A group's flagged ballots, next to those of white voters in the same county or counties. */
+export interface CureComparison {
+  readonly voters: string;
+  readonly own: FixedBallots;
+  readonly white: FixedBallots;
+}
+
+export interface CureGroup extends CureComparison {
+  readonly counties: ReadonlyArray<CureComparison & { readonly countyName: string }>;
 }
 
 export interface NationalNoCureSummary {
@@ -157,7 +156,6 @@ export interface Act1MailEssayInput {
   readonly ncRaceRows: readonly NcMailRaceInputRow[];
   readonly ncElectionYear?: number | null;
   readonly upstreamSuppressedGroupCount?: number;
-  readonly adjustmentMode?: CureAdjustmentMode;
   readonly nationalNoCureSummary?: NationalNoCureSummary | null;
   readonly electionYear?: number;
 }
@@ -167,12 +165,11 @@ export interface Act1MailEssayModel {
   readonly signatureCheckHeading: string;
   readonly privacyHeading: string;
   readonly ncElectionYear: number | null;
-  readonly adjustmentMode: CureAdjustmentMode;
-  readonly adjustmentModeLabel: string;
   readonly leadInsight: string;
   readonly cells: readonly DeadlineDistanceCell[];
   readonly countiesByName: readonly CountyMailTrip[];
-  readonly cureDumbbellRows: readonly CureGapDumbbellRow[];
+  readonly cureRows: readonly CureGroup[];
+  readonly cureAnswer: string | null;
   readonly suppressedRaceRows: readonly NcMailRaceSuppressedRow[];
   readonly suppressedGroupCount: number;
   readonly collapsedStratumCount: number;
@@ -236,6 +233,7 @@ function rejectionCoverage(rows: CountyMailTrip[], field: 'mailLateRejectedCount
     ...paired, totalCount: rows.length, totalReturned,
     mailBallotShare: totalReturned > 0 && paired.denominator !== null ? paired.denominator / totalReturned : null,
     wilsonCI: wilsonInterval(paired.numerator, paired.denominator),
+    amongCounties: computeQuantiles(valid.map((r) => r[field]! / r.mailReturnedCount!)),
   };
 }
 
@@ -312,7 +310,8 @@ export function lateByDistance(cells: readonly DeadlineDistanceCell[]): string |
       if (far === null || near === null) return null;
       const farCi = farCell?.lateCoverage?.wilsonCI;
       const nearCi = nearCell?.lateCoverage?.wilsonCI;
-      const isHigher = farCi && nearCi ? farCi.low > nearCi.high : far - near >= MIN_LATE_DIFF_WITHOUT_CI;
+      const notByChance = farCi && nearCi ? farCi.low > nearCi.high : far - near >= MIN_LATE_DIFF_WITHOUT_CI;
+      const isHigher = notByChance && far >= near * (1 + SMALL_GAP);
       return { rule, isHigher };
     })
     .filter((p): p is { rule: MailDeadlineRule; isHigher: boolean } => p !== null);
@@ -325,9 +324,78 @@ export function lateByDistance(cells: readonly DeadlineDistanceCell[]): string |
   return `Late ballots were more common in counties with long trips ${LATE_RULE_WORDS[higher[0]!.rule]}, but not ${LATE_RULE_WORDS[notHigher.rule]}. Other differences between the counties could be behind that.`;
 }
 
+const rateOf = (b: FixedBallots) => b.fixed / b.flagged;
+const addUp = (all: readonly FixedBallots[]): FixedBallots => ({
+  fixed: all.reduce((sum, b) => sum + b.fixed, 0),
+  flagged: all.reduce((sum, b) => sum + b.flagged, 0),
+});
+
+/** North Carolina's file writes the groups in capitals, such as "BLACK OR AFRICAN AMERICAN". */
+export const sayVoters = (race: string) =>
+  race.toUpperCase() === 'UNDESIGNATED' ? 'voters who gave no race' : `${race.toLowerCase().replace(/\b(?!or\b)[a-z]/g, (c) => c.toUpperCase())} voters`;
+
+/**
+ * Counties differ a lot in how many flagged ballots get fixed: in one, all of them were. So each group stands next to
+ * white voters in the same counties, and only counties where both can be shown count.
+ */
+export function compareCures(rows: readonly NcMailRaceSuppressedRow[]): CureGroup[] {
+  const counties = new Map<string, { name: string; byRace: Map<string, FixedBallots> }>();
+  for (const r of rows) {
+    if (
+      r.isSuppressed ||
+      r.race.toUpperCase() === 'ALL_SUPPRESSED' ||
+      (r.mailChannel && r.mailChannel !== 'domestic_mail') ||
+      r.ballotsFlagged === null ||
+      r.ballotsFlagged <= 0 ||
+      r.ballotsCured === null ||
+      r.ballotsCured < 0 ||
+      r.ballotsCured > r.ballotsFlagged
+    ) continue;
+    const county = counties.get(r.countyFips) ?? { name: r.countyName, byRace: new Map<string, FixedBallots>() };
+    const race = r.race.toUpperCase();
+    const before = county.byRace.get(race);
+    county.byRace.set(race, addUp([...(before ? [before] : []), { fixed: r.ballotsCured, flagged: r.ballotsFlagged }]));
+    counties.set(r.countyFips, county);
+  }
+  const groups = new Map<string, Array<CureGroup['counties'][number]>>();
+  for (const { name, byRace } of counties.values()) {
+    const white = byRace.get('WHITE');
+    if (!white) continue;
+    for (const [race, own] of byRace) {
+      if (race !== 'WHITE') groups.set(race, [...(groups.get(race) ?? []), { countyName: name, voters: sayVoters(race), own, white }]);
+    }
+  }
+  return [...groups.values()]
+    .map((pairs) => ({
+      voters: pairs[0]!.voters,
+      own: addUp(pairs.map((p) => p.own)),
+      white: addUp(pairs.map((p) => p.white)),
+      counties: pairs.sort((a, b) => a.countyName.localeCompare(b.countyName)),
+    }))
+    .sort((a, b) => b.counties.length - a.counties.length || a.voters.localeCompare(b.voters));
+}
+
+/** A group in one or two counties is shown, but says nothing about the state. */
+const MIN_CURE_COUNTIES = 3;
+
+function cureAnswer(groups: readonly CureGroup[]): string | null {
+  const said = groups.filter((g) => g.counties.length >= MIN_CURE_COUNTIES).map((g) => {
+    const lower = g.counties.filter((c) => rateOf(c.own) < rateOf(c.white)).length;
+    const higher = g.counties.filter((c) => rateOf(c.own) > rateOf(c.white)).length;
+    const total = g.counties.length;
+    if (lower > total / 2) {
+      return `In ${lower === total ? `all ${total}` : `${lower} of the ${total}`} counties where we can show both, ballots of ${g.voters} were fixed less often than those of white voters.`;
+    }
+    if (higher > total / 2) {
+      return `In ${higher === total ? `all ${total}` : `${higher} of the ${total}`} counties where we can show both, ballots of ${g.voters} were fixed more often than those of white voters.`;
+    }
+    return `In the ${total} counties where we can show both, whether ballots of ${g.voters} were fixed more or less often than those of white voters varied by county.`;
+  });
+  return said.length > 0 ? said.join(' ') : null;
+}
+
 /** Builds the complete Act 1 (Mail Voting) view model from county exposure and NC race rows. */
 export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayModel {
-  const adjustmentMode: CureAdjustmentMode = input.adjustmentMode ?? 'unadjusted';
   const national = input.nationalNoCureSummary ?? null;
 
   const counties: CountyMailTrip[] = input.counties
@@ -350,47 +418,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
   const cells = buildDeadlineCells(counties);
 
   const suppression = applyK11CureSuppression(input.ncRaceRows, K_SUPPRESSION_THRESHOLD);
-  const byRace = new Map<
-    string,
-    { counties: Set<string>; flagged: number; cured: number; controlledNum: number; controlledDen: number }
-  >();
-  for (const row of suppression.rows) {
-    if (row.isSuppressed || row.race === 'ALL_SUPPRESSED') continue;
-    if (row.ballotsFlagged === null || row.ballotsCured === null || row.ballotsFlagged <= 0) continue;
-    const agg = byRace.get(row.race) ?? { counties: new Set<string>(), flagged: 0, cured: 0, controlledNum: 0, controlledDen: 0 };
-    agg.counties.add(row.countyFips);
-    agg.flagged += row.ballotsFlagged;
-    agg.cured += row.ballotsCured;
-    if (row.controlledCureRate !== null && Number.isFinite(row.controlledCureRate)) {
-      agg.controlledNum += row.controlledCureRate * row.ballotsFlagged;
-      agg.controlledDen += row.ballotsFlagged;
-    }
-    byRace.set(row.race, agg);
-  }
-
-  const cureDumbbellRows: CureGapDumbbellRow[] = [...byRace.entries()]
-    .map(([race, agg]) => {
-      const unadjustedCureRate = agg.cured / agg.flagged;
-      const controlledCureRate =
-        agg.controlledDen === agg.flagged ? agg.controlledNum / agg.controlledDen : null;
-      const hasControlledRate = controlledCureRate !== null;
-      const activeCureRate =
-        adjustmentMode === 'controlled' && hasControlledRate
-          ? controlledCureRate
-          : unadjustedCureRate;
-      return {
-        groupLabel: race,
-        race,
-        unadjustedCureRate,
-        controlledCureRate,
-        hasControlledRate,
-        activeCureRate,
-        unsuppressedCountyCount: agg.counties.size,
-        flaggedCount: agg.flagged,
-        curedCount: agg.cured,
-      };
-    })
-    .sort((a, b) => a.activeCureRate - b.activeCureRate || a.race.localeCompare(b.race));
+  const cureRows = compareCures(suppression.rows);
 
   const leadInsight = national
     ? `In ${national.year}, offices rejected ${per100(national.noCureRejectionRate)} of every 100 returned mail ballots in the ` +
@@ -408,12 +436,11 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     signatureCheckHeading: ACT1_COPY.signatureCheckHeading,
     privacyHeading: ACT1_COPY.privacyHeading,
     ncElectionYear,
-    adjustmentMode,
-    adjustmentModeLabel: ACT1_COPY.adjustmentModes[adjustmentMode],
     leadInsight,
     cells,
     countiesByName: counties,
-    cureDumbbellRows,
+    cureRows,
+    cureAnswer: cureAnswer(cureRows),
     suppressedRaceRows: suppression.rows,
     suppressedGroupCount: upstreamSuppressed + suppression.suppressedRowCount,
     collapsedStratumCount: suppression.collapsedStratumCount,

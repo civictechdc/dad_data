@@ -152,8 +152,9 @@ test('the mail page answers its own question, from the rates it shows', () => {
   const cells = (a: number, b: number, c: number, d: number | null) => [cell('receipt', true, a), cell('receipt', false, b), cell('postmark', true, c), cell('postmark', false, d)];
   assert.match(lateByDistance(cells(0.2, 0.25, 0.18, 0.21))!, /no more common.*either kind/);
   assert.match(lateByDistance(cells(0.2005, 0.2, 0.2, 0.2))!, /no more common.*either kind/, 'noise below 0.1pp');
-  assert.match(lateByDistance(cells(0.3, 0.25, 0.3, 0.21))!, /were more common.*Other differences/);
-  const split = lateByDistance(cells(0.3, 0.25, 0.1, 0.21))!;
+  assert.match(lateByDistance(cells(0.35, 0.25, 0.3, 0.21))!, /were more common.*Other differences/);
+  assert.match(lateByDistance(cells(0.3, 0.25, 0.25, 0.21))!, /no more common/, 'a fifth more is a small difference, as in the sentence about fixing ballots');
+  const split = lateByDistance(cells(0.35, 0.25, 0.1, 0.21))!;
   assert.match(split, /due on or before Election Day, but not where later arrival was allowed with a timely postmark/);
   assert.match(split, /Other differences between the counties could be behind that\./);
   assert.match(lateByDistance([

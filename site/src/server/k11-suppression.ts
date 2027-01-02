@@ -21,7 +21,6 @@ export interface NcMailRaceInputRow {
   readonly ballotsRejected: number;
   readonly rejPostalLate: number;
   readonly rejSignatureWitness: number;
-  readonly controlledCureRate?: number | null;
 }
 
 export interface NcMailRaceSuppressedRow {
@@ -42,7 +41,6 @@ export interface NcMailRaceSuppressedRow {
   readonly rejPostalLate: number | null;
   readonly rejSignatureWitness: number | null;
   readonly cureRate: number | null;
-  readonly controlledCureRate: number | null;
   readonly lateRejectionRate: number | null;
   readonly signatureDefectRate: number | null;
 }
@@ -172,7 +170,6 @@ function makeOpaqueSuppressedRow(
     rejPostalLate: null,
     rejSignatureWitness: null,
     cureRate: null,
-    controlledCureRate: null,
     lateRejectionRate: null,
     signatureDefectRate: null,
   };
@@ -265,12 +262,6 @@ export function applyK11CureSuppression(
         output.push(makeOpaqueSuppressedRow(row, false));
         return;
       }
-      const controlled =
-        row.controlledCureRate !== undefined &&
-        row.controlledCureRate !== null &&
-        Number.isFinite(row.controlledCureRate)
-          ? Math.max(0, Math.min(1, row.controlledCureRate))
-          : null;
       output.push({
         year: row.year,
         countyFips: row.countyFips,
@@ -289,7 +280,6 @@ export function applyK11CureSuppression(
         rejPostalLate: row.rejPostalLate,
         rejSignatureWitness: row.rejSignatureWitness,
         cureRate: row.ballotsFlagged > 0 ? row.ballotsCured / row.ballotsFlagged : null,
-        controlledCureRate: controlled,
         lateRejectionRate: row.ballotsReturned > 0 ? row.rejPostalLate / row.ballotsReturned : null,
         signatureDefectRate:
           row.ballotsReturned > 0 ? row.rejSignatureWitness / row.ballotsReturned : null,
