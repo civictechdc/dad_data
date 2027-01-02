@@ -122,10 +122,11 @@ test('excludes suppressed rows, k<11, 100% disclosure (15/15), null counts, and 
   assert.equal(p.table!.rows.length, 1);
   assert.equal(p.table!.rows[0]![1]!.text, '2020 primary');
   assert.deepEqual(p.table!.rows[0]![7], { text: 'Not recorded', missing: true });
-  assert.match(p.text, /no modeled race estimates/);
-  assert.match(p.note!, /6 of 13 entries in this file are hidden/);
-  assert.match(p.note!, /South Carolina 2026 general \(mail ballots rejected\) are from early counts/);
-  assert.match(p.note!, /North Carolina 2024 general \(signature mismatch rejection\) show 0 recorded events\./);
+  assert.match(p.text, /what voters gave when they registered, not a guess from names/);
+  assert.match(p.note!, /6 of the 13 rows in this file/);
+  assert.match(p.note!, /full counts, not a sample, so it isn’t a margin of error/);
+  assert.match(p.note!, /Early counts for South Carolina 2026 general \(mail ballots rejected\) have 0 so far/);
+  assert.match(p.note!, /The files for North Carolina 2024 general \(rejected over the signature\) have 0 for every group/);
   assert.match(p.note!, /Florida and South Carolina include drop boxes \(and Florida covers presidential primaries only\)/);
   assert.doesNotMatch(JSON.stringify(p), /NaN|undefined|null|Broward/);
 });
@@ -139,13 +140,13 @@ test('retains negative disparities (cure_completion_rate) and zero-crossing CIs,
   ];
   const [p] = await buildAccessGapsPanels(makeStore(), 2024, [], async () => rows);
   assert.ok(p);
-  assert.match(p.text, /0\.9 points lower than White voters, 95% range \u221211\.7 points to \+9\.7 points/);
-  assert.doesNotMatch(p.text, /-\d+\.\d+\s*pts|\u2212\d+\.\d+\s*points\s+lower/);
+  assert.match(p.text, /the group with the biggest gap \(0\.9 points less than for White voters, 95% range \u221211\.7 points to \+9\.7 points/);
+  assert.doesNotMatch(p.text, /-\d+\.\d+\s*pts|\u2212\d+\.\d+\s*points\s+less/);
   assert.equal(p.table!.rows[0]![6]!.text, '\u22120.9 pts');
   assert.equal(p.table!.rows[0]![6]!.sort, -0.9064);
   assert.equal(p.table!.rows[0]![7]!.text, '\u221211.7 pts to +9.7 pts');
   assert.equal(p.table!.rows[0]![7]!.sort, -11.6632);
-  assert.doesNotMatch(p.note!, /exclude voters recorded as Hispanic.*South Carolina/);
+  assert.doesNotMatch(p.note!, /counted only as Hispanic.*South Carolina/);
 });
 
 test('distinguishes modeled (fractional counts allowed) vs self-reported race basis and blocks cross-basis comparisons', async () => {
@@ -161,9 +162,9 @@ test('distinguishes modeled (fractional counts allowed) vs self-reported race ba
   const [p] = await buildAccessGapsPanels(makeStore(), 2024, [], async () => rows);
   assert.ok(p);
   assert.equal(p.table!.rows.length, 2);
-  assert.match(p.text, /never compared directly against self-reported reference groups/);
+  assert.match(p.text, /we never compare one kind with the other/);
   assert.match(p.text, /1\.8 points/);
-  assert.doesNotMatch(p.note!, /where voters report race when registering/);
+  assert.doesNotMatch(p.note!, /where voters can give their race/);
 });
 
 test('VRA Section 203 panel uses full names, cut-list honesty, dynamic scopes, and Not-required guard', async () => {
@@ -175,16 +176,35 @@ test('VRA Section 203 panel uses full names, cut-list honesty, dynamic scopes, a
   ];
   const [p] = await buildAccessGapsPanels(makeStore(counties), 2024, counties, async () => []);
   assert.ok(p);
-  assert.match(p.text, /Voting Rights Act Section 203/);
-  assert.match(p.text, /highest-rejection whole-county Section 203 county/);
-  assert.match(p.note!, /California is grouped under statewide coverage/);
-  assert.match(p.note!, /\(Mississippi\) had no usable mail-rejection rate in 2024/);
+  assert.match(p.text, /Section 203 of the Voting Rights Act/);
+  assert.match(p.text, /6\.25% of the mail ballots returned in 1 county that must offer ballots and help in another language everywhere/);
+  assert.match(p.note!, /In California, some counties are also on the list themselves/);
+  assert.match(p.note!, /1 more county that must offer help everywhere \(in Mississippi\) have no usable number/);
+  assert.doesNotMatch(p.text, /another ballot accepted/);
   assert.doesNotMatch(JSON.stringify(p), /NaN|undefined|null/);
   // Without statewide-covered rows, omit statewide wording cleanly.
   const [noSw] = await buildAccessGapsPanels(makeStore(counties.filter((c) => c.stateAbbr !== 'CA')), 2024, counties.filter((c) => c.stateAbbr !== 'CA'), async () => []);
-  assert.doesNotMatch(noSw!.note!, /statewide-covered/);
+  assert.doesNotMatch(`${noSw!.text} ${noSw!.note!}`, /whole state must|also on the list/);
   // Whole-county row missing from store.languageHelp renders "Not listed" (missing: true), never "Not required".
   const unlisted = [countyRec({ stateAbbr: 'MS', fips: '28011', countyName: 'Bolivar County', languageTowns: { scope: 'county', count: 0, places: [], languages: [] }, rates: { mail_rejection_rate: { value: 200 / 10000, numerator: 200, denominator: 10000, coverage: 1, missing: null } } })];
   const [unlistedPanel] = await buildAccessGapsPanels(makeStore(unlisted), 2024, unlisted, async () => []);
   assert.deepEqual(unlistedPanel!.table!.rows[0]![1], { text: 'Not listed', missing: true });
+});
+
+test('the language panel tells a group\u2019s rate without ballots from voters who already had another one accepted', async () => {
+  const scope = (s: string) => ({ scope: s, count: 1, places: [], languages: [] }) as unknown as CountyYearRecord['languageTowns'];
+  const rate = (numerator: number, denominator: number) => ({ mail_rejection_rate: { value: numerator / denominator, numerator, denominator, coverage: 1, missing: null } }) as unknown as CountyYearRecord['rates'];
+  const counties = [
+    countyRec({ languageTowns: scope('county'), rates: rate(5000, 80_000) }),
+    countyRec({ stateAbbr: 'OH', fips: '39049', countyName: 'Franklin County', languageTowns: scope('mcd_subset'), rates: rate(2000, 100_000) }),
+  ];
+  const office = (row: string, abbr: string, fips: string, rejected: number, returned: number) =>
+    [`2024:${abbr}`, [{ year: 2024, stateAbbr: abbr, countyFips: fips, surveyRow: row, mailRejected: rejected, mailReturned: returned, held: new Set(), heldInCounty: new Set(), heldInState: new Set(), official: new Set(), replaced: {}, rejected: new Set(), size: 1 }]] as const;
+  const store = Object.assign(makeStore(counties), {
+    officesByStateYear: new Map<string, unknown>([office('ny', 'NY', '36047', 5000, 80_000), office('oh', 'OH', '39049', 2000, 100_000)]),
+  });
+  const index = { byRow: new Map([['ny', 100], ['oh', 1200]]), unusableRows: new Set<string>(), isBlankedInTotal: () => false, unusualTotals: new Map() };
+  const [p] = await buildAccessGapsPanels(store, 2024, counties, async () => [], async () => index);
+  // 1,200 of 2,000 rejected ballots: (2,000 - 1,200) / (100,000 - 1,200) = 0.81%. The other group's 100 of 5,000 change nothing worth saying.
+  assert.match(p!.text, /Without the ones that offices counted, it would be 0\.81% and not 2\.00% in the 1 county where only some towns must\./);
 });
