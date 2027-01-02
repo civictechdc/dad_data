@@ -1276,7 +1276,7 @@
       "Our search also finds bills that only mention an election: in Georgia's 2025 laws, 65 of 94 matched acts are local property tax breaks whose titles say residents must vote on them. Don't rank states by this count.",
       "LegiScan puts all bills of a two-year session in its first year, so one year can look busy and the next almost empty. To compare states, add an odd year and the next year; New Jersey starts in even years.",
       "Federal Congress rows appear under US with an empty state code and no state-legislature counts from the National Conference of State Legislatures.",
-      "Territories are not covered, and an empty cell means a source has no count for that year, not zero bills."
+      "Puerto Rico, Guam and the U.S. Virgin Islands have only the count of the National Conference of State Legislatures. An empty cell means that a source has no count for that year, not zero bills."
     ],
     "publishers": [
       "legiscan",

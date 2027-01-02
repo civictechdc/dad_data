@@ -567,7 +567,7 @@ test('DataPanels preserves privacy-noise and territory caveats and prioritizes p
   ).tables;
   const html = renderAt(<TableCards tables={summaries} />);
   assert.match(html, /changes small numbers slightly to protect privacy/);
-  assert.match(html, /Territories are not covered/);
+  assert.match(html, /An introduced bill is not enacted law/);
   assert.match(html, /Non-voting delegate districts in the territories are included/);
   assert.match(html, /hides a total for privacy/);
   assert.match(html, /protects privacy and does not indicate a mismatch/);
