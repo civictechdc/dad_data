@@ -824,5 +824,14 @@
   ],
   "verified_voting_dre_audit_2024_state.dre-audit-status-conservation": [
     {"row": {"comparable_jurisdictions": 0, "agree_paperless_dre": 0, "agree_no_paperless_dre": 0, "verifier_only_paperless_dre": 0, "eavs_only_paperless_dre": 0}, "wrong": {"comparable_jurisdictions": -1, "agree_paperless_dre": 1, "agree_no_paperless_dre": -1, "verifier_only_paperless_dre": 1, "eavs_only_paperless_dre": 1}}
+  ],
+  "voting_methods_state.paper_fits_method": [
+    {"row": {"voting_method": "Lever machine", "leaves_paper": false}, "wrong": {"leaves_paper": true}},
+    {"row": {"voting_method": "Machine that marks a paper ballot", "leaves_paper": true}, "wrong": {"leaves_paper": false}},
+    {"row": {"voting_method": "Not recorded", "leaves_paper": null}, "wrong": {"leaves_paper": true}}
+  ],
+  "voting_methods_state.some_are_part_of_all": [
+    {"row": {"voting_method": "Paper ballot marked by hand", "offices": 77, "offices_some_without_paper": 77}, "wrong": {"offices_some_without_paper": 78}},
+    {"row": {"voting_method": "Electronic machine without a paper record", "offices": 64, "offices_some_without_paper": 0}, "wrong": {"offices_some_without_paper": 64}}
   ]
 }

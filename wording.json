@@ -805,6 +805,7 @@
       "Counts of certified systems and test labs are for the whole country and are repeated on every state's row. Don't add them up.",
       "States ask for different kinds of audits, so having one says little about how thorough it is.",
       "Ballot-count manifest differences, hand-versus-machine vote differences, and winning-margin changes measure different things and shouldn't be added across states.",
+      "Verified Voting's counts of machines without a paper record are of electronic ones. Lever machines, which Connecticut used in 2006 and New York until 2008, left no paper either and aren't in them.",
       "The archive counts cover general elections only. A zero means the archive lists no official audit or canvass PDF of that kind. A blank means the records are missing or disagree.",
       "A zero or blank does not mean the state skipped an audit or canvass.",
       "Some questions were added to the federal survey later. Their columns are empty before that.",
@@ -1741,6 +1742,18 @@
     ],
     "publishers": [
       "herndon"
+    ]
+  },
+  "voting_methods_state": {
+    "limitations": [
+      "Each office counts once, by what most of its voters used in person on Election Day. We don't know how many people voted on each machine.",
+      "Registered voters are everyone on the list in those offices, also people who voted by mail or not at all.",
+      "On January 2, 2027, Verified Voting's list for 2026 still had 2024's number of registered voters in nearly every office.",
+      "Verified Voting can still correct its lists, also those of past elections, so these numbers can change.",
+      "Some offices had a machine without a paper record only for some voters, mostly those with a disability. The table counts them apart."
+    ],
+    "publishers": [
+      "verified_equipment"
     ]
   },
   "wi_md_or_az_mail_returns_2024_2026": {

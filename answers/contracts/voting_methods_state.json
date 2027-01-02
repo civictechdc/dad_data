@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:voting_methods_state",
+  "version": "1.0.0",
+  "name": "How people vote in person, by state",
+  "status": "active",
+  "description": {
+    "purpose": "What people voted on in person in each state, in every November election in an even year from 2006 to 2026, and where it left no paper record. From Verified Voting, a nonprofit that keeps a list of the voting equipment of each election office.",
+    "limitations": "Each office counts once, by what most of its voters used on Election Day. We don't know how many people voted on each machine. Registered voters are everyone on the list in those offices, also people who voted by mail or not at all. On January 2, 2027, Verified Voting's list for 2026 still had 2024's number of registered voters in every office. It can still correct its lists, also those of past elections."
+  },
+  "schema": [
+    {
+      "id": "voting_methods_state",
+      "name": "voting_methods_state",
+      "physicalName": "voting_methods_state.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One way of voting in one state and election.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "voting_method", "logicalType": "string", "physicalType": "Utf8", "description": "What most people who voted in person used on Election Day.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "quality": [{"id": "voting_method:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["Paper ballot marked by hand", "Machine that marks a paper ballot", "Electronic machine with a paper record", "Electronic machine without a paper record", "Lever machine", "Punch card", "Not recorded"]}, "mustBe": 0}]},
+        {"name": "leaves_paper", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether this way of voting leaves paper that people can count again. Empty where the way of voting is not recorded."},
+        {"name": "offices", "logicalType": "integer", "physicalType": "Int64", "description": "Election offices where most people voted this way.", "required": true, "logicalTypeOptions": {"minimum": 1}},
+        {"name": "offices_some_without_paper", "logicalType": "integer", "physicalType": "Int64", "description": "Of those, the offices that also had an electronic machine without a paper record, mostly for voters with a disability.", "required": true, "logicalTypeOptions": {"minimum": 0}},
+        {"name": "registered_voters", "logicalType": "integer", "physicalType": "Int64", "description": "Registered voters in those offices, as Verified Voting has them. Leaves out the few offices where it has no number, and is empty where it has none at all.", "logicalTypeOptions": {"minimum": 1}}
+      ],
+      "quality": [
+        {"id": "row_count", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one state and election."},
+        {"id": "paper_fits_method", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE leaves_paper IS DISTINCT FROM CASE WHEN voting_method = 'Not recorded' THEN NULL ELSE voting_method NOT IN ('Electronic machine without a paper record', 'Lever machine') END", "mustBe": 0, "description": "Only lever machines and electronic machines without a paper record leave no paper."},
+        {"id": "some_are_part_of_all", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE offices_some_without_paper > offices OR voting_method = 'Electronic machine without a paper record' AND offices_some_without_paper > 0", "mustBe": 0, "description": "Offices where only some voters had no paper are part of the offices in the row, and apart from those where nobody had any."}
+      ]
+    }
+  ]
+}

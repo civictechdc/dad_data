@@ -566,12 +566,9 @@ def test_mart5_general_archive_counts_preserve_state_years() -> None:
         SELECT *, 1 AS jurisdictions, 100 AS turnout_tot, 0 AS paperless_dre,
                0 AS electronic_poll_books, true AS has_state_rates
         FROM (VALUES (2024, 'MN'), (2022, 'MN'), (2024, 'RI'), (2024, 'VT')) s("Year", "State_Abbr");
-        CREATE TABLE verified_voting_equipment ("Year" INT, "State_Abbr" VARCHAR,
-            verifier_has_paperless_dre BOOLEAN, verifier_has_standalone_paperless_dre BOOLEAN,
-            verifier_has_hybrid_paperless_dre BOOLEAN, verifier_all_mail_ballot BOOLEAN,
-            verifier_ed_marking_method VARCHAR, verifier_ed_tabulation VARCHAR, verifier_has_barcode BOOLEAN,
-            verifier_has_day_standard BOOLEAN, verifier_has_early_standard BOOLEAN);
-        CREATE TABLE verified_voting_marking AS SELECT * FROM (VALUES
+        CREATE TABLE verified_voting_equipment AS SELECT *, false AS verifier_has_paperless_dre,
+            false AS verifier_has_standalone_paperless_dre, false AS verifier_has_hybrid_paperless_dre,
+            false AS verifier_all_mail_ballot FROM (VALUES
             (2022, 'MN', NULL),
             (2024, 'MN', 'Hand marked paper ballots and BMDs'),
             (2024, 'MN', 'Ballot Marking Devices for all voters'),
