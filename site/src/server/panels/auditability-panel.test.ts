@@ -88,13 +88,13 @@ test('audit laws panel handles exact categories, null binding honesty, D.C. upda
   assert.ok(laws);
   assertPlainPanel(laws);
   assert.match(laws.text, /6 states and D\.C\./);
-  assert.match(laws.text, /binding in 2 states and D\.C\./);
+  assert.match(laws.text, /can change the official result in 2 states and D\.C\./);
   assert.doesNotMatch(laws.text, /\.\./);
-  assert.match(laws.note ?? '', /Nevada \(binding status not recorded\)/);
+  assert.match(laws.note ?? '', /Nevada and Pennsylvania \(not listed as able to change the result\)/);
   assert.match(laws.note ?? '', /Pennsylvania.*state directive/);
   assert.match(laws.note ?? '', /Louisiana’s 2022 audit law/);
-  assert.match(laws.note ?? '', /updated pages for 1 state and D\.C\. after 2024\./);
-  assert.match(laws.note ?? '', /Top totals count statutory flags/);
+  assert.match(laws.note ?? '', /changed its pages on 1 state and D\.C\. since 2024\./);
+  assert.match(laws.note ?? '', /each state is in one group only/);
   assert.equal(laws.link?.to, '/data/verified-voting-audit-recount-laws');
 
   // When verified-voting-audit-recount-laws is absent from catalog tableMap, link falls back safely.
@@ -159,16 +159,18 @@ test('execution panel separates standalone vs hybrid paperless machines and keep
   const byState = new Map(panel.table.rows.map((r) => [r[0]!.text, r]));
   assert.deepEqual([...byState.keys()], ['Louisiana', 'Texas', 'Arkansas', 'North Carolina', 'Rhode Island', 'Nevada', 'Colorado']);
   assert.equal(byState.get('Oklahoma'), undefined);
-  assert.equal(byState.get('Louisiana')?.[1]?.text, 'No Post-Election Audit Law');
+  assert.equal(byState.get('Louisiana')?.[1]?.text, 'No law about a check');
   assert.equal(byState.get('Louisiana')?.[3]?.missing, true);
-  assert.equal(byState.get('Arkansas')?.[2]?.text, '0 in Verified Voting (2 in federal survey only)');
-  assert.equal(byState.get('North Carolina')?.[4]?.text, 'Vote-count check: 75');
+  assert.equal(byState.get('Arkansas')?.[2]?.text, '0 in Verified Voting (2 only in the federal survey)');
+  assert.equal(byState.get('North Carolina')?.[4]?.text, '75 votes');
   assert.equal(byState.get('North Carolina')?.[4]?.sort, undefined);
-  assert.equal(byState.get('Rhode Island')?.[4]?.text, 'Margin check: 25');
-  assert.equal(byState.get('Nevada')?.[4]?.text, 'Vote-count check: 0 — Checks agree');
-  assert.equal(byState.get('Colorado')?.[3]?.text, '63 official reports archived');
+  assert.equal(byState.get('Rhode Island')?.[4]?.text, '25 votes in the winning margin');
+  assert.equal(byState.get('Nevada')?.[4]?.text, 'None');
+  assert.equal(byState.get('Colorado')?.[3]?.text, '63 official reports in our archive');
   assert.equal(byState.get('Colorado')?.[4]?.missing, true);
-  assert.match(panel.note ?? '', /Oklahoma \(77 offices\) keeps/);
+  assert.match(panel.text, /whose checks of the 2024 count are in our data: Colorado, Nevada, North Carolina and Rhode Island\./);
+  assert.match(panel.note ?? '', /doesn’t mean that nobody checked/);
+  assert.match(panel.note ?? '', /Not counted here: Oklahoma \(77 offices\)/);
 });
 
 test('Georgia panel uses 6 plain columns, caps at 10 rows, avoids double counting, and guards partial net_diff', async () => {
