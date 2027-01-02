@@ -43,6 +43,7 @@ import { equipmentGapPanels, missingForStatesPanels } from './records-panels.js'
 import { reconciliationPanels } from './panels/reconciliation-panel.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { equalAccessOverview, equalAccessPanels, plainLanguage } from './equal-access-panels.js';
+import { churnEricPanels } from './panels/churn-eric-panel.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { darkGoldLawsPanels } from './bench-context.js';
@@ -662,6 +663,7 @@ async function panelsFor(
           note: 'Each share covers only counties that reported that reason. Other reasons, such as asking to be removed, are not shown.',
         },
         ...(await motorVehiclePanels(store)),
+        ...(await churnEricPanels(store)),
       ];
 
     case 'polling-places': {
