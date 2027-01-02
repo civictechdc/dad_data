@@ -6,6 +6,7 @@ import {
   exportFindingCsv,
   exportPostReleaseReviewsCsv,
   getAllStatesSummary,
+  getCoreStore,
   getCountyDetail,
   getDataLibrary,
   getDistrictDetail,
@@ -31,6 +32,9 @@ import {
 } from './data-service.js';
 import { defaultDdkSearchClient, isLiveDdkSearchEnabled } from './ddk-search-client.js';
 import { evaluateFacetCohortGuard, isVoterPanelK11Dataset } from './k11-facet-cohort-guard.js';
+import { withOfficeNames } from './errata-list.js';
+import { withoutCounties } from './mail-roll-essay.js';
+import { FIRST_ERRATA } from './thresholds.js';
 
 export type ApiResult =
   | { status: 200; json: unknown }
@@ -174,7 +178,14 @@ const ROUTES: Array<[pattern: string, handler: Handler]> = [
   ],
   ['/api/findings/:id', async ([id]) => orNotFound(await getFindingById(id!), 'Finding')],
   ['/api/questions/:slug', async ([slug]) => orNotFound(await getQuestionDetail(slug!.toLowerCase()), 'Question')],
-  ['/api/topics/:slug', async ([slug]) => orNotFound(await getTopicDetail(slug!.toLowerCase()), 'Topic')],
+  [
+    '/api/topics/:slug',
+    async ([slug]) => {
+      const topic = await getTopicDetail(slug!.toLowerCase());
+      return orNotFound(topic?.mailEssay ? { ...topic, mailEssay: withoutCounties(topic.mailEssay) } : topic, 'Topic');
+    },
+  ],
+  ['/api/topics/mail-voting/counties', async () => ok({ counties: (await getTopicDetail('mail-voting'))?.mailEssay?.counties ?? [] })],
   ['/api/data', async () => ok(await getDataLibrary())],
   ['/api/data/:alias', async ([alias]) => orNotFound(await getTableDetail(alias!), 'Table')],
   [
@@ -209,7 +220,18 @@ const ROUTES: Array<[pattern: string, handler: Handler]> = [
   ],
   ['/api/explore/export.csv', async (_, q) => ({ status: 200, ...(await exportExploreCsv(exploreFilters(q))) })],
   ['/api/wait-times', async () => ok(await getWaitTimesPayload())],
-  ['/api/method', async () => ok(await getMethodPayload())],
+  [
+    '/api/method',
+    async () => {
+      const { errata, ...method } = await getMethodPayload();
+      const errataCount = { all: errata.length, judged: errata.filter((e: Record<string, string>) => e.basis === 'judgment').length };
+      return ok({ ...method, errata: errata.slice(0, FIRST_ERRATA), errataCount });
+    },
+  ],
+  [
+    '/api/method/errata',
+    async () => ok({ errata: withOfficeNames((await getMethodPayload()).errata, (await getCoreStore()).officesByStateYear) }),
+  ],
   ['/api/post-release-reviews', async () => ok(await getPostReleaseReviews())],
   ['/api/post-release-reviews.json', async () => ok(await getPostReleaseReviews())],
   ['/api/post-release-reviews.csv', async () => ({ status: 200, ...(await exportPostReleaseReviewsCsv()) })],

@@ -1,5 +1,6 @@
 import React, { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { api } from '../api';
 import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
 import { percent } from '../../percent';
 import { countyPath, statePath } from '../../places';
@@ -10,6 +11,7 @@ import {
   type DeadlineDistanceCell, type EricSlopeGroupSummary,
   type NoticeRateState,
 } from '../../server/mail-roll-essay';
+import { useLatest } from '../use-latest';
 import { capital, count, CountyLink, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
 import { Quote } from './Inconsistent';
 import { NewTabLink, UnknownsBox } from './UiPrimitives';
@@ -192,7 +194,14 @@ export interface MailEssayAct1Props {
 
 export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Props) {
   const id = useId();
-  const model = useMemo(() => buildAct1MailEssay(input), [input]);
+  const [counties, setCounties] = useState(input.counties);
+  const [failed, setFailed] = useState(false);
+  const latest = useLatest();
+  const model = useMemo(() => buildAct1MailEssay({ ...input, counties }), [input, counties]);
+  const loadCounties = () => {
+    setFailed(false);
+    latest(api.getMailCounties(), setCounties, () => setFailed(true));
+  };
   const national = model.nationalNoCureSummary;
   const answer = lateByDistance(model.cells);
   const reportYear = input.electionYear ?? national?.year;
@@ -228,15 +237,22 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
       <section aria-labelledby={id} className="flex flex-col gap-3">
         <h2 id={id} className={question}>{model.heading}</h2>
         {answer && <p className={lead}>{answer}</p>}
-        {input.counties.length > 0 && (
-          <details className="group space-y-4" open={initialZipQuery !== ''}>
+        {model.cells.length > 0 && (
+          <details className="group space-y-4" open={initialZipQuery !== ''} onToggle={(e) => e.currentTarget.open && counties.length === 0 && loadCounties()}>
             <summary className="cursor-pointer min-h-[44px] py-3 font-medium text-[var(--blue)]">
               <span className="group-open:hidden">Look up your county and compare distances</span>
               <span className="hidden group-open:inline">Hide counties and distances</span>
             </summary>
             <p className={detail}>We compare 2026 Postal Service routes with {reportYear ? `${reportYear} ` : ''}election reports. Routes may have changed since the election.</p>
-            <CountyLookup model={model} initialQuery={initialZipQuery} />
-            <DeadlineComparison model={model} />
+            {counties.length > 0 ? <>
+              <CountyLookup model={model} initialQuery={initialZipQuery} />
+              <DeadlineComparison model={model} />
+            </> : failed ? (
+              <p role="alert">
+                We couldn't load the counties.{' '}
+                <button type="button" onClick={loadCounties} className="dd-btn dd-btn-secondary">Try again</button>
+              </p>
+            ) : <p role="status">Loading the counties...</p>}
           </details>
         )}
       </section>

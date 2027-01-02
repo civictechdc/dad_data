@@ -99,3 +99,4 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Wave 4C follow-up (`dd-gi9y`):** Once Wave 4C publishes `federated_cisa_dotgov_coverage`, `federated_openstates_summary`, and citation tables, render CISA `.gov` scope-framed domain registration coverage and OpenStates legislator context on county/state pages.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging outside CI.
+- **Long lists have answers of their own:** `/api/method/errata` (`site/src/server/errata-list.ts:isAboutPlace` filters it by place) and `/api/topics/mail-voting/counties` (`site/src/server/mail-essay-act1.ts:withoutCounties`), so their pages open without them.

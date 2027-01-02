@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api';
+import { api, type MethodPayload } from '../api';
 import { ApiLink } from '../components/ApiLink';
 import { ElectionToCome } from '../components/ElectionToCome';
 import { newerExplanations } from '../components/Inconsistent';
@@ -9,16 +9,16 @@ import { ErrorState, LoadingState, NewTabLink, UnknownsBox } from '../components
 import { SortableTable } from '../components/SortableTable';
 import { MIN_PEERS, PEER_SETTING_WORDS, PEER_SIZE_WORDS, UNUSUAL_SPREAD } from '../../server/analytics';
 import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
+import { isAboutPlace, officesNamed } from '../../server/errata-list';
+import { joinWords } from '../../server/narrative';
 import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_COVERAGE, MIN_FULL_STATE_COVERAGE } from '../../server/state-rate-math';
-import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
+import { FIRST_ERRATA, SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { CONTACT_EMAIL, ERRATA_EDIT_URL, REPO_URL, SITE_NAME, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { checkTestWords, finiteNumber, longDate } from '../../check-test';
 import { percent } from '../../percent';
 
 /** The list of known errors is over a thousand lines long, so the page opens with the first few. */
-const FIRST_ERRATA = 10;
-
 /** The newest year in a list such as "2020;2024". */
 function lastYear(years: string | undefined): number | null {
   return Number(years?.match(/\d{4}/g)?.at(-1)) || null;
@@ -36,7 +36,10 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
   const [filterPlace, setFilterPlace] = useState('');
   const [filterYear, setFilterYear] = useState('');
   const [filterItem, setFilterItem] = useState('');
+  const [errata, setErrata] = useState<MethodPayload['errata'] | null>(null);
+  const [errataFailed, setErrataFailed] = useState(false);
   const latest = useLatest();
+  const latestErrata = useLatest();
   usePageTitle('How we know');
 
   const load = () => {
@@ -44,9 +47,20 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     latest(api.getMethod(), setData, setError);
   };
 
+  const loadErrata = () => {
+    setErrataFailed(false);
+    latestErrata(api.getErrata(), setErrata, () => setErrataFailed(true));
+  };
+
   useEffect(() => {
     load();
   }, []);
+
+  // The page shows first, then the rest of its longest list follows.
+  const hasMore = Boolean(data?.errataCount && data.errataCount.all > data.errata.length);
+  useEffect(() => {
+    if (hasMore) loadErrata();
+  }, [hasMore]);
 
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <LoadingState message="Loading how we know..." />;
@@ -113,7 +127,10 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     }
   }
   const own = data.stateFiles;
-  const judged = data.errata.filter((e) => e.basis === 'judgment').length;
+  const allErrata = errata ?? data.errata;
+  const isWaiting = hasMore && errata === null;
+  const errataCount = data.errataCount?.all ?? data.errata.length;
+  const judged = data.errataCount?.judged ?? data.errata.filter((e) => e.basis === 'judgment').length;
   const listed = new Map(data.datasets.map((d) => [d.alias, d.rows]));
   const kinds = [
     {
@@ -146,10 +163,9 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
   const placeQuery = filterPlace.trim().toLowerCase();
   const yearQuery = filterYear.trim();
   const itemQuery = filterItem.trim().toLowerCase();
-  const filteredErrata = data.errata.filter((row) => {
+  const filteredErrata = allErrata.filter((row) => {
     if (placeQuery) {
-      const hay = `${row.state_abbr ?? ''} ${row.jurisdiction_or_scope ?? ''} ${row.evidence_summary ?? ''}`.toLowerCase();
-      if (!hay.includes(placeQuery)) return false;
+      if (!isAboutPlace(row, placeQuery)) return false;
     }
     if (yearQuery && !(row.years ?? '').includes(yearQuery)) return false;
     if (itemQuery) {
@@ -158,6 +174,11 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     }
     return true;
   });
+  // An entry about many offices may not name them all, so this says why it is listed.
+  const namedOnlyInList = (row: Record<string, string>): string[] | null => {
+    const found = placeQuery ? officesNamed(row, placeQuery).filter((o) => !row.evidence_summary?.includes(o)) : [];
+    return found.length > 0 ? found : null;
+  };
   const mailSubject = [
     `Record note for ${SITE_NAME}`,
     filterPlace.trim() && `(${filterPlace.trim()})`,
@@ -293,7 +314,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
               that is at least 50 times below its usual one, an answer that repeats the office's earlier survey, two
               answers that seem to have traded places, and poll workers that a state seems to have worked out from its number of
               polling places. Only the offices know. The reason next to each mark says what we compared.
-              {judged > 0 && ` Of the ${n(data.errata.length)} problems in our public list, ${n(judged)} rest on a judgment call, and each of those says so.`}
+              {judged > 0 && ` Of the ${n(errataCount)} problems in our public list, ${n(judged)} rest on a judgment call, and each of those says so.`}
             </li>
             <li>
               <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}
@@ -399,7 +420,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             'Many comparisons set the same federal survey against other places or other years. They show that a number is unusual, but they cannot rule out a mistake in what an office reported.',
             'A pattern is not proof. Findings say “look here”, never “this was illegal” or “this caused that”.',
             `Small places can swing a lot from one odd year. To be listed, a county needs at least ${n(r.placeMinimums.mailBallots)} mail ballots sent back, ${n(r.placeMinimums.registeredVoters)} registered voters, ${n(r.placeMinimums.votesCast)} votes cast or ${n(r.placeMinimums.pollingPlaces)} polling places, depending on the measure. For a share of ballots or voters, even the low end of its rate adjusted for county size has to be higher than nine in ten similar counties.`,
-            `Known reporting errors are left out of findings, totals and rates. The page of a place still shows the number as the federal file has it, marked “inconsistent”, next to what it conflicts with. We keep a public list of ${n(data.errata.length)} known or likely errors, with the reason for each. One can affect many numbers.`,
+            `Known reporting errors are left out of findings, totals and rates. The page of a place still shows the number as the federal file has it, marked “inconsistent”, next to what it conflicts with. We keep a public list of ${n(errataCount)} known or likely errors, with the reason for each. One can affect many numbers.`,
             'Blank is not zero. “Not available” and blank answers lower the reporting score. An empty row for “other” kinds doesn’t, because most offices have nothing to put in it. Questions that do not apply are kept separate from both zero and “not available”, and are left out of the score and every rate.',
             `A rate counts only the offices whose numbers fit together. We show one for a county or state when those offices have at least ${percent(MIN_COVERAGE)} of its voters. A state also gets none when one county without a number has more than ${percent(MAX_MISSING_COUNTY_SHARE)} of its voters, or when most of its voters are at offices that say the question doesn’t apply to them. We say how much a rate covers when that is less than ${percent(MIN_FULL_STATE_COVERAGE)} of a state or ${percent(MIN_FULL_COVERAGE)} of a county. A rate above 100% is a mistake, so we show none.`,
             'A state\'s voters per poll worker and spending per voter are all of its voters or spending added up, so that every voter counts once. The range next to them shows where the middle half of its counties or towns are.',
@@ -463,7 +484,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             Documented issues in the records
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4">
-            {n(data.errata.length)} documented issues so far, without the ones that a newer entry replaced. You can hide these places in{' '}
+            {n(errataCount)} documented issues so far, without the ones that a newer entry replaced. You can hide these places in{' '}
             <Link to="/explore?hideErrata=1" className="text-[var(--blue)] underline">
               Chart and compare
             </Link>
@@ -479,7 +500,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                 type="search"
                 value={filterPlace}
                 onChange={(e) => setFilterPlace(e.target.value)}
-                placeholder="e.g. CA, El Dorado, WI"
+                placeholder="e.g. Ohio, or Fulton County, GA"
                 className="dd-input w-full min-h-[44px]"
               />
             </div>
@@ -512,7 +533,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             {(placeQuery || yearQuery || itemQuery) && (
               <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--ink-soft)]">
                 <span>
-                  Showing {n(filteredErrata.length)} of {n(data.errata.length)} documented issues.
+                  {isWaiting ? 'Loading the whole list...' : `Showing ${n(filteredErrata.length)} of ${n(errataCount)} documented issues.`}
                   {' '}Your filter also pre-fills the email link below.
                 </span>
                 <button
@@ -536,7 +557,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
               ]}
               rows={filteredErrata}
               firstRows={FIRST_ERRATA}
-              empty="No documented issues match your filter."
+              empty={isWaiting ? 'Loading the whole list...' : 'No documented issues match your filter.'}
             >
               {(row, idx) => (
                 <tr key={row.erratum_id || idx}>
@@ -555,6 +576,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                   </td>
                   <td className="text-[14px] text-[var(--ink-soft)]">
                     {row.evidence_summary || row.pipeline_handling || 'No description'}
+                    {namedOnlyInList(row) && ` Among these offices: ${joinWords(namedOnlyInList(row)!)}.`}
                   </td>
                   <td className="font-mono-data text-[12px] max-w-[26ch] break-words">
                     {(row.affected_columns || row.erratum_id || '').replace(/[;,]\s*/g, ', ')}
@@ -563,6 +585,14 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
               )}
             </SortableTable>
           </div>
+          {isWaiting && (errataFailed ? (
+            <p role="alert" className="text-[14px] m-0 mt-3">
+              We couldn't load the rest of the list.{' '}
+              <button type="button" onClick={loadErrata} className="dd-btn dd-btn-secondary">Try again</button>
+            </p>
+          ) : (
+            <p role="status" className="text-[14px] text-[var(--ink-soft)] m-0 mt-3">Loading the other {n(errataCount - data.errata.length)}...</p>
+          ))}
         </section>
 
         {(data.tableCorrections ?? []).length > 0 && (() => {

@@ -7,7 +7,9 @@ import {
 import { buildCountyPressKit } from './county-press-kit.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
+import { isAboutPlace, officesNamed, withOfficeNames } from './errata-list.js';
 import { erratumMatchesPlace, isDataError, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
+import type { Office } from './offices.js';
 import { errorsOfCounty, errorsOfState } from './known-errors.js';
 import { whyMissing } from './missing.js';
 import { RATES } from './offices.js';
@@ -639,4 +641,38 @@ test('whyMissing(not_available) does not blame the place for form-filled-in answ
     'The 2024 federal survey has “not available” here for Maine. That is not the same as zero.',
   );
   assert.doesNotMatch(missing.sentence, /marked this as not available/i);
+});
+
+type Row = Record<string, string>;
+
+test('The list of known errors finds a state by its code or name, and an office that the text does not name', () => {
+  const office = (stateAbbr: string, code: string, name: string, year = 2024) => ({ stateAbbr, code, name, year }) as unknown as Office;
+  const [cal, vt, wa, statewide] = withOfficeNames(
+    [
+      { erratum_id: 'CA', state_abbr: 'CA', scope: 'multi_jurisdiction', places: '0601700000;0607300000', evidence_summary: 'Two offices reported the same count, because of a form.' },
+      { erratum_id: 'VT', state_abbr: 'VT', scope: 'jurisdiction', places: '5001127700', evidence_summary: 'The count is far too low.' },
+      { erratum_id: 'WA', state_abbr: 'WA', scope: 'jurisdiction', places: '5303300000', evidence_summary: 'King County reported no answer.' },
+      { erratum_id: 'GA', state_abbr: 'GA', scope: 'statewide', places: '', evidence_summary: 'The state left out one kind of ballot.' },
+    ],
+    new Map([
+      ['2022:CA', [office('CA', '0601700000', 'EL DORADO', 2022)]],
+      ['2024:CA', [office('CA', '0601700000', 'El Dorado County'), office('CA', '0607300000', 'San Diego County')]],
+      ['2024:VT', [office('VT', '5001127700', 'Georgia')]],
+      ['2024:WA', [office('WA', '5303300000', 'King County')]],
+    ]),
+  ) as Row[] as [Row, Row, Row, Row];
+  assert.equal(cal.offices, 'El Dorado County;San Diego County');
+  const found = (typed: string) => [cal, vt, wa, statewide].filter((e) => isAboutPlace(e, typed)).map((e) => e.erratum_id).join(' ');
+  assert.equal(found('CA'), 'CA', '"ca" is in "because" too');
+  assert.equal(found('california'), 'CA');
+  assert.equal(found('El Dorado'), 'CA');
+  assert.equal(found('el dorado, ca'), 'CA');
+  assert.equal(found('El Dorado, WA'), '');
+  assert.equal(found('Georgia'), 'VT GA', 'the town in Vermont and the state');
+  assert.equal(found('GA'), 'GA');
+  assert.equal(found('Fulton County, GA'), 'GA', 'an error in the whole state is in its counties too');
+  assert.equal(found('king county wa'), 'WA');
+  assert.equal(found(''), 'CA VT WA GA');
+  assert.deepEqual(officesNamed(cal, 'el dorado, ca'), ['El Dorado County']);
+  assert.deepEqual(officesNamed(cal, 'CA'), []);
 });

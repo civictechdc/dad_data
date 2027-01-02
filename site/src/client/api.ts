@@ -22,6 +22,7 @@ import type {
   ZipPlace,
   TownDetailResponse,
 } from '../server/types';
+import type { Act1MailEssayInput } from '../server/mail-roll-essay';
 import { EITHER_BASIS, readTurnoutKpis, type WithBasis } from '../server/turnout';
 import type { WaitTimesPayload } from '../server/wait-times';
 import { fetchJson } from './transport';
@@ -97,7 +98,10 @@ export interface MethodPayload {
     sizeKb: number;
     columnCount: number;
   }>;
+  /** The first ones of the list. The rest has an address of its own. */
   errata: Array<Record<string, string>>;
+  /** Left out where `errata` is the whole list. */
+  errataCount?: { all: number; judged: number };
   postReleaseReviews?: import('../server/post-release-reviews').PostReleaseReviewsPayload | null;
   tableCorrections?: TableCorrectionSummary[];
   ericTimeline: Array<Record<string, string>>;
@@ -181,6 +185,11 @@ export const api = {
 
   getTopic(slug: string): Promise<TopicDetailResponse> {
     return fetchJson<TopicDetailResponse>(`/api/topics/${encodeURIComponent(slug)}`);
+  },
+
+  /** Every county of the mail page's comparisons. */
+  async getMailCounties(): Promise<Act1MailEssayInput['counties']> {
+    return (await fetchJson<Pick<Act1MailEssayInput, 'counties'>>('/api/topics/mail-voting/counties')).counties;
   },
 
   getDataLibrary(): Promise<DataLibraryResponse> {
@@ -279,6 +288,11 @@ export const api = {
 
   getMethod(): Promise<MethodPayload> {
     return fetchJson<MethodPayload>('/api/method');
+  },
+
+  /** The whole list of known errors. */
+  async getErrata(): Promise<MethodPayload['errata']> {
+    return (await fetchJson<Pick<MethodPayload, 'errata'>>('/api/method/errata')).errata;
   },
 
   search(q: string): Promise<SearchResponse> {

@@ -15,7 +15,7 @@ import { TopicPage } from '../client/pages/TopicPage.js';
 import { ZipPage } from '../client/pages/ZipPage.js';
 import type { DdkCatalogState } from './catalog.js';
 import { buildCoreStoreFromTables } from './data-service.js';
-import { BANNED_ESSAY_JARGON_RE, buildAct1MailEssay, buildAct2VoterRollEssay, lookupZipMailExposure } from './mail-roll-essay.js';
+import { BANNED_ESSAY_JARGON_RE, buildAct1MailEssay, buildAct2VoterRollEssay, lookupZipMailExposure, withoutCounties } from './mail-roll-essay.js';
 import { unansweredNotices } from './notice-pairs.js';
 import {
   buildTopicMailEssayInput,
@@ -760,6 +760,11 @@ test('Mail receipts use the election rules and county counts, distinguish missin
   assert.doesNotMatch(html, /That is a small difference/, 'twice as often is not small');
   assert.match(html, /<details[^>]* open=""/, 'a county asked for in the address is shown at once');
   assert.match(html, /href="\/places\/nc\/37183"/);
+  // The page comes without its counties, and looks the same until a reader opens them.
+  const closed = (input: typeof data) => renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(MailEssayAct1, { input }))).split('<details')[0];
+  assert.equal(withoutCounties(data).counties.length, 0);
+  assert.equal(closed(withoutCounties(data)), closed(data));
+  assert.match(renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(MailEssayAct1, { input: withoutCounties(data) }))), /Look up your county[\s\S]*Loading the counties/);
   assert.match(html, /Drop-box access not reported/);
   assert.doesNotMatch(html, /no drop box|1\.83×|>Group<|ALL_SUPPRESSED/i);
   rules[0]!.mail_cure = 'notice_and_cure';
