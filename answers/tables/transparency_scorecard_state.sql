@@ -1,25 +1,28 @@
 -- How completely each state's election offices answered the survey's 42 main questions since 2020.
 -- An answer that the federal file lost counts as not asked, because the office may have given it.
-WITH counted AS (
+-- An empty row for "other" kinds isn't a missing answer: most offices have nothing to put in it. The file marks it as
+-- skipped in 2020 and leaves it blank from 2022 on. `blank_other` counts those rows.
+WITH lost AS (
+  SELECT "State_Abbr", "Year", variable, count(*) AS n_lost
+  FROM lost_answer_errors
+  GROUP BY "State_Abbr", "Year", variable
+), cells AS (
+  SELECT m.* REPLACE (m.not_asked + coalesce(l.n_lost, 0) AS not_asked, m.blank - coalesce(l.n_lost, 0) AS blank),
+         CASE WHEN m.variable = 'prov_oth' THEN m.blank - coalesce(l.n_lost, 0) ELSE 0 END AS blank_other
+  FROM survey_missing_answers m
+  LEFT JOIN lost l ON l."State_Abbr" = m."State_Abbr" AND l."Year" = m."Year" AND l.variable = m.variable
+  WHERE m."Year" IN (2020, 2022, 2024) AND m.variable IN (SELECT variable FROM scorecard_questions)
+), counted AS (
   SELECT "State_Abbr", "Year", count(DISTINCT variable) AS variables_evaluated, max(total_jurisdictions) AS jurisdictions,
          sum(total_jurisdictions) AS total_cells, sum(reported) AS reported, sum(not_available) AS not_available,
          sum(not_applicable) AS not_applicable, sum(valid_skip) AS valid_skip, sum(not_asked) AS not_asked,
-         sum(negative_anomaly) AS negative_anomaly, sum(blank) AS blank
-  FROM survey_missing_answers
-  WHERE "Year" IN (2020, 2022, 2024) AND variable IN (SELECT variable FROM scorecard_questions)
+         sum(negative_anomaly) AS negative_anomaly, sum(blank) AS blank, sum(blank_other) AS blank_other
+  FROM cells
   GROUP BY "State_Abbr", "Year"
-), lost AS (
-  SELECT "State_Abbr", "Year", count(*) AS n_lost
-  FROM lost_answer_errors
-  WHERE variable IN (SELECT variable FROM scorecard_questions)
-  GROUP BY "State_Abbr", "Year"
-), sorted AS (
-  SELECT c.* REPLACE (c.not_asked + coalesce(l.n_lost, 0) AS not_asked, c.blank - coalesce(l.n_lost, 0) AS blank)
-  FROM counted c
-  LEFT JOIN lost l ON l."State_Abbr" = c."State_Abbr" AND l."Year" = c."Year"
 ), totals AS (
-  SELECT *, total_cells - not_asked AS asked_cells, total_cells - not_asked - not_applicable - valid_skip AS applicable_cells
-  FROM sorted
+  SELECT *, total_cells - not_asked AS asked_cells,
+         total_cells - not_asked - not_applicable - valid_skip - blank_other AS applicable_cells
+  FROM counted
 )
 SELECT *,
        proportion(reported, asked_cells) AS reported_share,
@@ -29,6 +32,6 @@ SELECT *,
        proportion(blank + negative_anomaly, asked_cells) AS blank_and_anomaly_share,
        proportion(reported, applicable_cells) AS reported_of_applicable_share,
        proportion(not_available, applicable_cells) AS not_available_of_applicable_share,
-       proportion(blank + negative_anomaly, applicable_cells) AS blank_and_anomaly_of_applicable_share,
+       proportion(blank - blank_other + negative_anomaly, applicable_cells) AS blank_and_anomaly_of_applicable_share,
        completeness_tier(proportion(reported, applicable_cells)) AS completeness_tier
 FROM totals
