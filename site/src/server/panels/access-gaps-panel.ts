@@ -6,7 +6,7 @@
  */
 import { countyPath } from '../../places.js';
 import { cleanNumeric, formatMeasureValue } from '../analytics.js';
-import { boolVal, is50StateOrDc, normalizeFips, str, type CoreStore, type CountyYearRecord } from '../core-store.js';
+import { boolVal, is50StateOrDc, MIN_TOWN_BASE, normalizeFips, str, type CoreStore, type CountyYearRecord } from '../core-store.js';
 import type { LoadParquetOptions } from '../ddk-client.js';
 import { countyLanguageHelp } from '../equal-access-panels.js';
 import { K_SUPPRESSION_THRESHOLD } from '../k11-suppression.js';
@@ -208,7 +208,7 @@ function zeroSliceNotes(compared: readonly SafeDisparityRow[], store: CoreStore)
   }
   const parts = [
     early.length > 0 ? `Early counts for ${joinWords(early.sort())} have 0 so far for every group that isn’t hidden, so those rows aren’t in the table.` : '',
-    finalZero.length > 0 ? `The files for ${joinWords(finalZero.sort())} have 0 for every group that isn’t hidden. Those rows aren’t in the table either.` : '',
+    finalZero.length > 0 ? `The files for ${joinWords(finalZero.sort())} have 0 for every group that isn’t hidden. Those rows aren’t in the table${early.length > 0 ? ' either' : ''}.` : '',
   ].filter(Boolean);
   return parts.join(' ');
 }
@@ -282,17 +282,23 @@ function buildMailDisparityPanel(rawRows: readonly Row[], store: CoreStore): Dat
 }
 
 /** A group of counties taken together, also without the ballots whose voters had another one accepted. */
-function pooledRejection(list: readonly CountyYearRecord[], repeatsOf: (c: CountyYearRecord) => number | null) {
-  let [valid, missing, ret, rej, repeats] = [0, 0, 0, 0, 0];
+function pooledRejection(list: readonly CountyYearRecord[], repeatsOf: ((c: CountyYearRecord) => number | null) | null) {
+  let [valid, missing, missingRepeats, ret, rej, repeats] = [0, 0, 0, 0, 0, 0];
   for (const c of list) {
     if (!hasValidRate(c)) { missing += 1; continue; }
     valid += 1;
-    ret += c.rates.mail_rejection_rate!.denominator!;
-    rej += c.rates.mail_rejection_rate!.numerator!;
-    repeats += repeatsOf(c) ?? 0;
+    const m = c.rates.mail_rejection_rate!;
+    ret += m.denominator!;
+    rej += m.numerator!;
+    if (!repeatsOf) continue;
+    const rep = repeatsOf(c);
+    if (rep === null) { if (m.numerator! > 0) missingRepeats += 1; } else { repeats += rep; }
   }
-  const worthSaying = repeats >= MIN_REPEATS && repeats >= rej * WORTH_SAYING;
-  return { valid, missing, rate: ret > 0 ? rej / ret : null, without: worthSaying ? (rej - repeats) / (ret - repeats) : null };
+  const remaining = ret - repeats;
+  const worthSaying =
+    Number.isFinite(repeats) && repeats >= MIN_REPEATS && repeats <= rej &&
+    repeats >= rej * WORTH_SAYING && remaining >= MIN_TOWN_BASE;
+  return { valid, missing, missingRepeats, rate: ret > 0 ? rej / ret : null, without: worthSaying ? (rej - repeats) / remaining : null };
 }
 
 function buildVraMailRejectionsPanel(store: CoreStore, yr: number, counties: readonly CountyYearRecord[], repeats: RepeatIndex | null): DataPanel | null {
@@ -307,8 +313,8 @@ function buildVraMailRejectionsPanel(store: CoreStore, yr: number, counties: rea
   if (tableRows.length === 0) return null;
 
   const statewideRows = inScope.filter((c) => c.languageTowns!.scope === 'statewide');
-  const repeatsOf = (c: CountyYearRecord) =>
-    repeats && repeatsIn((store.officesByStateYear.get(`${yr}:${c.stateAbbr}`) ?? []).filter((o) => o.countyFips === c.fips), 'county', c.rates.mail_rejection_rate?.numerator ?? null, repeats, c.fips, yr);
+  const repeatsOf = repeats ? (c: CountyYearRecord) =>
+    repeatsIn((store.officesByStateYear?.get(`${yr}:${c.stateAbbr}`) ?? []).filter((o) => o.countyFips === c.fips), 'county', c.rates.mail_rejection_rate?.numerator ?? null, repeats, c.fips, yr) : null;
   const [wholeAgg, subsetAgg, statewideAgg, noneAgg] = (['county', 'mcd_subset', 'statewide', 'none'] as const)
     .map((scope) => pooledRejection(inScope.filter((c) => c.languageTowns!.scope === scope), repeatsOf));
   const missingStates = stateNames(store, whole.filter((c) => !hasValidRate(c)).map((c) => c.stateAbbr));
@@ -320,6 +326,7 @@ function buildVraMailRejectionsPanel(store: CoreStore, yr: number, counties: rea
     { agg: noneAgg!, where: countOf(noneAgg!.valid, 'other county', 'other counties') },
   ].filter((g) => g.agg.rate !== null);
   const withRepeats = groups.filter((g) => g.agg.without !== null);
+  const missingRepeatCount = withRepeats.reduce((sum, g) => sum + g.agg.missingRepeats, 0);
   const repeatText = withRepeats.length
     ? ` Some of these ballots came from voters who already had another ballot accepted. Without the ones that offices counted, it would be ${joinWords(withRepeats.map((g) => `${pct(g.agg.without)} and not ${pct(g.agg.rate)} in the ${g.where}`))}.`
     : '';
@@ -347,8 +354,9 @@ function buildVraMailRejectionsPanel(store: CoreStore, yr: number, counties: rea
     },
     note: [
       'This doesn’t show why ballots were rejected, or that language had anything to do with it. We leave out offices whose numbers contradict each other.',
+      missingRepeatCount > 0 ? `${countOf(missingRepeatCount, 'county', 'counties')} in ${withRepeats.length === 1 ? 'that group' : 'those groups'} had no usable count of voters’ second ballots, so the adjusted share removes only the ones that offices reported.` : '',
       statewideAgg!.valid > 0 ? `In ${statewideNames}, some counties are also on the list themselves. This data release doesn’t say which, so the table has none of them.` : '',
-      wholeAgg!.missing > 0 ? `${countOf(wholeAgg!.missing, 'more county', 'more counties')} that must offer help everywhere (in ${missingStates}) have no usable number of rejected ballots for ${yr}.` : '',
+      wholeAgg!.missing > 0 ? `${countOf(wholeAgg!.missing, 'more county', 'more counties')} that must offer help everywhere (in ${missingStates}) ${wholeAgg!.missing === 1 ? 'has' : 'have'} no usable number of rejected ballots for ${yr}.` : '',
       'The share of adults who speak limited English is an estimate from a Census survey, and a rough one in small counties.',
     ].filter(Boolean).join(' '),
   };
@@ -363,9 +371,10 @@ export async function buildAccessGapsPanels(
   readRepeats: (year: number) => Promise<RepeatIndex | null> = async (year) =>
     loadOptional === loadOptionalParquetTable && store.catalog?.tableMap?.has('timeseries') ? loadRepeats(year) : null,
 ): Promise<DataPanel[]> {
-  const rawRows = loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(ACCESS_GAPS_TABLE_ALIAS) ? []
-    : await loadOptional(ACCESS_GAPS_TABLE_ALIAS, [...ACCESS_GAPS_REQUIRED_COLUMNS, ...ACCESS_GAPS_OPTIONAL_COLUMNS], { optionalColumns: [...ACCESS_GAPS_OPTIONAL_COLUMNS] });
-  const disparityPanel = buildMailDisparityPanel(rawRows, store);
-  const vraPanel = buildVraMailRejectionsPanel(store, yr, counties, await readRepeats(yr));
-  return [disparityPanel, vraPanel].filter((p): p is DataPanel => p !== null);
+  const [rawRows, repeats] = await Promise.all([
+    loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(ACCESS_GAPS_TABLE_ALIAS) ? []
+      : loadOptional(ACCESS_GAPS_TABLE_ALIAS, [...ACCESS_GAPS_REQUIRED_COLUMNS, ...ACCESS_GAPS_OPTIONAL_COLUMNS], { optionalColumns: [...ACCESS_GAPS_OPTIONAL_COLUMNS] }),
+    counties.some((c) => is50StateOrDc(store, c.stateAbbr) && c.languageTowns?.scope === 'county') ? readRepeats(yr) : null,
+  ]);
+  return [buildMailDisparityPanel(rawRows, store), buildVraMailRejectionsPanel(store, yr, counties, repeats)].filter((p): p is DataPanel => p !== null);
 }
