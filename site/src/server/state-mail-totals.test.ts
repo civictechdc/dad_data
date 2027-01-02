@@ -67,15 +67,17 @@ const COUNTIES = [
   county('CA', '06003', 'mail_combined_unsplit', 1020, 20),
 ];
 
-const panel = async (counties: object[], totals: object[]) =>
+const panel = async (counties: Record<string, unknown>[], totals: Record<string, unknown>[]) =>
   (
-    await darkGoldMailPanels(store, async (alias) =>
-      (alias === 'mail-lifecycle-funnel-7state'
-        ? counties
-        : alias === 'mail-ballot-state-totals'
-          ? totals
-          : []) as never,
-    )
+    await darkGoldMailPanels(store, async (alias, cols) => {
+      const rows =
+        alias === 'mail-lifecycle-funnel-7state'
+          ? counties
+          : alias === 'mail-ballot-state-totals'
+            ? totals
+            : [];
+      return (cols ? rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c]]))) : rows) as never;
+    })
   )[0]!;
 
 const cells = (p: Awaited<ReturnType<typeof panel>>) =>
@@ -396,4 +398,68 @@ test('split channel unexplainedZeroRejected renders Not given instead of 0.00%',
     shown.note!,
     /The file of Georgia \(without military and overseas\) doesn’t say how many were rejected\. 500 of the returned ballots there weren’t counted\./,
   );
+});
+
+test('3-valued SQL funnel_identity_ok=null: all-NULL suppressed rows stay Hidden and swap state totals, while non-null counts or false fail closed (V5-10b-B1)', async () => {
+  // (a) All-NULL suppressed rows with funnel_identity_ok: null do NOT increment badIdentity or poison withStateTotals.
+  const allNullSuppressed = [
+    county('GA', '13001', 'domestic_mail', 500, 20, { funnel_identity_ok: true }),
+    county('GA', '13003', 'domestic_mail', null, null, { funnel_identity_ok: null }),
+    county('GA', '13001', 'uocava_mail', null, null, { funnel_identity_ok: null }),
+    county('GA', '13003', 'uocava_mail', null, null, { funnel_identity_ok: null }),
+    county('ME', '23001', 'domestic_mail', null, null, { funnel_identity_ok: null }),
+    county('ME', '23003', 'uocava_mail', null, null, { funnel_identity_ok: null }),
+    county('NV', '32031', 'domestic_mail', null, null, {
+      source_granularity: 'county_k11_aggregate',
+      source_dataset_id: 'nv_washoe_mail_k11_2026_general',
+      funnel_identity_ok: null,
+    }),
+  ];
+  const shown = await panel(allNullSuppressed, [
+    total('GA', 'domestic_mail', 10_000, 200),
+    total('GA', 'uocava_mail', 1000, 80),
+  ]);
+  assert.deepEqual(cells(shown), [
+    ['Georgia (military and overseas)', '1,000', '80', '8.00%', 'Military and overseas only'],
+    ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
+    ['Maine', 'Hidden', 'Hidden', 'Cannot calculate', 'Mail incl. military/overseas; drop box separated'],
+    ['Washoe County, Nevada', 'Hidden', 'Not given', 'Cannot calculate', 'Mail only (drop box separated)'],
+  ]);
+  assert.doesNotMatch(shown.note!, /Some counts for .* conflict/);
+
+  // (b) funnel_identity_ok: null with ANY non-null stage or arrival count fails closed to Inconsistent.
+  const nullWithReturned = await panel(
+    [county('GA', '13001', 'domestic_mail', 500, 20, { funnel_identity_ok: null })],
+    [total('GA', 'domestic_mail', 10_000, 200)],
+  );
+  assert.deepEqual(cells(nullWithReturned)[0]!.slice(1, 4), ['Inconsistent', 'Inconsistent', 'Cannot calculate']);
+
+  const nullWithArrivalShare = await panel(
+    [county('GA', '13001', 'domestic_mail', null, null, { funnel_identity_ok: null, arrival_share_by_t0: 0.75 })],
+    [total('GA', 'domestic_mail', 10_000, 200)],
+  );
+  assert.deepEqual(cells(nullWithArrivalShare)[0]!.slice(1, 4), ['Inconsistent', 'Inconsistent', 'Cannot calculate']);
+
+  const nullWithMailed = await panel(
+    [county('GA', '13001', 'domestic_mail', null, null, { funnel_identity_ok: null, stage_3_mailed: 1200 })],
+    [total('GA', 'domestic_mail', 10_000, 200)],
+  );
+  assert.deepEqual(cells(nullWithMailed)[0]!.slice(1, 4), ['Inconsistent', 'Inconsistent', 'Cannot calculate']);
+
+  const malformedIdOk = await panel(
+    [county('GA', '13001', 'domestic_mail', null, null, { funnel_identity_ok: 'invalid' })],
+    [total('GA', 'domestic_mail', 10_000, 200)],
+  );
+  assert.deepEqual(cells(malformedIdOk)[0]!.slice(1, 4), ['Inconsistent', 'Inconsistent', 'Cannot calculate']);
+
+  // (c) funnel_identity_ok: false still triggers badIdentity even when counts are null.
+  const explicitFalse = await panel(
+    [
+      county('GA', '13001', 'domestic_mail', 500, 20, { funnel_identity_ok: true }),
+      county('GA', '13003', 'domestic_mail', null, null, { funnel_identity_ok: false }),
+    ],
+    [total('GA', 'domestic_mail', 10_000, 200)],
+  );
+  assert.deepEqual(cells(explicitFalse)[0]!.slice(1, 4), ['Inconsistent', 'Inconsistent', 'Cannot calculate']);
+  assert.match(explicitFalse.note!, /Some counts for Georgia conflict\./);
 });
