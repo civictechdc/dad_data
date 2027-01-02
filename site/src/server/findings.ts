@@ -54,6 +54,7 @@ import { countiesWithUnusual, countiesWithUnusualCount, type UnusualByOffice } f
 import { UNUSUAL } from '../inconsistent.js';
 import { activeOnlyNote, partialNote } from './missing.js';
 import {
+  answeredShare,
   capitalize,
   changeDirection,
   countOf,
@@ -247,7 +248,7 @@ function reportingNote(c: CountyYearRecord): ContextNote[] {
     {
       id: 'reporting',
       source: 'Reporting score',
-      plainSummary: `This office answered ${Math.round(c.reportingPct * 100)} in every 100 of the survey's main questions that apply to it.`,
+      plainSummary: `This office answered ${answeredShare(c.reportingPct)} of the survey's main questions that apply to it.`,
       technicalDetail: `reported_of_applicable_share=${formatMeasureValue(c.reportingPct, 'score')}, tier=${c.reportingTier ?? 'n/a'}.`,
     },
   ];

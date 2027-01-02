@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getCoreStore, getCountyDetail, getFindingById, getHomeSummary, getStateDetail, getTopicDetail } from './data-service.js';
 import { byChecks, countChecks, fromAnotherRecord, isListed } from './finding-rules.js';
-import { makeCheck, perHundredNextTo, shareOf } from './narrative.js';
+import { answeredShare, makeCheck, perHundred, perHundredNextTo, shareOf } from './narrative.js';
 import { checksWords, notListedWords } from '../checks-words.js';
 import { fixRuleSentence, joinMeasures, notAskedYet } from './place-notes.js';
 import { homeFindings } from '../client/home-findings.js';
@@ -150,6 +150,13 @@ test('two rates in one sentence use the same base', () => {
   assert.equal(perHundredNextTo(0.012, 0.007), '1.2 in 100');
   assert.equal(perHundredNextTo(0.012, 0.081), '1.2 in 100');
   assert.equal(shareOf(0.007, 'mail ballots', 0.006), 'about 7 in every 1,000 mail ballots');
+  // Only a full share is "all". One ballot short of it isn't "100 in every 100".
+  assert.equal(shareOf(1, 'mail ballots', 0.97), 'all mail ballots');
+  assert.equal(shareOf(0.9996, 'mail ballots', 1), 'more than 99 in every 100 mail ballots');
+  assert.equal(perHundredNextTo(1, 0.007), 'all');
+  assert.equal(perHundredNextTo(0.97, 1), '97 in 100');
+  assert.equal(perHundred(0.994), 'about 99 in every 100');
+  assert.deepEqual([1, 0.998, 0.93].map(answeredShare), ['all', 'more than 99 in every 100', '93 in every 100']);
 });
 
 test("a county that shows its state's wait says so next to the number", async () => {
