@@ -34,6 +34,16 @@ const EXACT_AUDIT_CODE_LABELS: Readonly<Record<string, string>> = {
   AODP: 'Optional, Discretionary, or Partial',
   ANON: 'No Post-Election Audit Law',
 };
+/** Verified Voting's four groups in everyday words. */
+const PLAIN_CATEGORY: Readonly<Record<string, string>> = {
+  'Risk-Limiting Audit': 'Risk-limiting audit',
+  'Post-Election Audit': 'Another check after the election',
+  'Optional, Discretionary, or Partial': 'Optional or partial check',
+  'No Post-Election Audit Law': 'No law about a check',
+};
+const plainCategory = (category: string) => PLAIN_CATEGORY[category] ?? category;
+/** Many states publish their checks. We only have some of them, so an empty cell says nothing about the state. */
+const NOT_HERE = 'Not in our tables';
 const SCOPE_RANK: Readonly<Record<string, number>> = { county: 1, jurisdiction: 2, statewide: 3 };
 const endSentence = (s: string) => (s.endsWith('.') ? s : `${s}.`);
 const n = (v: number) => Math.round(v).toLocaleString('en-US');
@@ -49,7 +59,7 @@ function exactAuditCategory(row?: Row): string | null {
 function bindingSuffix(row?: Row, category?: string | null): string {
   if (category === 'No Post-Election Audit Law') return '';
   const binding = boolVal(row?.vv_audit_is_binding);
-  return binding === null ? '' : binding ? ' (binding)' : ' (not binding)';
+  return binding === null ? '' : binding ? ', can change the result' : ', can’t change the result';
 }
 
 function auditLawsLink(store: CoreStore): NonNullable<DataPanel['link']> {
@@ -93,7 +103,7 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
 
   if (allStates.length > 0) {
     const bars = [...buckets.entries()]
-      .map(([label, abbrs]) => ({ label, value: abbrs.length, formatted: countStates(abbrs) }))
+      .map(([label, abbrs]) => ({ label: plainCategory(label), value: abbrs.length, formatted: countStates(abbrs) }))
       .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
     const listNames = (abbrs: string[]) => joinWords(abbrs.sort(byName(store)).map((a) => nameOf(store, a)));
     const noLawAbbrs = buckets.get('No Post-Election Audit Law') ?? [];
@@ -103,26 +113,26 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
         .map((r) => str(r.State_Abbr).toUpperCase()),
     )];
     const rlaParts = [
-      rlaBinding.length ? `${listNames(rlaBinding)} (binding)` : '',
-      rlaNotBinding.length ? `${listNames(rlaNotBinding)} (not binding)` : '',
-      rlaUnknownBinding.length ? `${listNames(rlaUnknownBinding)} (binding status not recorded)` : '',
+      rlaBinding.length ? `${listNames(rlaBinding)} (can change the result)` : '',
+      rlaNotBinding.length ? `${listNames(rlaNotBinding)} (can’t change the result)` : '',
+      rlaUnknownBinding.length ? `${listNames(rlaUnknownBinding)} (not recorded whether it can change the result)` : '',
     ].filter(Boolean);
     const notes = [
-      rlaParts.length ? `Risk-limiting audit states in ${yr}: ${rlaParts.join('; ')}.` : '',
-      paInRla ? 'Pennsylvania’s risk-limiting audit runs under a state directive rather than a statute.' : '',
-      noLawAbbrs.length ? `No post-election audit law in ${yr}: ${listNames(noLawAbbrs)}.` : '',
+      rlaParts.length ? `A risk-limiting audit compares as many paper ballots with the count as it takes to be confident in the winner. States with one in ${yr}: ${rlaParts.join('; ')}.` : '',
+      paInRla ? 'In Pennsylvania, a state directive asks for it, not a law.' : '',
+      noLawAbbrs.length ? `No law about a check in ${yr}: ${listNames(noLawAbbrs)}.` : '',
       laInNone && boolVal(lawByState.get('LA')?.audit_statute_required_flag) === true
         ? 'Louisiana’s 2022 audit law starts only once the state buys a new voting system.' : '',
       updatedAfterAbbrs.length > 0
-        ? `${endSentence(`Verified Voting updated pages for ${countStates(updatedAfterAbbrs)} after ${yr}`)} Later summaries appear in the linked table.` : '',
-      'Top totals count statutory flags (including optional or partial rules); these bars show each state’s single primary category in Verified Voting’s map.',
+        ? `${endSentence(`Verified Voting has changed its pages on ${countStates(updatedAfterAbbrs)} since ${yr}`)} The linked table has the newer summaries.` : '',
+      'The totals at the top of the page count every state whose law mentions a check, even an optional one. Here, each state is in one group only.',
       'This is not legal advice.',
     ].filter(Boolean);
     return {
       id: 'post-election-audit-laws',
       eyebrow: `Verified Voting, ${yr}`,
       heading: 'Which states require a check after the election?',
-      text: `${endSentence(`Exact Verified Voting categories for each state’s main post-election check in ${yr}, across ${countStates(allStates)}`)} ${endSentence(`Results are binding in ${countStates(bindingStates)}`)}`,
+      text: `After an election, many states compare some paper ballots with the machines’ count. Verified Voting, a nonprofit, puts ${countStates(allStates)} in groups by their main check in ${yr}. The check can change the official result in ${countStates(bindingStates)}`.replace(/\.?$/, '.'),
       bars,
       note: notes.join(' '),
       link: auditLawsLink(store),
@@ -152,25 +162,19 @@ function buildAuditLawsPanel(store: CoreStore, lawRows: Row[]): DataPanel | null
 }
 
 function formatVariance(row?: Row): { cell: PanelCell; kind: 'manifest' | 'tally' | 'margin' | 'combined' | 'none' } {
-  const parts: Array<{ kind: 'manifest' | 'tally' | 'margin'; label: string; value: number }> = [
-    { kind: 'manifest' as const, label: 'Ballot-count check', value: cleanNumeric(row?.state_rla_manifest_abs_variance) },
-    { kind: 'tally' as const, label: 'Vote-count check', value: cleanNumeric(row?.state_rla_tally_abs_variance) },
-    { kind: 'margin' as const, label: 'Margin check', value: cleanNumeric(row?.state_rla_margin_abs_variance) },
-  ].flatMap((p) => (p.value === null ? [] : [{ ...p, value: p.value }]));
-  if (parts.length === 1) {
-    const only = parts[0]!;
-    return { cell: { text: `${only.label}: ${only.value === 0 ? '0 — Checks agree' : n(only.value)}`, sort: only.value }, kind: only.kind };
-  }
+  const parts: Array<{ kind: 'manifest' | 'tally' | 'margin'; says: string; value: number }> = [
+    { kind: 'manifest' as const, unit: 'ballot', after: '', value: cleanNumeric(row?.state_rla_manifest_abs_variance) },
+    { kind: 'tally' as const, unit: 'vote', after: '', value: cleanNumeric(row?.state_rla_tally_abs_variance) },
+    { kind: 'margin' as const, unit: 'vote', after: ' in the winning margin', value: cleanNumeric(row?.state_rla_margin_abs_variance) },
+  ].flatMap(({ kind, unit, after, value }) => (value === null ? [] : [{ kind, says: `${value === 0 ? 'None' : countOf(value, unit)}${after}`, value }]));
+  if (parts.length === 1) return { cell: { text: parts[0]!.says, sort: parts[0]!.value }, kind: parts[0]!.kind };
   if (parts.length > 1) {
-    const allZero = parts.every((p) => p.value === 0);
-    const text = `${parts.map((p) => `${p.label}: ${n(p.value)}`).join('; ')}${allZero ? ' — Checks agree' : ''}`;
-    return { cell: allZero ? { text, sort: 0 } : { text }, kind: 'combined' };
+    const found = parts.filter((p) => p.value > 0);
+    return { cell: found.length === 0 ? { text: 'None', sort: 0 } : { text: found.map((p) => p.says).join('; ') }, kind: 'combined' };
   }
   const combined = cleanNumeric(row?.state_rla_total_abs_variance);
-  if (combined !== null) {
-    return { cell: { text: `Combined check: ${combined === 0 ? '0 — Checks agree' : n(combined)}`, sort: combined }, kind: 'combined' };
-  }
-  return { cell: { text: 'Not published', missing: true as const }, kind: 'none' };
+  if (combined !== null) return { cell: { text: combined === 0 ? 'None' : n(combined), sort: combined }, kind: 'combined' };
+  return { cell: { text: NOT_HERE, missing: true as const }, kind: 'none' };
 }
 
 function formatChecksCell(row?: Row): PanelCell {
@@ -180,12 +184,12 @@ function formatChecksCell(row?: Row): PanelCell {
   const parts = [
     contests !== null ? countOf(contests, 'contest') : '',
     batches !== null ? countOf(batches, 'batch or precinct', 'batches or precincts') : '',
-    pdfs !== null && pdfs > 0 ? `${countOf(pdfs, 'official report')} archived` : '',
+    pdfs !== null && pdfs > 0 ? `${countOf(pdfs, 'official report')} in our archive` : '',
   ].filter(Boolean);
-  return parts.length > 0 ? { text: parts.join(', ') } : { text: 'None in this release', missing: true as const };
+  return parts.length > 0 ? { text: parts.join(', ') } : { text: NOT_HERE, missing: true as const };
 }
 
-function buildExecutionAndPaperlessPanel(store: CoreStore, hasGaSummary: boolean): DataPanel | null {
+function buildExecutionAndPaperlessPanel(store: CoreStore): DataPanel | null {
   const yr = store.equipmentYear;
   const dre = buildDreAuditSummary(store);
   const dreByState = new Map(dre.allRows.map((r) => [r.stateAbbr, r]));
@@ -223,31 +227,31 @@ function buildExecutionAndPaperlessPanel(store: CoreStore, hasGaSummary: boolean
     .sort((a, b) => b.verifiedHybrid - a.verifiedHybrid || byName(store)(a.stateAbbr, b.stateAbbr))
     .map((s) => `${s.stateName} (${n(s.verifiedHybrid)} ${s.verifiedHybrid === 1 ? 'office' : 'offices'})`);
   const notes = [
-    hybridDesc.length ? `Kept separate: ${joinWords(hybridDesc)} ${dre.hybridStates.length === 1 ? 'keeps' : 'keep'} a paperless machine for accessibility alongside paper ballots.` : '',
-    mixedUnits ? 'Ballot-count, vote-count and margin differences measure different things, so compare each state on its own.' : '',
-    hasGaSummary ? '' : 'Georgia’s contest-level risk-limiting audit table is not in this data release yet.',
-    'Missing counts mean no structured check result is in this release, not zero difference.',
+    'Other states check their counts too, but we don’t have their results. “Not in our tables” doesn’t mean that nobody checked.',
+    mixedUnits ? 'The differences measure different things, so don’t compare the states with each other.' : '',
+    hybridDesc.length ? `Not counted here: ${joinWords(hybridDesc)}, where voters mark paper ballots and the machine without paper is there for voters with a disability.` : '',
   ].filter(Boolean);
   const paperlessSummary = dre.standaloneTotal > 0
-    ? `${countOf(dre.standaloneTotal, 'office')} in ${joinWords(dre.standaloneStates.map((s) => s.stateName).sort())} used primary machines with no paper record in ${yr}.`
-    : `No state relied on primary machines with no paper record in ${yr}.`;
+    ? `In ${yr}, voters in ${countOf(dre.standaloneTotal, 'election office')} of ${joinWords(dre.standaloneStates.map((s) => s.stateName).sort())} used machines that leave no paper record for them to check.`
+    : `In ${yr}, no state relied on machines that leave no paper record.`;
+  const withResults = entries.filter((e) => e.variance.kind !== 'none' || e.contests > 0 || e.batches > 0 || e.pdfs > 0).map((e) => nameOf(store, e.abbr));
 
   return {
     id: 'audit-checks-and-paperless',
     eyebrow: `State audit records and Verified Voting, ${yr}`,
     heading: 'Where were counts checked, and where is there no paper record?',
-    text: `${paperlessSummary} Shown alongside the states with published ${yr} check counts or archived check reports.`,
+    text: `${paperlessSummary}${withResults.length ? ` The table also has the states whose checks of the ${yr} count are in our data: ${joinWords(withResults.sort())}.` : ''}`,
     table: {
-      columns: ['State', 'Main audit rule', 'Primary offices with no paper', 'Checks published', 'Difference'],
+      columns: ['State', 'Main kind of check', 'Offices with no paper record', 'What was checked', 'Differences found'],
       rows: entries.map((e) => {
         const paperlessCell: PanelCell = e.standalone > 0
-          ? { text: `${n(e.standalone)}${e.eavsOnly > 0 ? ` (${n(e.eavsOnly)} more in federal survey only)` : ''}`, sort: e.standalone }
-          : e.eavsOnly > 0 ? { text: `0 in Verified Voting (${n(e.eavsOnly)} in federal survey only)`, sort: 0 } : { text: '0', sort: 0 };
+          ? { text: `${n(e.standalone)}${e.eavsOnly > 0 ? ` (${n(e.eavsOnly)} more only in the federal survey)` : ''}`, sort: e.standalone }
+          : e.eavsOnly > 0 ? { text: `0 in Verified Voting (${n(e.eavsOnly)} only in the federal survey)`, sort: 0 } : { text: '0', sort: 0 };
         const diffCell: PanelCell = mixedUnits && !('missing' in e.variance.cell) && e.variance.cell.sort !== 0
           ? { text: e.variance.cell.text } : e.variance.cell;
         return [
           { text: nameOf(store, e.abbr), to: statePath(e.abbr) },
-          e.category ? { text: `${e.category}${bindingSuffix(e.m, e.category)}` } : { text: 'Not recorded', missing: true as const },
+          e.category ? { text: `${plainCategory(e.category)}${bindingSuffix(e.m, e.category)}` } : { text: 'Not recorded', missing: true as const },
           paperlessCell,
           formatChecksCell(e.m),
           diffCell,
@@ -353,6 +357,6 @@ export async function auditabilityPanels(
     loadIfPresent(store, loadOptional, 'silver-ga-rla-audit-summary', GA_RLA_COLUMNS),
   ]);
   const gaPanel = buildGaRlaPanel(gaRows);
-  return [buildAuditLawsPanel(store, lawRows), buildExecutionAndPaperlessPanel(store, gaPanel !== null), gaPanel]
+  return [buildAuditLawsPanel(store, lawRows), buildExecutionAndPaperlessPanel(store), gaPanel]
     .filter((p): p is DataPanel => p !== null);
 }
