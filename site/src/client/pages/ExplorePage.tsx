@@ -616,6 +616,9 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                                 </td>
                               <td className="font-mono-data font-semibold">
                                 <AdjustedRate row={r} unit={data.measureUnit} end={end} byRaw={data.sortBy === 'raw'} />
+                                {r.repeatNote && (
+                                  <span className="block mt-1 font-sans text-[12px] font-normal text-[var(--ink-soft)] max-w-[210px] sm:max-w-[240px]">{r.repeatNote}</span>
+                                )}
                                 {r.partialCoverage !== null && r.partialCoverage !== undefined && (
                                   <span
                                     title={r.coverageNote ?? undefined}

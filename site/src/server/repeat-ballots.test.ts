@@ -9,6 +9,7 @@ import {
   formatRateDrop,
   formatStatesHighByRepeats,
   indexRepeats,
+  noteRepeats,
   repeatsIn,
   sayRepeats,
   withoutRepeats,
@@ -89,6 +90,22 @@ test('a rate that is high without them too keeps its place in the opening', () =
   assert.equal(said.onlyByRepeats, undefined);
   assert.match(standsOutIn('Test County', 2024, 'similar counties', [said], new Set()), /rejected/);
   assert.equal(notInSummary([said], new Set()), '');
+});
+
+test('a table names the rate without such ballots, and how that one compares', () => {
+  let compareCalls = 0;
+  const trackedCompare = (v: number) => {
+    compareCalls += 1;
+    return compare(v);
+  };
+  assert.equal(
+    noteRepeats(rate(), 200, trackedCompare),
+    'Without 200 ballots from voters who already had another ballot accepted: 1.02%, typical',
+  );
+  assert.equal(compareCalls, 2, 'withoutRepeats reuses cmpWithout.label without re-comparing without.rate');
+  assert.match(noteRepeats(rate(), 100, compare)!, /: 2\.02%, higher than most$/);
+  assert.match(noteRepeats(rate(), 200, (v) => classifyVsPeers(v, []))!, /: 1\.02%$/, 'no comparison, no verdict');
+  for (const repeats of [null, 0, 29]) assert.equal(noteRepeats(rate(), repeats, compare), null);
 });
 
 test('a rate that is not higher than most is never called high by them', () => {
@@ -321,5 +338,42 @@ test('Finding 4: uses (N - R) / (D - R) denominator and guards D === R and small
   assert.ok(exactZero !== null);
   assert.equal(exactZero.rate, 0);
   assert.equal(exactZero.status, 'lower');
+  assert.equal(exactZero.label, 'Lower than most');
   assert.equal(exactZero.onlyByRepeats, true);
+});
+
+test('preserves genuine 0 repeat counts when mail_rej_tot is 0, while failing closed on missing/-88/-99/blanked', () => {
+  const zeroOffice = [office('z1', 500, 0, { countyFips: '26001' })];
+  const twoZeroOffices = [office('z1', 500, 0, { countyFips: '26001' }), office('z2', 500, 0, { countyFips: '26001' })];
+
+  // Genuine filed 0 returns 0 (never blanked to null).
+  assert.equal(repeatsIn(zeroOffice, 'county', 0, indexRepeats([surveyRow('z1', 0)]), '26001', 2024), 0);
+  assert.equal(
+    repeatsIn(twoZeroOffices, 'county', 0, indexRepeats([surveyRow('z1', 0), surveyRow('z2', 0)]), '26001', 2024),
+    0,
+  );
+
+  // Missing / -99 / -88 / null / partial missing / empty offices fail closed (null).
+  assert.equal(repeatsIn(zeroOffice, 'county', 0, indexRepeats([surveyRow('z1', -99)]), '26001', 2024), null);
+  assert.equal(repeatsIn(zeroOffice, 'county', 0, indexRepeats([surveyRow('z1', -88)]), '26001', 2024), null);
+  assert.equal(repeatsIn(zeroOffice, 'county', 0, indexRepeats([surveyRow('z1', null)]), '26001', 2024), null);
+  assert.equal(repeatsIn(zeroOffice, 'county', 0, indexRepeats([]), '26001', 2024), null);
+  assert.equal(
+    repeatsIn(twoZeroOffices, 'county', 0, indexRepeats([surveyRow('z1', 0), surveyRow('z2', -99)]), '26001', 2024),
+    null,
+  );
+  assert.equal(repeatsIn([], 'county', 0, indexRepeats([]), '26001', 2024), null);
+
+  // Row blank, unusual flag, or positive repeats (> 0 rejected) still fail closed.
+  const rowBlank = [{ Year: 2024, State_Abbr: 'MI', level: 'row', FIPSCode: '2600100000', Jurisdiction_Name: 'OFFICE z1', action: 'blank', columns: 'mail_rej_othcounted' }];
+  assert.equal(repeatsIn(zeroOffice, 'county', 0, indexRepeats([surveyRow('z1', 0)], rowBlank), '26001', 2024), null);
+  const unusualZero = [{ Year: 2024, level: 'office', eavs_row_id: 'z1', State_Abbr: 'MI', question: 'mail_rej_othcounted', number: 0 }];
+  assert.equal(repeatsIn(zeroOffice, 'county', 0, indexRepeats([surveyRow('z1', 0)], [], unusualZero), '26001', 2024), null);
+  assert.equal(repeatsIn(zeroOffice, 'county', 0, indexRepeats([surveyRow('z1', 3)]), '26001', 2024), null);
+
+  // Narratives and table notes stay unaffected when numerator === 0 and repeats === 0.
+  const zeroRate = rate({ value: 0, numerator: 0, denominator: 500, status: 'lower' });
+  assert.equal(withoutRepeats(0, zeroRate, 0, compare), null);
+  assert.equal(noteRepeats(zeroRate, 0, compare), null);
+  assert.equal(sayRepeats(zeroRate, 0, compare), zeroRate);
 });
