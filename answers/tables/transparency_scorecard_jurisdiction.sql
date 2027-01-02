@@ -1,9 +1,11 @@
 -- How completely each election office answered the survey's 42 main questions since 2020.
 -- An answer that the federal file lost counts as not asked, because the office may have given it.
+-- An empty row for "other" kinds (`prov_oth`) isn't a missing answer: most offices have nothing to put in it. The file
+-- marks it as skipped in 2020 and leaves it blank from 2022 on. `n_blank_other` is 1 for an office with such a row.
 WITH cells AS (
-  SELECT row, unnest(answers) AS answer, unnest(reasons) AS reason
+  SELECT row, no_other, unnest(answers) AS answer, unnest(reasons) AS reason
   FROM (
-    SELECT t.eavs_row_id AS row,
+    SELECT t.eavs_row_id AS row, t.prov_oth IS NULL AND s.prov_oth IS NULL AS no_other,
            make_array(
            t.turnout_tot, t.regist_tot, t.regist_actv, t.reg_tot, t.reg_valid, t.reg_updt, t.reg_rej, t.remov_tot,
            t.mail_trans_tot, t.mail_ret, t.mail_rej_tot, t.prov_tot, t.prov_countfull, t.prov_countpart, t.prov_rej, t.prov_oth,
@@ -29,20 +31,22 @@ WITH cells AS (
          count(*) FILTER (WHERE reason = -88) AS n_not_applicable,
          count(*) FILTER (WHERE reason IN (-99, -99999)) AS n_not_available,
          count(*) FILTER (WHERE reason IS NULL AND answer >= 0) AS n_reported,
-         count(*) FILTER (WHERE reason IS NULL AND (answer >= 0) IS NOT TRUE) AS n_blank
+         count(*) FILTER (WHERE reason IS NULL AND (answer >= 0) IS NOT TRUE) AS n_blank,
+         CASE WHEN no_other THEN 1 ELSE 0 END AS n_blank_other
   FROM cells
-  GROUP BY row
+  GROUP BY row, no_other
 ), lost AS (
-  SELECT eavs_row_id AS row, count(*) AS n_lost
+  SELECT eavs_row_id AS row, count(*) AS n_lost, count(*) FILTER (WHERE variable = 'prov_oth') AS n_lost_other
   FROM lost_answer_errors
   WHERE variable IN (SELECT variable FROM scorecard_questions)
   GROUP BY eavs_row_id
 ), sorted AS (
-  SELECT c.* REPLACE (n_not_asked + coalesce(l.n_lost, 0) AS n_not_asked, n_blank - coalesce(l.n_lost, 0) AS n_blank)
+  SELECT c.* REPLACE (n_not_asked + coalesce(l.n_lost, 0) AS n_not_asked, n_blank - coalesce(l.n_lost, 0) AS n_blank,
+                      n_blank_other - coalesce(l.n_lost_other, 0) AS n_blank_other)
   FROM counted c
   LEFT JOIN lost l ON l.row = c.row
 ), totals AS (
-  SELECT *, cells - n_not_asked AS n_asked, cells - n_not_asked - n_not_applicable - n_valid_skip AS n_applicable
+  SELECT *, cells - n_not_asked AS n_asked, cells - n_not_asked - n_not_applicable - n_valid_skip - n_blank_other AS n_applicable
   FROM sorted
 )
 SELECT t.eavs_row_id, t."Year", t."State_Full", t."State_Abbr", t."FIPSCode", t.county_fips, t."Jurisdiction_Name",
@@ -54,7 +58,7 @@ SELECT t.eavs_row_id, t."Year", t."State_Full", t."State_Abbr", t."FIPSCode", t.
        proportion(n_blank, n_asked) AS blank_and_anomaly_share,
        proportion(n_reported, n_applicable) AS reported_of_applicable_share,
        proportion(n_not_available, n_applicable) AS not_available_of_applicable_share,
-       proportion(n_blank, n_applicable) AS blank_and_anomaly_of_applicable_share,
+       proportion(n_blank - n_blank_other, n_applicable) AS blank_and_anomaly_of_applicable_share,
        completeness_tier(proportion(n_reported, n_applicable)) AS completeness_tier
 FROM timeseries t
 JOIN totals n ON n.row = t.eavs_row_id
