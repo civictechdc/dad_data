@@ -5,6 +5,7 @@ import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.j
 import {
   CHEN_BUILDINGS_COLUMNS,
   CHEN_WAITS_COLUMNS,
+  DISASTER_COLUMNS,
   NC_PLACES_COLUMNS,
   subcountyAccessPanels,
   type OptionalTableLoader,
@@ -25,6 +26,7 @@ function makeStore(): CoreStore {
       ['37183', { fips: '37183', name: 'Wake County', stateAbbr: 'NC' }],
       ['37047', { fips: '37047', name: 'Columbus County', stateAbbr: 'NC' }],
     ]),
+    countyYearMap: new Map(),
   } as unknown as CoreStore;
 }
 
@@ -65,7 +67,7 @@ test('requested projections exclude street addresses, coordinates, and restricte
   });
   assert.deepEqual(
     seen.map((s) => s.name).sort(),
-    ['chen-2016-polling-buildings', 'chen-2016-site-bg-wait-summary', 'nc-2020-2026-polling-places'],
+    ['chen-2016-polling-buildings', 'chen-2016-site-bg-wait-summary', 'nc-2020-2026-polling-places', 'openfema-disasters'],
   );
   assert.equal(CHEN_BUILDINGS_COLUMNS.includes('street_address' as never), false);
   assert.equal(CHEN_BUILDINGS_COLUMNS.includes('facility_name' as never), false);
@@ -73,7 +75,7 @@ test('requested projections exclude street addresses, coordinates, and restricte
   assert.equal(NC_PLACES_COLUMNS.includes('street_address' as never), false);
 });
 
-test('building panel uses 6 columns, excludes pseudo footprints, suppresses 2/20 over-30 rate, and discloses coverage', async () => {
+test('building panel leaves out made-up building outlines and small groups, and says what it covers', async () => {
   const buildings = [
     { state_name: 'Michigan', county_fips_2020: '26163', facility_category: 'School', precincts_in_poll: 2, building_match: 1, pseudo_building: 0, building_area_m2: 4000 },
     { state_name: 'Michigan', county_fips_2020: '26163', facility_category: 'School', precincts_in_poll: 1, building_match: 1, pseudo_building: 0, building_area_m2: 6000 },
@@ -100,28 +102,28 @@ test('building panel uses 6 columns, excludes pseudo footprints, suppresses 2/20
   assert.ok(panel);
   assert.match(panel.eyebrow, /Chen and others, 2022/);
   assert.equal(panel.table!.columns.length, 6);
-  assert.deepEqual(panel.table!.columns, ['Building type', 'Polling places', '2+ precincts', 'Typical size (square meters)', 'Average time', 'Over 30 minutes']);
-  assert.match(panel.text, /about 25 in every 100 served two or more precincts/);
-  assert.match(panel.note!, /3 of these 5 polling places \(65 smartphone visits\)/);
-  assert.match(panel.note!, /Voters without location-sharing smartphones are not in the data/);
-  assert.match(panel.note!, /not 2024 or 2026/);
-  assert.match(panel.note!, /1 grouped placeholder excluded/);
+  assert.deepEqual(panel.table!.columns, ['Building', 'Polling places', 'Average time there', 'Longer than 30 minutes', 'For 2 or more precincts', 'Typical size (square feet)']);
+  assert.match(panel.text, /^Of 5 polling places in 2016, about 60 in every 100 were schools, 20 were .* About 25 in every 100 served two or more precincts, the areas/);
+  assert.match(panel.note!, /65 visits with a smartphone to 3 of the places/);
+  assert.match(panel.note!, /don't compare it with the waits in line.*People without a smartphone that shares its location aren't in the data/);
+  assert.match(panel.note!, /from 2016, not from a later election/);
+  assert.match(panel.note!, /sizes come from 4 places/);
   // Alphabetical full state name sorting (District of Columbia before Florida, not by postal code)
   assert.match(panel.note!, /Delaware, District of Columbia, Florida/);
   const rows = Object.fromEntries(panel.table!.rows.map((r) => [r[0]!.text, r]));
   assert.equal(rows['Public buildings'], undefined);
-  assert.deepEqual(rows['Schools']!.map((c) => c.text), ['Schools', '3 (60.0%)', '50.0%', '5,000', '15.0 minutes', '30.0%']);
+  assert.deepEqual(rows['Schools']!.map((c) => c.text), ['Schools', '3 (60.0%)', '15.0 minutes', '30.0%', '50.0%', '53,820']);
   assert.equal(rows['Schools']![1]!.sort, 3);
   // Commercial 2/20 negative control: average time shown, Over 30 minutes MUST be suppressed.
-  assert.equal(rows['Commercial spaces']![4]!.text, '18.0 minutes');
-  assert.equal(rows['Commercial spaces']![5]!.missing, true);
-  assert.equal(rows['Churches and religious sites']![4]!.missing, true);
-  assert.equal(rows['Churches and religious sites']![5]!.missing, true);
+  assert.equal(rows['Commercial spaces']![2]!.text, '18.0 minutes');
+  assert.equal(rows['Commercial spaces']![3]!.missing, true);
+  assert.equal(rows['Churches and other religious sites']![2]!.missing, true);
+  assert.equal(rows['Churches and other religious sites']![3]!.missing, true);
   assert.doesNotMatch(JSON.stringify(panels), /NaN|undefined|null|No years/);
   assert.equal(panel.link?.to, '/data/chen-2016-polling-buildings');
 });
 
-test('neighborhood panel enforces k>=11 on notes/LOO/over30, distinguishes true 0 from Under 11, and relabels other majority', async () => {
+test('neighborhood panel compares mostly Black with mostly white neighborhoods, and never prints a small count', async () => {
   const waits = [
     // MI: Black longer than white (both >= 200 obs)
     { state_abbr: 'MI', block_group_fips: '261630001001', voter_obs_n: 200, wait_mean_minutes: 30, wait_over_30min_count: 60, facility_category: 'School', bg_race_black_share: 0.7, bg_race_hispanic_share: 0.05, bg_race_white_share: 0.2, bg_poverty_share: 0.25 },
@@ -129,7 +131,7 @@ test('neighborhood panel enforces k>=11 on notes/LOO/over30, distinguishes true 
     // DC: counts via countStates() as "1 state and D.C." (never "2 states")
     { state_abbr: 'DC', block_group_fips: '110010001001', voter_obs_n: 200, wait_mean_minutes: 18, wait_over_30min_count: 20, facility_category: 'Religious', bg_race_black_share: 0.6, bg_race_hispanic_share: 0.05, bg_race_white_share: 0.3, bg_poverty_share: 0.15 },
     { state_abbr: 'DC', block_group_fips: '110010002001', voter_obs_n: 200, wait_mean_minutes: 22, wait_over_30min_count: 40, facility_category: 'Religious', bg_race_black_share: 0.1, bg_race_hispanic_share: 0.05, bg_race_white_share: 0.8, bg_poverty_share: 0.05 },
-    // Other-majority block group with 5 visits (< 11 -> Under 11, NOT 0!)
+    // Other-majority block group with 5 visits (too few to print, but not 0)
     { state_abbr: 'MI', block_group_fips: '261630005001', voter_obs_n: 5, wait_mean_minutes: 12, wait_over_30min_count: 0, facility_category: 'Public', bg_race_black_share: 0.1, bg_race_hispanic_share: 0.1, bg_race_white_share: 0.2, bg_poverty_share: 0.1 },
     // Invalid sentinel row + missing-demo row with ONLY 4 visits (< 11 -> must not print "4 visits"!)
     { state_abbr: 'MI', block_group_fips: '261630003001', voter_obs_n: -99, wait_mean_minutes: 50, wait_over_30min_count: 1, facility_category: 'Public', bg_race_black_share: 0.9, bg_race_hispanic_share: 0.0, bg_race_white_share: 0.1, bg_poverty_share: 0.2 },
@@ -138,30 +140,31 @@ test('neighborhood panel enforces k>=11 on notes/LOO/over30, distinguishes true 
   const [panel] = await subcountyAccessPanels(makeStore(), makeLoader({ 'chen-2016-site-bg-wait-summary': waits }));
   assert.ok(panel);
   assert.equal(panel.id, 'chen-2016-neighborhood-waits');
-  assert.match(panel.text, /majority-Black Census neighborhoods \(block groups\) averaged 24\.0 minutes/);
-  assert.match(panel.text, /Within the 1 state and D\.C\./);
-  assert.match(panel.text, /longer stays in 1 and shorter stays in 1/);
-  assert.match(panel.note!, /Other or no single majority.*1 row/);
-  assert.match(panel.note!, /Voters without location-sharing smartphones are not in the data/);
-  assert.match(panel.note!, /busier polling places/);
-  assert.match(panel.note!, /1 row \(under 11 visits\) missing neighborhood demographics/);
-  assert.match(panel.note!, /1 row with unusable counts or times/);
-  assert.doesNotMatch(panel.note!, /\(4 visits\)/);
+  assert.match(panel.heading, /\?$/);
+  assert.match(panel.text, /spent 24\.0 minutes on average at polling places in mostly Black neighborhoods, and 21\.0 minutes at polling places in mostly white ones/);
+  assert.match(panel.text, /took longer in mostly Black neighborhoods in 1 of the 1 state and D\.C\./);
+  // The study gives each polling place the people who live around it. It doesn't know where its voters live.
+  assert.match(panel.note!, /block group that a polling place is in.*doesn't say who the voters were or where they lived/);
+  assert.doesNotMatch(panel.text + panel.note, /people from/i);
+  assert.match(panel.note!, /People without a smartphone that shares its location aren't in the data/);
+  assert.match(panel.note!, /left out fewer than 11 visits in neighborhoods without these numbers/);
+  assert.match(panel.note!, /left out 1 row without a usable number of visits or time/);
+  assert.doesNotMatch(panel.note!, /\b4 visits/);
   assert.doesNotMatch(panel.text + panel.note, /NaN|undefined|caused|because/);
   assert.doesNotMatch(JSON.stringify([panel]), /NaN|undefined|null|No years/);
   const byLabel = Object.fromEntries(panel.table!.rows.map((r) => [r[0]!.text, r]));
-  assert.equal(byLabel['Majority-Black block group (50%+)']![4]!.text, '20.0%');
-  // Hispanic has TRUE 0 visits -> numCell(0), NOT "Under 11"!
-  assert.equal(byLabel['Majority-Hispanic block group (50%+)']![1]!.text, '0');
-  assert.equal(byLabel['Majority-Hispanic block group (50%+)']![2]!.text, '0');
-  assert.equal(byLabel['Majority-Hispanic block group (50%+)']![3]!.missing, true);
-  // Other/no single majority has 5 visits (1..10) -> "Under 11"
-  assert.equal(byLabel['Other or no single majority']![2]!.text, 'Under 11');
-  assert.equal(byLabel['Other or no single majority']![2]!.missing, true);
+  assert.equal(byLabel['Mostly Black']![2]!.text, '20.0%');
+  // Hispanic has TRUE 0 visits -> numCell(0), not "Fewer than 11"
+  assert.equal(byLabel['Mostly Hispanic']![4]!.text, '0');
+  assert.equal(byLabel['Mostly Hispanic']![3]!.text, '0');
+  assert.equal(byLabel['Mostly Hispanic']![1]!.missing, true);
+  // Other/no single majority has 5 visits (1 to 10)
+  assert.equal(byLabel['Other neighborhoods']![3]!.text, 'Fewer than 11');
+  assert.equal(byLabel['Other neighborhoods']![3]!.missing, true);
   assert.equal(panel.link?.to, '/data/chen-2016-site-bg-wait-summary');
 });
 
-test('NC panel enforces November general election dates, excludes primaries, and notes 2020-2026 drift', async () => {
+test('NC panel enforces November general election dates, excludes primaries, and says which moves may only be a new spelling', async () => {
   const ncRows = [
     // Planted primary negative control (2020-03-03) and mismatched-year date -> MUST be excluded!
     { election_year: 2020, election_dt: '2020-03-03', state_abbr: 'NC', county_fips_2022: '37183', county_name: 'WAKE', polling_place_id: 'PRIM', polling_place_name: 'PRIMARY SITE', site_key_norm: '37183|999 PRIM RD|27601' },
@@ -180,15 +183,14 @@ test('NC panel enforces November general election dates, excludes primaries, and
   ];
   const [panel] = await subcountyAccessPanels(makeStore(), makeLoader({ 'nc-2020-2026-polling-places': ncRows }));
   assert.ok(panel);
-  assert.match(panel.eyebrow, /North Carolina only/);
-  assert.doesNotMatch(panel.eyebrow, /NC only/);
-  assert.match(panel.text, /from 3 in 2020 to 3 in 2026/); // Primary and mismatched-year excluded!
-  assert.match(panel.text, /1 county had fewer addresses.*1 county had more/);
-  assert.match(panel.note!, /COVID-19/);
-  assert.match(panel.note!, /pre-election filings/);
-  assert.match(panel.note!, /between 2020 and 2024, 1 of 1 polling-place ID with changed addresses/);
-  assert.match(panel.note!, /between 2020 and 2026, 1 of 1 polling-place ID did/);
-  assert.match(panel.note!, /3 rows with missing codes, non-November dates or missing addresses excluded/);
+  assert.match(panel.eyebrow, /North Carolina State Board of Elections, November 2020, 2024 and 2026/);
+  assert.match(panel.heading, /\?$/);
+  assert.match(panel.text, /3 addresses for 2020 and 3 for 2026/); // Primary and mismatched-year excluded!
+  assert.match(panel.text, /2 of the addresses from 2020 aren't on the list for 2026, and 2 on it are new/);
+  assert.doesNotMatch(panel.text, /disaster/);
+  assert.match(panel.note!, /Of all 2 counties, 1 had fewer addresses in 2026 than in 2020, and 1 had more\. In 1 of the 1, the county also had fewer precincts/);
+  assert.match(panel.note!, /at least 1 of the 2 addresses that left the list, a place with the same name is new/);
+  assert.match(panel.note!, /left out 3 rows without an address or for another kind of election/);
   assert.doesNotMatch(JSON.stringify([panel]), /NaN|undefined|null|No years/);
   const rows = panel.table!.rows;
   assert.equal(rows[0]![0]!.to, '/places/nc/37047');
@@ -197,4 +199,38 @@ test('NC panel enforces November general election dates, excludes primaries, and
   assert.equal(rows[1]![1]!.text, '1'); // Primary row excluded AND 2 precincts deduplicated!
   assert.equal(rows[1]!.at(-1)!.text, '+1');
   assert.equal(panel.link?.to, '/data/nc-2020-2026-polling-places');
+});
+
+test('NC panel tells a fall for one election in a disaster area from places that are gone for good', async () => {
+  const day: Record<number, string> = { 2022: '2022-11-08', 2024: '2024-11-05', 2026: '2026-11-03' };
+  const place = (fips: string, year: number, precinct: number, address: number) => ({
+    election_year: year, election_dt: day[year], state_abbr: 'NC', county_fips_2022: fips, county_name: `COUNTY ${fips.slice(-1)}`,
+    polling_place_id: `P${precinct}`, polling_place_name: `HALL ${address}`, site_key_norm: `${fips}:${address} MAIN ST:28700`,
+  });
+  // Counties 1 to 3 share buildings in 2024 only. County 4 loses a place for good.
+  const dipping = ['37001', '37002', '37003'].flatMap((f) => [
+    place(f, 2022, 1, 1), place(f, 2022, 2, 2), place(f, 2024, 1, 1), place(f, 2024, 2, 1), place(f, 2026, 1, 1), place(f, 2026, 2, 2),
+  ]);
+  const closing = [place('37004', 2022, 1, 1), place('37004', 2022, 2, 2), place('37004', 2024, 1, 1), place('37004', 2026, 1, 1)];
+  const storm = (fips: string, declared = '2024-09-28') => ({
+    disaster_number: 4827, election_year: 2024, county_fips_2020: fips, incident_type: 'Tropical Storm', incident_begin_date: '2024-09-25', declaration_date: declared,
+  });
+  const show = async (disasters: Record<string, unknown>[], store = makeStore()) =>
+    (await subcountyAccessPanels(store, makeLoader({ 'nc-2020-2026-polling-places': [...dipping, ...closing], 'openfema-disasters': disasters })))[0]!;
+
+  const panel = await show(['37001', '37002', '37003', '37004'].map((f) => storm(f)));
+  assert.match(panel.text, /In 2024, 3 counties had fewer addresses for that election only, and were in the federal disaster area of a tropical storm that began on September 25, 2024: County 1, County 2 and County 3\./);
+  assert.match(panel.text, /Their 6 precincts voted at 3 addresses, after 6 in 2022 and before 6 in 2026\./);
+  assert.equal(panel.source?.href, 'https://www.fema.gov/disaster/4827');
+  assert.doesNotMatch(panel.note!, /federal survey/);
+
+  // The survey is only quoted where it has a number for each of these counties.
+  const filed = new Map([2020, 2024].flatMap((y) => ['37001', '37002', '37003'].map((f) => [`${y}:${f}`, { pollingPlaces: 3 }] as const)));
+  const withSurvey = await show(['37001', '37002', '37003'].map((f) => storm(f)), { ...makeStore(), countyYearMap: filed } as unknown as CoreStore);
+  assert.match(withSurvey.note!, /federal survey doesn't show the change of 2024: these 3 counties reported 9 polling places for 2020 and 9 for 2024/);
+
+  // A disaster declared after the election, or in only two of the counties, says nothing about it.
+  assert.doesNotMatch((await show(['37001', '37002', '37003'].map((f) => storm(f, '2024-11-20')))).text, /disaster/);
+  assert.doesNotMatch((await show(['37001', '37002'].map((f) => storm(f)))).text, /disaster/);
+  assert.deepEqual([...DISASTER_COLUMNS].sort(), ['county_fips_2020', 'declaration_date', 'disaster_number', 'election_year', 'incident_begin_date', 'incident_type']);
 });
