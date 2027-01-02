@@ -111,6 +111,7 @@ from publish_catalog import (
     use_plain_words,
 )
 from publish_changes import EXPECTED, GROUPS, old_sources, unexpected_changes
+from publish_coverage import state_coverage
 from publish_gates import (
     REHEARSED,
     ROW_GROUP_RULES,
@@ -524,6 +525,8 @@ def publish_copies(
     add_tables(descriptor, catalog["concepts"], settings["added"])
     new = replace_tables(descriptor, folder, contracts=inputs.contracts, digests=verified)
     new |= replace_carried(descriptor, files, digests=verified)
+    built = {name: folder / f"{name}.parquet" for name in inputs.contracts}
+    state_coverage(descriptor, built | {file.stem: file for file in files}, settings["added"])
     follow_keys(descriptor)
     members = (table["members"] for table in descriptor["tables"])
     if found := old_sources(members, read, root=inputs.root):
