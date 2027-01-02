@@ -1,13 +1,12 @@
 /**
  * Deep mail-ballot rejection panels for `/topics/mail-voting` (Story 9):
- *   1. `mail-signature-history-vs-late`: balanced-panel signature rejections (2010–2022),
- *      Washington signature vs. late-arrival contrast, and 4-state recent return snapshots.
- *   2. `mail-precinct-spread-and-usps-tail`: within-county precinct rejection spread across
- *      validated selected counties (2016–2024) and U.S. Postal Service district late-tail variance.
+ *   1. `mail-signature-history-vs-late`: signature rejections in the states with a count for every election
+ *      (2010–2022), and Washington's signature and late-arrival counts side by side.
+ *   2. `mail-returns-newest`: the newest counts of returned mail ballots from four states' own files.
+ *   3. `usps-late-letters`: U.S. Postal Service district shares of letters that came more than three days late.
  *
- * Excludes surname-guessed race breakdowns, UCS 2024 racial share columns (>100% errors),
- * static `all_cures_count` repeats, Rule-3 inconsistent UCS county-years (0–1 vs. 0–100 scale
- * mismatches and incomplete zero-heavy filings), and legacy 12-district postal rows.
+ * Leaves out surname-guessed race breakdowns, static `all_cures_count` repeats and the quarter with 12 older postal districts.
+ * It doesn't use `ucs-7county-precinct-rejections` either: nearly all of its rejected ballots are provisional ones, not mail ballots.
  */
 import { countyPath } from '../../places.js';
 import { cleanNumeric, computeQuantiles, formatMeasureValue } from '../analytics.js';
@@ -18,25 +17,13 @@ import type { TrendView } from '../survey-series.js';
 import type { OptionalPanelLoader, Row } from '../topic-panels.js';
 import type { DataPanel } from '../types.js';
 
-const MIN_CANONICAL_PRECINCTS = 10;
 const MIN_POST_REORG_DISTRICTS = 40;
-const MAX_DISPLAY_COUNTIES = 10;
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const PLAIN_MONTHS = ['Jan.', 'Feb.', 'Mar.', 'Apr.', 'May', 'June', 'July', 'Aug.', 'Sept.', 'Oct.', 'Nov.', 'Dec.'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const n = (v: number) => Math.round(v).toLocaleString('en-US');
 const pct = (v: number) => formatMeasureValue(v, 'percent');
 const statePath = (abbr: string) => `/places/${abbr.toLowerCase()}`;
 const stateName = (store: CoreStore, abbr: string) => store.statesByAbbr.get(abbr)?.name ?? abbr;
 const rawNum = (v: unknown) => cleanNumeric(v, { allowNegative: true });
-
-function cleanCountyLabel(raw: string, abbr: string, fips: string, store: CoreStore): string {
-  const fullState = stateName(store, abbr);
-  const known = store.countiesByFips.get(fips)?.name;
-  if (known) return `${known}, ${fullState}`;
-  const base = raw.replace(/,\s*[A-Z]{2}$/, '').replace(/\s+County$/i, '').trim() || fips;
-  const titled = base === base.toUpperCase() ? base.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : base;
-  return `${titled}, ${fullState}`;
-}
 
 function formatQuarterWindow(start: string, end: string, fallback: string): string {
   const m1 = /^(\d{4})-(\d{2})/.exec(start);
@@ -44,13 +31,12 @@ function formatQuarterWindow(start: string, end: string, fallback: string): stri
   if (!m1 || !m2) return fallback;
   const [y1, mo1, mo2] = [Number(m1[1]), Number(m1[2]), Number(m2[2])];
   if (!MONTHS[mo1 - 1] || !MONTHS[mo2 - 1]) return fallback;
-  const base = `${MONTHS[mo1 - 1]}–${MONTHS[mo2 - 1]} ${y1}`;
-  return mo1 === 10 && y1 % 2 === 0 ? `${base} (election quarter)` : base;
+  return `${MONTHS[mo1 - 1]} to ${MONTHS[mo2 - 1]} ${y1}`;
 }
 
 function formatPlainDate(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  return m && PLAIN_MONTHS[Number(m[2]) - 1] ? `${PLAIN_MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${Number(m[1])}` : iso;
+  return m && MONTHS[Number(m[2]) - 1] ? `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${Number(m[1])}` : iso;
 }
 function shortWaElection(label: string, year: number): string {
   if (/presidential primary/i.test(label)) return `${year} presidential primary`;
@@ -103,10 +89,10 @@ function buildStreetSummary(rows: readonly Row[], store: CoreStore) {
   const latest = yearly.at(-1)!;
   const prev = yearly.length >= 2 ? yearly.at(-2)! : null;
   const [balWords, allWords] = [countStates(balanced), countStates([...allStates])];
-  let textNote = `Across the ${balWords} reporting every election in ${yearSpan(years)} (of ${allWords} tracked in the file), signature rejections were ${pct(latest.pooled)} of mail ballots in ${latest.yr}.`;
+  let textNote = `In the ${balWords} with a count for every election in ${yearSpan(years)}, offices rejected ${pct(latest.pooled)} of mail ballots over the signature in ${latest.yr}.`;
   if (prev) {
     const delta = latest.pooled - prev.pooled;
-    const dir = delta > 0 ? 'rose' : delta < 0 ? 'fell' : 'held steady';
+    const from = delta > 0 ? `up from ${pct(prev.pooled)} in ${prev.yr}` : delta < 0 ? `down from ${pct(prev.pooled)} in ${prev.yr}` : `as in ${prev.yr}`;
     let loo = '';
     if (balanced.length >= 3 && Math.abs(delta) > 0) {
       const rateWithout = (drop: string, yr: number) => {
@@ -119,10 +105,10 @@ function buildStreetSummary(rows: readonly Row[], store: CoreStore) {
         if (explained > maxShare) [maxShare, maxState] = [explained, drop];
       }
       loo = maxShare > 0.5 && maxState
-        ? ` Removing ${stateName(store, maxState)} accounts for over half of that shift.`
-        : ' No single state accounts for more than half of that shift.';
+        ? ` More than half of that change comes from ${stateName(store, maxState)} alone.`
+        : ' No single state makes up more than half of that change.';
     }
-    textNote = `In the ${balWords} reporting every election in ${yearSpan(years)} (of ${allWords} in the file), signature rejections ${dir} from ${pct(prev.pooled)} in ${prev.yr} to ${pct(latest.pooled)} in ${latest.yr}.${loo}`;
+    textNote = `In the ${balWords} with a count for every election in ${yearSpan(years)}, offices rejected ${pct(latest.pooled)} of mail ballots over the signature in ${latest.yr}, ${from}.${loo}`;
   }
 
   const reportingLatest = [...allStates].filter((abbr) => valid.has(`${abbr}:${latest.yr}`));
@@ -131,17 +117,17 @@ function buildStreetSummary(rows: readonly Row[], store: CoreStore) {
     .sort((a, b) => b.value - a.value)
     .slice(0, 8);
   const trend: TrendView[] = [{
-    label: `Balanced panel (${balWords})`,
-    text: `Share of mail ballots rejected over signatures across the ${balWords} with complete ${yearSpan(years)} counts. Solid blue weights by ballots; orange shows the median.`,
+    label: `States with a count for every election (${balWords})`,
+    text: `Mail ballots rejected over the signature, in the ${balWords} with a count for every election in ${yearSpan(years)}.`,
     lines: [
-      { label: `Weighted (${balWords})`, points: yearly.map((y) => ({ year: y.yr, value: y.pooled, detail: `${n(y.sig)} of ${n(y.abs)} mail ballots` })) },
-      { label: 'Median across panel', points: yearly.map((y) => ({ year: y.yr, value: y.median, detail: `middle of ${balWords}` })) },
+      { label: 'All of them together', points: yearly.map((y) => ({ year: y.yr, value: y.pooled, detail: `${n(y.sig)} of ${n(y.abs)} mail ballots` })) },
+      { label: 'The state in the middle', points: yearly.map((y) => ({ year: y.yr, value: y.median, detail: `half of the ${balWords} are higher, half are lower` })) },
     ],
-    ...(rankedBars.length ? { ranked: { heading: `Highest signature-rejection rates in ${latest.yr} (top ${rankedBars.length} of ${countStates(reportingLatest)} reporting)`, bars: rankedBars } } : {}),
+    ...(rankedBars.length ? { ranked: { heading: `The highest shares in ${latest.yr}, of ${countStates(reportingLatest)} with a count`, bars: rankedBars } } : {}),
   }];
   const missing = [...allStates].filter((s) => !valid.has(`${s}:${latest.yr}`)).sort();
-  const missingText = missing.length ? ` ${joinWords(missing.map((s) => stateName(store, s)))} ${missing.length === 1 ? 'has' : 'have'} no ${latest.yr} count in the file.` : '';
-  const caveat = `Although the dataset's file name mentions 50 states, it tracks ${allWords} that check signatures across ${yearSpan(years)}.${missingText} Repeated static cure counts across years are omitted so they are not summed as annual totals.`;
+  const missingText = missing.length ? ` ${joinWords(missing.map((s) => stateName(store, s)))} ${missing.length === 1 ? 'has' : 'have'} no count for ${latest.yr}.` : '';
+  const caveat = `The file covers only states that check signatures, ${allWords} in all.${missingText} States count ballots that voters fixed in different ways.`;
   return { trend, years, textNote, caveat };
 }
 
@@ -164,15 +150,14 @@ function buildWaRows(rows: readonly Row[]) {
   const picked = [...generals, ...(primary ? [primary] : [])].sort((a, b) => b.year - a.year || a.label.localeCompare(b.label));
   if (!picked.length) return { rows: [] as NonNullable<DataPanel['table']>['rows'], summary: '', years: [] as number[] };
 
-  const parts: string[] = [];
-  if (generals[0]) {
-    const g = generals[0];
-    const ratio = g.late > 0 ? Math.round((g.sig / g.late) * 10) / 10 : null;
-    parts.push(`In Washington's ${g.year} general election (${countOf(g.counties.size, 'county', 'counties')}), signature mismatches (${pct(g.sig / g.total)}) ${ratio ? `ran about ${ratio} times as high as` : 'exceeded'} late arrivals (${pct(g.late / g.total)}).`);
-  }
-  if (primary && primary.sig > 0 && primary.late > primary.sig) {
-    parts.push(`In its ${primary.year} primary, the pattern flipped: late arrivals (${pct(primary.late / primary.total)}) outpaced signature mismatches (${pct(primary.sig / primary.total)}).`);
-  }
+  // Which of the two reasons was the more common one, election by election.
+  const named = (list: typeof picked) => joinWords(list.map((g) => shortWaElection(g.label, g.year)));
+  const [bySignature, byLate] = [picked.filter((g) => g.sig > g.late), picked.filter((g) => g.late > g.sig)];
+  const summary = bySignature.length && byLate.length
+    ? `In Washington, where nearly everyone votes by mail, more ballots failed over the signature in the ${named(bySignature)}, and more came too late in the ${named(byLate)}.`
+    : bySignature.length || byLate.length
+      ? `In Washington, where nearly everyone votes by mail, more ballots ${bySignature.length ? 'failed over the signature than came too late' : 'came too late than failed over the signature'} in the ${named(picked)}.`
+      : '';
   const tableRows = picked.map((g) => [
     { text: shortWaElection(g.label, g.year), to: statePath('WA'), sort: g.year * 10 + (/general/i.test(g.label) ? 2 : 1) },
     { text: n(g.counties.size), sort: g.counties.size }, { text: n(g.total), sort: g.total },
@@ -180,106 +165,61 @@ function buildWaRows(rows: readonly Row[]) {
     { text: `${n(g.late)} (${pct(g.late / g.total)})`, sort: g.late / g.total },
     { text: `${n(g.rej)} (${pct(g.rej / g.total)})`, sort: g.rej / g.total },
   ]);
-  return { rows: tableRows, summary: parts.join(' '), years: picked.map((g) => g.year) };
+  return { rows: tableRows, summary, years: picked.map((g) => g.year) };
 }
 
-function buildFourStateNote(rows: readonly Row[]): { note: string; years: number[] } {
+/** The newest count of each place. They were taken at different times after the election, so the table gives the day. */
+function buildNewestReturns(rows: readonly Row[], store: CoreStore): { rows: NonNullable<DataPanel['table']>['rows']; years: number[]; inPerson: string } {
   const all = rows.filter((r) => str(r.party_group).toUpperCase() === 'ALL');
-  const [parts, years]: [string[], number[]] = [[], []];
-
-  const mdSnaps = latestSnapshotByYear(all.filter((r) => str(r.State_Abbr).toUpperCase() === 'MD' && str(r.geo_level) === 'county' && /general/i.test(str(r.election_label))));
-  const mdBits = [...mdSnaps.entries()].sort((a, b) => a[0] - b[0]).flatMap(([yr, list]) => {
-    const acc = sumValidPair(list, 'ballots_accepted', 'ballots_returned');
-    if (!acc) return [];
-    years.push(yr);
-    return [`${yr} general: ${n(acc.num)} of ${n(acc.den)} returned ballots accepted, ${pct(acc.rate)}`];
-  });
-  if (mdBits.length) parts.push(`Maryland (${mdBits.join('; ')})`);
-
-  const wiSnaps = latestSnapshotByYear(all.filter((r) => str(r.State_Abbr).toUpperCase() === 'WI' && str(r.geo_level) === 'county' && /general/i.test(str(r.election_label))));
-  if (wiSnaps.size) {
-    const yr = Math.max(...wiSnaps.keys());
-    const ret = sumValidPair(wiSnaps.get(yr)!, 'ballots_returned', 'ballots_sent');
-    if (ret) { years.push(yr); parts.push(`Wisconsin (${yr} general county snapshot: ${n(ret.num)} of ${n(ret.den)} sent returned, ${pct(ret.rate)}; accepted counts not reported)`); }
-  }
-  const orSnaps = latestSnapshotByYear(all.filter((r) => str(r.State_Abbr).toUpperCase() === 'OR' && str(r.geo_level) === 'state_daily_cumulative' && /general/i.test(str(r.election_label))));
-  if (orSnaps.size) {
-    const yr = Math.max(...orSnaps.keys());
-    const latest = orSnaps.get(yr)![0];
-    const ret = latest ? rawNum(latest.ballots_returned) : null;
-    if (latest && ret !== null && ret >= 0) {
-      years.push(yr);
-      parts.push(`Oregon (${yr} general, Election Day snapshot ${formatPlainDate(str(latest.report_date))} before postmark-grace arrivals: ${n(ret)} returned; sent and accepted not reported)`);
-    }
-  }
-  const azLatest = all
+  const generals = (abbr: string, level: string) =>
+    latestSnapshotByYear(all.filter((r) => str(r.State_Abbr).toUpperCase() === abbr && str(r.geo_level) === level && /general/i.test(str(r.election_label))));
+  const none = { text: 'Not in the file', missing: true as const };
+  const out: { place: string; to: string; election: string; year: number; list: readonly Row[] }[] = [];
+  for (const [year, list] of [...generals('MD', 'county')].sort((a, b) => b[0] - a[0])) out.push({ place: stateName(store, 'MD'), to: statePath('MD'), election: `${year} general`, year, list });
+  const wi = [...generals('WI', 'county')].sort((a, b) => b[0] - a[0])[0];
+  if (wi) out.push({ place: stateName(store, 'WI'), to: statePath('WI'), election: `${wi[0]} general`, year: wi[0], list: wi[1] });
+  const or = [...generals('OR', 'state_daily_cumulative')].sort((a, b) => b[0] - a[0])[0];
+  if (or) out.push({ place: stateName(store, 'OR'), to: statePath('OR'), election: `${or[0]} general`, year: or[0], list: or[1].slice(0, 1) });
+  const az = all
     .filter((r) => str(r.State_Abbr).toUpperCase() === 'AZ' && str(r.geo_level) === 'county' && normalizeFips(r.county_fips_2022) === '04013')
     .sort((a, b) => (cleanNumeric(b.Year) ?? 0) - (cleanNumeric(a.Year) ?? 0) || str(b.report_date).localeCompare(str(a.report_date)))[0];
-  if (azLatest) {
-    const ret = sumValidPair([azLatest], 'ballots_returned', 'ballots_sent');
-    const yr = cleanNumeric(azLatest.Year);
-    if (ret && yr !== null) { years.push(yr); parts.push(`Maricopa County, Arizona (${yr} primary, one county only: ${n(ret.num)} of ${n(ret.den)} sent returned, ${pct(ret.rate)})`); }
-  }
-  return { note: parts.length ? `Recent state return files measure different stages and dates, so compare each only with itself: ${parts.join('. ')}.` : '', years };
-}
+  const azYear = az ? cleanNumeric(az.Year) : null;
+  if (az && azYear !== null) out.push({ place: 'Maricopa County, Arizona', to: countyPath('AZ', '04013'), election: `${azYear} ${/primary/i.test(str(az.election_label)) ? 'primary' : 'election'}`, year: azYear, list: [az] });
 
-function isScaleMismatch(valid: readonly { pct: number; pv: number | null }[]): boolean {
-  if (Math.max(...valid.map((v) => v.pct)) > 1) return false;
-  const nz = valid.filter((v): v is { pct: number; pv: number } => v.pv !== null && v.pv > 0 && v.pct > 0);
-  if (nz.length < MIN_CANONICAL_PRECINCTS) return false;
-  return nz.filter((v) => Math.round(v.pv / v.pct) >= v.pv && Math.abs(v.pv / v.pct - Math.round(v.pv / v.pct)) < 0.02).length / nz.length >= 0.8;
-}
-
-function buildPrecinctSpread(rows: readonly Row[], store: CoreStore) {
-  const buckets = new Map<string, { abbr: string; fips: string; rawName: string; year: number; valid: Array<{ pct: number; pv: number | null }>; skipped: number }>();
-  let totalInvalid = 0;
-  for (const r of rows) {
-    const [abbr, fips, yr] = [str(r.State_Abbr).toUpperCase(), normalizeFips(r.county_fips_2022), cleanNumeric(r.Year)];
-    const val = rawNum(r.rej_pct);
-    const invalid = val === null || val < 0 || val > 100;
-    if (invalid) totalInvalid += 1;
-    if (!abbr || !/^\d{5}$/.test(fips) || yr === null) continue;
-    const key = `${fips}:${yr}`;
-    const b = buckets.get(key) ?? { abbr, fips, rawName: str(r.county_name), year: yr, valid: [], skipped: 0 };
-    if (!b.rawName && str(r.county_name)) b.rawName = str(r.county_name);
-    if (invalid) b.skipped += 1;
-    else b.valid.push({ pct: val, pv: rawNum(r.pv_rej_count) });
-    buckets.set(key, b);
-  }
-  const [scaleExcluded, sparseExcluded]: [string[], string[]] = [[], []];
-  const cleanAll = [...buckets.values()].filter((b) => b.valid.length >= MIN_CANONICAL_PRECINCTS).flatMap((b) => {
-    const label = cleanCountyLabel(b.rawName, b.abbr, b.fips, store);
-    if (isScaleMismatch(b.valid)) { scaleExcluded.push(`${label} (${b.year})`); return []; }
-    const pvSum = b.valid.reduce((s, v) => s + (v.pv ?? 0), 0);
-    if (b.valid.length >= 50 && pvSum < 10) { sparseExcluded.push(`${label} (${b.year})`); return []; }
-    const q = computeQuantiles(b.valid.map((v) => v.pct))!;
-    return [{ abbr: b.abbr, fips: b.fips, year: b.year, label, count: b.valid.length, skipped: b.skipped, median: q.median, p90: q.p90 }];
+  let inPerson = '';
+  const table = out.flatMap((o) => {
+    // Wisconsin counts absentee ballots that were cast in person among those sent and returned. They never were in the mail.
+    const person = (r: Row) => rawNum(r.in_person_absentee) ?? 0;
+    const list: Row[] = o.list.map((r) => {
+      const [sent, returned] = [rawNum(r.ballots_sent), rawNum(r.ballots_returned)];
+      return { ...r, ballots_sent: sent === null ? null : sent - person(r), ballots_returned: returned === null ? null : returned - person(r) };
+    });
+    const cast = o.list.reduce((s, r) => s + person(r), 0);
+    if (cast > 0) inPerson = ` ${o.place}’s file also has ${n(cast)} absentee ballots that voters cast in person. They aren’t counted here.`;
+    const sent = sumValidPair(list, 'ballots_returned', 'ballots_sent');
+    const accepted = sumValidPair(list, 'ballots_accepted', 'ballots_returned');
+    const returned = sent?.num ?? accepted?.den ?? list.reduce((s, r) => s + Math.max(rawNum(r.ballots_returned) ?? 0, 0), 0);
+    if (returned <= 0) return [];
+    const date = str(o.list[0]!.report_date);
+    return [{
+      year: o.year,
+      cells: [
+        { text: o.place, to: o.to }, { text: o.election, sort: o.year }, { text: formatPlainDate(date), sort: Number(date.replace(/-/g, '')) || 0 },
+        sent ? { text: n(sent.den), sort: sent.den } : none,
+        { text: sent ? `${n(returned)} (${pct(sent.rate)} of those sent)` : n(returned), sort: returned },
+        accepted ? { text: `${n(accepted.num)} (${pct(accepted.rate)} of those returned)`, sort: accepted.num } : none,
+      ],
+    }];
   });
-  const latestByFips = new Map<string, (typeof cleanAll)[number]>();
-  for (const row of cleanAll) {
-    const cur = latestByFips.get(row.fips);
-    if (!cur || row.year > cur.year) latestByFips.set(row.fips, row);
-  }
-  const displayed = [...latestByFips.values()]
-    .sort((a, b) => b.year - a.year || b.median - a.median || a.label.localeCompare(b.label))
-    .slice(0, MAX_DISPLAY_COUNTIES);
-  return {
-    displayed,
-    olderCount: Math.max(0, cleanAll.length - displayed.length),
-    totalRows: rows.length,
-    totalInvalid,
-    keptSkipped: displayed.reduce((s, c) => s + c.skipped, 0),
-    scaleExcluded: scaleExcluded.sort(),
-    sparseExcluded: sparseExcluded.sort(),
-  };
+  return { rows: table.map((r) => r.cells), years: table.map((r) => r.year), inPerson };
 }
 
 function buildUspsTail(rows: readonly Row[]) {
-  const byQ = new Map<string, { start: string; end: string; natTail: number | null; distTails: number[]; oigPct: number | null; oigId: string }>();
+  const byQ = new Map<string, { start: string; end: string; natTail: number | null; distTails: number[]; oigPct: number | null }>();
   for (const r of rows) {
     const qc = str(r.quarter_code);
     if (!qc) continue;
-    const g = byQ.get(qc) ?? { start: str(r.delivery_window_start), end: str(r.delivery_window_end), natTail: null, distTails: [], oigPct: null, oigId: '' };
+    const g = byQ.get(qc) ?? { start: str(r.delivery_window_start), end: str(r.delivery_window_end), natTail: null, distTails: [], oigPct: null };
     const tail = rawNum(r.three_to_five_day_beyond_3d_tail_pct);
     if (tail !== null && tail >= 0 && tail <= 100) {
       if (str(r.geo_level) === 'national') g.natTail = tail;
@@ -287,86 +227,63 @@ function buildUspsTail(rows: readonly Row[]) {
     }
     const oig = rawNum(r.oig_unbarcoded_excl_pct);
     if (oig !== null && oig >= 0 && oig <= 100 && g.oigPct === null) g.oigPct = oig;
-    if (!g.oigId && str(r.oig_caveat_report_id)) g.oigId = str(r.oig_caveat_report_id);
     byQ.set(qc, g);
   }
   const comparable = [...byQ.entries()].filter(([, g]) => g.distTails.length >= MIN_POST_REORG_DISTRICTS && g.natTail !== null).sort(([a], [b]) => b.localeCompare(a));
-  const counts = comparable.map(([, g]) => g.distTails.length);
-  const [minDist, maxDist] = counts.length ? [Math.min(...counts), Math.max(...counts)] : [0, 0];
   const years = comparable.flatMap(([, g]) => { const m = /^(\d{4})-/.exec(g.start); return m ? [Number(m[1])] : []; });
   const bars = comparable.map(([qc, g]) => ({
-    label: `Postal districts, ${formatQuarterWindow(g.start, g.end, qc)}`,
+    label: formatQuarterWindow(g.start, g.end, qc),
     value: g.natTail! / 100,
-    formatted: `${pct(g.natTail! / 100)} (districts ${pct(Math.min(...g.distTails) / 100)}–${pct(Math.max(...g.distTails) / 100)})`,
+    formatted: `${pct(g.natTail! / 100)} (from ${pct(Math.min(...g.distTails) / 100)} to ${pct(Math.max(...g.distTails) / 100)} by district)`,
   }));
   const peak = [...comparable].sort((a, b) => (b[1].natTail ?? 0) - (a[1].natTail ?? 0))[0] ?? null;
-  return { bars, excludedCount: byQ.size - comparable.length, oigPct: comparable[0]?.[1].oigPct ?? null, oigId: comparable[0]?.[1].oigId ?? '', peak, quarterCount: comparable.length, distLabel: minDist === maxDist ? `${minDist} postal districts each` : `${minDist}–${maxDist} postal districts`, years };
+  return { bars, excludedCount: byQ.size - comparable.length, oigPct: comparable[0]?.[1].oigPct ?? null, peak, years };
 }
 
 export async function mailRejectionsDeepPanels(store: CoreStore, loadOptional: OptionalPanelLoader = loadOptionalParquetTable): Promise<DataPanel[]> {
   const safeLoad: OptionalPanelLoader = (alias, cols) =>
     loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias) ? Promise.resolve([]) : loadOptional(alias, cols);
-  const [streetRows, waRows, fourStateRows, ucsRows, tailRows] = await Promise.all([
+  const [streetRows, waRows, returnRows, tailRows] = await Promise.all([
     safeLoad('street-50state-sigrej-2010-2022', ['Year', 'State_Abbr', 'absmail_total', 'sigrej_count']),
     safeLoad('wa-signature-late-rejections', ['Year', 'election_label', 'State_Abbr', 'county_fips_2022', 'total_votes', 'rejected_total', 'sig_mismatch_rej', 'too_late_rej']),
-    safeLoad('wi-md-or-az-mail-returns-2024-2026', ['State_Abbr', 'Year', 'election_label', 'geo_level', 'county_fips_2022', 'report_date', 'party_group', 'ballots_sent', 'ballots_returned', 'ballots_accepted']),
-    safeLoad('ucs-7county-precinct-rejections', ['Year', 'State_Abbr', 'county_fips_2022', 'county_name', 'rej_pct', 'pv_rej_count']),
-    safeLoad('usps-district-tail-variance-fy21-fy26', ['quarter_code', 'delivery_window_start', 'delivery_window_end', 'geo_level', 'three_to_five_day_beyond_3d_tail_pct', 'oig_unbarcoded_excl_pct', 'oig_caveat_report_id']),
+    safeLoad('wi-md-or-az-mail-returns-2024-2026', ['State_Abbr', 'Year', 'election_label', 'geo_level', 'county_fips_2022', 'report_date', 'party_group', 'ballots_sent', 'ballots_returned', 'ballots_accepted', 'in_person_absentee']),
+    safeLoad('usps-district-tail-variance-fy21-fy26', ['quarter_code', 'delivery_window_start', 'delivery_window_end', 'geo_level', 'three_to_five_day_beyond_3d_tail_pct', 'oig_unbarcoded_excl_pct']),
   ]);
   const panels: DataPanel[] = [];
-  const [street, wa, fourState] = [buildStreetSummary(streetRows, store), buildWaRows(waRows), buildFourStateNote(fourStateRows)];
+  const [street, wa, newest, usps] = [buildStreetSummary(streetRows, store), buildWaRows(waRows), buildNewestReturns(returnRows, store), buildUspsTail(tailRows)];
   if (street || wa.rows.length > 0) {
     panels.push({
       id: 'mail-signature-history-vs-late',
-      eyebrow: `State records, ${yearSpan([...(street?.years ?? []), ...wa.years, ...fourState.years])}`,
-      heading: 'How do signature rejections compare with late mail over time?',
+      eyebrow: `State records, ${yearSpan([...(street?.years ?? []), ...wa.years])}`,
+      heading: 'How many mail ballots fail over the signature, and how many come too late?',
       text: [street?.textNote, wa.summary].filter(Boolean).join(' '),
       ...(street ? { trend: street.trend } : {}),
-      ...(wa.rows.length ? { table: { columns: ['Washington election', 'Counties', 'Mail ballots', 'Signature mismatch', 'Arrived too late', 'All rejected'], rows: wa.rows } } : {}),
-      note: [street?.caveat, wa.rows.length ? 'Washington figures cover all-mail elections where voters can fix signature problems before certification. Surname-estimated race breakdowns in the source file are omitted because name guesses can be wrong for many voters.' : '', fourState.note].filter(Boolean).join(' '),
+      ...(wa.rows.length ? { table: { columns: ['Washington election', 'Counties', 'Mail ballots', 'Signature didn’t match', 'Came too late', 'All rejected'], rows: wa.rows } } : {}),
+      note: [street?.caveat, wa.rows.length ? 'In Washington, voters can fix a problem with the signature before the results are final.' : ''].filter(Boolean).join(' '),
       link: { label: street ? 'Open signature-rejection records (2010–2022)' : 'Open Washington signature and late-mail records', to: street ? '/data/street-50state-sigrej-2010-2022' : '/data/wa-signature-late-rejections' },
     });
   }
-  const [ucs, usps] = [buildPrecinctSpread(ucsRows, store), buildUspsTail(tailRows)];
-  if (ucs.displayed.length > 0 || usps.bars.length > 0) {
-    const textParts: string[] = [];
-    if (usps.peak) {
-      const [pLo, pHi] = [Math.min(...usps.peak[1].distTails), Math.max(...usps.peak[1].distTails)];
-      textParts.push(`Across ${usps.quarterCount} comparable quarters (${usps.distLabel}), tracked 3–5 day First-Class letters arriving more than 3 days late peaked in ${formatQuarterWindow(usps.peak[1].start, usps.peak[1].end, usps.peak[0])} at ${pct(usps.peak[1].natTail! / 100)} nationally (districts ${pct(pLo / 100)}–${pct(pHi / 100)}).`);
-    }
-    if (ucs.displayed.length) {
-      const yrs = yearSpan(ucs.displayed.map((c) => c.year));
-      textParts.push(`Within-county precinct spreads below show the latest clean year for ${ucs.displayed.length} selected counties across ${yrs} (${ucs.displayed.map((c) => `${c.label}, ${c.year}`).join('; ')}), never a national average.`);
-    }
-    const excludedNotes = [
-      ucs.scaleExcluded.length ? `Excluded under Rule 3 (0–1 vs. 0–100 scale mismatch): ${ucs.scaleExcluded.join('; ')}.` : '',
-      ucs.sparseExcluded.length ? `Excluded under Rule 3 (incomplete zero-heavy rejection counts): ${ucs.sparseExcluded.join('; ')}.` : '',
-    ].filter(Boolean).join(' ');
-    const oigNote = usps.oigPct !== null && usps.oigId ? ` U.S. Postal Service Inspector General report ${usps.oigId} notes that ${pct(usps.oigPct / 100)} of mail lacked tracking barcodes and is excluded from these scores.` : '';
-    const eyebrowParts = [
-      ucs.displayed.length ? `Selected counties (${yearSpan(ucs.displayed.map((c) => c.year))})` : '',
-      usps.years.length ? `postal districts (${yearSpan(usps.years)})` : '',
-    ].filter(Boolean).join(' and ');
+  if (newest.rows.length > 0) {
     panels.push({
-      id: 'mail-precinct-spread-and-usps-tail',
-      eyebrow: eyebrowParts[0]!.toUpperCase() + eyebrowParts.slice(1),
-      heading: 'How wide are rejection gaps inside a county, and how late does the slowest mail run?',
-      text: textParts.join(' '),
-      ...(usps.bars.length ? { bars: usps.bars } : {}),
-      ...(ucs.displayed.length ? {
-        table: {
-          columns: ['County', 'Year', 'Precincts', 'Median', '90th percentile'],
-          rows: ucs.displayed.map((c) => [
-            { text: c.label, to: countyPath(c.abbr, c.fips) }, { text: String(c.year), sort: c.year },
-            { text: n(c.count), sort: c.count }, { text: pct(c.median / 100), sort: c.median }, { text: pct(c.p90 / 100), sort: c.p90 },
-          ]),
-        },
-      } : {}),
-      note: [
-    ucs.displayed.length ? `The Union of Concerned Scientists file mixes provisional-ballot and mail-ballot rejection denominators across counties and years (for example, Cuyahoga County's 2020 provisional counts vs. 2024 mail counts) and omits the denominator column separately—so do not compare rates directly across counties or across years in the same county. Across the entire file, ${n(ucs.totalInvalid)} of ${n(ucs.totalRows)} rows have blank or out-of-range rates (including Wayne County, Michigan; Allegheny County, Pennsylvania; and most 2024 counties)${ucs.keptSkipped > 0 ? `, including ${n(ucs.keptSkipped)} blank rows inside displayed county-years` : ''}; none are treated as zero.${ucs.olderCount > 0 ? ` ${countOf(ucs.olderCount, 'earlier clean county-year')} ${ucs.olderCount === 1 ? 'remains' : 'remain'} in the full table.` : ''} ${excludedNotes} Border-sliver county codes with under ${MIN_CANONICAL_PRECINCTS} precincts and 2024 racial-share columns (some over 100%) are excluded. Non-commercial license.`.replace(/\s+/g, ' ').trim() : '',
-        usps.bars.length ? `U.S. Postal Service districts are large multi-county or multi-state regions, not single counties, and these bars measure First-Class letters in general, not ballots.${usps.excludedCount > 0 ? ` ${countOf(usps.excludedCount, 'earlier quarter')} using legacy districts ${usps.excludedCount === 1 ? 'is' : 'are'} excluded.` : ''}${oigNote}` : '',
-      ].filter(Boolean).join(' '),
-      link: { label: ucs.displayed.length ? 'Open precinct rejection records' : 'Open postal-district late-mail records', to: ucs.displayed.length ? '/data/ucs-7county-precinct-rejections' : '/data/usps-district-tail-variance-fy21-fy26' },
+      id: 'mail-returns-newest',
+      eyebrow: `State and county files, ${yearSpan(newest.years)}`,
+      heading: 'How many mail ballots came back in the newest counts?',
+      text: 'These places publish their own counts of mail ballots, some of them for the November 2026 election already. They count at different times, so compare a place only with itself.',
+      table: { columns: ['Place', 'Election', 'Counted on', 'Sent', 'Returned', 'Accepted'], rows: newest.rows },
+      note: `A count taken around Election Day can leave out ballots that came later and still count.${newest.inPerson}`,
+      link: { label: 'Open the counts of all four places', to: '/data/wi-md-or-az-mail-returns-2024-2026' },
+    });
+  }
+  if (usps.bars.length > 0) {
+    const peak = usps.peak![1];
+    panels.push({
+      id: 'usps-late-letters',
+      eyebrow: `U.S. Postal Service, ${yearSpan(usps.years)}`,
+      heading: 'How many letters come more than three days late?',
+      text: `These are letters that should take three to five days. The share that came more than three days late was highest in ${formatQuarterWindow(peak.start, peak.end, usps.peak![0])}: ${pct(peak.natTail! / 100)} in the whole country, and from ${pct(Math.min(...peak.distTails) / 100)} to ${pct(Math.max(...peak.distTails) / 100)} by postal district.`,
+      bars: usps.bars,
+      note: `This is First-Class Mail of all kinds, not ballots. A postal district covers many counties, sometimes more than one state. We only have some of the quarters.${usps.excludedCount > 0 ? ` ${countOf(usps.excludedCount, 'older quarter')} ${usps.excludedCount === 1 ? 'isn’t' : 'aren’t'} here, because the districts were different then.` : ''}${usps.oigPct !== null ? ` The Postal Service’s inspector general found that these scores leave out ${pct(usps.oigPct / 100)} of the mail, such as stamped letters without a barcode.` : ''}`,
+      link: { label: 'Open postal-district late-mail records', to: '/data/usps-district-tail-variance-fy21-fy26' },
     });
   }
   return panels;
