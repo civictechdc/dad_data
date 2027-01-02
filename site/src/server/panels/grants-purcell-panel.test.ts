@@ -1,4 +1,4 @@
-// Unit tests for Story 13 topic panels: Macoupin County receipts, IRS Form 990 filings, and Purcell citations.
+// Unit tests: what Macoupin County bought with its grant, the grant makers' tax returns, and mentions of Purcell v. Gonzalez.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildCoreStoreFromTables } from '../data-service.js';
@@ -26,8 +26,7 @@ const macRow = (item_description: string, amount_usd: number, is_summary_total =
   source_url: 'https://data.macoupincountyil.gov/resource/a3et-kwuq.json', ...over,
 });
 const filing = (over: Partial<Row>): Row => ({
-  funder_ein: '472158694', funder_name: 'Center for Tech and Civic Life', tax_year: 2020, form_type: '990',
-  irs_teos_batch_status: 'no_batch_id_pre2024_index', xml_fetch_source: 'gt990_open_xml_mirror',
+  funder_ein: '472158694', funder_name: 'Center for Tech and Civic Life', tax_year: 2020, xml_fetch_source: 'gt990_open_xml_mirror',
   xml_verified_ein_match: true, xml_grants_extracted_count: 10, xml_grants_extracted_usd: 1_000_000,
   propublica_totrevenue_usd: 2_000_000, propublica_totfuncexpns_usd: 1_500_000, ...over,
 });
@@ -45,10 +44,10 @@ test('buildGrantReceiptsPanels emits two sibling panels, dedups (funder_ein, tax
       return [
         filing({ tax_year: 2020, xml_grants_extracted_count: 100, xml_grants_extracted_usd: 10_000_000, propublica_totrevenue_usd: 12_000_000, propublica_totfuncexpns_usd: 11_000_000, recipient_irc_section: 'MACOUPIN COUNTY CLER' }),
         // Duplicate (funder_ein, tax_year) with higher completeness replaces older row instead of double-summing.
-        filing({ tax_year: 2024, irs_teos_batch_status: 'batch_unavailable_irs_404', xml_grants_extracted_count: 1, xml_grants_extracted_usd: 2_000_000, propublica_totrevenue_usd: null, propublica_totfuncexpns_usd: null }),
-        filing({ tax_year: 2024, irs_teos_batch_status: 'batch_unavailable_irs_404', xml_grants_extracted_count: 1, xml_grants_extracted_usd: 2_000_000, propublica_totrevenue_usd: 5_000_000, propublica_totfuncexpns_usd: null }),
+        filing({ tax_year: 2024, xml_grants_extracted_count: 1, xml_grants_extracted_usd: 2_000_000, propublica_totrevenue_usd: null, propublica_totfuncexpns_usd: null }),
+        filing({ tax_year: 2024, xml_grants_extracted_count: 1, xml_grants_extracted_usd: 2_000_000, propublica_totrevenue_usd: 5_000_000, propublica_totfuncexpns_usd: null }),
         // Funder with all-null/sentinel grants and unverified row.
-        filing({ funder_ein: '383926408', funder_name: 'Democracy Fund', tax_year: 2023, form_type: '990PF', irs_teos_batch_status: 'batch_unavailable_irs_404', xml_grants_extracted_count: null, xml_grants_extracted_usd: -99, propublica_totrevenue_usd: -99, propublica_totfuncexpns_usd: 6_000_000 }),
+        filing({ funder_ein: '383926408', funder_name: 'Democracy Fund', tax_year: 2023, xml_grants_extracted_count: null, xml_grants_extracted_usd: -99, propublica_totrevenue_usd: -99, propublica_totfuncexpns_usd: 6_000_000 }),
         filing({ funder_ein: '999999999', funder_name: 'Bad EIN Org', xml_verified_ein_match: false }),
         filing({ funder_ein: '000000000', funder_name: '501(C)(3)' }),
       ];
@@ -78,27 +77,26 @@ test('buildGrantReceiptsPanels emits two sibling panels, dedups (funder_ein, tax
   assert.doesNotMatch(serialized, /NaN|undefined|null|No years|IRS batch 404|via mirror|XML mirror|MACOUPIN COUNTY CLER|501\(C\)\(3\)|TOTAL SPENT|Other County Noise/);
 
   assert.deepEqual(macPanel.bars?.map((b) => [b.label, b.value]), [['ADA Door Upgrade', 1000], ['Laptops', 500]]);
-  assert.match(macPanel.note ?? '', /match the county’s reported \$1,500\.00 total/);
+  assert.match(macPanel.text, /^Macoupin County, Illinois, spent \$1,500 from a grant by the U\.S\. Alliance for Election Excellence\. It lists 2 purchases\. The largest, “ADA Door Upgrade”, took 67% of the money\.$/);
+  assert.match(macPanel.note ?? '', /add up to the total that the county gives/);
   assert.equal(macPanel.source?.href, 'https://data.macoupincountyil.gov/resource/a3et-kwuq.json');
 
-  assert.deepEqual(filingsPanel.table?.columns, ['Organization', 'Tax years', 'Grants listed (all years)', 'Latest revenue', 'Latest spending']);
+  assert.deepEqual(filingsPanel.table?.columns, ['Group', 'Grants it gave', 'Spent in its newest year', 'Income in its newest year', 'Tax returns']);
   assert.equal(filingsPanel.table?.rows.length, 2);
   const [ctcl, df] = filingsPanel.table!.rows;
-  assert.equal(ctcl![1]?.text, '2020–2024 (2)');
-  assert.equal(ctcl![2]?.text, '$12.0 million (101 grants)');
+  assert.equal(ctcl![1]?.text, '$12.0 million (101 grants)');
+  assert.equal(ctcl![2]?.text, '$11.0 million (2020)');
   assert.equal(ctcl![3]?.text, '$5.0 million (2024)');
-  assert.equal(ctcl![4]?.text, '$11.0 million (2020)');
-  assert.equal(df![2]?.text, 'Not recorded');
-  assert.equal(df![2]?.missing, true);
-  assert.equal(df![3]?.text, 'Not recorded');
-  assert.equal(df![3]?.missing, true);
-  assert.match(filingsPanel.note ?? '', /GivingTuesday’s public copy of Internal Revenue Service \(IRS\) filings/);
-  assert.match(filingsPanel.note ?? '', /2 could not be downloaded from the IRS bulk archive/);
-  assert.match(filingsPanel.note ?? '', /Form 990-PF/);
-  assert.match(filingsPanel.note ?? '', /Center for Tech and Civic Life \(2024\)/); // single-sided missing exp caught
-  assert.match(filingsPanel.note ?? '', /1 duplicate return/);
-  assert.match(filingsPanel.note ?? '', /1 return left out because the tax ID did not match/);
-  assert.match(filingsPanel.note ?? '', /1 row left out/);
+  assert.equal(ctcl![4]?.text, '2020–2024 (2)');
+  assert.deepEqual([df![1]?.text, df![1]?.missing], ['Not recorded', true]);
+  assert.deepEqual([df![3]?.text, df![3]?.missing], ['Not recorded', true]);
+  assert.match(filingsPanel.text, /The Center for Tech and Civic Life gave the most: \$12\.0 million in 101 grants, \$10\.0 million of it in 2020\./);
+  assert.match(filingsPanel.note ?? '', /cover everything these groups do, not only elections/);
+  assert.match(filingsPanel.note ?? '', /income or the spending is still missing for Center for Tech and Civic Life \(2024\) and Democracy Fund \(2023\)/);
+  assert.match(filingsPanel.note ?? '', /from GivingTuesday's copies of the tax returns/);
+  assert.match(filingsPanel.note ?? '', /1 second return for the same year is left out/);
+  assert.match(filingsPanel.note ?? '', /2 returns are left out because we couldn't tell whose or from which year/);
+  assert.doesNotMatch(filingsPanel.text + filingsPanel.note + macPanel.note, /990|bulk archive|Scope/);
 });
 
 test('buildGrantReceiptsPanels handles partial, insecure URL, and empty tables gracefully', async () => {
@@ -139,20 +137,18 @@ test('buildPurcellCitationsPanel splits non-federal vs orphan rows, caps table a
   assert.equal(panel.id, PURCELL_CITATIONS_PANEL_ID);
   assert.equal(panel.table?.columns.length, 6);
   assert.equal(panel.table?.rows.length, 10);
-  assert.match(panel.text, /from September 2022 through October 2024/);
-  assert.match(panel.text, /warning courts not to change election rules shortly before voting/);
+  assert.match(panel.heading, /\?$/);
+  assert.match(panel.text, /mentioned that case in 15 decisions since then, most of all in 2024 \(13\)/);
+  assert.match(panel.text, /warned that court orders shortly before an election can confuse voters/);
+  assert.match(panel.eyebrow, /2022–2024$/);
   const scotusRow = panel.table!.rows.find((r) => r[0]?.text === 'Supreme Court');
   assert.ok(scotusRow);
-  assert.equal(scotusRow[1]?.text, 'Not applicable');
-  assert.equal(scotusRow[2]?.text, 'Not applicable');
-  assert.match(panel.note ?? '', /not a complete record of every federal election injunction/);
-  assert.match(panel.note ?? '', /1 state or territorial court case/);
-  assert.match(panel.note ?? '', /1 unmatched record missing court and date/);
-  assert.match(panel.note ?? '', /Republican National Committee v\. Democratic National Committee \(2020\) alone/);
-  assert.match(panel.note ?? '', /1 self-citation/);
-  assert.match(panel.note ?? '', /1 federal record missing a date/);
-  assert.match(panel.note ?? '', /1 special or bankruptcy federal court case/);
-  assert.match(panel.note ?? '', /Other 4 federal circuits/);
+  assert.deepEqual(scotusRow.slice(1).map((c) => c.text), ['2', '2', 'Not applicable', 'Not applicable', 'September 2024']);
+  assert.match(panel.note ?? '', /A mention doesn't mean that the court agreed/);
+  assert.match(panel.note ?? '', /one lawsuit can have several decisions/);
+  assert.match(panel.note ?? '', /1 decision by other federal courts is only in the column with all decisions/);
+  assert.match(panel.note ?? '', /The 4 other circuits are /);
+  assert.match(panel.note ?? '', /We left out these decisions: 1 by state or territorial courts; 1 without a court and a date; 1 that mention only a similar case of 2020, Republican National Committee v\. Democratic National Committee; 1 by federal courts without a date\./);
 });
 
 test('buildPurcellCitationsPanel returns null on empty tables and both panels make 0 fetches offline', async () => {
