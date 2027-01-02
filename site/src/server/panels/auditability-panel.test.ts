@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildCoreStoreFromTables, type CoreStoreTableInputs } from '../data-service.js';
+import { clearDdkCacheForTest, configureDdkClientForTest } from '../ddk-client.js';
 import { auditabilityPanels, type OptionalPanelLoader } from './auditability-panel.js';
 
 const DIM_STATES = [
@@ -24,10 +25,11 @@ const makeStore = (inputs: Partial<CoreStoreTableInputs> = {}) => ({
   equipmentYear: 2024,
 });
 
-const FORBIDDEN = /\b(HMPB|BMD|DRE|RLA|CVR|EAVS|NaN|undefined)\b/;
+const FORBIDDEN = /\b(HMPB|BMD|DRE|RLA|CVR|EAVS|NaN|undefined)\b|No years|\bnull\b/;
 const assertPlainPanel = (panel: Awaited<ReturnType<typeof auditabilityPanels>>[number]) => {
   const blob = JSON.stringify(panel);
   assert.doesNotMatch(blob, FORBIDDEN);
+  assert.doesNotMatch(blob, /"sort":null/);
 };
 
 function makeLoader(tables: Record<string, Record<string, unknown>[]>): OptionalPanelLoader {
@@ -194,4 +196,23 @@ test('empty tables return no panels cleanly', async () => {
   const store = makeStore({ mart5: [], vvDreAudit: [] });
   const panels = await auditabilityPanels(store, makeLoader({}));
   assert.deepEqual(panels, []);
+});
+
+test('default loader performs zero HTTP fetches when store.catalog.tableMap omits aliases', async () => {
+  const store = makeStore({ mart5: [], vvDreAudit: [] });
+  let fetchCount = 0;
+  clearDdkCacheForTest();
+  configureDdkClientForTest({
+    fetchFn: async () => {
+      fetchCount += 1;
+      throw new Error('Unexpected network fetch during offline auditabilityPanels');
+    },
+  });
+  try {
+    const panels = await auditabilityPanels(store);
+    assert.deepEqual(panels, []);
+    assert.equal(fetchCount, 0);
+  } finally {
+    clearDdkCacheForTest();
+  }
 });

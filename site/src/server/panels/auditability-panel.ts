@@ -296,14 +296,26 @@ function buildGaRlaPanel(gaRows: Row[]): DataPanel | null {
   };
 }
 
+function loadIfPresent(
+  store: CoreStore,
+  loadOptional: OptionalPanelLoader,
+  alias: string,
+  columns: readonly string[],
+): Promise<Row[]> {
+  if (loadOptional === loadOptionalParquetTable && !store.catalog?.tableMap?.has(alias)) {
+    return Promise.resolve([]);
+  }
+  return loadOptional(alias, [...columns]);
+}
+
 /** Builds `/topics/machines` audit-law, paperless-intersection, and optional Georgia RLA panels. */
 export async function auditabilityPanels(
   store: CoreStore,
   loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
 ): Promise<DataPanel[]> {
   const [lawRows, gaRows] = await Promise.all([
-    loadOptional('verified-voting-audit-recount-laws', [...AUDIT_LAWS_COLUMNS]),
-    loadOptional('silver-ga-rla-audit-summary', [...GA_RLA_COLUMNS]),
+    loadIfPresent(store, loadOptional, 'verified-voting-audit-recount-laws', AUDIT_LAWS_COLUMNS),
+    loadIfPresent(store, loadOptional, 'silver-ga-rla-audit-summary', GA_RLA_COLUMNS),
   ]);
   const gaPanel = buildGaRlaPanel(gaRows);
   return [buildAuditLawsPanel(store, lawRows), buildExecutionAndPaperlessPanel(store, gaPanel !== null), gaPanel]
