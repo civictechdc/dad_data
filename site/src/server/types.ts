@@ -5,6 +5,7 @@ import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance, PressKitMeasureSource } from './county-press-kit.js';
 import type { SurveyToCome } from './survey-to-come.js';
+import type { StateRule } from './state-rules.js';
 import type { TrendView } from './survey-series.js';
 import type { TurnoutKpis, WithBasis } from './turnout.js';
 import type { DistrictSummary, QuestionOverview } from './types-companions.js';
@@ -794,16 +795,6 @@ export interface VcuListResponse {
   townLevelAvailable: boolean;
   totalCount: number;
   rows: VcuJurisdictionRow[];
-}
-
-/** A state's rule at one election. `since` says what replaced it, where something has. */
-export interface StateRule {
-  label: string;
-  value: string;
-  law?: { name: string; url: string };
-  source: string;
-  table?: string;
-  since?: string;
 }
 
 export interface StateDetailResponse {
