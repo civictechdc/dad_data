@@ -826,7 +826,6 @@ async function panelsFor(
         buildPurcellCitationsPanel(store),
         buildLawsCourtsPanel(store),
       ]);
-      ]);
       const changes = changedSinceLastElection(store, rules.year);
       const urgent = urgentRequests(urgentRows).slice(0, MAX_ROWS);
       return [
