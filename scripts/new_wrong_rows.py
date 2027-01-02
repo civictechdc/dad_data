@@ -3,7 +3,8 @@
 Without the sources that aren't public, `answers.py --allow-missing` names rows on every build that
 only look wrong for that reason. A row or header-only count growth that is new came with the change.
 The one exception is a table that lacks a file and had no rows before: it is new, and its first
-build can't fill it. It may be empty, and it may lack states or counties.
+build can't fill it. It may be empty, it may lack states or counties, and its newest numbers may be
+far above the years that it has.
 """
 
 from __future__ import annotations
@@ -64,9 +65,14 @@ def tables(output: str, start: str) -> set[str]:
 
 
 def new_and_partly_built(before: str, after: str) -> set[str]:
-    """New tables with only some of their rows. The rules on `every_` state or county can't judge them yet."""
+    """New tables with only some of their rows. The rules in `needs_all_rows` can't judge them yet."""
     filled = tables(before, FILLED)
     return tables(after, PARTLY) - filled if filled else set()
+
+
+def needs_all_rows(header: str) -> bool:
+    """Whether a rule looks for a table's missing places or compares it with its earlier years."""
+    return ".every_" in header or header.endswith(".not_far_above_before")
 
 
 def new_rows(before: str, after: str) -> list[str]:
@@ -76,7 +82,7 @@ def new_rows(before: str, after: str) -> list[str]:
     for table in tables(after, EMPTY) - tables(before, FILLED):
         after_blocks.pop(f"{table}.row_count", None)
     for table in new_and_partly_built(before, after):
-        for header in [header for header in after_blocks if ".every_" in header]:
+        for header in [header for header in after_blocks if needs_all_rows(header)]:
             count, rows = after_blocks.pop(header)
             kept = [row for row in rows if not row.startswith(f"  table {table},")]
             if kept or not rows:
@@ -125,7 +131,7 @@ if __name__ == "__main__":
     outputs = [Path(name).read_text() for name in sys.argv[1:3]]
     if waiting := sorted(new_and_partly_built(*outputs)):
         print(
-            "New, and not checked for missing states and counties, since a file is missing:",
+            "New, and not checked for missing places or against earlier years, since a file is missing:",
             *waiting,
         )
     if found := new_rows(*outputs):

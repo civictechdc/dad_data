@@ -126,6 +126,17 @@ def test_a_new_table_that_lacks_a_file_may_lack_states_but_an_old_one_may_not():
     assert script.new_rows(without_it, other) == [f"{OTHER_RULE} (1)", judges]
 
 
+def test_a_new_table_that_lacks_a_file_is_not_compared_with_its_earlier_years():
+    """`overseas_ballots_state` had no years before 2018 on GitHub: their file wasn't public yet."""
+    rule = "numbers_by_state.not_far_above_before"
+    row = "  table overseas_ballots_state, Year 2024, State_Abbr AZ, item ballots_rejected"
+    after = f"{script.PARTLY} overseas_ballots_state\n{output(f'{rule} (1)', row)}"
+    without_it = f"{script.FILLED} dim_state\n{output()}"
+    assert script.new_rows(without_it, after) == []
+    with_it = f"{script.FILLED} dim_state overseas_ballots_state\n{output()}"
+    assert script.new_rows(with_it, after) == [f"{rule} (1)", row]
+
+
 def test_missing_filled_baseline_fails_closed_for_partly_built_tables():
     state_rule = "numbers_by_state.every_state_and_year"
     county_rule = "values_by_place.every_county"
