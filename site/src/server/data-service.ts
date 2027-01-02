@@ -29,6 +29,7 @@ import { buildPostReleaseReviewsPayload } from './post-release-reviews.js';
 import { giveBackMailRates, mailRejectionBlockedKeys } from './mail-gap.js';
 import { finishTown, giveBackUnmarked, matchCode, rejectWithTables, type TableRates } from './town-corrections.js';
 import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
+import { indexLaws } from './law-in-force.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { applyMailReasonsToCounties } from './mail-reasons.js';
@@ -1327,6 +1328,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     disabilityByStateYear,
     languageHelp,
     lawPanelByStateYear,
+    lawsByRule: indexLaws(lawEvents),
     lawEvents: sortEventsNewestFirst(lawEvents.filter(isRuleChange), (e) => str(e.effective_date)),
     endedRules: rulesNoLongerInForce(lawEvents),
     purcellCases: sortEventsNewestFirst(

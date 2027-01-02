@@ -4,11 +4,13 @@
  */
 import { cleanNumeric, formatAuditRule, formatPolicyRuleValue } from './analytics.js';
 import { str } from './core-store.js';
+import { lawBehind, type LawsByRule } from './law-in-force.js';
 import { electionDayOf, formatDay, inEricOn, isIsoDay, wasInEric, type LawEvent } from './law-status.js';
 import type { StateRule } from './types.js';
 
-/** What a rule of an earlier election is now, for a page that shows the old one. */
+/** The laws behind the rules, and what a rule of an earlier election is now, for a page that shows the old one. */
 export interface RuleHistory {
+  lawsByRule?: LawsByRule;
   lawEvents: LawEvent[];
   /** Rules that stopped, by event id, as `rulesNoLongerInForce` gives them. */
   endedRules: ReadonlyMap<string, string>;
@@ -89,7 +91,8 @@ function ericChangedSince(h: RuleHistory, abbr: string, year: number, today: str
   return now === wasInEric(h.ericTimeline, abbr, year) ? undefined : `${now ? 'Joined' : 'Left'} since then`;
 }
 
-const STATE_RULES = 'State voting rules';
+/** The sources, each with its page in the data library where it has one. */
+const STATE_RULES = { source: 'Times, Places and Manner, a list of state voting laws', table: 'law-in-force-elections' };
 const ERIC = 'ERIC membership records';
 
 /** The rules of a state at that year's election. None before 2016, when the table has a row for each state and nothing in it. */
@@ -99,7 +102,8 @@ export function rulesOfState(h: RuleHistory, abbr: string, year: number, today =
   const rule = (label: string, policy: string, value: unknown): StateRule => ({
     label,
     value: formatPolicyRuleValue(value, undefined, policy),
-    source: STATE_RULES,
+    law: h.lawsByRule && lawBehind(h.lawsByRule, abbr, year, policy, value),
+    ...STATE_RULES,
     since: changedSince(h, abbr, year, policy, value, today),
   });
   const rules: StateRule[] = [
@@ -124,7 +128,7 @@ export function rulesOfState(h: RuleHistory, abbr: string, year: number, today =
     rule('Same-day registration', 'same_day_registration', law.tpm_same_day_registration),
     rule('Drop boxes', 'drop_boxes', law.tpm_drop_boxes),
     { label: 'Shares voter lists through ERIC', value: wasInEric(h.ericTimeline, abbr, year) ? 'Yes' : 'No', source: ERIC, since: ericChangedSince(h, abbr, year, today) },
-    { label: 'Checking results after the election', value: formatAuditRule(law.vv_audit_statute_required_flag, law.vv_rla_authorized_or_required_flag), source: 'Verified Voting' },
+    { label: 'Checking results after the election', value: formatAuditRule(law.vv_audit_statute_required_flag, law.vv_rla_authorized_or_required_flag), source: 'Verified Voting', table: 'verified-voting-audit-recount-laws' },
   ];
   return rules.some((r) => r.source !== ERIC && r.value !== 'Not recorded') ? rules : [];
 }

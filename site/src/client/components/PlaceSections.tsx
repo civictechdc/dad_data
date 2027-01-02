@@ -221,6 +221,17 @@ export function MeasureList({
   );
 }
 
+/** The law or ruling behind a rule, linked where its address is safe. */
+function LawLink({ law }: { law: { name: string; url: string } | undefined }) {
+  const href = safeHttpUrl(law?.url);
+  if (!law || (!href && !law.name)) return null;
+  return (
+    <div className="text-[13px] text-[var(--ink-soft)] break-words">
+      {href ? <NewTabLink href={href} className="text-[var(--blue)] underline underline-offset-2">{law.name || href}</NewTabLink> : law.name}
+    </div>
+  );
+}
+
 export function RulesCard({
   stateName,
   rules,
@@ -245,14 +256,23 @@ export function RulesCard({
                 <dt className="text-[14px] font-medium text-[var(--ink-soft)]">{r.label}</dt>
                 <dd className="m-0 text-[14px] text-[var(--ink)] sm:text-right sm:max-w-[55%]">
                   {r.value}
+                  <LawLink law={r.law} />
                   {r.since && <span className="block mt-1 font-medium text-[var(--orange-deep)]">{r.since}</span>}
                 </dd>
               </div>
             ))}
           </dl>
           <p className="text-[13px] text-[var(--ink-muted)] mt-4 mb-0">
-            {stateName} rules in effect for the {year} general election{rules.some((r) => r.since) ? ', and what has changed since' : ''}. Sources:{' '}
-            {[...new Set(rules.map((r) => r.source))].join(', ')}.{' '}
+            {stateName} rules in effect for the {year} general election{rules.some((r) => r.since) ? ', and what has changed since' : ''}.{' '}
+            {rules.some((r) => r.law) && 'Each link goes to the law, order or court ruling behind the rule. '}
+            Sources:{' '}
+            {[...new Map(rules.map((r) => [r.source, r.table])).entries()].map(([source, table], i) => (
+              <React.Fragment key={source}>
+                {i > 0 && '; '}
+                {table ? <Link to={`/data/${table}`} className="text-[var(--blue)] underline">{source}</Link> : source}
+              </React.Fragment>
+            ))}
+            .{' '}
             <Link to="/topics/laws" className="text-[var(--blue)] underline">
               Rules and court cases in every state
             </Link>
@@ -300,21 +320,7 @@ export function ChangesCard({
               </div>
               <div className="font-medium text-[15px] text-[var(--ink)]">{ev.title}</div>
               {ev.detail && <div className="text-[13px] text-[var(--ink-soft)] break-words">{ev.detail}</div>}
-              {ev.source && (() => {
-                const sourceUrl = safeHttpUrl(ev.source.url);
-                if (sourceUrl) {
-                  return (
-                    <div className="text-[13px] break-words">
-                      <NewTabLink href={sourceUrl} className="text-[var(--blue)] underline underline-offset-2">
-                        {ev.source.name || sourceUrl}
-                      </NewTabLink>
-                    </div>
-                  );
-                }
-                return ev.source.name ? (
-                  <div className="text-[13px] text-[var(--ink-soft)] break-words">{ev.source.name}</div>
-                ) : null;
-              })()}
+              <LawLink law={ev.source} />
               {ev.ended && <div className="text-[13px] font-medium text-[var(--orange-deep)] mt-0.5">{ev.ended}.</div>}
             </li>
           ))}

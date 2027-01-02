@@ -5,6 +5,7 @@ import test from 'node:test';
 import { formatPolicyRuleValue } from './analytics.js';
 import { isSameKindOfElection, kindOfElection } from './election-kind.js';
 import { byChecks } from './finding-rules.js';
+import { indexLaws } from './law-in-force.js';
 import { paperlessThenAndNow } from './question-pages.js';
 import { rulesOfState, type RuleHistory } from './state-rules.js';
 import { surveyToCome, yearToCome } from './survey-to-come.js';
@@ -40,6 +41,33 @@ test('a rule replaces nothing where it is on hold, has not started, came before,
   for (const [why, more] of cases) assert.equal(sinceOf(history(more), 'Voter ID rule'), undefined, why);
 });
 
+test('a rule names the law that was behind it on that Election Day, and none where the law says something else', () => {
+  const from = (event_id: string, value: string, effective_date: string, more = {}) => ({
+    ...event(event_id, value, effective_date), source_name: `Law ${event_id}`, source_url: `https://law.example/${event_id}`, ...more,
+  });
+  const lawOf = (...events: Array<Record<string, unknown>>) =>
+    rulesOfState(history({ lawsByRule: indexLaws(events) }), 'NH', 2024, '2026-12-29').find((r) => r.label === 'Voter ID rule')!.law?.name;
+  const old = from('old', 'non_strict_photo', '2016-01-01', { effective_precision: 'on_or_before' });
+  assert.deepEqual(
+    rulesOfState(history({ lawsByRule: indexLaws([old]) }), 'NH', 2024, '2026-12-29').find((r) => r.label === 'Voter ID rule')!.law,
+    { name: 'Law old', url: 'https://law.example/old' },
+  );
+  const cases: Array<[string, string | undefined, Array<Record<string, unknown>>]> = [
+    ['the newest law with the same rule', 'Law new', [old, from('new', 'non_strict_photo', '2022-07-01')]],
+    ['a law from Election Day on', 'Law new', [old, from('new', 'non_strict_photo', '2024-11-05')]],
+    ['a law that came later', 'Law old', [old, from('new', 'strict_photo', '2024-11-06')]],
+    ['an order that had ended', 'Law old', [old, from('new', 'strict_photo', '2020-07-01', { end_date: '2024-11-05' })]],
+    ['an order that ended the day after', 'Law new', [old, from('new', 'non_strict_photo', '2020-07-01', { end_date: '2024-11-06' })]],
+    ['the newest law says something else', undefined, [old, from('new', 'strict_photo', '2022-07-01')]],
+    ['two laws of one day', 'Law b', [old, from('a', 'strict_photo', '2022-07-01'), from('b', 'non_strict_photo', '2022-07-01')]],
+    ['another state or rule', undefined, [{ ...old, State_Abbr: 'VT' }, { ...old, policy: 'drop_boxes' }]],
+    ['no date', undefined, [{ ...old, effective_date: '2016' }]],
+  ];
+  for (const [why, name, events] of cases) assert.equal(lawOf(...events), name, why);
+  const unsafe = history({ lawsByRule: indexLaws([{ ...old, source_url: 'javascript:alert(1)' }]) });
+  assert.deepEqual(rulesOfState(unsafe, 'NH', 2024).find((r) => r.label === 'Voter ID rule')!.law, { name: 'Law old', url: '' });
+});
+
 test('the days to fix a ballot and ERIC membership say what changed, and a later table that has not happened yet does not', () => {
   const panel = new Map([['2024:NH', law], ['2026:NH', { ...law, tpm_mail_cure_days: 6 }]]);
   const lawEvents = [event('a', 'notice_and_cure', '2026-01-01', 'mail_cure')];
@@ -57,7 +85,9 @@ test('the deadline for mail ballots says how late they may arrive, and that it c
   assert.deepEqual(rules.find((r) => r.label === 'Mail ballot deadline'), {
     label: 'Mail ballot deadline',
     value: 'Can arrive up to 4 days after Election Day if mailed on time',
-    source: 'State voting rules',
+    law: undefined,
+    source: 'Times, Places and Manner, a list of state voting laws',
+    table: 'law-in-force-elections',
     since: 'Changed March 20, 2026: Must arrive by Election Day',
   });
 });
