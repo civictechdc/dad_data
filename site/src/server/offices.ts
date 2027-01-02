@@ -1,7 +1,7 @@
 // Which local offices count toward a rate, and what the rate is. Every page, map, ranking and download gets its
 // survey rates here: one office's own rate, or the offices of a county, a state or the country added up.
 
-import { classifyEavsSentinel, cleanNumeric, MUNICIPALITY_EAVS_STATES } from './analytics.js';
+import { classifyEavsSentinel, cleanNumeric, MUNICIPALITY_EAVS_STATES, STATEWIDE_EAVS_STATES } from './analytics.js';
 import type { FiledCounts, HeldCount, OfficialCounts } from './held-back.js';
 import { coverageOf, isEnough, MIN_FULL_COVERAGE, noMetric, whyTooLittle, type Area, type Part, type Spread } from './state-rate-math.js';
 import type { WithBasis } from './turnout.js';
@@ -226,6 +226,19 @@ export function readCounts(row: Record<string, unknown>, codes?: Record<string, 
     }
   }
   return { ...counts, inactive: cleanNumeric(row.regist_inctv), precincts: cleanNumeric(row.precinct_tot), notApplicable, notAvailable, notAsked };
+}
+
+/** True when an EAVS row represents a whole state (never Wisconsin multi-county cities 53000/33000). */
+export function isOfficeStatewide(
+  stateAbbr: string,
+  code: string,
+  inCounty: string | null,
+  hasTownCounty: boolean,
+): boolean {
+  return (
+    STATEWIDE_EAVS_STATES.has(stateAbbr) ||
+    (!inCounty && !hasTownCounty && !MUNICIPALITY_EAVS_STATES.has(stateAbbr) && /^\d\d0*$/.test(code))
+  );
 }
 
 /** True when an office row covers the whole state for this rate (including Maine's UOCAVA-only office 23). */
