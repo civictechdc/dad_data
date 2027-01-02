@@ -125,38 +125,34 @@ WITH office_lists AS (
          CASE odd WHEN 'regist_tot before' THEN place_name_before ELSE place_name END AS place_name,
          CASE odd WHEN 'remov_tot' THEN gone WHEN 'reg_valid' THEN joined WHEN 'regist_tot' THEN voters ELSE voters_before END AS number,
          CASE odd WHEN 'remov_tot' THEN usual_gone WHEN 'reg_valid' THEN usual_joined END AS usual_number, abs(off) AS off,
-         'The reported ' || CAST(year_before AS VARCHAR) || ' list (' || with_commas(CAST(voters_before AS BIGINT))
-           || '), plus ' || with_commas(CAST(joined AS BIGINT)) || ' new registrations, minus '
-           || with_commas(CAST(gone AS BIGINT)) || ' removals gives '
+         'The office reported ' || with_commas(CAST(voters_before AS BIGINT)) || ' voters in ' || CAST(year_before AS VARCHAR)
+           || '. Adding the ' || with_commas(CAST(joined AS BIGINT)) || ' new registrations and taking off the '
+           || with_commas(CAST(gone AS BIGINT)) || ' removals that it reported since then gives '
            || CASE WHEN CAST(expected AS BIGINT) < 0 THEN '-' || with_commas(CAST(abs(CAST(expected AS BIGINT)) AS BIGINT))
                 ELSE with_commas(CAST(expected AS BIGINT)) END
-           || ', compared with ' || with_commas(CAST(voters AS BIGINT)) || ' reported in ' || CAST("Year" AS VARCHAR)
-           || ' (a raw gap of '
-           || CASE WHEN CAST(voters AS BIGINT) >= CAST(expected AS BIGINT) THEN '+' ELSE '-' END
+           || ', but it reported ' || with_commas(CAST(voters AS BIGINT)) || ' in ' || CAST("Year" AS VARCHAR) || '. That is '
            || with_commas(CAST(abs(CAST(voters AS BIGINT) - CAST(expected AS BIGINT)) AS BIGINT))
+           || CASE WHEN CAST(voters AS BIGINT) >= CAST(expected AS BIGINT) THEN ' more' ELSE ' fewer' END
            || ', or ' || CAST(CAST(round(100 * abs(gap)) AS BIGINT) AS VARCHAR)
-           || '% of the larger list, ' || with_commas(CAST(size AS BIGINT)) || '). '
-           || 'Across the state''s offices in ' || CAST("Year" AS VARCHAR) || ', the typical raw gap is '
-           || CASE WHEN round(100 * abs(usual_gap)) = 0 THEN 'about 0%.'
-                ELSE 'about ' || CAST(CAST(round(100 * abs(usual_gap)) AS BIGINT) AS VARCHAR) || '% '
-                  || CASE WHEN usual_gap > 0 THEN 'above' ELSE 'below' END || ' the accounting sum.' END
+           || '% of the larger list (' || with_commas(CAST(size AS BIGINT)) || '). In the state''s typical office in '
+           || CAST("Year" AS VARCHAR)
+           || CASE WHEN round(100 * abs(usual_gap)) = 0 THEN ', the list and this sum are less than 1% apart.'
+                ELSE ', the list is about ' || CAST(CAST(round(100 * abs(usual_gap)) AS BIGINT) AS VARCHAR) || '% '
+                  || CASE WHEN usual_gap > 0 THEN 'above' ELSE 'below' END || ' this sum.' END
            || CASE odd
-                WHEN 'remov_tot' THEN ' Substituting this office''s typical '
-                  || CASE WHEN "Year" % 4 = 0 THEN 'presidential-cycle' ELSE 'midterm' END
-                  || ' removals for a list of this size (about ' || with_commas(CAST(round(usual_gone) AS BIGINT))
-                  || ') reduces the raw gap by at least half; one of these answers or a change in list accounting may explain the difference.'
-                WHEN 'reg_valid' THEN ' Substituting this office''s typical '
-                  || CASE WHEN "Year" % 4 = 0 THEN 'presidential-cycle' ELSE 'midterm' END
-                  || ' new registrations for a list of this size (about ' || with_commas(CAST(round(usual_joined) AS BIGINT))
-                  || ') reduces the raw gap by at least half; one of these answers or a change in list accounting may explain the difference.'
-                ELSE ' Compared with neighboring lists ('
+                WHEN 'regist_tot' THEN ' The list of ' || CAST("Year" AS VARCHAR)
+                WHEN 'regist_tot before' THEN ' The list of ' || CAST(year_before AS VARCHAR)
+                ELSE ' With the number of ' || CASE odd WHEN 'remov_tot' THEN 'removals' ELSE 'new registrations' END
+                  || ' that is usual for this office before a ' || CASE WHEN "Year" % 4 = 0 THEN 'presidential election' ELSE 'midterm' END
+                  || ' and for a list of this size (about '
+                  || with_commas(CAST(round(CASE odd WHEN 'remov_tot' THEN usual_gone ELSE usual_joined END) AS BIGINT)) || ')' END
+           || CASE WHEN odd LIKE 'regist_tot%' THEN ' also stands out from the ones nearby: '
                   || with_commas(CAST(CASE odd WHEN 'regist_tot' THEN voters_before ELSE voters END AS BIGINT)) || ' in '
                   || CAST(CASE odd WHEN 'regist_tot' THEN year_before ELSE "Year" END AS VARCHAR) || ' and '
                   || with_commas(CAST(CASE odd WHEN 'regist_tot' THEN coalesce(near_voters_after, near_voters_earlier) ELSE coalesce(near_voters_earlier, near_voters_after) END AS BIGINT)) || ' in '
                   || CAST(CASE odd WHEN 'regist_tot' THEN coalesce(near_year_after, near_year_earlier) ELSE coalesce(near_year_earlier, near_year_after) END AS VARCHAR)
-                  || '), substituting the neighboring count for the '
-                  || CAST(CASE odd WHEN 'regist_tot' THEN "Year" ELSE year_before END AS VARCHAR)
-                  || ' list reduces the raw gap by at least half; one of these answers or a change in list accounting may explain the difference.' END AS evidence
+                  || '. With the last of these in its place' ELSE '' END
+           || ', the difference would be at most half as large. One of these numbers may be wrong, or the office may have changed how it counts its list.' AS evidence
   FROM named
 ), detail_parts AS (
   SELECT cells.eavs_row_id, cell['question'] AS question, cell['number'] AS number
@@ -177,7 +173,7 @@ WITH office_lists AS (
   -- One reason or one way to sign up can be all that makes the total odd. Then it is as doubtful as the total.
   -- survey_unusual_numbers compares voters who died with the deaths in the county, which says more.
   SELECT part.eavs_row_id, part.question, told."Year", told."State_Abbr", told.place_id, told.place_name, part.number, told.off,
-         'This component alone exceeds the ' || with_commas(CAST(round(told.usual_number) AS BIGINT)) || ' that the office typically reports in similar cycles for all ' || totals.words || '. ' || told.evidence AS evidence
+         'This part alone is above the ' || with_commas(CAST(round(told.usual_number) AS BIGINT)) || ' that the office usually reports for all ' || totals.words || ' before such an election. ' || told.evidence AS evidence
   FROM told
   JOIN survey_totals totals ON totals.total = told.question
   JOIN all_parts part ON part.eavs_row_id = told.eavs_row_id AND regexp_like(part.question, totals.parts)
