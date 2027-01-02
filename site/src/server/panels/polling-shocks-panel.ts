@@ -1,16 +1,17 @@
 /**
  * Topic panel for `/topics/polling-places`: counties where notable Election Day polling-place
- * drops (2020 to 2024) coincided with weather or pre-election disaster shocks and direct survey
+ * drops (2020 to 2024) coincided with weather or pre-election disaster records and direct survey
  * wait-time estimates. Pure transforms plus injected optional Parquet loader; zero globals.
  */
 import { countyPath } from '../../places.js';
-import { cleanNumeric, computeQuantiles } from '../analytics.js';
-import { boolVal, is50StateOrDc, str, type CoreStore } from '../core-store.js';
+import { cleanNumeric, computeQuantiles, MIN_WAIT_ANSWERS } from '../analytics.js';
+import { boolVal, is50StateOrDc, str, type CoreStore, type CountyYearRecord } from '../core-store.js';
 import type { LoadParquetOptions } from '../ddk-client.js';
-import { countOf } from '../narrative.js';
+import { countOf, joinWords } from '../narrative.js';
 import { POLLING_PLACE_YEARS } from '../offices.js';
 import { mayBePrecincts, POLL_SHOCK_OPTIONAL_COLUMNS } from '../polling-places.js';
 import { loadOptionalParquetTable } from '../sources.js';
+import { MIN_WAIT_COMPARE_ANSWERS } from '../survey-estimates.js';
 import type { DataPanel } from '../types.js';
 
 type Row = Record<string, unknown>;
@@ -23,6 +24,7 @@ export type OptionalTableLoader = (
 
 const [BASELINE_YEAR, SHOCK_YEAR] = [POLLING_PLACE_YEARS[0]!, POLLING_PLACE_YEARS.at(-1)!];
 const MIN_DROP_PCT = 0.05;
+const MIN_DROP_FLOOR = 3;
 const MIN_DROP_COUNT = 10;
 const MIN_BELIEVABLE_TURNOUT = 0.1;
 const MIN_SPAE_ANSWERS = 10;
@@ -49,6 +51,7 @@ interface WaitInfo {
   readonly countyBand: string | null;
   readonly countyLowN: boolean;
   readonly countyMeanMin: number | null;
+  readonly stateN: number | null;
   readonly stateLowN: boolean;
   readonly stateMeanMin: number | null;
 }
@@ -76,20 +79,26 @@ interface ShockCounty {
 }
 
 const fmtInt = (v: number) => Math.round(v).toLocaleString('en-US');
+const believable = (c: CountyYearRecord): boolean => !c.registTot || c.turnoutTot === null || c.turnoutTot / c.registTot >= MIN_BELIEVABLE_TURNOUT;
+const hasComparableState = (c: ShockCounty): boolean =>
+  c.wait?.stateMeanMin != null && c.wait.stateN != null && c.wait.stateN >= MIN_WAIT_COMPARE_ANSWERS;
 
 function parseWaitRow(r: Row): WaitInfo {
-  const band = str(r.spae_direct_wait_n_band) || null;
   const rawN = cleanNumeric(r.spae_direct_wait_valid_n);
+  const rawBand = str(r.spae_direct_wait_n_band) || null;
+  const band = rawBand ?? (rawN !== null && rawN > 0 && rawN < MIN_SPAE_ANSWERS ? '1_to_9' : null);
   // Fail closed on small-cell suppression even if a malformed row carried a mean with n < 10.
   const canShowCounty = band !== '1_to_9' && band !== '0' && rawN !== null && rawN >= MIN_SPAE_ANSWERS;
-  const stateN = cleanNumeric(r.spae_state_wait_valid_n);
+  const rawStateN = cleanNumeric(r.spae_state_wait_valid_n);
+  const canShowState = rawStateN !== null && rawStateN >= MIN_SPAE_ANSWERS;
   return {
     countyN: canShowCounty ? Math.round(rawN) : null,
     countyBand: band,
-    countyLowN: boolVal(r.spae_direct_wait_low_n_flag) === true || (canShowCounty && rawN < 30),
+    countyLowN: boolVal(r.spae_direct_wait_low_n_flag) === true || (canShowCounty && rawN < MIN_WAIT_ANSWERS),
     countyMeanMin: canShowCounty ? cleanNumeric(r.spae_direct_wait_mean_minutes) : null,
-    stateLowN: boolVal(r.spae_state_wait_low_n_flag) === true,
-    stateMeanMin: stateN === null || stateN >= MIN_SPAE_ANSWERS ? cleanNumeric(r.spae_state_wait_mean_minutes) : null,
+    stateN: rawStateN !== null ? Math.round(rawStateN) : null,
+    stateLowN: boolVal(r.spae_state_wait_low_n_flag) === true || (canShowState && rawStateN < MIN_WAIT_COMPARE_ANSWERS),
+    stateMeanMin: canShowState ? cleanNumeric(r.spae_state_wait_mean_minutes) : null,
   };
 }
 
@@ -101,12 +110,25 @@ function isPrecinctArtifact(store: CoreStore, r: Row, fips: string): boolean {
   return Boolean(thenRec && nowRec && mayBePrecincts(store, thenRec, nowRec));
 }
 
+function passesStoreParity(store: CoreStore, r: Row, fips: string): boolean {
+  const thenRec = store.countyYearMap.get(`${BASELINE_YEAR}:${fips}`);
+  const nowRec = store.countyYearMap.get(`${SHOCK_YEAR}:${fips}`);
+  if (thenRec && (!thenRec.pollingPlaces || !believable(thenRec))) return false;
+  if (nowRec && (!nowRec.pollingPlaces || !believable(nowRec))) return false;
+  if (!nowRec) {
+    const active = cleanNumeric(r.eavs_active_voters_2024);
+    const turnout = cleanNumeric(r.eavs_turnout_tot_2024);
+    if (active !== null && active > 0 && turnout !== null && turnout / active < MIN_BELIEVABLE_TURNOUT) return false;
+  }
+  return true;
+}
+
 function formatShock(c: ShockCounty): string {
   const parts: string[] = [];
   if (c.heavyRain) {
     parts.push(c.prcpMm !== null && c.prcpMm > 0 ? `Heavy rain (${(c.prcpMm / MM_PER_INCH).toFixed(1)} in / ${c.prcpMm.toFixed(1)} mm)` : 'Heavy rain');
   }
-  if (c.freeze) parts.push('Freezing (≤ 0 °C)');
+  if (c.freeze) parts.push('Freezing (≤ 32 °F / 0 °C)');
   if (c.edStorms !== null && c.edStorms > 0) parts.push(countOf(Math.round(c.edStorms), 'storm'));
   if (c.femaDisaster) parts.push('Pre-election disaster');
   return parts.join('; ') || 'None recorded';
@@ -133,8 +155,9 @@ function formatCountyWait(wait: WaitInfo | null): { text: string; sort?: number;
 }
 
 function formatStateWait(wait: WaitInfo | null): { text: string; sort?: number; missing?: true } {
-  if (!wait || wait.stateMeanMin === null) return { text: 'No survey answers', missing: true };
-  return { text: `${wait.stateMeanMin.toFixed(1)} min${wait.stateLowN ? ' (small sample)' : ''}`, sort: wait.stateMeanMin };
+  if (!wait || wait.stateMeanMin === null || wait.stateN === null) return { text: 'No survey answers', missing: true };
+  const suffix = wait.stateLowN ? ` (${fmtInt(wait.stateN)} answers, small sample)` : '';
+  return { text: `${wait.stateMeanMin.toFixed(1)} min${suffix}`, sort: wait.stateMeanMin };
 }
 
 function medianOf(rows: readonly ShockCounty[]): { median: number; n: number } | null {
@@ -143,34 +166,59 @@ function medianOf(rows: readonly ShockCounty[]): { median: number; n: number } |
   return q ? { median: q.median, n: vals.length } : null;
 }
 
+function rankTier(c: ShockCounty): number {
+  if (c.wait?.countyMeanMin == null || c.wait.countyN == null) return 4;
+  const standard = c.wait.countyN >= MIN_WAIT_ANSWERS;
+  const comparable = hasComparableState(c);
+  if (standard && comparable) return 0;
+  if (standard) return 1;
+  return comparable ? 2 : 3;
+}
+
+function compareCounties(a: ShockCounty, b: ShockCounty): number {
+  const tierDiff = rankTier(a) - rankTier(b);
+  if (tierDiff !== 0) return tierDiff;
+  const tier = rankTier(a);
+  if (tier === 0 || tier === 2) {
+    const gapA = a.wait!.countyMeanMin! - a.wait!.stateMeanMin!;
+    const gapB = b.wait!.countyMeanMin! - b.wait!.stateMeanMin!;
+    return gapB - gapA || b.wait!.countyMeanMin! - a.wait!.countyMeanMin! || a.ppDelta - b.ppDelta || a.fips.localeCompare(b.fips);
+  }
+  if (tier === 1 || tier === 3) {
+    return b.wait!.countyMeanMin! - a.wait!.countyMeanMin! || a.ppDelta - b.ppDelta || a.fips.localeCompare(b.fips);
+  }
+  return a.ppPct - b.ppPct || a.ppDelta - b.ppDelta || a.fips.localeCompare(b.fips);
+}
+
 function buildBaselineSentence(comparable: readonly ShockCounty[], majorDrops: readonly ShockCounty[], shockDrops: readonly ShockCounty[]): string {
   const edWeatherN = shockDrops.filter((c) => c.hasEdWeather).length;
   const femaN = shockDrops.filter((c) => c.femaDisaster).length;
   const bothN = shockDrops.filter((c) => c.hasEdWeather && c.femaDisaster).length;
+  const edOnly = edWeatherN - bothN;
+  const femaOnly = femaN - bothN;
   const voteCenterN = shockDrops.filter((c) => c.voteCenter).length;
   const bits = [
-    edWeatherN > 0 ? `${fmtInt(edWeatherN)} with Election Day heavy rain, freezing weather, or a recorded storm` : '',
-    femaN > 0 ? `${fmtInt(femaN)} with a pre-election federal disaster declaration` : '',
+    edOnly > 0 ? `${fmtInt(edOnly)} with Election Day heavy rain, freezing weather, or a recorded storm only` : '',
+    femaOnly > 0 ? `${fmtInt(femaOnly)} with a pre-election federal disaster declaration only` : '',
     bothN > 0 ? `${fmtInt(bothN)} with both` : '',
   ].filter(Boolean);
   const opener =
     `Of ${countOf(comparable.length, 'county', 'counties')} with comparable Election Day counts in ${BASELINE_YEAR} and ${SHOCK_YEAR}, ` +
-    `${fmtInt(majorDrops.length)} reported at least 5% or 10 fewer polling places. ` +
-    `In ${fmtInt(shockDrops.length)} of those counties, that drop coincided with a weather or disaster record` +
-    (bits.length > 0 ? ` (${bits.join('; ')})` : '') +
-    (voteCenterN > 0 ? `, and ${fmtInt(voteCenterN)} also had over 2 precincts per site` : '') + '.';
+    `${fmtInt(majorDrops.length)} reported at least 5% and ${MIN_DROP_FLOOR} fewer polling places, or ${MIN_DROP_COUNT} or more fewer. ` +
+    `In ${fmtInt(shockDrops.length)} of those counties, fewer polling places coincided with a weather or disaster record` +
+    (bits.length > 0 ? ` (${bits.join('; ')})` : '') + '.' +
+    (voteCenterN > 0 ? ` Of those ${fmtInt(shockDrops.length)} counties, ${fmtInt(voteCenterN)} also had more than 2 precincts per site.` : '');
 
   const mShock = medianOf(shockDrops);
   if (!mShock) return opener;
-  const mDropClean = medianOf(majorDrops.filter((c) => !c.hasShock));
-  const mBase = medianOf(comparable.filter((c) => c.ppDelta >= 0 && !c.hasShock));
   const peers = [
-    mDropClean ? `${mDropClean.median.toFixed(1)} minutes across ${countOf(mDropClean.n, 'drop county', 'drop counties')} without a recorded shock` : '',
-    mBase ? `${mBase.median.toFixed(1)} minutes across ${countOf(mBase.n, 'county', 'counties')} with no drop and no recorded shock` : '',
-  ].filter(Boolean);
+    { m: medianOf(majorDrops.filter((c) => !c.hasShock)), label: 'with fewer polling places and no weather or disaster record' },
+    { m: medianOf(comparable.filter((c) => c.ppDelta >= 0 && c.hasShock)), label: 'with no drop and a weather or disaster record' },
+    { m: medianOf(comparable.filter((c) => c.ppDelta >= 0 && !c.hasShock)), label: 'with no drop and no weather or disaster record' },
+  ].flatMap(({ m, label }) => (m ? [`${m.median.toFixed(1)} minutes across ${countOf(m.n, 'county', 'counties')} ${label}`] : []));
   return (
     `${opener} Among ${fmtInt(mShock.n)} of those counties with at least ${MIN_SPAE_ANSWERS} voter-survey answers, ` +
-    `the median wait was ${mShock.median.toFixed(1)} minutes${peers.length > 0 ? `, compared with ${peers.join(' and ')}` : ''}. ` +
+    `the median wait was ${mShock.median.toFixed(1)} minutes${peers.length > 0 ? `, compared with ${joinWords(peers)}` : ''}. ` +
     'Those survey samples are small and do not prove a national link.'
   );
 }
@@ -208,10 +256,7 @@ export async function pollingShocksPanels(
     const pp20 = cleanNumeric(r.eavs_pollplace_ed_2020);
     const pp24 = cleanNumeric(r.eavs_pollplace_ed_2024);
     if (pp20 === null || pp20 <= 0 || pp24 === null || pp24 <= 0) continue;
-    const active = cleanNumeric(r.eavs_active_voters_2024);
-    const turnout = cleanNumeric(r.eavs_turnout_tot_2024);
-    if (active !== null && active > 0 && turnout !== null && turnout / active < MIN_BELIEVABLE_TURNOUT) continue;
-    if (isPrecinctArtifact(store, r, fips)) continue;
+    if (!passesStoreParity(store, r, fips) || isPrecinctArtifact(store, r, fips)) continue;
 
     const m6 = mart6ByFips.get(fips);
     const heavyRain = boolVal(r.noaa_ed_heavy_rain_flag) === true;
@@ -224,7 +269,7 @@ export async function pollingShocksPanels(
     comparable.push({
       fips, stateAbbr, name: `${store.countiesByFips.get(fips)?.name ?? fips}, ${stateAbbr}`,
       pp20, pp24, ppDelta, ppPct,
-      isMajorDrop: ppDelta < 0 && (ppPct <= -MIN_DROP_PCT || ppDelta <= -MIN_DROP_COUNT),
+      isMajorDrop: ppDelta <= -MIN_DROP_COUNT || (ppPct <= -MIN_DROP_PCT && ppDelta <= -MIN_DROP_FLOOR),
       voteCenter: boolVal(r.vote_center_indicator) === true,
       precinctsPerSite: cleanNumeric(r.precincts_per_ed_site_2024),
       mailShare: cleanNumeric(r.eavs_mail_share_2024),
@@ -238,17 +283,11 @@ export async function pollingShocksPanels(
   const shockDrops = majorDrops.filter((c) => c.hasShock);
   if (shockDrops.length === 0) return [];
 
-  const byDrop = (a: ShockCounty, b: ShockCounty) => a.ppPct - b.ppPct || a.ppDelta - b.ppDelta || a.fips.localeCompare(b.fips);
-  const withWait = shockDrops.filter((c) => c.wait?.countyMeanMin != null);
-  const withoutWait = shockDrops.filter((c) => c.wait?.countyMeanMin == null).sort(byDrop);
-  const rankedWait = [...withWait].sort((a, b) => {
-    const gapA = a.wait!.countyMeanMin! - (a.wait!.stateMeanMin ?? a.wait!.countyMeanMin!);
-    const gapB = b.wait!.countyMeanMin! - (b.wait!.stateMeanMin ?? b.wait!.countyMeanMin!);
-    return gapB - gapA || b.wait!.countyMeanMin! - a.wait!.countyMeanMin! || a.ppDelta - b.ppDelta || a.fips.localeCompare(b.fips);
-  });
-  const shown = (withWait.length > 0 ? [...rankedWait, ...withoutWait] : [...shockDrops].sort(byDrop)).slice(0, MAX_ROWS);
-  const sortNote = withWait.length > 0
-    ? 'Sorted by how far each county’s direct survey wait stood above its state average (when 10 or more voters answered).'
+  const shown = [...shockDrops].sort(compareCounties).slice(0, MAX_ROWS);
+  const hasAnyWait = shown.some((c) => c.wait?.countyMeanMin != null);
+  const sortNote = hasAnyWait
+    ? `Counties with ${MIN_WAIT_ANSWERS} or more survey answers appear first, followed by 10 to 29; ` +
+      `gaps above the state average are used for sorting only when the state had at least ${MIN_WAIT_COMPARE_ANSWERS} answers.`
     : 'No counties here had 10 or more direct survey wait answers, so rows are sorted by the largest percentage drop.';
 
   return [{
@@ -258,8 +297,8 @@ export async function pollingShocksPanels(
     text: buildBaselineSentence(comparable, majorDrops, shockDrops),
     table: {
       columns: [
-        'County', `Polling places (${BASELINE_YEAR}–${SHOCK_YEAR})`, 'Weather or disaster',
-        'Sites vs. precincts and mail', `County wait (direct survey, ${SHOCK_YEAR})`, `State wait (direct survey, ${SHOCK_YEAR})`,
+        'County', `Polling places (${BASELINE_YEAR}–${String(SHOCK_YEAR).slice(-2)})`, 'Weather or disaster',
+        'Precincts/site & mail', `County wait (${SHOCK_YEAR})`, `State wait (${SHOCK_YEAR})`,
       ],
       rows: shown.map((c) => [
         { text: c.name, to: countyPath(c.stateAbbr, c.fips) },
@@ -274,7 +313,8 @@ export async function pollingShocksPanels(
       `${sortNote} Wait times are direct weighted averages from MIT’s ${SHOCK_YEAR} voter survey ` +
       '(about 200 voters per state, scoring five time brackets as 0, 5, 20, 45, or 75 minutes) — not modeled estimates, ' +
       'even though the wait-time table keeps “mrp” in its code name for older links. ' +
-      'County averages with fewer than 10 answers are left out, and those with 10 to 29 are marked as small samples. ' +
+      `County averages with fewer than 10 answers are left out, and those with 10 to 29 are marked as small samples. ` +
+      `County pages show a county’s own average only at ${MIN_WAIT_ANSWERS} or more answers. ` +
       'Fewer polling places coincided with weather or longer waits; these records do not show cause. ' +
       `Many counties changed sites after ${BASELINE_YEAR}’s COVID-19 adjustments, expanded mail voting, ` +
       'or consolidated precincts into shared buildings or vote centers. ' +
