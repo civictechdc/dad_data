@@ -103,6 +103,11 @@ test('A state keeps its rate when the list names the offices with wrong numbers'
   assert.ok(unexplainedInState(2024, 'UT').has('ballots'), 'nothing says which offices sent the wrong ballots');
 });
 
+test('A state whose rate rests on several unusual numbers says how many offices filed them', async () => {
+  const sentences = (await getStateDetail('VT', 2024))!.measures.map((m) => m.plainSentence).join(' ');
+  assert.match(sentences, /depends on unusual numbers from \d+ offices: [^.]*Georgia[^.]*\. Without them, /);
+});
+
 test('Explore never shows a held-back count', async () => {
   const rows = (await getExploreData({ level: 'county', state: 'AR', year: 2008, measure: 'purge_rate', pageSize: 1000 })).rows;
   assert.equal(rows.find((r) => r.id === '23013')?.registeredVoters ?? null, null);

@@ -191,7 +191,7 @@ test('static HTML and saved place answers carry the same reviewed figures and ex
   for (const [address, html, field, number, explanation] of [
     ['county/30047', 'mt/30047.html', 'unusual', '46,105', 'The office reported 46,105 notices'],
     ['town/5002321925', 'vt/towns/5002321925.html', 'unusual', '340', 'The town sent 438 notices'],
-    ['state/nc', 'nc/index.html', 'unusualTotal', '649', 'The remaining usable offices reported 649 poll workers'],
+    ['state/nc', 'nc/index.html', 'unusualTotal', '649', 'The counties whose numbers we can use reported 649 poll workers'],
     ['state/mt', 'mt/index.html', 'unusual', '46,105', 'The office reported 46,105 notices'],
   ] as const) {
     const answer = read(file(`/api/places/${address}`)!.file);

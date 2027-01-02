@@ -128,9 +128,12 @@ interface PlaceRule {
   glossary: Array<{ term: string; plain: string; officialCode?: string }>;
 }
 
+/** At least two digits, so that the two numbers of a sentence give the "37 times" of its headline when divided. */
+const perThousand = (v: number): string => (v < 0.995 ? String(Number(v.toPrecision(2))) : v.toFixed(1));
+
 /** The same value as a bare number, where the sentence says its unit once. */
 function bareValue(value: number, key: Metric): string {
-  if (key === 'provisional_rejection_per_1k') return value.toFixed(1);
+  if (key === 'provisional_rejection_per_1k') return perThousand(value);
   return key === 'voters_per_polling_place' ? Math.round(value).toLocaleString('en-US') : bareRate(value);
 }
 
@@ -138,7 +141,7 @@ function bareValue(value: number, key: Metric): string {
 function sayRate(value: number, key: Metric): string {
   switch (key) {
     case 'provisional_rejection_per_1k':
-      return `${value.toFixed(1)} in every 1,000 votes`;
+      return `${perThousand(value)} in every 1,000 votes`;
     case 'voters_per_polling_place':
       return `${Math.round(value).toLocaleString('en-US')} voters for each polling place`;
     default:
@@ -203,8 +206,12 @@ function commonChecks(store: CoreStore, rule: PlaceRule, p: PlaceContext, cleanP
   const stateQ = sameState.length >= 5 ? computeQuantiles(sameState) : null;
 
   const past = ownPast(store, rule.measure, p);
-  const pastMedian = past.typical;
-  const change = pastMedian === null ? null : changeDirection(pastMedian, value, FINDING_RULES.sameAsBefore);
+  const { typical: pastMedian, lowest, highest } = past;
+  const few = past.count < FINDING_RULES.minPastElections;
+  const earlier = `earlier ${past.kind} year`;
+  // Many counties are above their own middle year, so a number stands out only when it is above all of them.
+  const record =
+    few || pastMedian === null || highest === null ? null : value > highest && changeDirection(pastMedian, value, FINDING_RULES.sameAsBefore) === 'rose';
 
   return [
     makeCheck(
@@ -223,13 +230,13 @@ function commonChecks(store: CoreStore, rule: PlaceRule, p: PlaceContext, cleanP
     makeCheck(
       'own-past',
       past.count > 0 ? `This county's own ${past.kind} years, ${past.span}` : "This county's own past",
-      change === null ? null : change === 'rose',
-      pastMedian === null || change === null || past.lowest === null || past.highest === null
-        ? `We have no usable number for an earlier ${past.kind} year, so we cannot compare with the past.`
-        : past.count === 1
-          ? `In ${past.span}, the only earlier ${past.kind} year with a number, it was ${sayRate(pastMedian, rule.measure)}. In ${c.year} it was ${bareValue(value, rule.measure)}.`
-          : `Earlier ${past.kind} years ranged from ${bareValue(past.lowest, rule.measure)} to ${sayRate(past.highest, rule.measure)}, and ${bareValue(pastMedian, rule.measure)} was typical. In ${c.year} it was ${bareValue(value, rule.measure)}.`,
-      `Median of ${countOf(past.count, `earlier ${past.kind} year`)}: ${fmt(pastMedian)}. It agrees if ${c.year} is more than ${Math.round(FINDING_RULES.sameAsBefore * 100)}% above that.`,
+      record,
+      pastMedian === null || lowest === null || highest === null
+        ? `We have no usable number for an ${earlier}, so we cannot compare with the past.`
+        : few
+          ? `In ${past.span}, the only ${earlier} with a number, it was ${sayRate(pastMedian, rule.measure)}. In ${c.year} it was ${bareValue(value, rule.measure)}. One earlier year is too few to say what is usual here.`
+          : `${record ? `Higher than in any of those ${earlier}s. They` : `Not clearly higher than before. ${capitalize(earlier)}s`} ranged from ${bareValue(lowest, rule.measure)} to ${sayRate(highest, rule.measure)}, and ${bareValue(pastMedian, rule.measure)} was typical. In ${c.year} it was ${bareValue(value, rule.measure)}.`,
+      `${countOf(past.count, earlier)}: median ${fmt(pastMedian)}, highest ${fmt(highest)}. It agrees if ${c.year} is above the highest and more than ${Math.round(FINDING_RULES.sameAsBefore * 100)}% above the median of at least ${FINDING_RULES.minPastElections}.`,
     ),
   ];
 }
@@ -249,7 +256,7 @@ function reportingNote(c: CountyYearRecord): ContextNote[] {
 /** A rate per 100 as a bare number, for the second half of a sentence that already said "in every 100". */
 function bareRate(rate: number): string {
   const per100 = rate * 100;
-  if (per100 >= 9.5) return String(Math.round(per100));
+  if (per100 >= 9.95) return String(Math.round(per100));
   return rate > 0 && per100 < 0.05 ? 'fewer than 0.1' : String(Number(per100.toFixed(1)));
 }
 
@@ -347,31 +354,26 @@ function mailRule(store: CoreStore): PlaceRule {
     detail: ({ c }) => topReasonSentence(c),
     extraChecks: (p) => {
       const { c } = p;
-      const before = (store.countyHistoryByFips.get(c.fips) ?? [])
-        .filter((h) => h.year < c.year && isSameKindOfElection(h.year, c.year) && h.mailCureSuccess !== null)
-        .sort((a, b) => b.year - a.year)[0];
-      const peerFix = median(p.peersNow.map((o) => o.mailCureSuccess));
-      const fixBase = before?.mailCureSuccess ?? peerFix;
-      const fixDir =
-        c.mailCureSuccess === null || fixBase === null
-          ? null
-          : changeDirection(fixBase, c.mailCureSuccess, FINDING_RULES.sameAsBefore);
+      const fixed = c.mailCureSuccess;
+      const peerFix = computeQuantiles(p.peersNow.map((o) => o.mailCureSuccess));
+      const fewerFixed = fixed === null || !peerFix || peerFix.count < 5 ? null : fixed < peerFix.p25;
       const slow = c.uspsOnTimePct === null || !postal ? null : c.uspsOnTimePct < postal.p25;
       const adminMatch =
-        c.stateAdminMailRejRate === null || p.cmp.peerMedian === null
+        c.stateAdminMailRejRate === null || p.cmp.peerP75 === null
           ? null
-          : c.stateAdminMailRejRate > p.cmp.peerMedian;
-      const than = before ? `in ${before.year}` : 'in similar counties';
+          : c.stateAdminMailRejRate > p.cmp.peerP75;
 
       return [
         makeCheck(
           'ballots-fixed',
           'Federal election survey, ballot-fixing questions',
-          fixDir === null ? null : fixDir === 'fell',
-          c.mailCureSuccess === null || fixBase === null || fixDir === null
+          fewerFixed,
+          fixed === null
             ? 'The federal survey has no number from the county of voters who fixed a problem with their ballot.'
-            : `${fixDir === 'fell' ? 'Fewer' : fixDir === 'rose' ? 'More' : 'About as many'} voters with a ballot problem got it fixed ${fixDir === 'steady' ? 'as' : 'than'} ${than}: ${perHundredShort(c.mailCureSuccess)}, compared with ${perHundredShort(fixBase)}.`,
-          `eavs_mail_cure_success_rate=${formatMeasureValue(c.mailCureSuccess, 'percent')} vs ${formatMeasureValue(fixBase, 'percent')} (${before ? `same county, ${before.year}` : 'similar-county median'}).`,
+            : !peerFix || fewerFixed === null
+              ? `In the federal survey, ${perHundredShort(fixed)} of voters with a ballot problem got it fixed, but too few similar counties reported that to compare.`
+              : `${fewerFixed ? 'Voters with a ballot problem got it fixed less often than in at least three in four similar counties' : 'The share of voters with a ballot problem who got it fixed was not unusually low'}: ${perHundredShort(fixed)}, compared with ${perHundredShort(peerFix.median)} in the typical one.`,
+          `eavs_mail_cure_success_rate=${formatMeasureValue(fixed, 'percent')} vs similar-county median ${formatMeasureValue(peerFix?.median ?? null, 'percent')}, 25th percentile ${formatMeasureValue(peerFix?.p25 ?? null, 'percent')} (n=${peerFix?.count ?? 0}).`,
         ),
         fromAnotherRecord(makeCheck(
           'postal',
@@ -390,8 +392,8 @@ function mailRule(store: CoreStore): PlaceRule {
           adminMatch,
           c.stateAdminMailRejRate === null || adminMatch === null
             ? `We have no separate state file of mail ballots for this county.`
-            : `${p.stateName}'s own mail ballot file ${adminMatch ? 'also shows a higher rate than similar counties' : 'does not show a higher rate than similar counties'}: ${perHundred(c.stateAdminMailRejRate)}.`,
-          `state_admin_mail_rejection_rate=${formatMeasureValue(c.stateAdminMailRejRate, 'percent')}.`,
+            : `${p.stateName}'s own mail ballot file ${adminMatch ? 'also shows a higher rate than three in four similar counties report' : 'does not show an unusually high rate'}: ${perHundred(c.stateAdminMailRejRate)}.`,
+          `state_admin_mail_rejection_rate=${formatMeasureValue(c.stateAdminMailRejRate, 'percent')}; similar-county 75th percentile ${formatMeasureValue(p.cmp.peerP75, 'percent')}.`,
         )),
       ];
     },
@@ -463,8 +465,8 @@ function removalsRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
     higherThan: 'Voters were taken off the list more often than',
     title: (p) => `${p.c.countyName} took voters off its list ${timesAsOften(p.value, p.cmp.peerMedian)} similar counties`,
     sentence: (p) =>
-      `In the two years before the ${p.c.year} election, ${p.c.countyName} took ${num(p.numerator)} voters off its list, about ${Math.round(p.value * 100)} for every 100 on its ${p.c.year} list.` +
-      (p.cmp.peerMedian !== null ? ` The typical similar county took off about ${Math.round(p.cmp.peerMedian * 100)}.` : ''),
+      `In the two years before the ${p.c.year} election, ${p.c.countyName} took ${num(p.numerator)} voters off its list, about ${bareRate(p.value)} for every 100 on its ${p.c.year} list.` +
+      (p.cmp.peerMedian !== null ? ` The typical similar county took off about ${bareRate(p.cmp.peerMedian)}.` : ''),
     detail: (p) => {
       const notVoting = unusualNonvoting.has(p.c.fips) ? 0 : Math.round((valueOf(p.c, 'nonvoting_removal_rate') ?? 0) * 100);
       const past = ownPast(store, 'purge_rate', p);
@@ -559,8 +561,8 @@ function provisionalRule(store: CoreStore): PlaceRule {
       const decided = getMetricFromCounty(p.c, 'provisional_share_rejected').denominator;
       const state = stateRate(store, p, 'provisional_rejection_per_1k');
       const against = [
-        p.cmp.peerMedian !== null ? `${p.cmp.peerMedian.toFixed(1)} in the typical similar county` : '',
-        state ? `${state.value.toFixed(1)} in ${p.stateName}${state.covers}` : '',
+        p.cmp.peerMedian !== null ? `${perThousand(p.cmp.peerMedian)} in the typical similar county` : '',
+        state ? `${perThousand(state.value)} in ${p.stateName}${state.covers}` : '',
       ].filter(Boolean);
       return (
         `In ${p.c.year}, ${p.c.countyName} rejected ${num(p.numerator)} ${decided ? `of the ${num(decided)} ` : ''}provisional ballots${decided ? ' it decided on' : ''}. ` +
@@ -651,8 +653,23 @@ function electionDayShare(c: CountyYearRecord): string {
   return ` ${capitalize(perHundred(atPolls / c.turnoutTot))} ballots here were cast in person on Election Day. The rest were cast early, by mail or another way.`;
 }
 
+/** A county's own wait time, as background: the county's page calls so few answers too few to compare. */
+function waitNote(store: CoreStore, c: CountyYearRecord): ContextNote[] {
+  const wait = c.year === store.waitYear ? store.waitsByFips.get(c.fips) : null;
+  const typical = getTypicalWait(store);
+  // The state's average says nothing about this county.
+  if (wait?.of !== 'county' || typical === null) return [];
+  return [
+    {
+      id: 'waits',
+      source: 'National voter survey, wait times',
+      plainSummary: `${wait.answers} voters who answered here said they waited about ${Math.round(wait.minutes)} minutes on average. In the typical state: ${Math.round(typical)}. An average of so few can be off by several minutes.`,
+      technicalDetail: `SPAE county mean ${wait.minutes.toFixed(1)} min (n=${wait.answers}); median of state means ${typical.toFixed(1)} min.`,
+    },
+  ];
+}
+
 function pollingRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
-  const typicalWait = getTypicalWait(store);
   const unusualWorkers = countiesWithUnusual(store, unusual, 'voters_per_pollworker', store.latestYear);
   const unusualTurnout = countiesWithUnusualCount(store, unusual, store.latestYear, (count) => count === 'ballots' || count === 'electionDay');
   return {
@@ -677,10 +694,6 @@ function pollingRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
       const workers = compareWithSimilar(store, c, 'voters_per_pollworker', unusualWorkers);
       const workersUnusual = unusualWorkers.has(c.fips);
       const stretched = workersUnusual || workers.value === null || workers.peerMedian === null ? null : workers.status === 'higher';
-      // The state's average says nothing about this county, so only a county's own answers count.
-      const found = c.year === store.waitYear ? store.waitsByFips.get(c.fips) : null;
-      const wait = found?.of === 'county' ? found : null;
-      const slow = wait === null || typicalWait === null ? null : wait.minutes > typicalWait;
       return [
         makeCheck(
           'poll-workers',
@@ -693,15 +706,6 @@ function pollingRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
               : `${stretched ? 'There were fewer poll workers for the voters too' : 'The number of poll workers was not unusual'}: one for every ${Math.round(workers.value)} voters, compared with ${Math.round(workers.peerMedian)} in the typical similar county.`,
           `eavs_voters_per_pollworker=${workers.value?.toFixed(1) ?? 'n/a'}; similar-county median ${workers.peerMedian?.toFixed(1) ?? 'n/a'}, n=${workers.peerCount}, z=${workers.zScore?.toFixed(2) ?? 'n/a'}${workersUnusual ? `; ${UNUSUAL.toLowerCase()}` : ''}.`,
         ),
-        fromAnotherRecord(makeCheck(
-          'waits',
-          'National voter survey, wait times',
-          slow,
-          wait === null || typicalWait === null
-            ? 'Too few voters here answered the national survey to say how long they waited.'
-            : `The ${wait.answers} voters who answered here said they waited about ${Math.round(wait.minutes)} minutes on average. In the typical state: ${Math.round(typicalWait)}.`,
-          `SPAE county mean ${wait?.minutes.toFixed(1) ?? 'n/a'} min (n=${wait?.answers ?? 'n/a'}); median of state means ${typicalWait?.toFixed(1) ?? 'n/a'} min.`,
-        )),
       ];
     },
     parts: ({ c }) => {
@@ -720,6 +724,7 @@ function pollingRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
       ];
     },
     context: ({ c }) => [
+      ...waitNote(store, c),
       ...(c.voteCenters
         ? [
             {
