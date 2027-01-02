@@ -2067,6 +2067,10 @@
           "county_fips_2020"
         ]
       },
+      "adult_disability_est": "number",
+      "adult_disability_moe": "number",
+      "adult_pop_est": "number",
+      "adult_pop_moe": "number",
       "adult_disability_rate": "number",
       "senior_65plus_disability_rate": "number"
     }
@@ -2089,7 +2093,15 @@
       "county_fips_2022": "county",
       "mobility_rate_1yr": "number",
       "broadband_any_share": "number",
+      "households": "number",
+      "households_moe": "number",
+      "hh_no_internet": "number",
+      "hh_no_internet_moe": "number",
       "no_internet_share": "number",
+      "adult_18plus_lang_pop": "number",
+      "adult_18plus_lang_pop_moe": "number",
+      "adult_18plus_lep_pop": "number",
+      "adult_18plus_lep_pop_moe": "number",
       "adult_18plus_lep_share": "number"
     }
   },
