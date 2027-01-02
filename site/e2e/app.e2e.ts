@@ -307,7 +307,7 @@ test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to
     await page.goto(`${BASE_URL}/wait-times`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1', { timeout: 15_000 });
     // Only counties with enough answers of their own are compared, so most of the 3,144 are not among them.
-    const compared = (await page.locator('body').innerText()).match(/longest averages among the ([\d,]+) where at least 30 voters answered/);
+    const compared = (await page.locator('body').innerText()).match(/longest averages among the ([\d,]+) where at least 30 in-person voters answered/);
     assert.ok(compared, 'Wait times page must say how many counties it compares');
     const comparedCounties = Number(compared[1]!.replace(',', ''));
     assert.ok(comparedCounties > 0 && comparedCounties < 1000, `Only some counties have 30 answers, got ${compared[1]}`);
