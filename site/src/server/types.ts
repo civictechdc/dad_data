@@ -505,7 +505,8 @@ export interface QuestionDetailResponse {
       isJudicialOverride: boolean;
       /** When and how the rule stopped, or empty while it is in force. */
       ended: string;
-      citation: string;
+      /** The law, court order or other record behind the change. */
+      source: { name: string; url: string };
       notes: string;
     }>;
     courtCases: Array<{
@@ -861,6 +862,8 @@ export interface StateDetailResponse {
     byCourt?: boolean;
     /** When and how the rule stopped. Missing while it is in force. */
     ended?: string;
+    /** The law, court order or other record behind a rule. */
+    source?: { name: string; url: string };
   }>;
   /** Court cases on record. The change list has only the newest. */
   courtCaseTotal: number;
@@ -955,6 +958,8 @@ export interface CountyDetailResponse extends RegistryMetrics {
     byCourt?: boolean;
     /** When and how the rule stopped. Missing while it is in force. */
     ended?: string;
+    /** The law, court order or other record behind a rule. */
+    source?: { name: string; url: string };
   }>;
   /** Court cases on record. The change list has only the newest. */
   courtCaseTotal: number;

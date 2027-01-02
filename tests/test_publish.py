@@ -99,9 +99,10 @@ def test_a_table_made_elsewhere_can_be_corrected_with_one_file(tmp_path):
         publish.replace_carried(descriptor, [tmp_path / "dim_state.parquet"])
 
 
-def test_a_survey_table_is_described_by_its_own_contract(tmp_path):
-    file = tmp_path / "timeseries.parquet"
-    file.write_bytes(survey_bytes())
+@pytest.mark.parametrize("name", ["timeseries", "law_in_force_events"])
+def test_a_rebuilt_table_is_described_by_its_own_contract(tmp_path, name):
+    file = tmp_path / f"{name}.parquet"
+    pq.write_table(pa.table({"rows": range(5)}), file)
     old = {"id": "urn:old", "version": "3", "tags": ["survey"]}
     table = {"contract_object": file.stem, "contract": old, "members": [{"sha256": "old"}]}
     publish.replace_carried({"tables": [table]}, [file])
@@ -743,15 +744,27 @@ def test_the_checks_must_read_the_file_that_is_released():
     ]
 
 
-def test_the_survey_tables_go_with_the_answers_made_from_them(tmp_path):
-    made = [tmp_path / f"{name}.parquet" for name in publish.SURVEY_TABLES]
+def test_the_rebuilt_tables_go_with_the_answers_made_from_them(tmp_path):
+    made = [tmp_path / f"{name}.parquet" for name in publish.REBUILT]
     given = Path("elsewhere/policy_survey.parquet")
-    assert publish.with_survey_tables([given], tmp_path) == [given]
+    assert publish.with_rebuilt_tables([given], tmp_path) == [given]
     for file in made:
         file.touch()
-    assert set(publish.with_survey_tables([given], tmp_path)) == {*made, given}
+    assert set(publish.with_rebuilt_tables([given], tmp_path)) == {*made, given}
     own = Path("elsewhere/timeseries.parquet")
-    assert set(publish.with_survey_tables([own], tmp_path)) == {own, *made[1:]}
+    assert set(publish.with_rebuilt_tables([own], tmp_path)) == {own, *made[1:]}
+
+
+def test_every_source_that_is_published_too_goes_out_or_says_why_not():
+    """Otherwise the answers are made from a new copy, and the old file stays online unnoticed."""
+    records = json.loads((publish.ROOT / "eavs-clc.discovery.json").read_text())["records"]
+    offered = {record["target"]["definition"]["object"] for record in records}
+    offered |= publish.SETTINGS["added"].keys()
+    built = {path.stem for path in (publish.ROOT / "sources").glob("*.json")}
+    carried = publish.SETTINGS["carried"]
+    assert set(publish.REBUILT).isdisjoint(carried)
+    assert (offered & built) - publish.CONTRACTS.keys() == {*publish.REBUILT, *carried}
+    assert all(reason.endswith(".") for reason in carried.values())
 
 
 def test_a_table_built_here_can_start_from_the_copy_that_it_replaces():

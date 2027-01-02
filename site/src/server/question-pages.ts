@@ -630,7 +630,7 @@ export function buildPage(
         effectiveDate: str(e.effective_date),
         isJudicialOverride: Boolean(e.is_judicial_override),
         ended: store.endedRules.get(str(e.event_id)) ?? '',
-        citation: str(e.citation_normalized) || str(e.citation_raw),
+        source: { name: str(e.source_name), url: str(e.source_url) },
         notes: str(e.notes),
       };
     });

@@ -22,6 +22,7 @@ import {
   ErrorState,
   FindingCard,
   LoadingState,
+  NewTabLink,
   QuestionCard,
   ShowNumbersToggle,
   UnknownsBox,
@@ -85,7 +86,7 @@ export function TopicPage({
     if (lawFilter === 'purcell' || lawFilter === 'emergency') return false;
     if (
       lawQ &&
-      !`${ev.stateName} ${ev.stateAbbr} ${ev.policy} ${ev.value} ${ev.citation} ${ev.notes} ${ev.ended}`
+      !`${ev.stateName} ${ev.stateAbbr} ${ev.policy} ${ev.value} ${ev.source.name} ${ev.notes} ${ev.ended}`
         .toLowerCase()
         .includes(lawQ)
     ) {
@@ -594,7 +595,7 @@ export function TopicPage({
                       { label: 'State', value: (ev) => ev.stateName },
                       { label: 'Rule', value: (ev) => ev.policy },
                       { label: 'Change', value: (ev) => ev.value || null },
-                      { label: 'Source or note', value: (ev) => ev.citation || ev.notes || null },
+                      { label: 'Source', value: (ev) => ev.source.name },
                     ]}
                     rows={shownLawEvents}
                     initialSort={{ key: 'When', dir: 'desc' }}
@@ -622,8 +623,11 @@ export function TopicPage({
                             <div className="font-sans font-medium text-[var(--orange-deep)] mt-1">{ev.ended}.</div>
                           )}
                         </td>
-                        <td className="text-[13px] text-[var(--ink-soft)] max-w-[34ch]">
-                          {ev.citation || ev.notes || '—'}
+                        <td className="text-[13px] text-[var(--ink-soft)] min-w-[26ch] max-w-[34ch]">
+                          <NewTabLink href={ev.source.url} className="text-[var(--blue)] underline underline-offset-2 break-words">
+                            {ev.source.name}
+                          </NewTabLink>
+                          {ev.notes && <div className="mt-1">{ev.notes}</div>}
                         </td>
                       </tr>
                     )}
