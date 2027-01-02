@@ -50,6 +50,7 @@ import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TO
 import { darkGoldLawsPanels } from './bench-context.js';
 import { moneyOutliersPanels } from './panels/money-outliers-panel.js';
 import { ruleChangesPanel, rulesChangedBetween, rulesElection } from './rule-changes.js';
+import { auditabilityPanels } from './panels/auditability-panel.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
@@ -777,8 +778,13 @@ async function panelsFor(
       ];
     }
 
-    case 'machines':
-      return darkGoldDreOfficePanel(store);
+    case 'machines': {
+      const [officePanels, auditPanels] = await Promise.all([
+        darkGoldDreOfficePanel(store),
+        auditabilityPanels(store),
+      ]);
+      return [...officePanels, ...auditPanels];
+    }
 
     case 'records': {
       const [equipmentPanels, recPanels] = await Promise.all([
