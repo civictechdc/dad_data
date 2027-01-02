@@ -4,11 +4,13 @@
 
 import { str } from './core-store.js';
 import { covers } from './errata-match.js';
+import { officeCode } from './held-back.js';
 
 type Row = Readonly<Record<string, unknown>>;
 
 /** An office of one year. Some have no code, and some codes have two offices, so it takes the name too. */
-const officeKey = (r: Row) => [r.Year, r.State_Abbr, r.FIPSCode, r.Jurisdiction_Name].map((part) => str(part).toUpperCase()).join('|');
+const officeKey = (r: Row) =>
+  [r.Year, r.State_Abbr, officeCode(r.FIPSCode, ''), r.Jurisdiction_Name].map((part) => str(part).toUpperCase()).join('|');
 
 /** The columns, of those asked for, that the list leaves out: on an office's row, in a county's total or in a state's. */
 export function blankedNumbers<Column extends string>(corrections: readonly Row[], columns: readonly Column[]) {
