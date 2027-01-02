@@ -499,7 +499,7 @@ test('Mail cohort panels enforce k>=11 suppression, ISO snapshot ordering, gener
         ? [funnelRow('ME', '23005', 990, 10), funnelRow('ME', '23001', 1000, 0), funnelRow('NV', '32031', 995, unknown)]
         : [],
     );
-    assert.match(funnelPanel!.text, /tracked for 1 state and Washoe County, Nevada,/);
+    assert.match(funnelPanel!.text, /from the files of 1 state and Washoe County, Nevada,/);
     assert.deepEqual(
       funnelPanel!.table!.rows.map((r) => [r[0]!.text, r[0]!.to, r[2]!.text, r[3]!.text, r[4]!.text]),
       [
@@ -513,7 +513,7 @@ test('Mail cohort panels enforce k>=11 suppression, ISO snapshot ordering, gener
   const [suppressedOnlyPanel] = await darkGoldMailPanels(store, async (alias) =>
     alias === 'mail-lifecycle-funnel-7state' ? [funnelRow('NV', '32031', 1000, null)] : [],
   );
-  assert.match(suppressedOnlyPanel!.text, /tracked for Washoe County, Nevada,/);
+  assert.match(suppressedOnlyPanel!.text, /from the files of Washoe County, Nevada,/);
   assert.doesNotMatch(suppressedOnlyPanel!.text, /0 states/);
   assert.deepEqual(
     suppressedOnlyPanel!.table!.rows.map((r) => [r[0]!.text, r[3]!.text, r[4]!.text]),

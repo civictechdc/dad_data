@@ -110,12 +110,13 @@ test('one tracker’s side labels are removed and the grammar still works', () =
   assert.equal(withoutSideLabels('A pro-voting rights group sued.'), 'A voting rights group sued.');
 });
 
-test('no topic page repeats those labels, and every summary says who wrote it', async () => {
+test('no topic page repeats those labels, every summary says who wrote it, and every panel answers a question', async () => {
   for (const { slug } of TOPICS) {
     const topic = await getTopicDetail(slug);
     if (!topic) continue;
     assert.doesNotMatch(JSON.stringify(topic), /\b(pro|anti)-vot/i, slug);
     for (const c of topic.lawsAndCourts.courtCases) assert.equal(Boolean(c.summary), Boolean(c.summaryBy), c.caseName);
+    for (const panel of topic.panels) assert.match(panel.heading, /\?$/, `${slug}: ${panel.id}`);
   }
 });
 
@@ -402,7 +403,7 @@ test('a number from a survey of few people says so, and no state is ranked on ro
   );
   assert.doesNotMatch(access!.plainIntro, /states we can compare/);
   const gapPanel = access!.panels.find((p) => p.id === 'disability-gap')!;
-  assert.equal(gapPanel.heading, 'Turnout by disability, state by state');
+  assert.equal(gapPanel.heading, 'How large is the turnout gap for people with disabilities in each state?');
   assert.ok(gapPanel.table!.rows.length >= 45, 'lists all states alphabetically rather than a top-10 leaderboard');
   assert.equal(gapPanel.table!.rows[0]![0]!.text, 'Alabama');
   assert.ok(gapPanel.table!.columns.includes('2020 gap'));
@@ -425,7 +426,7 @@ test('a number from a survey of few people says so, and no state is ranked on ro
   } else {
     assert.match(
       gapPanel.note!,
-      /“Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number\. In 25 of the 50 states, counting D\.C\., the margin is as large as the gap or larger, so there may be no gap\. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider\. Alaska isn't listed, because it reports as one office for the whole state\./,
+      /“Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number\. In 25 of the 50 states, counting D\.C\., the margin is as large as the gap or larger, so there may be no gap\. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider\. Alaska isn't listed\. The survey covers it, but our table goes by county, and elections there aren't run by county\./,
     );
   }
 
