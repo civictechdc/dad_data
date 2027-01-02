@@ -6,6 +6,14 @@ export { lawEventSource } from '../safe-url.js';
 
 export type LawEvent = Record<string, unknown>;
 
+/**
+ * The law table opens with the rules each state already had in 2016. Those rows are a starting
+ * point, not changes, so counting them would nearly double the number of rule changes.
+ */
+export function isRuleChange(e: Record<string, unknown>): boolean {
+  return !str(e.event_id).includes('-baseline') && str(e.effective_precision) !== 'on_or_before';
+}
+
 const HOW_IT_ENDED: Record<string, string> = {
   stayed: 'Put on hold by a court',
   enjoined: 'Blocked by a court',

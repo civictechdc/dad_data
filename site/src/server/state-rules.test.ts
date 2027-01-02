@@ -122,24 +122,76 @@ test('0-day Election Day cure deadlines format explicitly and are not dropped as
 });
 
 test('a state\'s own last day to fix a ballot stands next to the law, and overrules a deadline of zero days', () => {
-  const answer = (State_Abbr: string, Year: number, cure_deadline: string | null, cure_use = 1) => ({ State_Abbr, Year, cure_use, cure_deadline });
+  const answer = (State_Abbr: string | null, Year: number | null, cure_deadline: string | null, cure_use = 1) => ({ State_Abbr, Year, cure_use, cure_deadline });
   const lastDaysToFix = readLastDaysToFix([
     answer('NH', 2022, '11/16/2022'), answer('NH', 2024, '11/10/2024'), answer('VT', 2024, '11/05/2024'),
     answer('ME', 2024, null, 2), answer('OH', 2024, '11/09/2024', 2), answer('PA', 2024, '13/40/2024'),
+    answer(' az ', 2024, '11/10/2024'), answer('', 2024, '11/10/2024'), answer('CA', null, '11/10/2024'),
   ]);
-  assert.deepEqual([...lastDaysToFix], [['2022:NH', '2022-11-16'], ['2024:NH', '2024-11-10'], ['2024:VT', '2024-11-05']]);
+  assert.deepEqual([...lastDaysToFix], [
+    ['2022:NH', '2022-11-16'],
+    ['2024:NH', '2024-11-10'],
+    ['2024:VT', '2024-11-05'],
+    ['2024:AZ', '2024-11-10'],
+  ]);
 
   const zero = { ...law, tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 0 };
-  const lawPanelByStateYear = new Map(['NH', 'VT', 'ME'].flatMap((abbr) => [2020, 2024, 2026].map((year) => [`${year}:${abbr}`, zero] as const)));
+  const lawPanelByStateYear = new Map(['NH', 'VT', 'ME', 'AZ'].flatMap((abbr) => [2020, 2024, 2026].map((year) => [`${year}:${abbr}`, zero] as const)));
   const fix = (abbr: string, year: number) =>
     rulesOfState(history({ lawPanelByStateYear, lastDaysToFix }), abbr, year, '2026-12-29').filter((r) => /fix/i.test(r.label)).map((r) => r.value);
   // Arizona's case: a signature that doesn't match can be fixed for days after the election, a missing one can't.
   assert.deepEqual(fix('NH', 2024), ['Voters are told and can fix it', 'The state says November 10, 2024']);
-  // The Commission hasn't asked about these years, so the nearest answer decides, and no day is shown.
+  // The Commission hasn't asked about these years, so the nearest answer with a 0-day law decides, and no day is shown.
   assert.deepEqual(fix('NH', 2020), ['Voters are told and can fix it']);
   assert.deepEqual(fix('NH', 2026), ['Voters are told and can fix it']);
   assert.deepEqual(fix('VT', 2024), ['Voters are told and can fix it, by Election Day', 'The state says November 5, 2024']);
   assert.deepEqual(fix('ME', 2024), ['Voters are told and can fix it, by Election Day']);
+  // Lowercase state abbreviation resolves both the law row and the survey last-day row with Title Case source label.
+  const azLower = rulesOfState(history({ lawPanelByStateYear, lastDaysToFix }), 'az', 2024, '2026-12-29');
+  assert.deepEqual(azLower.find((r) => r.label === 'Last day to fix a mail ballot'), {
+    label: 'Last day to fix a mail ballot',
+    value: 'The state says November 10, 2024',
+    source: 'State answers to the Election Assistance Commission',
+  });
+  assert.equal(azLower.find((r) => r.label === 'Fixing a mail ballot problem')?.value, 'Voters are told and can fix it');
+});
+
+test('0-day cure deadlines only drop "by Election Day" when the survey year also had 0 days in the law table', () => {
+  const cure = (days: number) => ({ ...law, tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: days });
+  const lastDaysToFix = readLastDaysToFix([
+    { State_Abbr: 'FL', Year: 2022, cure_use: 1, cure_deadline: '11/10/2022' },
+    { State_Abbr: 'GA', Year: 2024, cure_use: 1, cure_deadline: '11/08/2024' },
+    { State_Abbr: 'AZ', Year: 2024, cure_use: 1, cure_deadline: '11/10/2024' },
+    { State_Abbr: 'TX', Year: 2026, cure_use: 1, cure_deadline: '11/09/2026' },
+  ]);
+  const lawPanelByStateYear = new Map([
+    // Historical statutory expansion (FL/GA shape): 2018 was 0 days, 2022 expanded to 2 days.
+    ['2018:FL', cure(0)],
+    ['2022:FL', cure(2)],
+    // Forward tightening: 2024 had 3 days + post-Election-Day survey answer, 2026 tightened to 0 days.
+    ['2024:GA', cure(3)],
+    ['2026:GA', cure(0)],
+    // True split-deadline 0 (AZ shape): 2024 had 0 days + post-Election-Day survey answer, carried into 2026.
+    ['2024:AZ', cure(0)],
+    ['2026:AZ', cure(0)],
+    // Future transition into a split-deadline 0 (daysChangedSince consistency).
+    ['2024:TX', cure(5)],
+    ['2026:TX', cure(0)],
+  ]);
+  const lawEvents = [
+    event('ga-tight', 'notice_and_cure', '2025-07-01', 'mail_cure', 'GA'),
+    event('tx-split', 'notice_and_cure', '2025-09-01', 'mail_cure', 'TX'),
+  ];
+  const h = history({ lawPanelByStateYear, lawEvents, lastDaysToFix });
+  const cureRule = (abbr: string, year: number) =>
+    rulesOfState(h, abbr, year, '2026-12-29').find((r) => r.label === 'Fixing a mail ballot problem')!;
+
+  assert.equal(cureRule('FL', 2018).value, 'Voters are told and can fix it, by Election Day');
+  assert.equal(cureRule('GA', 2026).value, 'Voters are told and can fix it, by Election Day');
+  assert.equal(cureRule('GA', 2024).since, 'Changed by the 2026 election: Voters are told and can fix it, by Election Day');
+  assert.equal(cureRule('AZ', 2026).value, 'Voters are told and can fix it');
+  assert.equal(cureRule('TX', 2026).value, 'Voters are told and can fix it');
+  assert.equal(cureRule('TX', 2024).since, 'Changed by the 2026 election: Voters are told and can fix it');
 });
 
 test('a presidential year is only ever compared with presidential years', () => {
