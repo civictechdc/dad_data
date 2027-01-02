@@ -1,15 +1,19 @@
 """Status classification, suppression, source precedence and public mail totals."""
 
+import json
 from pathlib import Path
 import shutil
+import subprocess
 
 from ddk.contract_run import plan_tables, write_job
 from ddk.core import load_project
 import duckdb
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from test_answer_guards import _run_docspec
 from test_answer_tables import _duck_answer_sql, add_functions, answer_sql
+from test_survey_oom_parity import _find_docspec
 from test_tick11_sql_and_links import _sql_rule
 
 import answers
@@ -716,7 +720,8 @@ def test_mail_ballot_tracking_ends_with_general_rejects_wildcard_char() -> None:
 
 def test_mail_ballot_tracking_ends_with_general_docspec_parity(tmp_path: Path) -> None:
     """DocSpec DataFusion matches DuckDB on `mail_ballot_tracking.sql`, rejecting `2024Xgeneral`."""
-    if shutil.which(answers.DOCSPEC) is None:
+    docspec = _find_docspec()
+    if docspec is None:
         pytest.skip("docspec binary not available")
     fixture = _mail_ballot_tracking_fixture()
     cols = [
@@ -726,18 +731,65 @@ def test_mail_ballot_tracking_ends_with_general_docspec_parity(tmp_path: Path) -
         "mail_funnel_unreturned_rate",
         "mail_funnel_late_rejection_rate",
     ]
-    df_rows = _run_docspec(
-        tmp_path,
-        {"mail_lifecycle_funnel_7state": fixture},
-        [
+    in_path = tmp_path / "mail_lifecycle_funnel_7state.parquet"
+    out_path = tmp_path / "out_mail_ballot_tracking.parquet"
+    pq.write_table(fixture, in_path)
+    spec_path = tmp_path / "job.json"
+    spec_path.write_text(
+        json.dumps(
             {
-                "name": "mail_ballot_tracking",
-                "sql": answer_sql("mail_ballot_tracking"),
-                "materialize": True,
+                "id": "mail_ballot_tracking_parity",
+                "scratch": str(tmp_path.resolve()),
+                "functions": [{"path": str(answers.ROOT / "functions")}],
+                "inputs": [
+                    {
+                        "kind": "parquet",
+                        "name": "mail_lifecycle_funnel_7state",
+                        "path": str(in_path.resolve()),
+                    }
+                ],
+                "steps": [
+                    {
+                        "name": "mail_ballot_tracking",
+                        "sql": answer_sql("mail_ballot_tracking"),
+                        "materialize": True,
+                    }
+                ],
+                "outputs": [
+                    {
+                        "name": "mail_ballot_tracking",
+                        "path": str(out_path.resolve()),
+                        "sql": (
+                            f"SELECT {', '.join(f'{c!r}'.replace(chr(39), chr(34)) for c in cols)}, "
+                            '"Year" AS sort_0, "county_fips_2022" AS sort_1 '
+                            "FROM mail_ballot_tracking"
+                        ),
+                        "settings": {
+                            "profile": "whole",
+                            "row_group_rows": 65536,
+                            "order_by": ["sort_0", "sort_1"],
+                            "columns": cols,
+                            "dictionary_columns": [],
+                            "delta_columns": [],
+                            "key_column": None,
+                            "created_by": "dad_data",
+                            "footer_limit": 1 << 20,
+                        },
+                    }
+                ],
             }
-        ],
-        [("mail_ballot_tracking", cols, ["Year", "county_fips_2022"])],
-    )["mail_ballot_tracking"]
+        ),
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        [docspec, "--limits", str(answers.HERE / "limits.json"), "job", "--spec", str(spec_path)],
+        check=False,
+        cwd=answers.ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr + done.stdout
+    df_rows = pq.read_table(out_path).to_pylist()
 
     con = duckdb.connect()
     add_functions(con, "code", "unless", "share")

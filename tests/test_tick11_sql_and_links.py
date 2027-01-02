@@ -15,11 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _duck_sql(name: str) -> str:
-    return (
-        answer_sql(name)
-        .replace("'$3-$1-$2'", r"'\3-\1-\2'")
-        .replace("LIKE '%\\_general'", "LIKE '%\\_general' ESCAPE '\\'")
-    )
+    return answer_sql(name).replace("'$3-$1-$2'", r"'\3-\1-\2'")
 
 
 def _contract(name: str) -> dict:
