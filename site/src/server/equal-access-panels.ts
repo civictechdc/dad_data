@@ -183,7 +183,7 @@ export function equalAccessPanels(
   const languageNote =
     restNamed.length > 0 || hasGroupedOther
       ? [
-          `${n(namedShown)} of the ${n(namedTotal)} named languages appear below${hasGroupedOther ? ', along with a grouped entry for other American Indian tribes' : ''}.`,
+          `${n(namedShown)} of the ${n(namedTotal)} named languages appear above${hasGroupedOther ? ', along with one entry for all other American Indian languages' : ''}.`,
           restNamed[0]
             ? `The other ${n(restNamed.length)} named ${restNamed.length === 1 ? 'language is' : 'languages are'} on the list for ${countOf(restNamed[0].sum, 'place')} or fewer.`
             : '',

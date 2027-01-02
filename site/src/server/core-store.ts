@@ -42,6 +42,8 @@ export interface MeasureSpec {
   nounPlural: string;
   /** For a share: what happened to them, after nounPlural. */
   said?: string;
+  /** For a rate: the sentence for a count of zero, which "0.0 for every 1,000 votes" hides. */
+  none?: string;
   levelSupport: 'both' | 'state';
   /** For a count per something, what it is counted per, e.g. "poll worker". */
   per?: string;
@@ -115,6 +117,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     eavsItems: 'E1a, E1d, F1a',
     source: 'Federal election survey (EAVS)',
     nounPlural: 'votes cast',
+    none: 'no provisional ballots were rejected',
     levelSupport: 'both',
   },
   uocava_rejection_rate: {
@@ -208,6 +211,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     eavsItems: 'C3a, C5a, A1b',
     source: 'Federal election survey (EAVS)',
     nounPlural: 'registered voters',
+    none: 'no drop boxes were open before Election Day',
     levelSupport: 'both',
   },
   spending_per_voter: {

@@ -2,6 +2,7 @@ import { withArticle } from '../../place-name';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { JUDGMENT_NOTE } from '../../inconsistent';
+import { joinWords } from '../../server/narrative';
 import { TOPICS } from '../../server/topics';
 import type { MeasureOption, StateDetailResponse, StateMeasureCompare } from '../../server/types';
 import { formatCounts, formatWilsonCI, RANGE_NOTE } from '../../server/analytics';
@@ -64,7 +65,7 @@ export function YearNotice({
   return (
     <div className="mb-4 bg-[var(--paper-sunk)] border border-[var(--line-strong)] rounded-[6px] p-3.5 flex flex-wrap items-center justify-between gap-3 text-[14px] text-[var(--ink-soft)]">
       <span>
-        We don't have “{option.label}” for {year}. We have it for {years.join(', ')}.
+        We don't have “{option.label}” for {year}. We have it for {joinWords(years.map(String))}.
       </span>
       <button type="button" onClick={() => onSwitch(nearest)} className="dd-btn dd-btn-secondary !py-1.5">
         Switch to {nearest}
@@ -76,7 +77,8 @@ export function YearNotice({
 /** Unit-aware denominator label when an office reports active registered voters only (M6). */
 function activeDenominatorLabel(unit: StateMeasureCompare['unit']): string {
   if (unit === 'dollars') return 'per active registered voter';
-  if (unit === 'per100k') return 'per 100,000 active voters';
+  // The number itself ends in "per 100,000".
+  if (unit === 'per100k') return 'active voters';
   return 'of active registered voters';
 }
 
