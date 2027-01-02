@@ -918,11 +918,12 @@ export function expandSearchQuery(rawQuery: string): {
   jargon: JargonMatch | null;
 } {
   const cleaned = rawQuery.trim().toLowerCase();
+  const normalized = cleaned.replace(/_+/g, ' ');
   const tokens = cleaned
     .split(/[^a-z0-9]+/)
     .filter((t) => t.length >= 2);
   for (const entry of JARGON_MAP) {
-    if (entry.pattern.test(cleaned)) {
+    if (entry.pattern.test(normalized)) {
       return {
         tokens: Array.from(new Set([...tokens, ...entry.match.expandedTerms])),
         jargon: entry.match,
