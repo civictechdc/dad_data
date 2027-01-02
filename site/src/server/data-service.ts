@@ -107,6 +107,7 @@ import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState,
 import { buildZipArea } from './zip-codes.js';
 import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, reportingBars } from './topic-pages.js';
+import { RULE_COLUMNS } from './rule-changes.js';
 import { countyLanguageHelp, formatTribalLandValue, LANGUAGE_HELP_COLUMNS, languageTowns } from './equal-access-panels.js';
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
@@ -392,21 +393,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'notes',
     'source_name',
   ],
-  'law-in-force-master-panel': [
-    'State_Abbr',
-    'Year',
-    'tpm_mail_eligibility', 'tpm_mail_automatic', 'covi_no_all_mail_voting',
-    'tpm_mail_cure',
-    'tpm_mail_cure_days',
-    'tpm_voter_identification',
-    'tpm_early_voting',
-    'tpm_same_day_registration',
-    'tpm_automatic_registration',
-    'tpm_drop_boxes',
-    'tpm_ctx_eric_member',
-    'vv_audit_statute_required_flag',
-    'vv_rla_authorized_or_required_flag',
-  ],
+  'law-in-force-master-panel': [...RULE_COLUMNS, 'covi_no_all_mail_voting', 'tpm_ctx_eric_member'],
   'purcell-litigation-cases': [
     'case_uid',
     'source_feed',

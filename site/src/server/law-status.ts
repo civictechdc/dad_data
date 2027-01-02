@@ -16,6 +16,13 @@ const HOW_IT_ENDED: Record<string, string> = {
   expired: 'Its time limit passed',
 };
 
+/** Strict YYYY-MM-DD calendar date check so partial or malformed strings never pass string bounds. */
+export function isIsoDay(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
 /** "April 28, 2023" from "2023-04-28". */
 export function formatDay(iso: string): string {
   const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);

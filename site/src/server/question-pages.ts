@@ -491,13 +491,13 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'States that require an audit',
         value: withRule((r) => Boolean(r.vv_audit_statute_required_flag)),
-        detail: 'A law requires checking results after the election',
+        detail: `A law required checking results after the ${t.yr} election`,
         technical: 'vv_audit_statute_required_flag = true',
       },
       {
         label: 'States that allow or require the strongest audits',
         value: withRule((r) => Boolean(r.vv_rla_authorized_or_required_flag)),
-        detail: 'Officials call these “risk-limiting audits”',
+        detail: `In ${t.yr}. Officials call these “risk-limiting audits”`,
         technical: 'vv_rla_authorized_or_required_flag = true',
       },
       {
