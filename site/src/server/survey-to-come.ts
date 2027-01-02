@@ -1,5 +1,11 @@
 import { electionDayOf, formatDay } from './law-status.js';
-import type { SurveyToCome } from './types.js';
+
+/** A federal election that has been held, whose numbers aren't out yet. */
+export interface SurveyToCome {
+  year: number;
+  text: string;
+  sources: Array<{ label: string; href: string }>;
+}
 
 /** Its paragraph (a)(3) sets the date: June 30 of each odd-numbered year, for the two years before. */
 const LAW = { label: 'The law that sets the date', href: 'https://www.govinfo.gov/link/uscode/52/20508' };
@@ -11,6 +17,7 @@ const SCHEDULES: Record<number, string> = { 2026: 'https://www.eac.gov/sites/def
  * Null once its numbers are here, and until the next election.
  */
 export function surveyToCome(latestYear: number, today = new Date().toISOString().slice(0, 10)): SurveyToCome | null {
+  if (!Number.isInteger(latestYear)) return null;
   const year = latestYear + 2;
   if (today <= electionDayOf(year)) return null;
   const due = `${year + 1}-06-30`;
@@ -24,4 +31,4 @@ export function surveyToCome(latestYear: number, today = new Date().toISOString(
 }
 
 /** The same election, for a list of years to choose from. */
-export const yearToCome = (latestYear: number): number | null => surveyToCome(latestYear)?.year ?? null;
+export const yearToCome = (latestYear: number, today?: string): number | null => surveyToCome(latestYear, today)?.year ?? null;

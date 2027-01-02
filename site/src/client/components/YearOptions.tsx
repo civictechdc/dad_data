@@ -4,7 +4,7 @@ import React from 'react';
 export function YearOptions({ years, toCome = null, bare = false }: { years: readonly number[]; toCome?: number | null; bare?: boolean }) {
   return (
     <>
-      {toCome !== null && <option disabled>{toCome}: not out yet</option>}
+      {Number.isInteger(toCome) && <option disabled>{toCome}: not out yet</option>}
       {years.map((year) => (
         <option key={year} value={year}>
           {bare ? year : `${year} election`}

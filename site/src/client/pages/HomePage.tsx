@@ -27,9 +27,9 @@ const PLACE_KINDS = [
 
 const LAYER_COLORS = ['var(--orange)', 'var(--blue)', 'var(--ink)'];
 
-export function HomePage() {
+export function HomePage({ initialData = null }: { initialData?: HomeSummaryResponse | null } = {}) {
   const navigate = useNavigate();
-  const [data, setData] = useState<HomeSummaryResponse | null>(null);
+  const [data, setData] = useState<HomeSummaryResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   const [query, setQuery] = useState('');
@@ -131,7 +131,13 @@ export function HomePage() {
                 </Link>
               </p>
               {data.surveyToCome && (
-                <p className="text-[16px] text-[var(--on-night-muted)] mt-2 mb-0 max-w-[66ch]">{data.surveyToCome.text}</p>
+                <p className="text-[16px] text-[var(--on-night-muted)] mt-2 mb-0 max-w-[66ch]">
+                  {data.surveyToCome.text}{' '}
+                  <Link to="/topics/laws" className="text-[var(--on-night)] underline">
+                    {data.surveyToCome.year} voting rules
+                  </Link>{' '}
+                  and some state and postal records are already on the topic pages.
+                </p>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-3">

@@ -6,7 +6,7 @@ import { isSameKindOfElection, kindOfElection } from './election-kind.js';
 import { byChecks } from './finding-rules.js';
 import { paperlessThenAndNow } from './question-pages.js';
 import { rulesOfState, type RuleHistory } from './state-rules.js';
-import { surveyToCome } from './survey-to-come.js';
+import { surveyToCome, yearToCome } from './survey-to-come.js';
 import type { FindingDetail } from './types.js';
 
 const law = { tpm_voter_identification: 'non_strict_photo', tpm_mail_cure: 'notice_and_cure', tpm_mail_cure_days: 3, tpm_mail_eligibility: 'no_excuse' };
@@ -135,4 +135,11 @@ test('an election is named as not out yet from the day after it until its number
   // With the numbers of 2026 in our tables, the next election is 2028. We have no schedule for it.
   assert.equal(surveyToCome(2026, '2027-07-01'), null);
   assert.deepEqual(surveyToCome(2026, '2028-11-08')!.sources.map((s) => s.label), ['The law that sets the date']);
+  // yearToCome forwards today and guards non-integer inputs.
+  assert.equal(yearToCome(2024, '2026-11-03'), null);
+  assert.equal(yearToCome(2024, '2026-11-04'), 2026);
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 2024.5]) {
+    assert.equal(surveyToCome(bad, '2026-11-04'), null);
+    assert.equal(yearToCome(bad, '2026-11-04'), null);
+  }
 });

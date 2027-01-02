@@ -656,15 +656,20 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             what to watch for, and lets you download it.
           </p>
           {data.surveyToCome && (
-            <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4 max-w-[70ch]">
-              {data.surveyToCome.text}
-              {data.surveyToCome.sources.map((s) => (
-                <React.Fragment key={s.href}>
-                  {' '}
-                  <NewTabLink href={s.href} className="text-[var(--blue)] underline underline-offset-2">{s.label}</NewTabLink>
-                </React.Fragment>
-              ))}
-            </p>
+            <>
+              <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-2 max-w-[70ch]">
+                {data.surveyToCome.text}{' '}
+                <Link to="/topics/laws" className="text-[var(--blue)] underline underline-offset-2">
+                  {data.surveyToCome.year} voting rules
+                </Link>{' '}
+                and some state and postal records are already on the topic pages.
+              </p>
+              <p className="m-0 mb-4 flex flex-wrap gap-x-4">
+                {data.surveyToCome.sources.map((s) => (
+                  <NewTabLink key={s.href} href={s.href} className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline underline-offset-2">{s.label}</NewTabLink>
+                ))}
+              </p>
+            </>
           )}
           <div className="flex flex-wrap gap-3">
             <Link to="/data" className="dd-btn dd-btn-secondary">
