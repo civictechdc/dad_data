@@ -80,7 +80,7 @@
     {"name": "election_court_cases", "contractId": "urn:dad-data:contract:election_court_cases", "version": "1.0.0"},
     {"name": "supreme_court_election_orders", "contractId": "urn:dad-data:contract:supreme_court_election_orders", "version": "1.0.0"},
     {"name": "supreme_court_voting_cases", "contractId": "urn:dad-data:contract:supreme_court_voting_cases", "version": "1.0.0"},
-    {"name": "verified_voting_2024", "contractId": "urn:dad-data:contract:verified_voting_2024", "version": "1.0.0"},
+    {"name": "verified_voting_panel", "contractId": "urn:dad-data:contract:verified_voting_panel", "version": "1.0.0"},
     {"name": "verified_voting_audit_recount_laws", "contractId": "urn:dad-data:contract:verified_voting_audit_recount_laws", "version": "1.0.0"},
     {"name": "cps_voting_disability_state", "contractId": "urn:dad-data:contract:cps_voting_disability_state", "version": "1.1.0"},
     {"name": "cps_voting_state", "contractId": "urn:dad-data:contract:cps_voting_state", "version": "1.1.0"},

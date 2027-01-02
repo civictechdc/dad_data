@@ -145,7 +145,7 @@ function isPrimaryRowSuppressed(row: NcMailRaceInputRow, threshold: number): boo
 function needsSlackSuppression(hiddenVals: readonly number[], threshold: number): boolean {
   const positive = hiddenVals.filter((v) => v > 0);
   if (positive.length < 2) return positive.length === 1;
-  return positive.reduce((sum, v) => sum + v, 0) - (positive.length - 1) < threshold;
+  return positive.reduce((sum, v) => sum + v, 0) - (positive.length - 1) <= threshold;
 }
 
 function makeOpaqueSuppressedRow(

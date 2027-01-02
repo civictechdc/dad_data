@@ -74,7 +74,7 @@
         {
           "id": "overvotes_k11",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE is_suppressed IS NULL OR (cvr_overvotes > 0 AND cvr_overvotes < 11) OR (is_suppressed AND (cvr_overvotes IS NOT NULL OR cvr_undervotes IS NOT NULL OR cvr_residual_votes < 11 OR (cvr_residual_votes IS NULL AND cvr_residual_vote_rate IS NOT NULL)))",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE is_suppressed IS NULL OR (cvr_overvotes > 0 AND cvr_overvotes < 11) OR (is_suppressed AND (cvr_overvotes IS NOT NULL OR cvr_undervotes IS NOT NULL OR cvr_residual_votes <= 12 OR (cvr_residual_votes IS NULL AND cvr_residual_vote_rate IS NOT NULL)))",
           "mustBe": 0,
           "description": "A hidden split cannot be reconstructed from residual votes, rates or its other component."
         },

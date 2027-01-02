@@ -213,13 +213,13 @@ def find_k11_leaks(
                     )
                     continue
                 if m == primary_col and not has_rollover:
-                    if (residual - (n_hid_slots - 1)) < k:
+                    if (residual - (n_hid_slots - 1)) <= k:
                         leaks.append(
                             f"zero_free_slack_leak:axis={axis}:key={akey}:measure={m}:"
                             f"n_hid={n_hid_slots}:residual={residual}"
                         )
                 else:
-                    if residual < k:
+                    if residual <= k:
                         leaks.append(
                             f"small_residual_leak:axis={axis}:key={akey}:measure={m}:"
                             f"residual={residual}"
@@ -237,7 +237,7 @@ def find_k11_leaks(
                                     n_pos += 1
                         if has_collapsed_from_slice and (residual - hid_sum) > 0:
                             n_pos += 1
-                        if n_pos > 0 and (residual - (n_pos - 1)) < k:
+                        if n_pos > 0 and (residual - (n_pos - 1)) <= k:
                             leaks.append(
                                 f"positive_slack_leak:axis={axis}:key={akey}:measure={m}:"
                                 f"n_pos={n_pos}:residual={residual}"
@@ -1075,7 +1075,7 @@ def _check_all_exported_parquets_with_independent_attacker(
                     vis_sum = int(sub[~sub["k_suppressed"]]["ballot_records"].sum())
                     residual = tot - vis_sum
                     assert len(hid) >= 2, f"Cross-table single hidden cell in {sib} {election}"
-                    assert residual - (len(hid) - 1) >= 11, (
+                    assert residual - (len(hid) - 1) > 11, (
                         f"Cross-table slack leak in {sib} {election}: R={residual}, |S|={len(hid)}"
                     )
 
@@ -1141,7 +1141,7 @@ def _assert_me_cross_table_ballot_status_safe(
             f"vis_cnt={vis_cnt}, explicit_hid={explicit_hid}, rollover={has_county_rollover}, "
             f"residual={residual}"
         )
-        assert (residual - (n_hid_slots - 1)) >= k, (
+        assert (residual - (n_hid_slots - 1)) > k, (
             f"ME cross-table slack leak for ({ey}, {sd}, {cf}, {bs}): "
             f"residual={residual}, n_hid_slots={n_hid_slots}"
         )
@@ -1174,7 +1174,7 @@ def _assert_me_cross_table_ballot_status_safe(
             f"ME statewide cross-table single hidden slot for ({ey}, {sd}, {bs}): "
             f"explicit_hid={explicit_hid}, rollovers={n_rollovers}, residual={residual}"
         )
-        assert (residual - (n_hid_slots - 1)) >= k, (
+        assert (residual - (n_hid_slots - 1)) > k, (
             f"ME statewide cross-table slack leak for ({ey}, {sd}, {bs}): "
             f"residual={residual}, n_hid_slots={n_hid_slots}"
         )

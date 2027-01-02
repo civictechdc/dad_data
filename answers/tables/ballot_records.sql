@@ -94,7 +94,7 @@ WITH county_lookup AS (
 ), kept AS (
   SELECT source, kind, "Year", "State_Abbr", place, scope, unless(is_only_ranked, ballots) AS ballots, unless(is_only_ranked OR is_mixed OR hide, under) AS under,
          unless(is_only_ranked OR is_mixed OR hide, over) AS over, hide,
-         unless(is_only_ranked OR (hide AND residual < 11), residual) AS residual,
+         unless(is_only_ranked OR (hide AND residual <= 12), residual) AS residual,
          CASE WHEN exhausted IS NOT NULL THEN ballots END AS ranked_ballots, exhausted
   FROM checked
 )

@@ -164,7 +164,14 @@ def test_wave_g2b_selective_admission_antijoin_scope_and_congress_guard() -> Non
 
 def test_district_cannot_reveal_a_small_county_by_subtraction() -> None:
     con = _build_mart8_cvr_db()
-    for under, over, residual in ((450, 1, 451), (None, None, 451), (2, 1, 3), (None, None, None)):
+    for under, over, residual in (
+        (450, 1, 451),
+        (None, None, 451),
+        (2, 1, 3),
+        (11, 1, 12),
+        (12, 1, 13),
+        (None, None, None),
+    ):
         con.execute(
             """
             UPDATE silver_cvr_county_forensics_rollup SET all_contests_undervotes = ?,
@@ -175,10 +182,12 @@ def test_district_cannot_reveal_a_small_county_by_subtraction() -> None:
         )
         con.execute(f"CREATE OR REPLACE TABLE ballot_records AS {_duck_sql('ballot_records')}")
         # The other county has 100 overvotes. Showing 101 would reveal the 1.
+        # Hidden residual <= 12 (including exact-pin 12) must be masked; 13 stays visible.
+        expected_residual = 1100 + residual if residual is not None and residual > 12 else None
         assert con.sql(f"""
             SELECT cvr_overvotes, cvr_undervotes, cvr_residual_votes, has_hidden_overvotes
             FROM ({_duck_sql("district_ballot_records")}) WHERE cd_geoid = '4813'
-        """).fetchall() == [(None, None, 1551 if residual == 451 else None, True)]
+        """).fetchall() == [(None, None, expected_residual, True)]
 
 
 def test_ranked_only_county_does_not_widen_general_contest_scope() -> None:

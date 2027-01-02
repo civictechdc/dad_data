@@ -566,12 +566,9 @@ def test_mart5_general_archive_counts_preserve_state_years() -> None:
         SELECT *, 1 AS jurisdictions, 100 AS turnout_tot, 0 AS paperless_dre,
                0 AS electronic_poll_books, true AS has_state_rates
         FROM (VALUES (2024, 'MN'), (2022, 'MN'), (2024, 'RI'), (2024, 'VT')) s("Year", "State_Abbr");
-        CREATE TABLE verified_voting_equipment ("Year" INT, "State_Abbr" VARCHAR,
-            verifier_has_paperless_dre BOOLEAN, verifier_has_standalone_paperless_dre BOOLEAN,
-            verifier_has_hybrid_paperless_dre BOOLEAN, verifier_all_mail_ballot BOOLEAN,
-            verifier_ed_marking_method VARCHAR, verifier_ed_tabulation VARCHAR, verifier_has_barcode BOOLEAN,
-            verifier_has_day_standard BOOLEAN, verifier_has_early_standard BOOLEAN);
-        CREATE TABLE verified_voting_marking AS SELECT * FROM (VALUES
+        CREATE TABLE verified_voting_equipment AS SELECT *, false AS verifier_has_paperless_dre,
+            false AS verifier_has_standalone_paperless_dre, false AS verifier_has_hybrid_paperless_dre,
+            false AS verifier_all_mail_ballot FROM (VALUES
             (2022, 'MN', NULL),
             (2024, 'MN', 'Hand marked paper ballots and BMDs'),
             (2024, 'MN', 'Ballot Marking Devices for all voters'),
@@ -724,3 +721,36 @@ def test_precinct_reporting_flags_map_directly_and_keep_answer_fallback(
             "MULTI_COUNTY_CITY:002": True,
             "24001": True,
         }
+
+
+def test_voting_methods_state_excludes_lever_and_unrecorded_from_some_without_paper() -> None:
+    """Only rows whose usual method leaves paper can count in offices_some_without_paper."""
+    con = duckdb.connect(config={"threads": 1})
+    con.execute("""
+        CREATE TABLE verified_voting_equipment AS SELECT * FROM (VALUES
+            (2008, 'NY', 1000, true,  'Mechanical Lever Machine'),
+            (2008, 'NY', 2000, true,  'DREs without VVPAT for all voters'),
+            (2008, 'NY', 3000, true,  NULL),
+            (2008, 'NY', 4000, true,  'Hand marked paper ballots and DREs without VVPAT'),
+            (2008, 'NY', 5000, false, 'Hand marked paper ballots and BMDs')
+        ) t("Year", "State_Abbr", verifier_registered_voters, verifier_has_paperless_dre, verifier_ed_marking_method);
+    """)
+    con.execute(f"CREATE TABLE voting_methods_state AS {_duck_sql('voting_methods_state')}")
+    rows = {
+        r[0]: r[1:]
+        for r in con.execute("""
+            SELECT voting_method, leaves_paper, offices, offices_some_without_paper, registered_voters
+            FROM voting_methods_state
+        """).fetchall()
+    }
+    assert rows == {
+        "Lever machine": (False, 1, 0, 1000),
+        "Electronic machine without a paper record": (False, 1, 0, 2000),
+        "Not recorded": (None, 1, 0, 3000),
+        "Paper ballot marked by hand": (True, 2, 1, 9000),
+    }
+    schema = json.loads(answers.CONTRACTS["voting_methods_state"].read_text())["schema"][0]
+    for rule in schema["quality"]:
+        if rule["type"] == "sql":
+            q = rule["query"].replace("${object}", "voting_methods_state")
+            assert con.execute(q).fetchone() == (0,), rule["id"]

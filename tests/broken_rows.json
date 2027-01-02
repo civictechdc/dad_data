@@ -536,7 +536,7 @@
   ],
   "mart_8_cd_rollups_cvr_forensics.overvotes_k11": [
     {"row": {"is_suppressed": false, "cvr_overvotes": 11, "cvr_undervotes": 22, "cvr_residual_votes": 33, "cvr_residual_vote_rate": 0.33}, "wrong": {"is_suppressed": true, "cvr_overvotes": 0.2}},
-    {"row": {"is_suppressed": true, "cvr_overvotes": null, "cvr_undervotes": null, "cvr_residual_votes": null, "cvr_residual_vote_rate": null}, "wrong": {"cvr_overvotes": 20, "cvr_undervotes": 20, "cvr_residual_votes": 1, "cvr_residual_vote_rate": 0.1}}
+    {"row": {"is_suppressed": true, "cvr_overvotes": null, "cvr_undervotes": null, "cvr_residual_votes": null, "cvr_residual_vote_rate": null}, "wrong": {"cvr_overvotes": 20, "cvr_undervotes": 20, "cvr_residual_votes": 12, "cvr_residual_vote_rate": 0.1}}
   ],
   "mart_8_cd_rollups_cvr_forensics.cvr_residual_vote_rate:fits_counts": [
     {"row": {"cvr_ballot_contest_evaluations": 8046.0, "cvr_residual_votes": 353.0, "cvr_residual_vote_rate": 0.04387273179219488}, "wrong": {"cvr_ballot_contest_evaluations": 1.0, "cvr_residual_votes": 0.0, "cvr_residual_vote_rate": 0.0}}
@@ -837,5 +837,15 @@
   ],
   "verified_voting_dre_audit_2024_state.dre-audit-status-conservation": [
     {"row": {"comparable_jurisdictions": 0, "agree_paperless_dre": 0, "agree_no_paperless_dre": 0, "verifier_only_paperless_dre": 0, "eavs_only_paperless_dre": 0}, "wrong": {"comparable_jurisdictions": -1, "agree_paperless_dre": 1, "agree_no_paperless_dre": -1, "verifier_only_paperless_dre": 1, "eavs_only_paperless_dre": 1}}
+  ],
+  "voting_methods_state.paper_fits_method": [
+    {"row": {"voting_method": "Lever machine", "leaves_paper": false}, "wrong": {"leaves_paper": true}},
+    {"row": {"voting_method": "Machine that marks a paper ballot", "leaves_paper": true}, "wrong": {"leaves_paper": false}},
+    {"row": {"voting_method": "Not recorded", "leaves_paper": null}, "wrong": {"leaves_paper": true}}
+  ],
+  "voting_methods_state.some_are_part_of_all": [
+    {"row": {"leaves_paper": true, "offices": 77, "offices_some_without_paper": 77}, "wrong": {"offices_some_without_paper": 78, "leaves_paper": false}},
+    {"row": {"leaves_paper": false, "offices": 64, "offices_some_without_paper": 0}, "wrong": {"offices_some_without_paper": 64}},
+    {"row": {"leaves_paper": null, "offices": 5, "offices_some_without_paper": 0}, "wrong": {"offices_some_without_paper": 1}}
   ]
 }

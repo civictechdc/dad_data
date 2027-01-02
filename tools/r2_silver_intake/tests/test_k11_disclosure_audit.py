@@ -84,18 +84,31 @@ def test_complementary_single_suppressed_and_slack_controls(tmp_path: Path) -> N
     ok, reason, _ = audit_k11_small_cell_disclosure(pf_ok, parquet_bytes=sz_ok)
     assert ok and reason == ""
 
-    # Insufficient slack: 2 suppressed rows, rem=11, slack=10 < 11 -> FAIL.
+    # Insufficient slack: 2 suppressed rows, rem=12, slack=11 <= 11 (exact-pin) -> FAIL.
     tbl_slack = pa.table(
         {
             "county": ["Wake", "Wake", "Wake"],
             "method": ["Mail", "Early", "Provisional"],
             "ballots_total": [120, 120, 120],
-            "method_count": [109, None, None],
+            "method_count": [108, None, None],
         }
     )
     pf_s, sz_s = _write_pq(tmp_path, "slack_leak.parquet", tbl_slack)
-    ok, reason, _ = audit_k11_small_cell_disclosure(pf_s, parquet_bytes=sz_s)
+    ok, reason, detail = audit_k11_small_cell_disclosure(pf_s, parquet_bytes=sz_s)
     assert not ok and reason == "k11_residual_slack_below_k11"
+    assert detail["residual_slack"] == 11.0
+
+    # Safe slack: 2 suppressed rows, rem=13, slack=12 > 11 -> PASS.
+    tbl_slack_ok = pa.table(
+        {
+            "county": ["Wake", "Wake", "Wake"],
+            "method": ["Mail", "Early", "Provisional"],
+            "ballots_total": [120, 120, 120],
+            "method_count": [107, None, None],
+        }
+    )
+    pf_so, sz_so = _write_pq(tmp_path, "slack_ok.parquet", tbl_slack_ok)
+    assert audit_k11_small_cell_disclosure(pf_so, parquet_bytes=sz_so)[:2] == (True, "")
 
 
 def test_parent_child_remainder_fails_closed_for_1_to_10(tmp_path: Path) -> None:
@@ -527,7 +540,7 @@ def test_stratum_residual_closes_zero_visible_fail_open_without_optional_null_fp
     assert not ok_11 and reason_11 == "k11_residual_slack_below_k11"
     assert detail_11["residual_slack"] == 10.0
 
-    # Mode 1 (ALL=12, 2 suppressed, n_vis == 0): slack = 12 - 1 = 11 >= 11 -> PASS.
+    # Mode 1 (ALL=12, 2 suppressed, n_vis == 0): slack = 12 - 1 = 11 <= 11 (exact-pin) -> FAIL.
     tbl_all12 = pa.table(
         {
             "county": ["Wake", "Wake", "Wake"],
@@ -536,7 +549,20 @@ def test_stratum_residual_closes_zero_visible_fail_open_without_optional_null_fp
         }
     )
     pf_12, sz_12 = _write_pq(tmp_path, "all12_zero_vis.parquet", tbl_all12)
-    assert audit_k11_small_cell_disclosure(pf_12, parquet_bytes=sz_12)[:2] == (True, "")
+    ok_12, reason_12, detail_12 = audit_k11_small_cell_disclosure(pf_12, parquet_bytes=sz_12)
+    assert not ok_12 and reason_12 == "k11_residual_slack_below_k11"
+    assert detail_12["residual_slack"] == 11.0
+
+    # Mode 1 (ALL=13, 2 suppressed, n_vis == 0): slack = 13 - 1 = 12 > 11 -> PASS.
+    tbl_all13 = pa.table(
+        {
+            "county": ["Wake", "Wake", "Wake"],
+            "party": ["ALL", "DEM", "REP"],
+            "ballots_count": [13, None, None],
+        }
+    )
+    pf_13, sz_13 = _write_pq(tmp_path, "all13_zero_vis.parquet", tbl_all13)
+    assert audit_k11_small_cell_disclosure(pf_13, parquet_bytes=sz_13)[:2] == (True, "")
 
     # Mode 1 (ALL=10, 1 suppressed, n_vis == 0): direct helper check -> FAIL CLOSED.
     ok_10, reason_10, detail_10 = _check_stratum_residual(
@@ -577,12 +603,28 @@ def test_stratum_residual_closes_zero_visible_fail_open_without_optional_null_fp
     assert not ok_m2s and reason_m2s == "k11_residual_slack_below_k11"
     assert detail_m2s["residual_slack"] == 10.0
 
-    # Mode 2 with explicit string suppression tokens (n_vis == 0, total=12, 2 sup) -> PASS.
-    tbl_m2_sup_ok = pa.table(
+    # Mode 2 with explicit string suppression tokens (n_vis == 0, total=12, 2 sup) -> FAIL.
+    tbl_m2_sup_12 = pa.table(
         {
             "county": ["Wake", "Wake"],
             "method": ["Mail", "Early"],
             "ballots_total": [12, 12],
+            "method_count": ["*", "*"],
+        }
+    )
+    pf_m2s12, sz_m2s12 = _write_pq(tmp_path, "m2_explicit_sup_12.parquet", tbl_m2_sup_12)
+    ok_m2s12, reason_m2s12, detail_m2s12 = audit_k11_small_cell_disclosure(
+        pf_m2s12, parquet_bytes=sz_m2s12
+    )
+    assert not ok_m2s12 and reason_m2s12 == "k11_residual_slack_below_k11"
+    assert detail_m2s12["residual_slack"] == 11.0
+
+    # Mode 2 with explicit string suppression tokens (n_vis == 0, total=13, 2 sup) -> PASS.
+    tbl_m2_sup_ok = pa.table(
+        {
+            "county": ["Wake", "Wake"],
+            "method": ["Mail", "Early"],
+            "ballots_total": [13, 13],
             "method_count": ["*", "*"],
         }
     )
@@ -600,3 +642,29 @@ def test_stratum_residual_closes_zero_visible_fail_open_without_optional_null_fp
     )
     pf_m2o, sz_m2o = _write_pq(tmp_path, "m2_optional_all_null.parquet", tbl_m2_opt)
     assert audit_k11_small_cell_disclosure(pf_m2o, parquet_bytes=sz_m2o)[:2] == (True, "")
+
+
+def test_stratum_residual_float64_epsilon_exact_pin_and_zero_residual(tmp_path: Path) -> None:
+    # IEEE-754 drift above 12.0: 100.7 - (50.3 + 38.4) == 12.000000000000014 -> FAIL (slack 11).
+    tbl_exact_pin = pa.table(
+        {
+            "county": ["Wake"] * 5,
+            "party": ["ALL", "DEM", "REP", "LIB", "GRN"],
+            "ballots_count": [100.7, 50.3, 38.4, None, None],
+        }
+    )
+    pf_ep, sz_ep = _write_pq(tmp_path, "float_exact_pin_12.parquet", tbl_exact_pin)
+    ok_ep, reason_ep, detail_ep = audit_k11_small_cell_disclosure(pf_ep, parquet_bytes=sz_ep)
+    assert not ok_ep and reason_ep == "k11_residual_slack_below_k11"
+    assert detail_ep["residual_slack"] == 11.0
+
+    # IEEE-754 drift above 0.0: 100.7 - (50.3 + 50.4) == 1.42e-14 -> PASS (true zero residual).
+    tbl_zero = pa.table(
+        {
+            "county": ["Wake"] * 5,
+            "party": ["ALL", "DEM", "REP", "LIB", "GRN"],
+            "ballots_count": [100.7, 50.3, 50.4, None, None],
+        }
+    )
+    pf_z, sz_z = _write_pq(tmp_path, "float_zero_residual.parquet", tbl_zero)
+    assert audit_k11_small_cell_disclosure(pf_z, parquet_bytes=sz_z)[:2] == (True, "")

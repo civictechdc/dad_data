@@ -304,7 +304,11 @@ export function nationalTotals(store: CoreStore) {
       .filter(([k]) => k.startsWith(`${year}:`) && is50StateOrDc(store, k.split(':')[1] ?? ''))
       .map(([, r]) => r);
   const abroad = forStates(store.mart1ByStateYear);
-  const late = computeQuantiles(abroad.map((r) => cleanNumeric(r.eavs_uocava_late_rejection_share, { maxRate: 1 })));
+  const abroadReasons = abroad.flatMap((r) => {
+    const lateShare = cleanNumeric(r.eavs_uocava_late_rejection_share, { maxRate: 1 });
+    const rejected = cleanNumeric(r.eavs_uocava_rej_tot);
+    return lateShare === null || !rejected ? [] : [{ state: str(r.State_Abbr), lateShare, rejected }];
+  });
   // The same places as in the national rate, so that a part is never counted where its whole is not.
   const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null && usableIn(store, c.stateAbbr, yr, key) !== null);
   const national = (key: RateKey) => {
@@ -335,7 +339,14 @@ export function nationalTotals(store: CoreStore) {
     provisionalShare: national('provisional_share_rejected'),
     abroadReturned: national('uocava_return_rate'),
     abroadRejected: national('uocava_rejection_rate'),
-    abroadLate: late && late.count >= MIN_PEERS ? late : null,
+    // Of all rejected ballots, like the other national shares. The typical state's share is far higher, because the states that reject most name other reasons.
+    abroadLate: abroadReasons.length >= MIN_PEERS
+      ? {
+          rate: sumPairedRatio(abroadReasons, (r) => r.lateShare * r.rejected, (r) => r.rejected).rate!,
+          typicalState: computeQuantiles(abroadReasons.map((r) => r.lateShare))!.median,
+          states: abroadReasons.map((r) => r.state),
+        }
+      : null,
     dre: buildDreAuditSummary(store),
     reporting: buildStateReportingSummary(store, yr),
   };
@@ -415,7 +426,7 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
         ? 'See how many ballots from military and overseas voters were counted.'
         : `In ${t.yr}, ${perHundred(t.abroadRejected.rate)} ballots sent back by military and overseas voters were not counted.` +
             (t.abroadLate !== null
-              ? ` In the typical state, ${perHundredShort(t.abroadLate.median)} rejected ballots had arrived too late.`
+              ? ` Of the rejected ones, ${perHundredShort(t.abroadLate.rate)} had arrived too late, where offices gave reasons.`
               : '');
     case 'equipment': {
       const load = computeQuantiles(t.counties.map((c) => c.votersPerPollworker))?.median ?? null;
@@ -598,9 +609,9 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       },
       {
         label: 'Arrived too late',
-        value: pct(t.abroadLate?.median ?? null),
-        detail: `Of rejected ballots, in the typical one of ${t.abroadLate?.count ?? 0} states that gave reasons`,
-        technical: 'Median of eavs_uocava_late_rejection_share, counting D.C. as a state',
+        value: pct(t.abroadLate?.rate ?? null),
+        detail: t.abroadLate ? `Of rejected ballots, where offices gave reasons: ${countStates(t.abroadLate.states)}` : 'No usable number',
+        technical: `Each state's eavs_uocava_late_rejection_share, weighted by its rejected ballots${t.abroadLate ? `. In the typical state: ${pct(t.abroadLate.typicalState)}` : ''}`,
       },
     ];
   }
