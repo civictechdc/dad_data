@@ -172,6 +172,11 @@ test('a pattern is shown on every state it names, and the lowest state says wher
 test('topics without a finding say so plainly, and the first lines answer their question', async () => {
   const topics = (await getHomeSummary()).topics;
   for (const slug of ['money', 'equal-access']) assert.equal(topics.find((t) => t.slug === slug)!.leadsLine, 'See what the records show');
+  const laws = (await getTopicDetail('laws'))!;
+  const [, changed, from, to] = /^(\d+) voting rules changed from (\d{4}) to (\d{4})$/.exec(topics.find((t) => t.slug === 'laws')!.leadsLine)!;
+  assert.ok(laws.plainIntro.startsWith(`Between the ${from} and ${to} elections, ${changed} voting rules changed in `), 'the front page and the page on laws count the same');
+  const [onRecord, byCourt] = ['Rule changes on record', 'Changes made by a court'].map((label) => Number(laws.kpis.find((k) => k.label === label)!.value));
+  assert.ok(byCourt! > 0 && byCourt! < onRecord!);
   assert.match((await getTopicDetail('mail-voting'))!.plainIntro, /^Nearly all the ones sent back did\. In 2024, about [\d,]+,000, or 1\.\d in every 100, were rejected in the [\d,]+ counties that reported, plus Alaska's statewide report\./);
   assert.match((await getTopicDetail('polling-places'))!.plainIntro, /^In the typical state, voters waited about \d+ minutes on average/);
 });

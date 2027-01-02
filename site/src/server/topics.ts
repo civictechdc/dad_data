@@ -54,7 +54,7 @@ export const TOPICS: TopicMeta[] = [
     slug: 'voter-rolls',
     name: 'Voter rolls',
     title: 'Who gets taken off the voter list?',
-    shortDesc: 'Removals, unusual spikes, and states leaving ERIC, a group that shares voter list records.',
+    shortDesc: 'Removals, sudden jumps, and states leaving ERIC, a group that shares voter list records.',
     sources: 'the federal survey, ERIC and state rules',
     leadQuestion: 'removals',
     narrower: [],
