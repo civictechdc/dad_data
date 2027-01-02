@@ -365,7 +365,8 @@ test('Places summary returns a 51-state national tileMap for any valid measure',
   const mailMap = await getAllStatesSummary(2024, 'mail_rejection_rate');
   assert.equal(mailMap.measureKey, 'mail_rejection_rate');
   assert.equal(mailMap.tileMap.states.length, 51);
-  assert.ok(mailMap.tileMap.states.filter((s) => s.value !== null).length >= 40);
+  // Wave 1B cure_rej_bad withholds 151 counties across 17 states, leaving 36 states above the 80% coverage floor (46 pre-Wave-3B).
+  assert.ok(mailMap.tileMap.states.filter((s) => s.value !== null).length >= 35);
 });
 
 test('County historical cycles include pre-2008 rows when present in Parquet', async () => {
@@ -465,9 +466,9 @@ test('getExploreData keeps the asked level and names the levels that have number
   assert.equal(turnout.reportedCount, 0);
   assert.deepEqual(turnout.otherLevels.map((l) => l.level), ['state']);
 
-  const texasTowns = await getExploreData({ measure: 'mail_rejection_rate', level: 'town', state: 'TX', year: 2024 });
-  assert.equal(texasTowns.totalMatched, 0);
-  assert.deepEqual(texasTowns.otherLevels.map((l) => l.level), ['county', 'state']);
+  const georgiaTowns = await getExploreData({ measure: 'mail_rejection_rate', level: 'town', state: 'GA', year: 2024 });
+  assert.equal(georgiaTowns.totalMatched, 0);
+  assert.deepEqual(georgiaTowns.otherLevels.map((l) => l.level), ['county', 'state']);
 
   const counties = await getExploreData({ measure: 'mail_rejection_rate', level: 'county', year: 2024 });
   assert.deepEqual(counties.otherLevels, []);

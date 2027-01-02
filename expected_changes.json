@@ -1,1 +1,3586 @@
-{}
+{
+  "continuity_series_state": {
+    "base": "6650c6ff9e804ba3a81b0b2246ee2e984cd4d975da95d07825ea6b2849dedda6",
+    "file": "6874bca82a0fe42badb026eca9da267589d4961c0b53b12a208549e07f1f2a53",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "combined"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "combined_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "total_counted"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "combined"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "combined_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "combined_split"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "offices_counted"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "offices_with_one_number"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "total_counted"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "total_split"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "voters_counted"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "voters_split"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "offices_counted"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "offices_with_one_number"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "voters_counted"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "offices_counted"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): updated survey errata marks and materiality-gated state continuity aggregates.",
+        "column": "voters_counted"
+      }
+    ]
+  },
+  "county_election_budgets_harmonized": {
+    "base": "0dc0b7a33155bc93314e851591de375744d797469e68dfe35770f8b0c317a087",
+    "file": "5f94f19ec9529777069d0681ad3b1610b28af57abce98354fd48c6c656083e35",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "Wave 1B (#249): Decision A4 materiality-gated withholding of CT 2022-2023 active voter registration totals.",
+        "column": "eavs_active_voters"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1B (#249): Decision A4 materiality-gated withholding of CT 2022-2023 active voter registration totals.",
+        "column": "eavs_active_voters"
+      }
+    ]
+  },
+  "county_polling_shock_features": {
+    "base": "b22bc491a33a1c069179d0a080244feab82df9202011c01bcf4413ff8a74eb69",
+    "file": "15c95f9a8653787d3e67c042430de7e03b6bf98e8902938e18f7f802368c316c",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 14,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 7,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "consolidation_load_spike_gt100pct"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 7,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "consolidation_shock_source"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 9,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_early_ev_share_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_inperson_ed_share_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_mail_share_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_pollplace_ed_2020"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_precinct_tot_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 21,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_site_load_pct_change_2020_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_turnout_ed_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_turnout_tot_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "precincts_per_ed_site_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 7,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "site_load_spike_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "vote_center_indicator"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 29,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 10,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "consolidation_load_spike_gt100pct"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 10,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "consolidation_shock_source"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "density_calibrated_site_load"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 25,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_early_ev_share_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_inperson_ed_share_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_mail_share_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_pollplace_ed_2020"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_precinct_tot_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 35,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_site_load_pct_change_2020_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_turnout_ed_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_turnout_mail_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_turnout_tot_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "inperson_ed_voters_per_site"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "precincts_per_ed_site_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 25,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "site_load_spike_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "vote_center_indicator"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_pollplace_ed_2020"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_site_load_pct_change_2020_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "consolidation_load_spike_gt100pct"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 8,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "eavs_site_load_pct_change_2020_2024"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "site_load_spike_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 3,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 3,
+        "reason": "PR #293 + Wave 1B (#249): withhold polling-place change rates where 2020/2024 offices likely counted precincts (eavs_pollplace_change_may_be_precincts) and apply Decision A4 withholdings.",
+        "column": "site_load_spike_pct"
+      }
+    ]
+  },
+  "mart_1_turnout_residual_votes": {
+    "base": "f21d4ea1d527f758cb4f0c573ed6273fa08c2ecd8ba70b70868063079a71f504",
+    "file": "dac3a869c2ab3e62a33f01ef4333b6927cf5ac73636f8bd80e674fc53ad3ec75",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_active_registration_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_active_registration_rate_exceeds_one_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 17,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_cvap_vs_uf_vep_turnout_gap"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 12,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 8,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_registration_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_sdr_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 44,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_jurisdiction_coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 17,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 17,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_cvap"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 17,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_cvap_coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 20,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 50,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_count_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 8,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_retrn_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 7,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_trans_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 11,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_vs_fec_highest_office_ratio"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 8,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_vs_medsl_county_ratio"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 48,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_vs_uf_ballots_ratio"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 11,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "implied_eavs_fec_residual_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 12,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_active_registration_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_active_registration_rate_exceeds_one_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 42,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_cvap_vs_uf_vep_turnout_gap"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_fpca_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 31,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 29,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 12,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_registration_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_sdr_election_day_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_sdr_non_election_day_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_sdr_rate_exceeds_one_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_sdr_share_of_turnout"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_sdr_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 45,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_jurisdiction_coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 18,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 42,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_cvap"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 18,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_cvap_coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 23,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 128,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 8,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_count_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 18,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_cross_item_anomaly_count"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 12,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_retrn_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 9,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_trans_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 29,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_vs_fec_highest_office_ratio"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 24,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_vs_medsl_county_ratio"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 124,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_vs_uf_ballots_ratio"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 34,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 29,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "implied_eavs_fec_residual_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_cvap_vs_uf_vep_turnout_gap"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_sdr_election_day_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_jurisdiction_coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_cvap"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_cvap_coverage_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_rate_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_vs_medsl_county_ratio"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_vs_uf_ballots_ratio"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 14,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_cvap_vs_uf_vep_turnout_gap"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_sdr_rate_exceeds_one_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 17,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_cross_item_anomaly_count"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 34,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 10,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "implied_eavs_fec_residual_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_sdr_rate_exceeds_one_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 8,
+        "reason": "Wave 1A/1B (#238, #246, #249): materiality-gated Decision A4 state totals and updated survey errata flags.",
+        "column": "eavs_uocava_cross_item_anomaly_count"
+      }
+    ]
+  },
+  "mart_2_mail_rejection_lost_votes": {
+    "base": "ddd659d65f03acef5f924b85e851f175b66930d448b3f3261087526f58b323b1",
+    "file": "c13c3aacc69ad2a69a6e4da3165593bde9662c291a285ff513bf2e2de3919364",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 5,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_cured_share_of_returned_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 12,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_count"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 11,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_cure_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 10,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_cure_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 10,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_cure_success_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_late"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_nomatchsign"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 8,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_novotersign"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 14,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 48,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 48,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate_adjusted"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 48,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate_high"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 48,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate_low"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 11,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_ret"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 31,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_return_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 9,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_trans_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 31,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_unreturned_mail_count"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 31,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_unreturned_mail_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 29,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "estimated_unreturned_plus_rejected_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 29,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "lost_votes_understate_caveat_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 15,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "county_rollup_completeness_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 10,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_cured_share_of_returned_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 13,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_count"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 15,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_cure_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 16,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_cure_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 15,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_cure_success_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 8,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_late"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_nomatchsign"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 9,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_novotersign"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 18,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 102,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 419,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate_adjusted"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 102,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate_high"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 102,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate_low"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 12,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_ret"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 80,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_return_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 10,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_trans_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 80,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_unreturned_mail_count"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 80,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_unreturned_mail_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 54,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "estimated_unreturned_plus_rejected_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "has_state_admin_mail_detail"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 61,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 15,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 54,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "lost_votes_understate_caveat_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "state_admin_mail_accepted"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "state_admin_mail_channel"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "state_admin_mail_cured"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "state_admin_mail_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "state_admin_mail_returned"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "state_admin_mail_sent"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "state_cured_share_of_returned_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_cured_share_of_returned_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_count"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_cure_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_cure_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_cure_success_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_late"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_novotersign"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 7,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate_adjusted"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 5,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate_high"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 9,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_rejection_rate_low"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_ret"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_mail_trans_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 12,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_unreturned_mail_count"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "eavs_unreturned_mail_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 7,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "estimated_unreturned_plus_rejected_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "has_state_admin_mail_detail"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 47,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 8,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "has_state_admin_mail_detail"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #249): strict zero-tolerance mail conservation (impossible_mail, cure_rej_bad, rej_reasons_bad) and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      }
+    ]
+  },
+  "mart_3_list_maintenance_policy": {
+    "base": "c3c5affc3e9eef68d9cb3215bac23aae32160a8994062de2e8a8e74df5ea62a6",
+    "file": "1e81cca43ec5a41b047fb6c0f6b70e3c11dcc530de63ddcac496ccfb9cb283c5",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_nochange"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_nochange_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_rate_of_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_udeliv"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 5,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_undeliverable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_unret"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_unreturned_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_update_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_regist_inctv"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_remov_convic_a12d"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_remov_novote_a12e"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "county_rollup_completeness_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_a12e_nonvoting_removal_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_a12e_verified_not_a12d"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_active_share_of_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_nochange"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 33,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_nochange_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_rate_of_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 5,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_udeliv"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 40,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_undeliverable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_unret"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 25,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_unreturned_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_update_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_purge_rate_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_regist_inctv"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 9,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_remov_convic_a12d"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_remov_novote_a12e"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 61,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 6,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "state_confnotc_rate_of_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_a12e_nonvoting_removal_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_active_share_of_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_nochange_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_rate_of_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_undeliverable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_unret"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_unreturned_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_update_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_purge_rate_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_nochange_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 47,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_a12e_verified_not_a12d"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "eavs_confnotc_update_share"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B (#238, #249, #259): updated survey errata marks, atomic intra-county swaps, and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      }
+    ]
+  },
+  "mart_4_polling_access_voter_exp": {
+    "base": "09b442a00e1101c979a281093931f0d37822314ca2fdaaf38b9d717f8c3f9b4d",
+    "file": "5d15c18c62dfc791268cc4245b549b16eef72f78c6dd72e01b5a858bb80e63dc",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 14,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 7,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "consolidation_load_spike_gt100pct"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 7,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "consolidation_shock_source"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 9,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 4,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_dropbox_mail_return_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_dropbox_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_dropboxes_per_100k_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 9,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_ed"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 3,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_ev"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 13,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 8,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 7,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "site_load_spike_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "state_dropbox_mail_return_share"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "state_dropboxes_per_100k_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "vote_center_indicator"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 29,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 10,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "consolidation_load_spike_gt100pct"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 10,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "consolidation_shock_source"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 18,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "county_rollup_completeness_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "density_calibrated_site_load"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 25,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 9,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_dropbox_mail_return_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 5,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_dropbox_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 4,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_dropboxes_per_100k_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 6,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 12,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_ed"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 4,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_ev"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 17,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 13,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_voters_per_pollworker"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 61,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 18,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 25,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "site_load_spike_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "state_dropbox_mail_return_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 4,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "state_dropboxes_per_100k_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "vote_center_indicator"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_ed"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_ev"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_voters_per_pollworker"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "consolidation_load_spike_gt100pct"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 6,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_dropbox_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_dropboxes_per_100k_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_ed"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 47,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 13,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "site_load_spike_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "catchment_radius_jump_miles"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 3,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "distance_jump_gt025mi"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 4,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 3,
+        "reason": "PR #293 + PR #263 + Wave 1B (#249): polling-place precinct-counting guard, county_polling_places fixes, and Decision A4 withholdings.",
+        "column": "site_load_spike_pct"
+      }
+    ]
+  },
+  "mart_5_tech_audits_certification": {
+    "base": "0a52f5ba7d5d6c19058a95510ff5b043de210cb64a7436c84b955d1f0d9474cd",
+    "file": "54e3e28cf9eb3e2c45a81e4ac5784002e32bfe5beda08ead77f4fe8b2964bffe",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 17,
+        "reason": "Wave 1A/1B (#238, #249): materiality-gated Decision A4 state survey totals and updated errata flags.",
+        "column": "eavs_in_person_turnout"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 12,
+        "reason": "Wave 1A/1B (#238, #249): materiality-gated Decision A4 state survey totals and updated errata flags.",
+        "column": "eavs_in_person_voters_per_pollworker"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 7,
+        "reason": "Wave 1A/1B (#238, #249): materiality-gated Decision A4 state survey totals and updated errata flags.",
+        "column": "eavs_pworker_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 50,
+        "reason": "Wave 1A/1B (#238, #249): materiality-gated Decision A4 state survey totals and updated errata flags.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 35,
+        "reason": "Wave 1A/1B (#238, #249): materiality-gated Decision A4 state survey totals and updated errata flags.",
+        "column": "eavs_in_person_turnout"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 13,
+        "reason": "Wave 1A/1B (#238, #249): materiality-gated Decision A4 state survey totals and updated errata flags.",
+        "column": "eavs_in_person_voters_per_pollworker"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 15,
+        "reason": "Wave 1A/1B (#238, #249): materiality-gated Decision A4 state survey totals and updated errata flags.",
+        "column": "eavs_pworker_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 128,
+        "reason": "Wave 1A/1B (#238, #249): materiality-gated Decision A4 state survey totals and updated errata flags.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B (#238, #249): materiality-gated Decision A4 state survey totals and updated errata flags.",
+        "column": "eavs_turnout_tot"
+      }
+    ]
+  },
+  "mart_6_governance_finance_shocks": {
+    "base": "0d4a55407d6dad01791be82173bcd90d020e28b7602f79a8ef6eec6cc2bcc5f5",
+    "file": "2416ff228bd2cb87ed4859278344fe88b8718232989c1975e92a2bc19eab2f44",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 14,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 11,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_mail_ret"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 8,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "evic_jurisdiction_size_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "evic_natl_tier_leave_leo_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 1,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "evic_natl_tier_retire_elig_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 31,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "county_rollup_completeness_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 18,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 12,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_mail_ret"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 9,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 13,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "election_spend_per_reg_voter_usd"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 5,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "evic_jurisdiction_size_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "evic_natl_tier_leave_leo_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "evic_natl_tier_retire_elig_pct"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 61,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 31,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "evic_jurisdiction_size_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 2,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_mail_ret"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 47,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 26,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 4,
+        "reason": "PR #251 + Wave 1B (#249): within-state election spending comparisons and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      }
+    ]
+  },
+  "mart_7_equity_disability_tribal_litigation": {
+    "base": "d093bb1373f48481c33535641504e651fd59b6ffdec6d6aa4fc0658c58edcf41",
+    "file": "8486eaf344e65734653a6bd43f4ce7c7574fd4149435013c3c31eb0646364ff8",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 14,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 4,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_prov_rej"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 2,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 8,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "aiannh_land_area_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "aiannh_tract_cvap_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 28,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "county_rollup_completeness_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 18,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 7,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_prov_rej"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 6,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 9,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 13,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "has_aiannh_overlap"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 61,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 28,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 3,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "aiannh_land_area_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "aiannh_tract_cvap_share"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 3,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "has_aiannh_overlap"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_prov_rej"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_regist_actv"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_regist_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "excluded_errata_voter_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 47,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 23,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "is_partial_county_reporting"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 3,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "aiannh_land_area_share"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 2,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "aiannh_tract_cvap_share"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 3,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "has_aiannh_overlap"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 4,
+        "reason": "PR #255 + PR #271 + PR #292 + Wave 1B (#249): added CPS disability turnout gap MOE, CT 9-planning-region tribal land coverage, ACS Ch. 8 share MOEs, and Decision A4 withholdings.",
+        "column": "has_upstream_errata_flag"
+      }
+    ]
+  },
+  "mart_8_cd_rollups_cvr_forensics": {
+    "base": "19af7012b5ffaecec4264992b7234d3e3c13a1a5d1081842290a211ca770c6be",
+    "file": "1865a06fa4d8e772559126691b3f5f37254988fc92c9a24fbb3a577c87a13835",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 5,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_point_safe"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 26,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_weighted_est"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 111,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "answered_people_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 103,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_denom_weighted_est"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 112,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_lower"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 5,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_point_safe"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 113,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_upper"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 98,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_weighted_est"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 110,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "exact_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 111,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "manski_bound_width"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 57,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "n_counties_total"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 47,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "n_split_counties"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 57,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "n_unsplit_counties"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 51,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "requires_manski_bounds"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 2,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_weighted_est"
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-LOST",
+        "max_affected": 21,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups."
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "max_affected": 2,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups."
+      },
+      {
+        "rule": "IMPACT-DATA-ROWS",
+        "max_affected": 11,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups."
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "answered_people_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 4,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_denom_weighted_est"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 9,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_lower"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 2,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_point_safe"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 15,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_upper"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 13,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_weighted_est"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "exact_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "has_cvr_forensics"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 35,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "manski_bound_width"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 57,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "n_counties_total"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 37,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "n_split_counties"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 58,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "n_unsplit_counties"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 13,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "requires_manski_bounds"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 3,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_lower"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_point_safe"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "cd_metric_upper"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "exact_share"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 28,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "n_unsplit_counties"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1B (#249, #275): strict zero-tolerance mail conservation and Decision A4 withholdings across congressional district rollups.",
+        "column": "requires_manski_bounds"
+      }
+    ]
+  },
+  "mart_9_vcu_jurisdictions": {
+    "base": "e8a42d1433d76869125e34f506a6bce24ec930e04fbb1a5c778a013a68e075e7",
+    "file": "ea329d145de3f51b07b85ed7d59cfa4c80ae2e960dd33ec406c2736ff6cbc72d",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 5,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_mail_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 5,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_mail_return_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 10,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_mail_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 10,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_mail_return_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_ed"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_ev"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_rate_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_voters_per_pollworker"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 5,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "has_upstream_errata_flag"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_ed"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_ev"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_rate_registered"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_voters_per_pollworker"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "eavs_mail_rejection_rate"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B + PR #253 (#238, #249, #253): moved 34 shifted survey cells to their rightful offices and applied strict conservation/errata guards.",
+        "column": "has_upstream_errata_flag"
+      }
+    ]
+  },
+  "survey_changed_values": {
+    "base": "bfc86bc0a17dcfedf40221240ae0f1ed491ec5d4d62ae37920f8b800ce9d9285",
+    "file": "8bf34ca9dd8869b2807c8b338cd9b3ef7c526133e3f00c15f5fddbed6a53658e",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections.",
+        "column": "evidence"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections.",
+        "column": "filed_on"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections.",
+        "column": "number"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections.",
+        "column": "reason"
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-LOST",
+        "max_affected": 3,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections."
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "max_affected": 5,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections."
+      },
+      {
+        "rule": "IMPACT-DATA-ROWS",
+        "max_affected": 3,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections."
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 2,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections.",
+        "column": "filed_number"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 2,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections.",
+        "column": "number"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections.",
+        "column": "filed_number"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): updated changed-value audit log for moved rows and verified corrections.",
+        "column": "number"
+      }
+    ]
+  },
+  "survey_changed_words": {
+    "base": "2d520f567652afa7ff91dbccb34317d1f868d9cafab30ed05779634f6dcca5a9",
+    "file": "70b9fe6b654c54d799080fc73b4778044edfa74d7c7f9be6e48fbb9d7d100b39",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #259 + Wave 1A (#238, #259): updated changed-words evidence record.",
+        "column": "evidence"
+      }
+    ]
+  },
+  "survey_inconsistent_numbers": {
+    "base": "11b9da8e4bbe6261130ffea19239a92288ff9767751bc809f5ab271c56ec2bad",
+    "file": "19301a7c12daa8faa262245ebccb34faf59ff2f3008535d21201ae422825a181",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 23,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording.",
+        "column": "evidence"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording.",
+        "column": "filed_number"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording.",
+        "column": "reason"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording.",
+        "column": "eavs_row_id"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording.",
+        "column": "place_name"
+      },
+      {
+        "rule": "IMPACT-DATA-GROUP-LOST",
+        "max_affected": 1,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording."
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-LOST",
+        "max_affected": 14,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording."
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "max_affected": 36,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording."
+      },
+      {
+        "rule": "IMPACT-DATA-ROWS",
+        "max_affected": 14,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording."
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 7,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording.",
+        "column": "filed_number"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 5,
+        "reason": "Wave 1A/1B + PR #253 (#238, #246, #253, #259): preserved non-sentinel negative EAVS counts, moved 34 shifted cells out of errata into timeseries, and updated errata wording.",
+        "column": "filed_number"
+      }
+    ]
+  },
+  "survey_office_comments": {
+    "base": "bc54e10f83edabaa42db8707acf1df7ffd1fbd2b81b856af3b342a3c1b8ef572",
+    "file": "26dc029532afa57bae787d6848d394756a08943a20b21855b34c99866181876f",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 27,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts.",
+        "column": "comment"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 10,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts.",
+        "column": "numbers_marked"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts.",
+        "column": "offices_with_same_comment"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 54,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts.",
+        "column": "numbers"
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "max_affected": 197,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts."
+      },
+      {
+        "rule": "IMPACT-DATA-ROWS",
+        "max_affected": 177,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts."
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 62,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts.",
+        "column": "numbers_marked"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 16,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts.",
+        "column": "numbers_unanswered"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 55,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts.",
+        "column": "offices_with_same_comment"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 17,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts.",
+        "column": "numbers_marked"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 7,
+        "reason": "PR #232 + Wave 1A + PR #253 (#232, #238, #246, #253): included registration-kind comments and refreshed marked/unanswered comment counts.",
+        "column": "numbers_unanswered"
+      }
+    ]
+  },
+  "survey_unusual_numbers": {
+    "base": "88a27fd7528763bff80b7bc28ecbf6130fb419183e708c87339cb99035435bf4",
+    "file": "f448a5fcf1e123d046c71214abad6fdb5e3024e2230bf51712d5eb61dcec2519",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 32,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "eavs_row_id"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 128,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "highest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 128,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "lowest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 128,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "other_surveys"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 32,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "place_name"
+      },
+      {
+        "rule": "IMPACT-DATA-BLANK",
+        "max_affected": 128,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "usual_number"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 22,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "corroboration_anchor"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 197,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "evidence"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "evidence_grade"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 4,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "highest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 7,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "lowest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 9,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "other_surveys"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 25,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "reason"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "signal_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 9,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "usual_number"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 27,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "eavs_row_id"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 63,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "highest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 63,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "lowest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 63,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "other_surveys"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 27,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "place_name"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 63,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "usual_number"
+      },
+      {
+        "rule": "IMPACT-DATA-GROUP-LOST",
+        "max_affected": 3,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons."
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-LOST",
+        "max_affected": 134,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons."
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "max_affected": 167,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons."
+      },
+      {
+        "rule": "IMPACT-DATA-ROWS",
+        "max_affected": 232,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons."
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 23,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "highest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 25,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "lowest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 160,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "number"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 23,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "usual_number"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 2,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "highest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 21,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "lowest_other"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 13,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "number"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 7,
+        "reason": "Wave 1A/1B + PR #265 (#238, #249, #265): odd-year death baselines, honest single-source unusual checks, and fair state/peer comparisons.",
+        "column": "usual_number"
+      }
+    ]
+  },
+  "timeseries": {
+    "base": "6b851c952baf145d7d25bc2c44708ebb0daf8db2b5e3671382135ca98e0a95fe",
+    "file": "4ae3daaac142965ab727232be413b81e93e99dfff28245b2afa66568855ed755",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "confnotc_unret"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "count_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "mail_count"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "mail_rej_novotersign"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "mail_ret"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "mail_trans_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "mail_unret"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "pollplace_ed_eo"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "pollplace_ed_noneo"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "pollplace_ed_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "pollplace_ev_eo"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "pollplace_ev_noneo"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "prov_rej"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "prov_rej_alreadyvoted"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "prov_rej_notreginstate"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "prov_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "prov_rej_wrongjuris"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "reg_outjurischng"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "regdup_oth1"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "regnew_polls"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "regtot_polls"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "sdr_ed"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "sdr_noed"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "sdr_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "trans_mail_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "trans_unknown"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "turnout_ed"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "turnout_ev"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 3,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "turnout_mail"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "turnout_oth"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "turnout_prov"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 2,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "turnout_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "mail_rej_tot"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 1,
+        "reason": "Wave 1A + PR #253 (#238, #253): moved 34 shifted survey numbers (VT 2020 pollplace, NC 2022 early voting, GA 2022 duplicate forms) to their rightful offices and preserved non-sentinel negatives.",
+        "column": "mail_rej_tot"
+      }
+    ]
+  },
+  "transparency_scorecard_jurisdiction": {
+    "base": "b48ec26acdc15c4316ea696d38775d1214c4328d93fc4f7446e6a98faf0539ea",
+    "file": "73a31764e0f82262a374879bf84f27c77f8c3d638c76d17bfc9c7115c99a3664",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 88,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores and count negative non-sentinels.",
+        "column": "blank_and_anomaly_of_applicable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 39,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores and count negative non-sentinels.",
+        "column": "completeness_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 88,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores and count negative non-sentinels.",
+        "column": "n_applicable"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 80,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores and count negative non-sentinels.",
+        "column": "not_available_of_applicable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 88,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores and count negative non-sentinels.",
+        "column": "reported_of_applicable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 88,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores and count negative non-sentinels.",
+        "column": "blank_and_anomaly_of_applicable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 85,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores and count negative non-sentinels.",
+        "column": "blank_and_anomaly_of_applicable_share"
+      }
+    ]
+  },
+  "transparency_scorecard_state": {
+    "base": "178bdde70f3881d97333817f92f84f65783c34a55dad11e62b5b0dabbb431a7b",
+    "file": "a25a033057fc2317461e396c30e969d9d18677cd4dde97aab95250c42908d0d9",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 88,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores (2024 CO/DC/NE = 100%).",
+        "column": "applicable_cells"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 88,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores (2024 CO/DC/NE = 100%).",
+        "column": "blank_and_anomaly_of_applicable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 8,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores (2024 CO/DC/NE = 100%).",
+        "column": "completeness_tier"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 80,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores (2024 CO/DC/NE = 100%).",
+        "column": "not_available_of_applicable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 88,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores (2024 CO/DC/NE = 100%).",
+        "column": "reported_of_applicable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "max_affected": 88,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores (2024 CO/DC/NE = 100%).",
+        "column": "blank_and_anomaly_of_applicable_share"
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "max_affected": 72,
+        "reason": "PR #281 + PR #246 (#246, #281): separate blank_other answers from true blanks in applicable reporting scores (2024 CO/DC/NE = 100%).",
+        "column": "blank_and_anomaly_of_applicable_share"
+      }
+    ]
+  },
+  "transparency_trend_state": {
+    "base": "d9ae010182ddca5ef210fd9a0a3dd32f5ca492219f6a4112954f4cc577b46d81",
+    "file": "978416035f7557b5ce16c22b2e116abaccdd8f5298573cc4a329ec397331cf85",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #281 + Wave 1A (#238, #281): updated state reporting-trend counts after blank_other and survey corrections.",
+        "column": "blank"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #281 + Wave 1A (#238, #281): updated state reporting-trend counts after blank_other and survey corrections.",
+        "column": "not_available_after_number"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #281 + Wave 1A (#238, #281): updated state reporting-trend counts after blank_other and survey corrections.",
+        "column": "not_available_after_number_share"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #281 + Wave 1A (#238, #281): updated state reporting-trend counts after blank_other and survey corrections.",
+        "column": "not_available_after_zero"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #281 + Wave 1A (#238, #281): updated state reporting-trend counts after blank_other and survey corrections.",
+        "column": "reported"
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "max_affected": 1,
+        "reason": "PR #281 + Wave 1A (#238, #281): updated state reporting-trend counts after blank_other and survey corrections.",
+        "column": "reported_of_applicable_share"
+      }
+    ]
+  }
+}
