@@ -24,7 +24,7 @@ import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks } from '..
 import { ZipDetails, ZipNote } from '../components/ZipDetails';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
-import { countyPath, districtPath, townPath } from '../../places';
+import { countyPath, districtPath, formatVcuAdminGrain, townPath } from '../../places';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { roughShare, zipIn } from '../zip';
@@ -347,7 +347,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               <SortableTable
                 columns={[
                   { label: 'Election office', value: (v) => v.jurisdictionName },
-                  { label: 'Type', value: (v) => v.vcuAdminGrain ?? 'municipality' },
+                  { label: 'Type', value: (v) => formatVcuAdminGrain(v.vcuAdminGrain) },
                   { label: 'Registered', value: (v) => v.registeredVoters },
                   { label: 'Ballots cast', value: (v) => v.turnoutTotal },
                   { label: 'Mail rejected', value: (v) => v.mailRejectionRate, link: <MeasureLink measure="mail_rejection_rate" view={townView}>Mail rejected</MeasureLink> },
@@ -371,7 +371,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                       )}
                     </td>
                     <td className="font-mono-data text-[12px] text-[var(--ink-muted)] capitalize">
-                      {v.vcuAdminGrain ?? 'municipality'}
+                      {formatVcuAdminGrain(v.vcuAdminGrain)}
                     </td>
                     <td className="font-mono-data">
                       <Count>{v.shown.registered}</Count>

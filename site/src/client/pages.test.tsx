@@ -28,6 +28,7 @@ import { EricEssayAct2 } from './components/MailVoterRollEssay';
 import { CountyLink, ExitNumbers } from './components/EssayNumbers';
 import { countyIn, countyOfFinding, OffTheList } from './components/OffTheList';
 import { compareSortValues } from './sort';
+import { formatVcuAdminGrain } from '../places';
 
 function renderAt(element: React.ReactElement, initialEntry = '/', path = '*') {
   return renderToStaticMarkup(
@@ -939,4 +940,44 @@ test('DC place pages note that most listed court cases are against the federal g
     renderAt(<ChangesCard stateName={stateName} courtCaseTotal={230} changes={[{ date: '2024-01-01', category: 'court', title: 'Case', detail: 'Filed' }]} />);
   assert.match(filedIn('District of Columbia'), /of 230 court cases\..*aren’t about D\.C\.’s own elections/, 'a court in D.C. hears suits about the whole country');
   assert.doesNotMatch(filedIn('Ohio'), /own elections/);
+});
+
+test('CountyPage formats vcuAdminGrain cleanly without raw underscores', () => {
+  assert.equal(formatVcuAdminGrain('unincorporated_place'), 'unincorporated place');
+  assert.equal(formatVcuAdminGrain('voting_district'), 'voting district');
+  assert.equal(formatVcuAdminGrain('municipal_board'), 'city election board');
+  assert.equal(formatVcuAdminGrain(null), 'municipality');
+
+  const mkVcu = (id: string, name: string, grain: string | null) => ({
+    year: 2024, stateAbbr: 'ME', canonicalGeoId: id, jurisdictionName: name, countyFips: '23029',
+    vcuAdminGrain: grain, isMultiCountyVcu: false, registeredVoters: 100, turnoutTotal: 80,
+    mailTrans: null, mailRet: null, mailRej: null, mailRejectionRate: null, mailReturnRate: null,
+    purgeRate: null, nonvotingRemovalRate: null, votersPerPollworker: null, pollWorkers: null,
+    provRej: null, provRejPer1k: null, heldBack: null, smallNSuppressedFlag: false,
+    pworkerStatutoryFloorFlag: false, pollWorkersMissing: null,
+    shown: { registered: '100', ballots: '80', mail_rejection_rate: '—', purge_rate: '—' },
+  });
+  const html = renderAt(
+    <CountyPage
+      initialData={{
+        fips: '23029', countyName: 'Washington County', stateAbbr: 'ME', stateName: 'Maine',
+        year: 2024, availableYears: [2024], missingYear: null, waitYear: 2024, reportingPct: 95,
+        reportingTier: 'High', peerGroupLabel: null, peerGroupRange: null, peerCount: 0,
+        formattedRuralPct: '80%', shown: { registered: '100', ballots: '80' }, similarCounties: [],
+        districts: [], districtCongress: 119, summarySentence: 'Summary.', measures: [], history: [],
+        localContext: [], findings: [], rules: [], changeLog: [], courtCaseTotal: 0, companionTables: [],
+        errata: [], constituentVcus: [
+          mkVcu('ME_UT', 'Central Hancock UT', 'unincorporated_place'),
+          mkVcu('ME_VD', 'Pleasant Point Voting District', 'voting_district'),
+          mkVcu('IL_BD', 'City of Chicago', 'municipal_board'),
+        ],
+      } as unknown as CountyDetailResponse}
+    />,
+    '/places/me/23029',
+    '/places/:state/:fips',
+  );
+  assert.match(html, />unincorporated place</);
+  assert.match(html, />voting district</);
+  assert.match(html, />city election board</);
+  assert.doesNotMatch(html, /unincorporated_place|voting_district|municipal_board/);
 });

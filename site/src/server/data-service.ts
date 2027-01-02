@@ -48,7 +48,7 @@ import {
   toCsv,
   toTitleCaseCounty,
 } from './analytics.js';
-import { countyPath, statePath, townPath } from '../places.js';
+import { countyPath, formatVcuAdminGrain, statePath, townPath } from '../places.js';
 import { CATALOG_LAYERS, type DdkCatalogState } from './catalog.js';
 import {
   FEED_REGISTRY,
@@ -2451,7 +2451,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
   return {
     id: town.canonicalGeoId,
     name,
-    kind: town.vcuAdminGrain === 'municipal_board' ? 'city election board' : (town.vcuAdminGrain ?? 'municipality').replace(/_/g, ' '),
+    kind: formatVcuAdminGrain(town.vcuAdminGrain),
     stateAbbr,
     stateName,
     county: countyFips

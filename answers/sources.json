@@ -2268,6 +2268,20 @@
       }
     }
   },
+  "census_places": {
+    "files": [
+      "census_places.parquet"
+    ],
+    "columns": {
+      "place_id": "text",
+      "State_Abbr": "state",
+      "place_name": "text",
+      "place_key": "text"
+    },
+    "keys": [
+      "place_id"
+    ]
+  },
   "vra_sec203": {
     "files": [
       "vra_section_203.parquet"

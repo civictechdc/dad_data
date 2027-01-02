@@ -4,7 +4,7 @@
 import { expandSearchQuery } from './analytics.js';
 import { checksWords } from '../checks-words.js';
 import { MEASURE_SPECS } from './core-store.js';
-import { STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR, townPath } from '../places.js';
+import { formatVcuAdminGrain, STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR, townPath } from '../places.js';
 import { LAYER_LABELS, safeQuestionPath, safeTopicOfQuestion, type LayerKey } from './topics.js';
 import type { FindingCardSummary, QuestionOverview, SearchResponse } from './types.js';
 
@@ -304,11 +304,9 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
         qualified;
       const matched = exact || matchesText(`${v.name} ${v.base} ${vcuStateName} ${v.stateAbbr} ${v.geoId}`);
       if (!matched) return null;
-      const grainLabel = v.grain
-        ? v.grain.replace(/_/g, ' ').replace(/^\w/, (ch) => ch.toUpperCase())
-        : 'Municipality';
+      const grainLabel = formatVcuAdminGrain(v.grain).replace(/^\w/, (ch) => ch.toUpperCase());
       const detailParts = [
-        `${grainLabel} election office`,
+        v.grain === 'municipal_board' ? grainLabel : `${grainLabel} election office`,
         v.isMultiCounty ? 'Multi-county municipality' : v.parentCounty,
         v.voters !== null ? `${v.voters.toLocaleString('en-US')} registered voters` : null,
       ].filter(Boolean);

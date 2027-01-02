@@ -71,7 +71,6 @@
     "CourtListener opinion cluster identifier, e.g. 104523.": "The number of the decision on CourtListener.",
     "True for 2022+ Connecticut Planning Regions (09110-09190).": "Whether it is one of the nine planning regions that replaced Connecticut's counties in 2022.",
     "Primary EAVS reporting-unit grain for the state or county container ('county', 'municipality', 'county_and_board', 'statewide', or 'territory_statewide').": "Who runs and reports elections: the county, its cities and towns (\"municipality\"), both a county and a city's own board (\"county_and_board\"), or the whole state or territory.",
-    "Fine-grained election-authority unit type ('town', 'city', 'township', 'village', 'ward', 'municipal_board', 'county', 'statewide', or 'territory_statewide').": "What kind of place the election office covers, such as a county, city, town, township, village or ward, or a city's own election board.",
     "True when the VCU spans multiple counties (e.g. multi-county WI municipalities), keeping county_fips_2022 NULL.": "Whether the city or town lies in more than one county. Its county code is then empty.",
     "USPS SPM county-rollup mean delivery transit time in calendar days (paired with usps_spm_election_mail_days_mean from late-risk table).": "How many days first-class mail took on average, from the Postal Service's delivery scores.",
     "True when a USPS Sorting and Delivery Center (SDC) affects the county in this cycle.": "Whether one of the Postal Service's new sorting and delivery centers serves the county. 2026 only.",

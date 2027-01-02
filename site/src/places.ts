@@ -6,6 +6,10 @@ export const districtPath = (stateAbbr: string, code: string) => `${statePath(st
 /** A city, town or other local election office. The id is the one its records carry in every year. */
 export const townPath = (stateAbbr: string, id: string) => `${statePath(stateAbbr)}/towns/${encodeURIComponent(id)}`;
 
+/** Plain-English label for a local election office's `vcu_admin_grain` code. */
+export const formatVcuAdminGrain = (grain: string | null | undefined): string =>
+  grain === 'municipal_board' ? 'city election board' : (grain || 'municipality').replace(/_/g, ' ');
+
 export const STATE_ABBR_BY_NAME: Readonly<Record<string, string>> = {
   Alabama: 'AL', Alaska: 'AK', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO',
   Connecticut: 'CT', Delaware: 'DE', 'District of Columbia': 'DC', Florida: 'FL', Georgia: 'GA',
