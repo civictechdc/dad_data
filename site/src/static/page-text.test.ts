@@ -46,3 +46,18 @@ test('Looks, controls and hidden parts go, and words, tables and targets of link
     '</table>',
   ]);
 });
+
+test("Column headings, a topic's other tabs and the length of a cut list stay", () => {
+  const html =
+    '<div role="tablist"><button role="tab">Rules</button></div><div id="panel-laws" role="tabpanel" hidden=""><h2>Which laws matter?</h2></div><div hidden="">Later</div>' +
+    '<summary><span class="group-open:hidden">See which</span><span class="hidden group-open:inline">Hide the list</span></summary>' +
+    '<table><thead><tr><th scope="col" aria-sort="none"><button type="button">Rejected<span aria-hidden="true">↕</span></button></th></tr></thead><tbody><tr><td><span>1.2%</span></td></tr></tbody></table>' +
+    '<button type="button">Show all 1,241</button><p>In <b>Ohio</b>, see <code>mail_rate</code> (<span>new</span>).</p>';
+  const text = plainHtml(html);
+  assert.match(text, /^<h2>Which laws matter\?<\/h2>\nSee which\n<table>/);
+  assert.match(text, /<th scope="col">Rejected<\/th>/);
+  assert.match(text, /<td>1\.2%<\/td>/);
+  assert.match(text, /<p>That is only the start of this list\. It has 1,241 entries\.<\/p>/);
+  assert.match(text, /<p>In Ohio, see mail_rate \(new\)\.<\/p>/);
+  assert.doesNotMatch(text, /Later|Hide the list|↕|Rules/);
+});

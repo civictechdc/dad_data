@@ -61,13 +61,19 @@ export function pageText(path: string, answer: unknown): string {
 }
 
 const KEPT = new Set('a blockquote caption dd dl dt em h1 h2 h3 h4 h5 h6 li ol p strong table tbody td tfoot th thead tr ul'.split(' '));
-const INLINE = new Set('abbr b cite code i mark small span sub sup time'.split(' '));
-/** These only work with scripts, or draw something. */
+/** Parts of a sentence, with the spaces they need around them. A "span" often stands apart only through its looks. */
+const IN_SENTENCE = new Set('abbr b cite code i mark small sub sup time'.split(' '));
+/** These only work with scripts, or draw something. A column's heading is a button too, which sorts the table, and stays. */
 const DROPPED = new Set('button form label nav script select style svg textarea'.split(' '));
 const WITHOUT_END = new Set('br col hr img input link meta wbr'.split(' '));
 /** Where a dropped element began or ended, such as a "div". What follows starts on a line of its own. */
 const LINE = '\u0001';
 const INSIDE_LINES = new Set(['a', 'em', 'strong']);
+/** What is out of sight at first and isn't a second copy of what shows: a topic's other tabs. */
+const TAB = / role="tabpanel"/;
+const UNSEEN = /\s(?:hidden|aria-hidden)="(?:true)?"| class="(?:[^"]* )?hidden group-open:/;
+/** A long list shows its first rows, and a button such as "Show all 338" for the others. */
+const MORE = /^[^>]*>(?:Show|See) all ([\d,]+)/;
 const KEPT_BLOCK = `</?(?:${[...KEPT].filter((name) => !INSIDE_LINES.has(name)).join('|')})(?: [^>]*)?>`;
 
 /** Keeps the headings, text, lists, tables and links of HTML that React has drawn, without their looks. */
@@ -76,8 +82,9 @@ export function plainHtml(html: string): string {
   /** How deep inside a dropped element we are. */
   let dropped = 0;
   let inLink = false;
+  let inHeadCell = false;
   // React writes "<" and quotes in text and attributes as entities, so every "<" here starts a tag.
-  for (const [, end, name = '', attributes = '', closed, text] of html.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g)) {
+  for (const { index, 1: end, 2: name = '', 3: attributes = '', 4: closed, 5: text } of html.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g)) {
     if (text !== undefined) {
       if (dropped === 0) out += text;
       continue;
@@ -90,17 +97,21 @@ export function plainHtml(html: string): string {
       dropped += end ? -1 : 1;
       continue;
     }
-    if (!end && (DROPPED.has(name) || /\s(?:hidden|aria-hidden)="(?:true)?"/.test(attributes))) {
+    const isHeading = inHeadCell && name === 'button';
+    if (!end && ((DROPPED.has(name) && !isHeading) || (UNSEEN.test(attributes) && !TAB.test(attributes)))) {
       const chart = name === 'svg' && / aria-label="([^"]*)"/.exec(attributes)?.[1];
+      const total = name === 'button' && MORE.exec(html.slice(index, index + 1000))?.[1];
       if (chart) out += `<p>${chart}</p>`;
+      if (total) out += `<p>That is only the start of this list. It has ${total} entries.</p>`;
       dropped = 1;
       continue;
     }
     if (KEPT.has(name)) {
       const kept = end ? [] : (attributes.match(/ (?:id|href|colSpan|colspan|rowspan|scope)="[^"]*"/g) ?? []);
       if (name === 'a') inLink = !end;
+      if (name === 'th') inHeadCell = !end;
       out += `<${end}${name}${kept.join('')}>`;
-    } else out += inLink || INLINE.has(name) ? ' ' : LINE;
+    } else if (!IN_SENTENCE.has(name)) out += inLink || inHeadCell || name === 'span' ? ' ' : LINE;
   }
   return (
     out
@@ -112,6 +123,7 @@ export function plainHtml(html: string): string {
       .replace(/^(?:<br>|\s)+|(?:<br>|\s)+$/g, '')
       .replace(/\s*\n\s*/g, '\n')
       .replace(/ {2,}/g, ' ')
+      .replace(/ (?=[.,;:!?)]+(?:[\s<]|$))|(?<=[(“]) /g, '')
       .replace(/(<a [^>]*>) | (?=<\/a>)/g, '$1')
       // A short element reads better on one line.
       .replace(new RegExp(`(<(${[...KEPT].join('|')})(?: [^>]*)?>)\\n([^<\\n]*)\\n(?=</\\2>)`, 'g'), '$1$3')

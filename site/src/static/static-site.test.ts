@@ -238,7 +238,8 @@ test('A page without scripts says what the page says, with its tables and a link
   const mail = read('/api/topics/mail-voting.json');
   const text = plain('topics/mail-voting.html');
   for (const panel of mail.panels) assert.ok(text.includes(`id="panel-${panel.id}-heading"`), `"${panel.heading}" is missing`);
-  assert.match(text, /<table>/);
+  assert.match(text, /<th scope="col">[^<]+<\/th>/, 'tables need their column headings');
+  assert.match(text, /Where the numbers come from/, "the page's other tabs belong to it");
 
   // Counties and towns have their title, summary and the notes on their numbers.
   const fulton = plain('places/ga/13121.html');
