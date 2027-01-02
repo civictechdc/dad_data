@@ -18,15 +18,12 @@ function fakeStore(tableAliases: readonly string[] = []): CoreStore {
     ['CA', { abbr: 'CA', name: 'California', isTerritory: false }],
     ['PA', { abbr: 'PA', name: 'Pennsylvania', isTerritory: false }],
     ['AZ', { abbr: 'AZ', name: 'Arizona', isTerritory: false }],
-    ['GA', { abbr: 'GA', name: 'Georgia', isTerritory: false }],
-  ]);
-  const countiesByFips = new Map([
-    ['42101', { fips: '42101', stateAbbr: 'PA', name: 'Philadelphia County' }],
-    ['04013', { fips: '04013', stateAbbr: 'AZ', name: 'Maricopa County' }],
-    ['13121', { fips: '13121', stateAbbr: 'GA', name: 'Fulton County' }],
+    ['MD', { abbr: 'MD', name: 'Maryland', isTerritory: false }],
+    ['WI', { abbr: 'WI', name: 'Wisconsin', isTerritory: false }],
+    ['OR', { abbr: 'OR', name: 'Oregon', isTerritory: false }],
   ]);
   const tableMap = new Map(tableAliases.map((a) => [a, {}]));
-  return { statesByAbbr, countiesByFips, catalog: { tableMap } } as unknown as CoreStore;
+  return { statesByAbbr, catalog: { tableMap } } as unknown as CoreStore;
 }
 
 const loaderOf = (tables: Record<string, Row[]>): OptionalPanelLoader =>
@@ -71,15 +68,14 @@ test('balanced-panel signature trend handles D.C. accurately, drops unused sigre
   assert.equal(panels.length, 1);
   assert.ok(!requestedColumns['street-50state-sigrej-2010-2022']!.includes('all_cures_count'));
   assert.ok(!requestedColumns['street-50state-sigrej-2010-2022']!.includes('sigrej_pct'));
-  assert.match(panels[0]!.text, /2 states and D\.C\. reporting every election/);
-  assert.match(panels[0]!.text, /of 3 states and D\.C\. in the file/);
-  assert.match(panels[0]!.text, /Removing Nevada accounts for over half/);
-  assert.match(panels[0]!.trend![0]!.ranked!.heading, /top 3 of 2 states and D\.C\. reporting/);
-  assert.match(panels[0]!.note!, /California has no 2022 count/);
+  assert.match(panels[0]!.text, /2 states and D\.C\. with a count for every election/);
+  assert.match(panels[0]!.text, /More than half of that change comes from Nevada alone/);
+  assert.match(panels[0]!.trend![0]!.ranked!.heading, /The highest shares in 2022, of 2 states and D\.C\. with a count/);
+  assert.match(panels[0]!.note!, /3 states and D\.C\. in all\. California has no count for 2022\./);
   assertCleanSerialization(panels);
 });
 
-test('WA general vs primary comparison contrasts signature mismatches with late arrivals and scopes 4-state snapshots', async () => {
+test('WA general vs primary comparison contrasts signature mismatches with late arrivals, and the newest counts take one snapshot per place', async () => {
   const requestedColumns: Record<string, string[]> = {};
   const waRows: Row[] = [];
   for (let i = 1; i <= 39; i++) {
@@ -98,7 +94,7 @@ test('WA general vs primary comparison contrasts signature mismatches with late 
         { State_Abbr: 'MD', Year: 2026, election_label: '2026 General', geo_level: 'county', county_fips_2022: '24001', report_date: '2026-11-22', party_group: 'ALL', ballots_sent: 1000, ballots_returned: 900, ballots_accepted: 891 },
         { State_Abbr: 'MD', Year: 2026, election_label: '2026 General', geo_level: 'county', county_fips_2022: '24001', report_date: '2026-11-22', party_group: 'DEM', ballots_sent: 600, ballots_returned: 550, ballots_accepted: 545 },
         // WI daily cumulative & earlier date must NOT be summed alongside latest general county snapshot
-        { State_Abbr: 'WI', Year: 2026, election_label: '2026 General', geo_level: 'county', county_fips_2022: '55001', report_date: '2026-11-04', party_group: 'ALL', ballots_sent: 500, ballots_returned: 450, ballots_accepted: null },
+        { State_Abbr: 'WI', Year: 2026, election_label: '2026 General', geo_level: 'county', county_fips_2022: '55001', report_date: '2026-11-04', party_group: 'ALL', ballots_sent: 700, ballots_returned: 650, ballots_accepted: null, in_person_absentee: 200 },
         { State_Abbr: 'WI', Year: 2026, election_label: '2026 General', geo_level: 'county', county_fips_2022: '55001', report_date: '2026-11-01', party_group: 'ALL', ballots_sent: 500, ballots_returned: 300, ballots_accepted: null },
         { State_Abbr: 'WI', Year: 2026, election_label: '2026 General', geo_level: 'county_daily_cumulative', county_fips_2022: '55001', report_date: '2026-11-03', party_group: 'ALL', ballots_sent: 500, ballots_returned: 400, ballots_accepted: null },
         // OR daily cumulative uses latest date formatted plainly (not ISO)
@@ -111,53 +107,27 @@ test('WA general vs primary comparison contrasts signature mismatches with late 
     return [];
   };
   const panels = await mailRejectionsDeepPanels(fakeStore(), loader);
-  assert.equal(panels.length, 1);
+  assert.deepEqual(panels.map((p) => p.id), ['mail-signature-history-vs-late', 'mail-returns-newest']);
   assert.ok(!requestedColumns['wa-signature-late-rejections']!.includes('name_race_category'));
   assert.ok(!requestedColumns['wi-md-or-az-mail-returns-2024-2026']!.includes('source_feed'));
-  assert.equal(panels[0]!.eyebrow, 'State records, 2024–2026');
-  assert.match(panels[0]!.text, /ran about 6 times as high as late arrivals/);
-  assert.match(panels[0]!.text, /pattern flipped: late arrivals/);
-  assert.match(panels[0]!.note!, /2026 general: 891 of 900 returned ballots accepted, 99\.0%/);
-  assert.match(panels[0]!.note!, /450 of 500 sent returned/);
-  assert.match(panels[0]!.note!, /Election Day snapshot Nov\. 5, 2024 before postmark-grace arrivals: 1,500 returned/);
-  assert.match(panels[0]!.note!, /Maricopa County, Arizona.*420 of 1,000/);
-  assert.doesNotMatch(panels[0]!.note!, /\(\(\d/);
+  const [wa, newest] = panels;
+  assert.equal(wa!.eyebrow, 'State records, 2024');
+  assert.match(wa!.text, /more ballots failed over the signature in the 2024 general, and more came too late in the 2024 primary\./);
+  const cells = new Map(newest!.table!.rows.map((r) => [r[0]!.text, r.slice(1).map((c) => c.text)]));
+  assert.deepEqual(cells.get('Maryland'), ['2026 general', 'November 22, 2026', '1,000', '900 (90.0% of those sent)', '891 (99.0% of those returned)']);
+  // 200 of the 700 sent and 650 returned were cast in person, so they never were in the mail.
+  assert.deepEqual(cells.get('Wisconsin'), ['2026 general', 'November 4, 2026', '500', '450 (90.0% of those sent)', 'Not in the file']);
+  assert.match(newest!.note!, /Wisconsin’s file also has 200 absentee ballots that voters cast in person/);
+  assert.deepEqual(cells.get('Oregon'), ['2024 general', 'November 5, 2024', 'Not in the file', '1,500', 'Not in the file']);
+  assert.deepEqual(cells.get('Maricopa County, Arizona'), ['2026 primary', 'August 17, 2026', '1,000', '420 (42.0% of those sent)', 'Not in the file']);
   assertCleanSerialization(panels);
 });
 
-test('precinct spread enforces Rule-3 exclusions (0-1 scale mismatch and zero-heavy filing) and reports full blank count', async () => {
-  const requestedColumns: Record<string, string[]> = {};
-  const ucsRows: Row[] = [
-    // Valid 0–100 county-year (Philadelphia 2024, 11 valid precincts + 1 null + 1 out-of-range)
-    ...Array.from({ length: 11 }, (_, i) => ({ Year: 2024, State_Abbr: 'PA', county_fips_2022: '42101', county_name: 'Philadelphia', rej_pct: i * 2, pv_rej_count: 5 })),
-    { Year: 2024, State_Abbr: 'PA', county_fips_2022: '42101', county_name: 'Philadelphia', rej_pct: null, pv_rej_count: null },
-    { Year: 2024, State_Abbr: 'PA', county_fips_2022: '42101', county_name: 'Philadelphia', rej_pct: 120, pv_rej_count: 1 },
-    // Maricopa-like 0–1 scale mismatch (integer pv/rej_pct, max <= 1) -> must be excluded under Rule 3
-    ...Array.from({ length: 12 }, (_, i) => { const pv = i + 5; const d = pv + 10; return { Year: 2020, State_Abbr: 'AZ', county_fips_2022: '04013', county_name: 'Maricopa', rej_pct: pv / d, pv_rej_count: pv }; }),
-    // Fulton-like incomplete zero-heavy filing (55 precincts, sum pv_rej_count === 1) -> must be excluded under Rule 3
-    ...Array.from({ length: 55 }, (_, i) => ({ Year: 2016, State_Abbr: 'GA', county_fips_2022: '13121', county_name: 'Fulton', rej_pct: i === 0 ? 5.56 : 0, pv_rej_count: i === 0 ? 1 : 0 })),
-    // Blank-only county (contributes to full-file blank count)
-    { Year: 2024, State_Abbr: 'AZ', county_fips_2022: '04013', county_name: 'Maricopa', rej_pct: null, pv_rej_count: null },
-    // Border sliver (< 10 precincts)
-    { Year: 2016, State_Abbr: 'AZ', county_fips_2022: '04015', county_name: 'Maricopa, AZ', rej_pct: 1.5, pv_rej_count: 3 },
-  ];
-  const loader: OptionalPanelLoader = async (name, cols) => {
-    requestedColumns[name] = cols ?? [];
-    return name === 'ucs-7county-precinct-rejections' ? ucsRows : [];
-  };
-  const panels = await mailRejectionsDeepPanels(fakeStore(), loader);
-  assert.equal(panels.length, 1);
-  assert.ok(!requestedColumns['ucs-7county-precinct-rejections']!.includes('white_pct'));
-  assert.deepEqual(panels[0]!.table!.columns, ['County', 'Year', 'Precincts', 'Median', '90th percentile']);
-  assert.equal(panels[0]!.table!.rows.length, 1);
-  assert.equal(panels[0]!.table!.rows[0]![0]!.text, 'Philadelphia County, Pennsylvania');
-  assert.equal(panels[0]!.table!.rows[0]![0]!.to, '/places/pa/42101');
-  assert.match(panels[0]!.note!, /3 of 82 rows have blank or out-of-range rates/);
-  assert.match(panels[0]!.note!, /2 blank rows inside displayed county-years/);
-  assert.match(panels[0]!.note!, /0–1 vs\. 0–100 scale mismatch.*Maricopa County, Arizona \(2020\)/);
-  assert.match(panels[0]!.note!, /incomplete zero-heavy rejection counts.*Fulton County, Georgia \(2016\)/);
-  assert.match(panels[0]!.note!, /mixes provisional-ballot and mail-ballot/);
-  assertCleanSerialization(panels);
+test('the precinct file, which counts provisional ballots, is never read for the mail topic', async () => {
+  const asked: string[] = [];
+  const loader: OptionalPanelLoader = async (name) => { asked.push(name); return []; };
+  assert.deepEqual(await mailRejectionsDeepPanels(fakeStore(), loader), []);
+  assert.ok(!asked.includes('ucs-7county-precinct-rejections'));
 });
 
 test('USPS tail variance excludes legacy fy2021-q1, expands agency name, derives district counts and years, drops unused cols', async () => {
@@ -183,12 +153,12 @@ test('USPS tail variance excludes legacy fy2021-q1, expands agency name, derives
   const panels = await mailRejectionsDeepPanels(fakeStore(), loader);
   assert.equal(panels.length, 1);
   assert.ok(!requestedColumns['usps-district-tail-variance-fy21-fy26']!.includes('district_name'));
-  assert.equal(panels[0]!.eyebrow, 'Postal districts (2024–2026)');
-  assert.match(panels[0]!.text, /48–50 postal districts/);
-  assert.match(panels[0]!.bars![1]!.formatted, /4\.90% \(districts 2\.60%–8\.60%\)/);
-  assert.match(panels[0]!.note!, /U\.S\. Postal Service districts are large multi-county/);
+  assert.equal(panels[0]!.eyebrow, 'U.S. Postal Service, 2024–2026');
+  assert.match(panels[0]!.text, /highest in October to December 2024: 4\.90% in the whole country, and from 2\.60% to 8\.60% by postal district/);
+  assert.match(panels[0]!.bars![1]!.formatted, /4\.90% \(from 2\.60% to 8\.60% by district\)/);
+  assert.match(panels[0]!.note!, /A postal district covers many counties/);
   assert.doesNotMatch(panels[0]!.note!, /\bUSPS\b/);
-  assert.match(panels[0]!.note!, /1 earlier quarter using legacy districts is excluded/);
-  assert.match(panels[0]!.note!, /24-143-R25.*40\.1%/);
+  assert.match(panels[0]!.note!, /1 older quarter isn’t here, because the districts were different then/);
+  assert.match(panels[0]!.note!, /inspector general found that these scores leave out 40\.1% of the mail/);
   assertCleanSerialization(panels);
 });
