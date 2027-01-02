@@ -31,6 +31,7 @@ import {
 import { isEligibleMailReasonCounty, isEligibleRemovalReasonCounty } from './site-integrity.js';
 import { officeRow } from './offices.js';
 import { pollingPlacePanels } from './polling-places.js';
+import { pollingShocksPanels } from './panels/polling-shocks-panel.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { statesHighByRepeats } from './repeat-ballots.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
@@ -663,11 +664,16 @@ async function panelsFor(
         ...(await motorVehiclePanels(store)),
       ];
 
-    case 'polling-places':
-      return pollingPlacePanels(store, {
-        label: SHOW_LIVE_WAIT_TIMES ? 'How long are the lines right now?' : 'See past Election Day busy hours and county portals',
-        to: '/wait-times',
-      });
+    case 'polling-places': {
+      const [base, shocks] = await Promise.all([
+        pollingPlacePanels(store, {
+          label: SHOW_LIVE_WAIT_TIMES ? 'How long are the lines right now?' : 'See past Election Day busy hours and county portals',
+          to: '/wait-times',
+        }),
+        pollingShocksPanels(store),
+      ]);
+      return [...base, ...shocks];
+    }
 
     case 'votes': {
       const ways = await waysPeopleVoted(store, t.yr);
