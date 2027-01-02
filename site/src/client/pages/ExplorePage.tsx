@@ -11,6 +11,7 @@ import { isRoughMeasure } from '../../rough-measures';
 import { ScatterPlot, StateTileMap } from '../components/Charts';
 import { SortHeader } from '../components/SortableTable';
 import { YearNotice } from '../components/PlaceSections';
+import { YearOptions } from '../components/YearOptions';
 import { countyPath, statePath, townPath } from '../../places';
 import { nextSort } from '../sort';
 import { usePageTitle } from '../site';
@@ -385,11 +386,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                   }}
                   className="dd-select w-full font-mono-data"
                 >
-                  {(data?.availableYears ?? []).map((yr) => (
-                    <option key={yr} value={yr}>
-                      {yr}
-                    </option>
-                  ))}
+                  <YearOptions years={data?.availableYears ?? []} bare />
                 </select>
               </div>
               <div>

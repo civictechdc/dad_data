@@ -4,9 +4,12 @@ import type { KnownError } from './known-errors.js';
 import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance, PressKitMeasureSource } from './county-press-kit.js';
+import type { SurveyToCome } from './survey-to-come.js';
 import type { TrendView } from './survey-series.js';
 import type { TurnoutKpis, WithBasis } from './turnout.js';
-import type { DistrictSummary } from './types-companions.js';
+import type { DistrictSummary, QuestionOverview } from './types-companions.js';
+
+export type { SurveyToCome };
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -232,22 +235,12 @@ export interface StateReportingBar {
   jurisdictions: number;
 }
 
-export interface QuestionOverview {
-  slug: string;
-  title: string;
-  topic: string;
-  shortDesc: string;
-  yearSpan: string;
-  findingCount: number;
-  headlineStat: string;
-  sourceLabel: string;
-}
-
 export interface HomeSummaryResponse {
   catalogVersion: string;
   activeReleaseId: string;
   datasetCount: number;
   latestYear: number;
+  surveyToCome: SurveyToCome | null;
   yearSpan: string;
   jurisdictionCount: number;
   stateCount: number;
@@ -425,6 +418,7 @@ export type {
   DistrictManskiBounds,
   DistrictMeasure,
   DistrictSummary,
+  QuestionOverview,
 } from './types-companions.js';
 
 export interface ZipPlace {
@@ -759,6 +753,7 @@ export interface TownDetailResponse {
   county: { fips: string; name: string; crossesCountyLines: boolean } | null;
   year: number;
   availableYears: number[];
+  yearToCome: number | null;
   /** Set when the reader asked for a year this place has no record for. */
   missingYear: number | null;
   /** Offices in the state with a record that year, this one included. */
@@ -813,6 +808,7 @@ export interface StateDetailResponse {
   stateFips: string;
   year: number;
   availableYears: number[];
+  yearToCome: number | null;
   measureKey: string;
   measureLabel: string;
   measureOptions: MeasureOption[];
@@ -889,6 +885,7 @@ export interface CountyDetailResponse extends RegistryMetrics {
   stateName: string;
   year: number;
   availableYears: number[];
+  yearToCome: number | null;
   /** Null when we don't know the county's size, so there is nothing to compare it with. */
   peerGroupLabel: string | null;
   /** What the label means in numbers, such as "75,000 to 250,000 voters, and under 25% of people in rural areas". */

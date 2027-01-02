@@ -5,6 +5,17 @@
  */
 import type { MeasureUnit, PeerStatus, TableSummary } from './types.js';
 
+export interface QuestionOverview {
+  slug: string;
+  title: string;
+  topic: string;
+  shortDesc: string;
+  yearSpan: string;
+  findingCount: number;
+  headlineStat: string;
+  sourceLabel: string;
+}
+
 export interface DistrictSummary {
   geoid: string;
   stateAbbr: string;

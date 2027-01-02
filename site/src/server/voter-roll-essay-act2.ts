@@ -6,7 +6,7 @@ export const ACT2_COPY = {
   heading: 'How did address checks change after states left ERIC?',
   hideOhioToggle: 'Exclude Ohio',
   federalTwoCycleNote:
-    'In most states, an unanswered notice alone does not take someone off the voter list. Federal law also requires waiting through two federal general elections without voting. These counts cannot tell us who will be taken off in 2026 or 2028.',
+    'In most states, an unanswered notice alone does not take someone off the voter list. Federal law also requires waiting through two federal general elections without voting. For a notice sent in the two years before the 2024 election, that wait ended with the 2026 election. These counts can’t tell us who was taken off after that.',
   questionChanged: {
     heading: 'The survey asked about more kinds of notices in 2024.',
     text:

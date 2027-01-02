@@ -10,6 +10,7 @@ import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
 import { KnownErrors, MeasureList } from '../components/PlaceSections';
 import { ErrorState, LoadingState, ShowNumbersToggle } from '../components/UiPrimitives';
+import { YearOptions } from '../components/YearOptions';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { percent } from '../../percent';
@@ -104,11 +105,7 @@ export function TownPage({ initialData = null }: { initialData?: TownDetailRespo
                 onChange={(e) => setParams({ year: e.target.value })}
                 className="dd-select font-mono-data"
               >
-                {data.availableYears.map((y) => (
-                  <option key={y} value={y}>
-                    {y} election
-                  </option>
-                ))}
+                <YearOptions years={data.availableYears} toCome={data.yearToCome} />
               </select>
               <ShowNumbersToggle open={showNumbers} onToggle={() => setShowNumbers((v) => !v)} />
             </div>

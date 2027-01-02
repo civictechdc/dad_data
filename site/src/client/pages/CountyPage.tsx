@@ -24,6 +24,7 @@ import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks } from '..
 import { ZipDetails, ZipNote } from '../components/ZipDetails';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
+import { YearOptions } from '../components/YearOptions';
 import { countyPath, districtPath, formatVcuAdminGrain, townPath } from '../../places';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -125,11 +126,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                 onChange={(e) => setSearchParams({ year: e.target.value, ...(zip ? { zip } : {}) })}
                 className="dd-select font-mono-data"
               >
-                {data.availableYears.map((yr) => (
-                  <option key={yr} value={yr}>
-                    {yr} election
-                  </option>
-                ))}
+                <YearOptions years={data.availableYears} toCome={data.yearToCome} />
               </select>
               <ShowNumbersToggle open={showNumbers} onToggle={() => setShowNumbers((v) => !v)} />
               <CountyPressKitDrawer

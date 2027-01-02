@@ -3,9 +3,11 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { YearOptions } from './components/YearOptions.js';
 import { CountyPage } from './pages/CountyPage.js';
+import { HomePage } from './pages/HomePage.js';
 import { TownPage } from './pages/TownPage.js';
-import type { CountyDetailResponse, TownDetailResponse } from '../server/types.js';
+import type { CountyDetailResponse, HomeSummaryResponse, TownDetailResponse } from '../server/types.js';
 
 function renderAt(element: React.ReactElement, url: string, routePath: string): string {
   return renderToStaticMarkup(
@@ -58,6 +60,7 @@ const baseTown: TownDetailResponse = {
   county: { fips: '55079', name: 'Milwaukee County', crossesCountyLines: true },
   year: 2024,
   availableYears: [2024, 2020],
+  yearToCome: 2026,
   missingYear: 2022,
   officeCount: 1850,
   canCompare: true,
@@ -118,6 +121,7 @@ test('TownPage uses withArticle in sentences and headings while keeping the H1 b
   assert.match(wiHtml, /<h1[^>]*>City of Milwaukee, WI<\/h1>/);
   assert.match(wiHtml, /We have no record for the City of Milwaukee in 2022\. This is 2024\./);
   assert.match(wiHtml, /How does the City of Milwaukee compare in 2024\?/);
+  assert.match(wiHtml, /<option disabled="">2026: not out yet<\/option><option value="2024"[^>]*>2024 election<\/option>/);
   assert.match(wiHtml, /How has the City of Milwaukee changed over time\?/);
 
   const maHtml = renderAt(
@@ -138,4 +142,41 @@ test('TownPage uses withArticle in sentences and headings while keeping the H1 b
   assert.match(maHtml, /<h1[^>]*>Boston, MA<\/h1>/);
   assert.match(maHtml, /How does Boston compare in 2024\?/);
   assert.match(maHtml, /How has Boston changed over time\?/);
+});
+
+test('YearOptions suppresses NaN and non-integer toCome values while rendering valid ones', () => {
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 2026.5, null, undefined]) {
+    const html = renderToStaticMarkup(<select><YearOptions years={[2024, 2022]} toCome={bad} /></select>);
+    assert.doesNotMatch(html, /not out yet|NaN/);
+    assert.match(html, /<option value="2024">2024 election<\/option>/);
+  }
+  const okHtml = renderToStaticMarkup(<select><YearOptions years={[2024]} toCome={2026} /></select>);
+  assert.match(okHtml, /<option disabled="">2026: not out yet<\/option>/);
+});
+
+test('HomePage links to /topics/laws for 2026 voting rules alongside surveyToCome', () => {
+  const homeData = {
+    catalogVersion: 'v1',
+    activeReleaseId: 'r1',
+    datasetCount: 10,
+    sourceCount: 5,
+    latestYear: 2024,
+    surveyToCome: {
+      year: 2026,
+      text: 'Looking for the 2026 election? The federal survey’s numbers aren’t out yet.',
+      sources: [],
+    },
+    yearSpan: '2004–2024',
+    jurisdictionCount: 3000,
+    stateCount: 51,
+    findings: [],
+    topics: [],
+    dataLayers: [],
+    questions: [],
+    reportingBars: [],
+    reportingSummary: { lowThresholdPct: 80, highThresholdPct: 95, lowShareWords: 'one in five', lowestState: null, medianPct: 95 },
+    liveWaitStatus: { feedCount: 0, activeElection: false },
+  } as unknown as HomeSummaryResponse;
+  const html = renderAt(<HomePage initialData={homeData} />, '/', '/');
+  assert.match(html, /Looking for the 2026 election\? The federal survey’s numbers aren’t out yet\. <a[^>]*href="\/topics\/laws"[^>]*>2026 voting rules<\/a> and some state and postal records are already on the topic pages\./);
 });
