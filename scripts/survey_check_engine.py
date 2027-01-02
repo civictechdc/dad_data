@@ -105,7 +105,25 @@ REAL_BENCHMARK_STATES: tuple[str, ...] = (
     "WV",
 )
 EXTERNAL_DATA_TABLES = frozenset({"survey_state_files", "survey_town_votes"})
+STATE_FILE_STATES = frozenset(
+    {"AL", "CA", "CO", "CT", "ID", "IN", "MD", "MN", "NC", "NE", "NJ", "TX", "UT", "WA"}
+)
 TOWN_VOTE_STATES = frozenset({"MA", "ME", "NH", "RI", "VT"})
+BASE_INPUT_TABLES = (
+    "survey_numbers",
+    "survey_unmarked_numbers",
+    "survey_counts",
+    "survey_place_codes",
+)
+POPULATION_CHECK_TABLES = frozenset(
+    {
+        "survey_places",
+        "survey_state_totals",
+        "survey_two_answers",
+        "survey_state_files",
+        "survey_town_votes",
+    }
+)
 STATE_SCOPED_PAIR_TABLES = frozenset(
     {"survey_slipped_rows", "survey_traded_rows", "survey_crossed_answers"}
 )
@@ -371,6 +389,12 @@ def _violation_fingerprint(rule_key: str, row: dict[str, Any]) -> tuple[Any, ...
     return (rule_key, tuple((k, row[k]) for k in sorted(row)))
 
 
+def _assert_nonempty(con: duckdb.DuckDBPyConnection, table: str, message: str) -> None:
+    row = con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
+    if not row or int(row[0]) <= 0:
+        raise RuntimeError(message)
+
+
 def active_detection_rules(
     loaded_states: set[str], *, include_external: bool = True
 ) -> list[tuple[str, tuple[str, ...]]]:
@@ -378,6 +402,8 @@ def active_detection_rules(
     active: list[tuple[str, tuple[str, ...]]] = []
     for tbl, rule_ids in DETECTION_RULES:
         if not include_external and tbl in EXTERNAL_DATA_TABLES:
+            continue
+        if tbl == "survey_state_files" and not (loaded_states & STATE_FILE_STATES):
             continue
         if tbl == "survey_town_votes" and not (loaded_states & TOWN_VOTE_STATES):
             continue
@@ -393,12 +419,21 @@ def run_real_survey_checks(
 ) -> tuple[dict[tuple[Any, ...], tuple[str, dict[str, Any]]], int, int]:
     """Execute verbatim `sources/survey_*.sql` detection tables and `sources/survey_*.json` rules."""
     rebuild_derived_survey_helpers(con)
+    for base_tbl in BASE_INPUT_TABLES:
+        _assert_nonempty(con, base_tbl, f"Vacuous input table {base_tbl}: 0 rows")
     loaded_states = {
         str(r[0])
         for r in con.execute(
             "SELECT DISTINCT split_part(eavs_row_id, '|', 2) FROM survey_numbers"
         ).fetchall()
     }
+    scoped_states = sorted(
+        (touched_states & loaded_states) if touched_states is not None else loaded_states
+    )
+    if not scoped_states:
+        raise RuntimeError(
+            f"Vacuous touched_states {sorted(touched_states or ())}: matched 0 loaded states"
+        )
     violations: dict[tuple[Any, ...], tuple[str, dict[str, Any]]] = {}
     rule_tables = 0
     rules_checked = 0
@@ -408,18 +443,19 @@ def run_real_survey_checks(
         sql = (SOURCES / f"{tbl}.sql").read_text(encoding="utf-8")
 
         if tbl in STATE_SCOPED_PAIR_TABLES:
-            states_list = sorted(touched_states if touched_states is not None else loaded_states)
-            if not states_list:
-                rules_checked += len(rule_ids)
-                continue
             chunk_size = 5
             chunks = [
-                states_list[i : i + chunk_size] for i in range(0, len(states_list), chunk_size)
+                scoped_states[i : i + chunk_size] for i in range(0, len(scoped_states), chunk_size)
             ]
             for chunk in chunks:
                 st_in = ", ".join(f"'{s}'" for s in chunk)
                 con.execute(
                     f"CREATE OR REPLACE TEMP VIEW _scoped_nums AS SELECT * FROM survey_numbers WHERE split_part(eavs_row_id, '|', 2) IN ({st_in})"
+                )
+                _assert_nonempty(
+                    con,
+                    "_scoped_nums",
+                    f"Vacuous scoped check {tbl}: _scoped_nums has 0 rows for {chunk}",
                 )
                 con.execute(
                     f"CREATE OR REPLACE TEMP VIEW _scoped_usual AS SELECT * FROM survey_usual_numbers WHERE split_part(eavs_row_id, '|', 2) IN ({st_in})"
@@ -452,6 +488,8 @@ def run_real_survey_checks(
             continue
 
         con.execute(f"CREATE OR REPLACE TABLE {tbl} AS {sql}")
+        if tbl in POPULATION_CHECK_TABLES:
+            _assert_nonempty(con, tbl, f"Vacuous check table {tbl}: evaluated 0 rows")
 
         for rule_id in rule_ids:
             rules_checked += 1

@@ -104,6 +104,18 @@ npm --prefix site run test:release
 
 Note: `survey.yml` runs `ddk run project.ddk.json survey_places ... survey_errata --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json` weekly and on survey PRs.
 
+### WB-014 Cross-File Full-Suite & DataFusion Engine-Limit Gate
+
+Before merging edits to shared SQL (`sources/survey_*.sql`, `answers/tables/*.sql`, `functions/`), `answers.py`, or `k >= 11` privacy gates, single-file runs are insufficient—run **both** the full cross-file `uv run pytest` suite and real `docspec` DataFusion parity/memory-limit checks (enforcing `answers/limits.json`, `compute_threads: 1`):
+
+```bash
+uv run pytest
+PATH="$HOME/.cargo/bin:$PATH" uv run pytest -rs tests/test_answers.py tests/test_known_errors.py tests/test_survey_oom_parity.py
+uv run docspec --limits limits.json test-functions --catalog functions
+```
+
+For `k >= 11` privacy-gate edits under `tools/`, also run the full tool suite (`EAVS_REQUIRE_DDK_QUALITY=1 uv run --locked pytest` in `tools/r2_silver_intake`, plus `tools/nc_mail_arrival` and `tools/voter_panel_partner_kit` when touched). Never merge if `docspec`-backed DataFusion checks were silently skipped.
+
 ### Dad Site (`site/`, `site.yml`)
 
 ```bash
