@@ -7,11 +7,11 @@
   "status": "active",
   "description": {
     "purpose": "When each state's rules on voting by mail, early voting, registration and ID took effect and ended.",
-    "limitations": "From Times, Places and Manner, which is free to reuse with credit (CC BY 4.0). Its authors keep adding and correcting records."
+    "limitations": "From Times, Places and Manner, which is free to reuse with credit (CC BY 4.0). Its authors keep adding and correcting records. They say that they researched the entries with the help of AI tools and checked them against the text of the law, order or ruling wherever it could be read."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://timesplacesandmanner.org/"}],
   "servers": [
-    {"server": "events", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/events.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["id", "state", "policy", "value", "days", "effective", "effective_precision", "ends", "ends_kind", "temporary", "source_type", "citation", "url", "enacted", "first_election", "supersedes", "direction", "locations", "notes", "source_name"]}}]}
+    {"server": "events", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/events.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["id", "state", "policy", "value", "days", "effective", "effective_precision", "ends", "ends_kind", "temporary", "source_type", "citation", "url", "enacted", "first_election", "supersedes", "direction", "locations", "notes", "source_name", "source_summary"]}}]}
   ],
   "schema": [
     {
@@ -43,7 +43,8 @@
         {"name": "direction", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the publisher says that the change makes voting easier (expands), harder (restricts), both (mixed) or neither (neutral).", "transformLogic": "code(raw.direction)"},
         {"name": "locations", "logicalType": "string", "physicalType": "Utf8", "description": "Details about places, such as how many drop boxes each county needs, written as JSON.", "transformLogic": "raw.locations"},
         {"name": "notes", "logicalType": "string", "physicalType": "Utf8", "description": "The publisher's notes.", "transformLogic": "raw.notes"},
-        {"name": "source_name", "logicalType": "string", "physicalType": "Utf8", "description": "The publisher's short name for that source.", "required": true, "transformLogic": "raw.source_name"}
+        {"name": "source_name", "logicalType": "string", "physicalType": "Utf8", "description": "The publisher's short name for that source.", "required": true, "transformLogic": "raw.source_name"},
+        {"name": "source_summary", "logicalType": "string", "physicalType": "Utf8", "description": "One sentence from the publisher on what the law, order or ruling does.", "transformLogic": "raw.source_summary"}
       ]
     }
   ]

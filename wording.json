@@ -556,7 +556,9 @@
     "row_meaning": "One rule in one state for one period.",
     "limitations": [
       "This isn't legal advice. Check the law itself before you rely on it.",
-      "Rules can change after the dates shown, and some changes may be missing."
+      "Rules can change after the dates shown, and some changes may be missing.",
+      "These are the rules on paper. What voters met at the polls can differ.",
+      "Times, Places and Manner researched these entries with the help of AI tools. It says that it checked them against the text of the law, order or ruling wherever it could be read."
     ],
     "publishers": [
       "tpm"
@@ -569,7 +571,9 @@
     "limitations": [
       "This isn't legal advice. Check the law itself before you rely on it.",
       "Each rule is reduced to a short code, so exceptions in the law may not show.",
-      "The rules are those for federal general elections. Primaries and local elections can differ."
+      "The rules are those for federal general elections. Primaries and local elections can differ.",
+      "These are the rules on paper. What voters met at the polls can differ.",
+      "Times, Places and Manner researched these entries with the help of AI tools. It says that it checked them against the text of the law, order or ruling wherever it could be read."
     ],
     "publishers": [
       "tpm"
@@ -582,7 +586,9 @@
     "limitations": [
       "This isn't legal advice. Check the law itself before you rely on it.",
       "A change applies from its start date up to, but not including, its end date. An empty end date means no end was recorded.",
-      "One court ruling can replace several earlier changes."
+      "One court ruling can replace several earlier changes.",
+      "These are the rules on paper. What voters met at the polls can differ.",
+      "Times, Places and Manner researched these entries with the help of AI tools. It says that it checked them against the text of the law, order or ruling wherever it could be read."
     ],
     "publishers": [
       "tpm"
@@ -593,7 +599,8 @@
       "This isn't legal advice. Check the law itself before you rely on it.",
       "The two main sources sometimes disagree about a state's rule. Those cases are counted, and neither source is corrected.",
       "The same lawsuit can appear in several trackers. Don't add up the trackers' counts.",
-      "Audit and recount laws are shown only from 2024, because the source describes today's law."
+      "Audit and recount laws are shown only from 2024, because the source describes today's law.",
+      "Times, Places and Manner, the source of most rules here, researched its entries with the help of AI tools. It says that it checked them against the text of the law, order or ruling wherever it could be read."
     ],
     "publishers": [
       "tpm",

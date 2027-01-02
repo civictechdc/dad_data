@@ -281,6 +281,7 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
                         "locations": None,
                         "notes": "Statewide drop box rule",
                         "source_name": "HB 100",
+                        "source_summary": "Lets every region place drop boxes.",
                     }
                 ],
             )
@@ -428,6 +429,7 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
     assert law_rows[0]["days"] == 15
     assert law_rows[0]["citation_raw"] == "Alaska Stat. 15.20.066"
     assert law_rows[0]["source_name"] == "HB 100"
+    assert law_rows[0]["source_summary"] == "Lets every region place drop boxes."
 
     purcell_list = pq.read_table(outputs["purcell_litigation_cases"]).to_pylist()
     by_uid = {r["case_uid"]: r for r in purcell_list}
