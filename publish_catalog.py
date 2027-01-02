@@ -30,6 +30,8 @@ from publisher_discovery import (
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
 SITE = SETTINGS["destination"]["properties"]["public_base_url"]
+# The published tables that `ddk run` makes. They go out with the answers made from them.
+REBUILT = (*SURVEY_TABLES, *SETTINGS["rebuilt"])
 BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
 PLACEHOLDER = re.compile(r"\w+ column '[^']*' \(")  # such as "t column 'x' (x; unit/scale: count)."
 UNIT = re.compile(r" \(unit/scale: [^()]*\)")
@@ -178,15 +180,15 @@ def add_sources(
         name, record = table["contract_object"], records[table["catalog_id"]]
         words, description = wording[name], table["contract"]["description"]
         # A table built here comes with its technical text each time, any other only the first time.
-        # Unreplaced survey tables still carry last release's plain limitations in `description`.
+        # Unreplaced ones still carry last release's plain limitations in `description`.
         plain_limits = "\n".join(words["limitations"])
         current_limits = description.get("limitations", "")
-        survey_reloaded = name in SURVEY_TABLES and (
+        reloaded = name in REBUILT and (
             name in replaced_names
             if replaced_names is not None
             else not _looks_like_plain_limitations(current_limits, plain_limits, record)
         )
-        if name in CONTRACTS or survey_reloaded:
+        if name in CONTRACTS or reloaded:
             record["technicalNotes"] = current_limits
         elif "terms" in discovery.get("defaults", {}):
             record["technicalNotes"] = technical_notes(record)
@@ -345,9 +347,10 @@ def backfill_carried_footers(descriptor: dict, storage: ObjectStoragePort) -> No
 def replace_carried(
     descriptor: dict, files: Iterable[Path], *, digests: dict[Path, str] | None = None
 ) -> dict[str, Path]:
-    """Correct tables made elsewhere, and put in those of the survey that `ddk run` made.
+    """Correct tables made elsewhere, and put in those that `ddk run` made.
 
-    Each file is named after its table and keeps its columns.
+    Each file is named after its table. One made elsewhere keeps its columns, and one made here
+    brings its own contract.
     """
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
     new = {}
@@ -355,7 +358,7 @@ def replace_carried(
         table = tables[file.stem]
         if file.stem in CONTRACTS or len(table["members"]) != 1:
             raise ValueError(f"{file.stem} can't be replaced by one file")
-        if file.stem in SURVEY_TABLES:
+        if file.stem in REBUILT:
             describe(table, public_contract(file.stem))
         new |= replace_file(table, file, digests=digests)
     return new

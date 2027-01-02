@@ -8,7 +8,7 @@ import type { MeasureOption, StateDetailResponse, StateMeasureCompare } from '..
 import { formatCounts, formatWilsonCI, RANGE_NOTE } from '../../server/analytics';
 import { formatPartialCoverageLabel, MeasureRangeBar } from './Charts';
 import { ShowData } from './ShowData';
-import { StatusChip } from './UiPrimitives';
+import { NewTabLink, StatusChip } from './UiPrimitives';
 import { MeasureLink, type MeasureView } from './PlaceText';
 import { percent } from '../../percent';
 
@@ -298,7 +298,14 @@ export function ChangesCard({
                 </Link>
               </div>
               <div className="font-medium text-[15px] text-[var(--ink)]">{ev.title}</div>
-              <div className="text-[13px] text-[var(--ink-soft)] break-words">{ev.detail}</div>
+              {ev.detail && <div className="text-[13px] text-[var(--ink-soft)] break-words">{ev.detail}</div>}
+              {ev.source && (
+                <div className="text-[13px] break-words">
+                  <NewTabLink href={ev.source.url} className="text-[var(--blue)] underline underline-offset-2">
+                    {ev.source.name}
+                  </NewTabLink>
+                </div>
+              )}
               {ev.ended && <div className="text-[13px] font-medium text-[var(--orange-deep)] mt-0.5">{ev.ended}.</div>}
             </li>
           ))}

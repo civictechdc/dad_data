@@ -4,9 +4,11 @@
     uv run python publish.py --publish        # upload it and make it live, once the website's tests passed on it
     uv run python publish.py --restore ID     # make an earlier release live again
 
-A release is the live catalog with the tables in `out/answers` put in their place. Every other
-table, link and product is carried over as it is. A changed file gets a new address, made from its
-contents, so nothing online is overwritten and every earlier release keeps working.
+A release is the live catalog with the tables in `out/answers` put in their place, and with the
+sources that the answers were made from: those of the survey, and those under `rebuilt` in
+`catalog.json`. Every other table, link and product is carried over as it is. A changed file gets a
+new address, made from its contents, so nothing online is overwritten and every earlier release
+keeps working.
 
 A release stops when a rule in `answers/contracts` names a wrong row, or when a table lost or changed
 more than DDK's comparison allows against the live one. `expected_changes.json` gives the reason for
@@ -14,7 +16,8 @@ each change that is meant, by table, in the form that `ddk compare --accept` rea
 live file it was written for and its `file` the new one, so a reason never covers a later release or a
 later build. A reason about one state names it in `group`, so that it can't hide a change in another.
 
-`catalog.json` says where the catalog lives, which tables are retired, and where a new table belongs:
+`catalog.json` says where the catalog lives, which tables are retired, which sources go out with the
+answers and why the others keep their published file (`carried`), and where a new table belongs:
 which table it is like, its topics, its links and what it was made from. `catalog_links.py` reads the
 rest of it: the links between published tables and to other catalogs, and the columns that share a
 meaning. `wording.json` holds the plain text of each table, and `publishers.json` the publishers and
@@ -81,6 +84,7 @@ from publish_catalog import (
     ASSEMBLY,
     BOILERPLATE,
     PLACEHOLDER,
+    REBUILT,
     SETTINGS,
     SITE,
     UNIT,
@@ -147,6 +151,7 @@ __all__ = [
     "ONLINE",
     "PLACEHOLDER",
     "POINTER",
+    "REBUILT",
     "REHEARSED",
     "RELEASES",
     "ROOT",
@@ -438,7 +443,7 @@ def publish(
             or made["recipe"] != recipe()
         ):
             sys.exit(_UNFINISHED)
-        read = dict(read) | {k: v for k, v in built.items() if Path(k).stem in SURVEY_TABLES}
+        read = dict(read) | {k: v for k, v in built.items() if Path(k).stem in REBUILT}
         # The receipt predicts which files need comparison. Verify every prediction
         # against the private copies before using it in the catalog.
         digests = {tables / f"{name}.parquet": sha for name, sha in made["tables"].items()}
@@ -733,13 +738,13 @@ def rehearse(
     _write_release_note(storage.root, REHEARSED, json.dumps(note))
 
 
-def with_survey_tables(given: Iterable[Path], data: Path = ROOT / _SURVEY_DIR) -> list[Path]:
-    """The files given, and each survey table that `ddk run` left in `data`.
+def with_rebuilt_tables(given: Iterable[Path], data: Path = ROOT / _SURVEY_DIR) -> list[Path]:
+    """The files given, and each published table that `ddk run` made again in `data`.
 
     The answer tables were made from those, so they are released together.
     """
     files = {file.stem: file for file in given}
-    made = {name: data / f"{name}.parquet" for name in SURVEY_TABLES}
+    made = {name: data / f"{name}.parquet" for name in REBUILT}
     return list(({name: file for name, file in made.items() if file.is_file()} | files).values())
 
 
@@ -780,7 +785,7 @@ def main(
     action.add_argument("--publish", action="store_true")
     action.add_argument("--restore", metavar="RELEASE")
     args = parser.parse_args(argv)
-    carried = with_survey_tables(args.replace, data=root / _SURVEY_DIR)
+    carried = with_rebuilt_tables(args.replace, data=root / _SURVEY_DIR)
     rehearsal = root / "out" / "rehearsal"
     output = root / "out" / "release"
     if args.restore:

@@ -387,11 +387,10 @@ export const PARQUET_TABLE_COLUMNS = {
     'ends_kind',
     'is_temporary',
     'is_judicial_override',
-    'citation_normalized',
-    'citation_raw',
     'direction',
     'notes',
     'source_name',
+    'source_url',
   ],
   'law-in-force-master-panel': [...RULE_COLUMNS, 'covi_no_all_mail_voting', 'tpm_ctx_eric_member'],
   'purcell-litigation-cases': [
@@ -1950,7 +1949,8 @@ export async function getStateDetail(
       title: `${formatPolicyName(pKey)}: ${formatPolicyRuleValue(e.value, undefined, pKey)}`,
       byCourt: Boolean(e.is_judicial_override),
       ended: store.endedRules.get(str(e.event_id)),
-      detail: str(e.notes) || str(e.citation_normalized) || 'A change to state voting rules.',
+      detail: str(e.notes),
+      source: { name: str(e.source_name), url: str(e.source_url) },
     });
   }
   for (const er of store.ericTimeline.filter((x) => (x.state_abbr ?? '').trim().toUpperCase() === abbr)) {

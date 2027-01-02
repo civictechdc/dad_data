@@ -262,8 +262,18 @@ test('the money page gives each state its own typical spending, and says that th
 });
 
 test('only a real license column is called one', async () => {
-  assert.equal((await getTableDetail('law-in-force-events'))?.hasLicenseColumn, true);
+  assert.equal((await getTableDetail('covi-raw-statutory-1996-2024'))?.hasLicenseColumn, true);
   assert.equal((await getTableDetail('timeseries'))?.hasLicenseColumn, false);
+});
+
+test('every rule change names the law or record behind it, and links to it', async () => {
+  const listed = (await getTopicDetail('laws'))!.lawsAndCourts.lawEvents;
+  const onPage = (await getStateDetail('VA', 2024))!.changeLog.filter((c) => c.category === 'law');
+  assert.ok(listed.length > 0 && onPage.length > 0);
+  for (const { source } of [...listed, ...onPage]) {
+    assert.ok(source?.name);
+    assert.match(source.url, /^https?:\/\/[^/]+\./);
+  }
 });
 
 test('the tribal land list says how small the land can be and which states have no number', async () => {

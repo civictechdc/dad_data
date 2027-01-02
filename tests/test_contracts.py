@@ -187,11 +187,10 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
             "is_temporary",
             "is_judicial_override",
             "source_type",
-            "citation_normalized",
-            "citation_raw",
             "direction",
             "notes",
             "source_name",
+            "source_url",
         },
         "purcell_litigation_cases": {
             "case_uid",
@@ -427,7 +426,7 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
     assert len(law_rows) == 1
     assert law_rows[0]["value"] == "permitted"
     assert law_rows[0]["days"] == 15
-    assert law_rows[0]["citation_normalized"] == "Alaska Stat. 15.20.066"
+    assert law_rows[0]["citation_raw"] == "Alaska Stat. 15.20.066"
     assert law_rows[0]["source_name"] == "HB 100"
 
     purcell_list = pq.read_table(outputs["purcell_litigation_cases"]).to_pylist()

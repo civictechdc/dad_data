@@ -534,10 +534,12 @@ test('Inline links inside muted text blocks carry default underlines (WCAG 1.4.1
     <ChangesCard
       stateName="Ohio"
       courtCaseTotal={0}
-      changes={[{ date: '2024-01-01', category: 'law', title: 'Rule change', detail: 'Details.' }]}
+      changes={[{ date: '2024-01-01', category: 'law', title: 'Rule change', detail: '', source: { name: 'Act 1 of 2024', url: 'https://example.invalid/act-1' } }]}
     />,
   );
   assert.match(changesHtml, /<a [^>]*class="[^"]*\bunderline\b[^"]*"[^>]*>[^<]+<\/a>/);
+  assert.match(anchorClass(changesHtml, 'https://example.invalid/act-1'), /\bunderline\b/);
+  assert.match(changesHtml, />Act 1 of 2024 /);
 
   const measureHtml = renderAt(<MeasureLink measure="mail_rejection_rate" view={{ level: 'county' }}>Mail rejected</MeasureLink>);
   assert.match(measureHtml, /class="[^"]*\bunderline\b/);
