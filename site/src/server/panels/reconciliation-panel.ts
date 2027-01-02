@@ -3,6 +3,7 @@
  * (cast vote records), and federal election survey turnout from `stage-reconciliation-county`.
  * Uses `loadOptionalParquetTable` (zero side effects when injected) and stays static-site safe.
  */
+import { longDate } from '../../check-test.js';
 import { countyPath, statePath } from '../../places.js';
 import { cleanNumeric } from '../analytics.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from '../core-store.js';
@@ -17,22 +18,23 @@ const TABLE = 'stage-reconciliation-county';
 const COLUMNS = [
   'Year', 'State_Abbr', 'geo_code', 'election_date', 'election_type', 'trust_lane', 'contest_category',
   'county_fips_2022', 'geo_grain', 'canonical_geo_label', 'enr_n_contests', 'enr_top_contest_votes',
-  'enr_election_date_count', 'enr_contest_category_count', 'enr_is_single_contest', 'cvr_trust_lane',
-  'cvr_is_privacy_masked', 'cvr_top_contest_ballots_evaluated', 'cvr_n_contests',
-  'cvr_all_contests_ballot_evaluations', 'cvr_county_total_ballots', 'benchmark_eavs_turnout_tot',
+  'enr_election_date_count', 'enr_is_single_contest', 'cvr_trust_lane',
+  'cvr_is_privacy_masked', 'cvr_top_contest_ballots_evaluated',
+  'cvr_county_total_ballots', 'benchmark_eavs_turnout_tot',
   'statutory_noise_regime', 'enr_vs_cvr_top_ratio', 'enr_vs_eavs_turnout_ratio',
-  'enr_vs_cvr_all_contests_ratio', 'stage_reconciliation_status',
+  'stage_reconciliation_status',
 ] as const;
 
 const [MAX_DISPLAY_ROWS, MAX_GAP_ROWS, MAX_AGREE_ROWS] = [10, 6, 4];
 const RATIO_TOLERANCE = 1e-4;
 const NC_NOISE_REGIME = 'nc_gs_163_132_5g_small_precinct_masking';
 const LANE_ORDER = ['official', 'civic_reference', 'third_party_mirror'] as const;
+/** Ends the heading of a panel whose files don't come from the election offices. */
 const TRUST_LANE_LABELS: Readonly<Record<string, string>> = {
-  official: 'official', civic_reference: 'civic or academic reference', third_party_mirror: 'third-party copy',
+  official: '', civic_reference: ', in files from nonprofits and universities', third_party_mirror: ', in copies kept by others',
 };
 const LEGITIMATE_CAUSES =
-  'Small differences can happen for ordinary reasons: provisional ballots resolved after election night, military and overseas ballots arriving later, hand-counted ballots left out of scanner exports, or ballot records covering only part of an election.';
+  'Small differences can have ordinary reasons. Some ballots are counted by hand, so no scanner has a record of them. Others are added later, such as provisional ballots and ballots from overseas.';
 
 type ComparisonRow = {
   readonly key: string; readonly year: number; readonly stateAbbr: string; readonly fips: string | null;
@@ -50,6 +52,7 @@ type ScopeStats = {
 
 const n = (v: number) => Math.round(v).toLocaleString('en-US');
 const signedCount = (v: number) => (v === 0 ? '0' : `${v > 0 ? '+' : '−'}${n(Math.abs(v))}`);
+const electionDay = (day: string) => (/^\d{4}-\d{2}-\d{2}$/.test(day) ? longDate(day) : day);
 const nonNeg = (v: unknown): number | null => cleanNumeric(v, { allowNegative: false });
 const isFips = (s: string) => /^\d{5}$/.test(s);
 const isNcNoise = (stateAbbr: string, r: Row) => stateAbbr === 'NC' || str(r.statutory_noise_regime) === NC_NOISE_REGIME;
@@ -81,10 +84,10 @@ function signedPctDiff(diff: number, right: number) {
 }
 
 function statusFor(diff: number, right: number, ncNoise: boolean, leftName: string): string {
-  if (diff === 0) return 'Checks agree (exact match)';
-  if (isWithin1(diff, right)) return 'Checks agree (within 1%)';
-  if (isWithin5(diff, right)) return 'Within 5% (check difference)';
-  return ncNoise ? 'NC privacy rule applies' : diff > 0 ? `${leftName} higher (over 5%)` : `${leftName} lower (over 5%)`;
+  if (diff === 0) return 'The same';
+  if (isWithin1(diff, right)) return 'Within 1%';
+  if (isWithin5(diff, right)) return 'Within 5%';
+  return ncNoise ? 'Changed for privacy' : `${leftName} ${diff > 0 ? 'higher' : 'lower'} by more than 5%`;
 }
 function countyPlaceLabel(store: CoreStore, stateAbbr: string, fips: string | null, rawLabel: string): string {
   if (rawLabel) return rawLabel;
@@ -123,7 +126,7 @@ function summarizeCoverage(rows: readonly ComparisonRow[], store: CoreStore): st
   );
   const parts = ordered.slice(0, 3).map((g) => `${store.statesByAbbr.get(g.stateAbbr)?.name ?? g.stateAbbr} ${g.year} (${countOf(g.counties.size, 'county', 'counties')})`);
   return ordered.length > 3
-    ? `${parts.join(', ')} and ${ordered.length - 3} more state-year ${ordered.length - 3 === 1 ? 'group' : 'groups'}`
+    ? `${parts.join(', ')} and ${countOf(ordered.length - 3, 'more election', 'more elections')}`
     : joinWords(parts);
 }
 
@@ -142,20 +145,21 @@ function pooledLargestStateNote(rows: readonly ComparisonRow[], store: CoreStore
   const right = largest.items.reduce((s, r) => s + r.rightCount, 0);
   if (right <= 0) return '';
   const state = store.statesByAbbr.get(largest.stateAbbr)?.name ?? largest.stateAbbr;
-  const isMajority = largest.items.length > rows.length / 2;
-  return ` In ${state} ${largest.year} (${n(largest.items.length)} counties), ballot records total ${n(left)} against ${n(right)} in the federal survey (${signedCount(left - right)}, ${signedPctDiff(left - right, right)}).${isMajority ? ` Because ${state} ${largest.year} makes up most of these checks, this total reflects ${state}, not the nation.` : ''}`;
+  return ` In ${state} in ${largest.year}, the ballot records of ${n(largest.items.length)} counties hold ${n(left)} ballots, and the survey has ${n(right)} voters there (${signedPctDiff(left - right, right)}).`;
 }
 
+/** Why the result rows can't be compared race by race, the most common reasons first. */
 function makeReasonSummary(stats: ScopeStats): string {
-  return [
-    stats.unknownScope > 0 ? phrase(stats.unknownScope, 'lacks a contest count', 'lack a contest count') : '',
-    stats.multiContest > 0 ? phrase(stats.multiContest, 'combines multiple contests', 'combine multiple contests') : '',
-    stats.multiDate > 0 ? phrase(stats.multiDate, 'spans multiple dates', 'span multiple dates') : '',
-    stats.unknownDate > 0 ? phrase(stats.unknownDate, 'has no election date', 'have no election date') : '',
-    stats.noComparable > 0 ? phrase(stats.noComparable, 'has no matching ballot or survey count', 'have no matching ballot or survey count') : '',
-    stats.privacyMasked > 0 ? phrase(stats.privacyMasked, 'hides ballot totals for privacy', 'hide ballot totals for privacy') : '',
-    stats.otherStatus > 0 ? phrase(stats.otherStatus, 'cannot be compared yet', 'cannot be compared yet') : '',
-  ].filter(Boolean).join(', ');
+  const reasons: Array<[number, string, string]> = [
+    [stats.unknownScope, 'doesn’t say how many races it adds up', 'don’t say how many races they add up'],
+    [stats.multiContest, 'adds up several races', 'add up several races'],
+    [stats.multiDate, 'mixes several election days', 'mix several election days'],
+    [stats.unknownDate, 'has no election day', 'have no election day'],
+    [stats.noComparable, 'has no other count to compare with', 'have no other count to compare with'],
+    [stats.privacyMasked, 'hides its ballots for privacy', 'hide their ballots for privacy'],
+    [stats.otherStatus, 'can’t be compared for another reason', 'can’t be compared for another reason'],
+  ];
+  return joinWords(reasons.filter(([count]) => count > 0).sort(([a], [b]) => b - a).map(([count, one, many]) => phrase(count, one, many)));
 }
 
 function collectComparisons(store: CoreStore, rows: readonly Row[]) {
@@ -167,7 +171,6 @@ function collectComparisons(store: CoreStore, rows: readonly Row[]) {
   const singleRace = new Map<string, ComparisonRow>();
   const ballotsVsSurvey = new Map<string, { candidate: boolean; row: ComparisonRow }>();
   const ballotConflicts = new Set<string>();
-  const equalContest = new Map<string, number>();
 
   for (const r of rows) {
     const stateAbbr = str(r.State_Abbr).toUpperCase();
@@ -203,7 +206,6 @@ function collectComparisons(store: CoreStore, rows: readonly Row[]) {
     const label = countyPlaceLabel(store, stateAbbr, fips, str(r.canonical_geo_label));
     const baseKey = `${year}|${stateAbbr}|${geoCode}|${electionDate}|general|${trustLane}`;
     const enrContests = nonNeg(r.enr_n_contests);
-    const cvrContests = nonNeg(r.cvr_n_contests);
     const isSingle = boolVal(r.enr_is_single_contest) === true && enrContests === 1;
     const topVotes = nonNeg(r.enr_top_contest_votes);
     const cvrTop = nonNeg(r.cvr_top_contest_ballots_evaluated);
@@ -218,12 +220,12 @@ function collectComparisons(store: CoreStore, rows: readonly Row[]) {
       singleRace.set(`${baseKey}|${suffix}`, {
         key: `${baseKey}|${suffix}`, year, stateAbbr, fips, label, electionDate, trustLane, comparisonLabel,
         leftCount: topVotes, rightCount: right, ratio, diff, absGapPct: Math.abs(diff) / right, ncNoise,
-        statusLabel: statusFor(diff, right, ncNoise, 'Results'),
+        statusLabel: statusFor(diff, right, ncNoise, 'Votes'),
       });
     };
     if (isSingle && category === 'candidate' && topVotes !== null) {
-      if (cvrLane === trustLane) pushSingle('enr_cvr_top', 'Results vs. ballot records (single race)', cvrTop, nonNeg(r.enr_vs_cvr_top_ratio));
-      pushSingle('enr_eavs', 'Results vs. federal survey (single race)', eavsTurnout, nonNeg(r.enr_vs_eavs_turnout_ratio));
+      if (cvrLane === trustLane) pushSingle('enr_cvr_top', 'Votes in one race and ballot records', cvrTop, nonNeg(r.enr_vs_cvr_top_ratio));
+      pushSingle('enr_eavs', 'Votes in one race and the federal survey', eavsTurnout, nonNeg(r.enr_vs_eavs_turnout_ratio));
     }
 
     // Track B: countywide ballot total vs. federal survey turnout (fail closed on conflicting duplicates).
@@ -239,18 +241,11 @@ function collectComparisons(store: CoreStore, rows: readonly Row[]) {
           candidate: category === 'candidate',
           row: {
             key: `${baseKey}|cvr_eavs`, year, stateAbbr, fips, label, electionDate, trustLane,
-            comparisonLabel: 'Ballot records vs. federal survey', leftCount: cvrTotal, rightCount: eavsTurnout,
+            comparisonLabel: 'Ballot records and the federal survey', leftCount: cvrTotal, rightCount: eavsTurnout,
             ratio, diff, absGapPct: Math.abs(diff) / eavsTurnout, ncNoise, statusLabel: statusFor(diff, eavsTurnout, ncNoise, 'Ballot records'),
           },
         });
       }
-    }
-
-    // Track C: equal-contest-count results vs. ballot records (equal counts don't prove identical races).
-    const allRatio = nonNeg(r.enr_vs_cvr_all_contests_ratio);
-    const cvrAllEvals = nonNeg(r.cvr_all_contests_ballot_evaluations);
-    if (allRatio !== null && cvrLane === trustLane && enrContests !== null && enrContests === cvrContests && nonNeg(r.enr_contest_category_count) === 1 && category !== 'ranked_choice' && cvrAllEvals !== null && cvrAllEvals > 0) {
-      equalContest.set(`${baseKey}|${category}`, year);
     }
   }
 
@@ -259,7 +254,6 @@ function collectComparisons(store: CoreStore, rows: readonly Row[]) {
     singleRace: [...singleRace.values()],
     ballotsVsSurvey: [...ballotsVsSurvey.values()].map((x) => x.row),
     conflictCount: ballotConflicts.size,
-    equalYears: [...equalContest.values()],
   };
 }
 
@@ -289,7 +283,7 @@ function makePanel(
       columns: opts.columns,
       rows: selectDisplayRows(opts.rows).map((r) => [
         { text: r.label, to: countyLink(store, r.stateAbbr, r.fips) },
-        { text: r.electionDate },
+        { text: electionDay(r.electionDate), sort: Number(r.electionDate.replaceAll('-', '')) },
         ...(opts.includeCheck ? [{ text: r.comparisonLabel }] : []),
         { text: n(r.leftCount), sort: r.leftCount },
         { text: n(r.rightCount), sort: r.rightCount },
@@ -302,71 +296,65 @@ function makePanel(
   };
 }
 
-const majorGapSentence = (rows: readonly ComparisonRow[]) => {
-  const hasNcMajor = rows.some(isNcMajor);
-  const over5 = rows.filter(isNonNcMajor).length;
-  if (over5 > 0) return `${n(over5)} ${over5 === 1 ? 'shows' : 'show'} a gap above 5%${hasNcMajor ? ' outside North Carolina privacy masking' : ''}.`;
-  return hasNcMajor ? 'None exceed 5% outside North Carolina privacy masking.' : 'None exceed 5%.';
-};
+/** "In all 162 cases, the difference is 5% or less. In 159 it’s 1% or less, and in 4 the numbers are the same." */
+function howClose(rows: readonly ComparisonRow[]): string {
+  const count = (test: (r: ComparisonRow) => boolean) => rows.filter(test).length;
+  const [within5, within1, same, over5] = [count((r) => isWithin5(r.diff, r.rightCount)), count((r) => isWithin1(r.diff, r.rightCount)), count((r) => r.diff === 0), count(isNonNcMajor)];
+  const cases = within5 < rows.length ? `${n(within5)} of ${countOf(rows.length, 'case')}` : rows.length === 1 ? 'the one case' : `all ${n(rows.length)} cases`;
+  const closer = within1 > 0 ? ` In ${n(within1)} it’s 1% or less${same > 0 ? `, and in ${n(same)} the numbers are the same` : ''}.` : '';
+  const further = within5 === rows.length ? '' : rows.some(isNcMajor)
+    ? ` Apart from North Carolina, which changes its counts for privacy, it’s more than 5% in ${n(over5)}.`
+    : ` It’s more than 5% in ${n(over5)}.`;
+  return `In ${cases}, the difference is 5% or less.${closer}${further} This says nothing about other places.`;
+}
 
 /** Pure builder converting `stage-reconciliation-county` rows into honest `/topics/records` panel(s). */
 export function buildReconciliationPanels(store: CoreStore, rows: readonly Row[]): DataPanel[] {
   if (rows.length === 0) return [];
-  const { stats, singleRace, ballotsVsSurvey, conflictCount, equalYears } = collectComparisons(store, rows);
+  const { stats, singleRace, ballotsVsSurvey, conflictCount } = collectComparisons(store, rows);
   if (singleRace.length === 0 && ballotsVsSurvey.length === 0) return [];
 
-  const equalNote = equalYears.length > 0
-    ? ` We also found ${countOf(equalYears.length, 'county election')} with the same number of contests in archived results and ballot records (${yearSpan(equalYears)}); equal contest counts alone do not prove both files hold the exact same races, so we keep them out of the table above.`
-    : '';
-  const nonOfficialNote = stats.nonOfficialRows > 0 ? ' Official records, civic references and third-party copies are never pooled together.' : '';
-  const privacyNote = stats.privacyMasked > 0 ? ` ${countOf(stats.privacyMasked, 'row')} with hidden ballot totals ${stats.privacyMasked === 1 ? 'is' : 'are'} left out of numeric checks.` : '';
-  const conflictNote = conflictCount > 0 ? ` ${countOf(conflictCount, 'county election')} with conflicting duplicate totals ${conflictCount === 1 ? 'is' : 'are'} left out.` : '';
+  const nonOfficialNote = stats.nonOfficialRows > 0 ? ' We never mix files from election offices with files from others.' : '';
+  const privacyNote = stats.privacyMasked > 0 ? ` We left out ${countOf(stats.privacyMasked, 'row')} where the number of ballots is hidden for privacy.` : '';
+  const conflictNote = conflictCount > 0 ? ` We left out ${countOf(conflictCount, 'county')} with two different counts for the same election.` : '';
   const ncNote = (items: readonly ComparisonRow[]) => items.some((r) => r.ncNoise)
-    ? ' North Carolina adds small random changes to precinct reports to protect voter privacy (NC G.S. § 163-132.5G), so gaps there cannot be read as counting errors.'
+    ? ' North Carolina makes small random changes to its precinct counts to protect voters’ privacy (G.S. § 163-132.5G), so a difference there can’t be read as a counting error.'
     : '';
   const truncNote = (items: readonly ComparisonRow[]) => items.length > MAX_DISPLAY_ROWS
-    ? ` Table shows up to ${MAX_GAP_ROWS} largest percentage gaps and ${MAX_AGREE_ROWS} closest matches; open the full table for all ${n(items.length)} comparisons.`
+    ? ` The table shows the ${MAX_GAP_ROWS} largest differences and ${MAX_AGREE_ROWS} of the smallest. The full table has all ${n(items.length)}.`
     : '';
   const extraNote = (extra: number) => extra > 0
-    ? ` ${n(extra)} separate non-official ${extra === 1 ? 'check is' : 'checks are'} kept apart in the full table.`
+    ? ` The full table also has ${countOf(extra, 'comparison')} with files from others.`
     : '';
   const panels: DataPanel[] = [];
 
   for (const { lane, items } of partitionLanes(singleRace)) {
-    const within5 = items.filter((r) => isWithin5(r.diff, r.rightCount)).length;
-    const extra = lane === 'official' ? singleRace.length - items.length : 0;
-    const laneLabel = TRUST_LANE_LABELS[lane] ?? lane;
     panels.push(makePanel(store, {
       id: lane === 'official' ? 'reconciliation-single-race' : `reconciliation-single-race-${lane}`,
       eyebrow: 'Election results, ballot records and federal survey',
-      heading: lane === 'official' ? 'Where do single-race results, ballot records and survey counts agree?' : `Where do ${laneLabel} single-race counts agree?`,
-      text: `In ${n(within5)} of ${n(items.length)} ${laneLabel} single-race ${items.length === 1 ? 'comparison' : 'comparisons'} across ${countStates([...new Set(items.map((r) => r.stateAbbr))])}, counts agree within 5%. ${majorGapSentence(items)} Coverage is limited to ${summarizeCoverage(items, store)}, not a national sample.`,
-      columns: ['County', 'Election date', 'Check', 'Results votes', 'Other count', 'Difference', 'Status'],
+      heading: `Do the votes in one race fit the number of ballots${TRUST_LANE_LABELS[lane] ?? ''}?`,
+      text: `Not every voter marks every race, so a race usually has somewhat fewer votes than there are ballots. We can compare the two in ${summarizeCoverage(items, store)}. ${howClose(items)}`,
+      columns: ['County', 'Election day', 'What we compare', 'Votes in the race', 'Other count', 'Difference', 'How close'],
       includeCheck: true,
       rows: items,
-      note: `${LEGITIMATE_CAUSES} Ballot records may cover a different top race.${ncNote(items)}${equalNote}${privacyNote}${conflictNote}${extraNote(extra)}${nonOfficialNote}${truncNote(items)}`,
+      note: `${LEGITIMATE_CAUSES} The ballot records may be about a different race.${ncNote(items)}${privacyNote}${conflictNote}${extraNote(lane === 'official' ? singleRace.length - items.length : 0)}${nonOfficialNote}${truncNote(items)}`,
     }));
   }
 
   for (const { lane, items } of partitionLanes(ballotsVsSurvey)) {
-    const within5 = items.filter((r) => isWithin5(r.diff, r.rightCount)).length;
-    const within1 = items.filter((r) => isWithin1(r.diff, r.rightCount)).length;
-    const exact = items.filter((r) => r.diff === 0).length;
-    const extra = lane === 'official' ? ballotsVsSurvey.length - items.length : 0;
-    const laneLabel = TRUST_LANE_LABELS[lane] ?? lane;
     const reason = makeReasonSummary(stats);
     const singleRaceGap = singleRace.length === 0
-      ? ` None of the ${n(stats.totalRows)} archived result ${stats.totalRows === 1 ? 'row' : 'rows'} across ${countStates([...stats.states])} (${yearSpan([...stats.years])}) yet pair a single isolated race with a matching ballot-record or federal-survey count${reason ? ` (${reason})` : ''}.`
+      ? ` We can’t compare the votes in a single race yet. Our files of election results for ${yearSpan([...stats.years])} have ${countOf(stats.totalRows, 'row')} from ${countStates([...stats.states])}${reason ? `: ${reason}` : ''}.`
       : '';
     panels.push(makePanel(store, {
       id: lane === 'official' ? 'record-reconciliation' : `record-reconciliation-${lane}`,
       eyebrow: 'Ballot records and federal survey',
-      heading: lane === 'official' ? 'Where do ballot records and federal survey turnout agree?' : `Where do ${laneLabel} ballot records and federal survey turnout agree?`,
-      text: `In ${n(within5)} of ${n(items.length)} ${laneLabel} county-election ${items.length === 1 ? 'check' : 'checks'} across ${countStates([...new Set(items.map((r) => r.stateAbbr))])}, ballot records (cast vote records) and federal election survey (EAVS) turnout are within 5%. ${n(within1)} ${within1 === 1 ? 'is' : 'are'} within 1%${exact > 0 ? `, including ${countOf(exact, 'exact match', 'exact matches')}` : ''}. ${majorGapSentence(items)} Coverage is limited to ${summarizeCoverage(items, store)}, not a national sample.`,
-      columns: ['County', 'Election date', 'Ballot records', 'Federal survey', 'Difference', 'Status'],
+      heading: `Do the ballot records fit the federal survey${TRUST_LANE_LABELS[lane] ?? ''}?`,
+      text: `When a scanner reads a ballot, it keeps a record of it without the voter’s name, called a cast vote record. There should be about as many records as voters in the federal survey. We can compare the two in ${summarizeCoverage(items, store)}. ${howClose(items)}`,
+      columns: ['County', 'Election day', 'Ballots in the records', 'Voters in the survey', 'Difference', 'How close'],
       includeCheck: false,
       rows: items,
-      note: `${LEGITIMATE_CAUSES}${pooledLargestStateNote(items, store)}${singleRaceGap}${ncNote(items)}${equalNote}${privacyNote}${conflictNote}${extraNote(extra)}${nonOfficialNote}${truncNote(items)}`,
+      note: `${LEGITIMATE_CAUSES}${pooledLargestStateNote(items, store)}${singleRaceGap}${ncNote(items)}${privacyNote}${conflictNote}${extraNote(lane === 'official' ? ballotsVsSurvey.length - items.length : 0)}${nonOfficialNote}${truncNote(items)}`,
     }));
   }
 

@@ -196,7 +196,7 @@ export function equalAccessPanels(
   const withShare = (list: CountyYearRecord[], least: number) =>
     list.filter((c) => (c.tribalLandShare ?? 0) >= least).length;
   const known = new Set(counties.filter((c) => c.hasTribalLand !== null).map((c) => c.stateAbbr));
-  const missingStatesNote = (present: ReadonlySet<string>): string => {
+  const missingStatesNote = (present: ReadonlySet<string>, inCensusSurvey = false): string => {
     const unknown = [...store.statesByAbbr.values()].filter((s) => !s.isTerritory && !present.has(s.abbr));
     const unknownNames = (asOne: boolean) =>
       unknown
@@ -206,7 +206,11 @@ export function equalAccessPanels(
     const [asOne, others] = [unknownNames(true), unknownNames(false)];
     return (
       (asOne.length > 0
-        ? ` ${joinWords(asOne)} ${asOne.length === 1 ? "isn't listed, because it reports" : "aren't listed, because they report"} as one office for the whole state.`
+        ? ` ${joinWords(asOne)} ${asOne.length === 1 ? "isn't" : "aren't"} listed${
+            inCensusSurvey
+              ? `. The survey covers ${asOne.length === 1 ? 'it' : 'them'}, but our table goes by county, and elections there aren't run by county.`
+              : `, because ${asOne.length === 1 ? 'it reports' : 'they report'} as one office for the whole state.`
+          }`
         : '') +
       (others.length > 0 ? ` We have no number for ${joinWords(others)}.` : '')
     );
@@ -216,7 +220,7 @@ export function equalAccessPanels(
     {
       id: 'disability-gap',
       eyebrow: `Census voting survey, ${priorYear ? `${priorYear} and ${yr}` : yr}`,
-      heading: 'Turnout by disability, state by state',
+      heading: 'How large is the turnout gap for people with disabilities in each state?',
       text: 'Estimated turnout for people with and without a disability, listed alphabetically rather than ranked.',
       table: {
         columns: ['State', 'With a disability', 'Without one', priorYear ? `${yr} gap` : 'Gap', ...(withMargin ? ['Give or take'] : []), ...(priorYear ? [`${priorYear} gap`] : [])],
@@ -238,7 +242,7 @@ export function equalAccessPanels(
         withMargin
           ? ` “Give or take” is a 95% margin worked out from the survey’s sample: the real gap is likely that close to the number. In ${n(maybeNone)} of ${marginScope}, the margin is as large as the gap or larger, so there may be no gap. The survey picks whole households in sampled neighborhoods, which makes the real margin a little wider.`
           : ''
-      }${gaps.length > 0 ? missingStatesNote(new Set(gaps.map((s) => s.abbr))) : ''}`,
+      }${gaps.length > 0 ? missingStatesNote(new Set(gaps.map((s) => s.abbr)), true) : ''}`,
     },
     {
       id: 'languages',
