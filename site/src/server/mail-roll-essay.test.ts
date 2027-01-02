@@ -537,7 +537,7 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
   assert.match(html, /href="\/how-we-know#errata"/);
   assert.match(html, />Inconsistent<\/strong>/);
   assert.match(html, /2020, National Change of Address updates and schedules set by state law/);
-  assert.match(html, /Unsuppressed counties only/);
+  assert.match(html, /Only counties whose counts we can show/);
   assert.match(html, /1 county shown/);
   assert.match(html, /voters fixed plus ballots rejected for a signature, witness or envelope problem/);
   assert.match(html, /Reported share fixed/);

@@ -9,6 +9,7 @@ import { formatPartialCoverageLabel, MeasureRangeBar } from './Charts';
 import { ShowData } from './ShowData';
 import { StatusChip } from './UiPrimitives';
 import { MeasureLink, type MeasureView } from './PlaceText';
+import { percent } from '../../percent';
 
 const FIRST_CHANGES = 6;
 const FIRST_ERRORS = 5;
@@ -199,7 +200,7 @@ export function MeasureList({
             )}
             {m.voterCoverage !== null && m.voterCoverage !== undefined && (m.partialCoverage === null || m.partialCoverage === undefined) && (
               <div className="text-[12px] font-normal text-[var(--ink-muted)]">
-                Covers {(m.voterCoverage * 100).toFixed(1)}% of voters
+                Covers {percent(m.voterCoverage, 1)} of voters
               </div>
             )}
           </div>

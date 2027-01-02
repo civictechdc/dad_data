@@ -15,6 +15,7 @@ import { PlaceText } from '../components/PlaceText';
 import { STATE_NAME_BY_ABBR, statePath } from '../../places';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 import {
   AccessibleTabs,
   Breadcrumb,
@@ -326,7 +327,7 @@ export function TopicPage({
                         <div className="flex justify-between text-[14px] mb-1 gap-2">
                           <span className="font-medium text-[var(--ink)]">{m.label}</span>
                           <span className="font-mono-data text-[13px] text-[var(--ink-soft)] shrink-0">
-                            {m.sharePct.toFixed(1)}% ({m.count.toLocaleString('en-US')})
+                            {percent(m.sharePct / 100, 1)} ({m.count.toLocaleString('en-US')})
                           </span>
                         </div>
                         <div className="h-2.5 rounded bg-[var(--paper-sunk)] overflow-hidden">
@@ -351,7 +352,7 @@ export function TopicPage({
                         <div className="flex justify-between text-[14px] mb-1 gap-2">
                           <span className="font-medium text-[var(--ink)]">{m.label}</span>
                           <span className="font-mono-data text-[13px] text-[var(--ink-soft)] shrink-0">
-                            {m.sharePct.toFixed(1)}% ({m.count.toLocaleString('en-US')})
+                            {percent(m.sharePct / 100, 1)} ({m.count.toLocaleString('en-US')})
                           </span>
                         </div>
                         <div className="h-2.5 rounded bg-[var(--paper-sunk)] overflow-hidden">
@@ -436,7 +437,7 @@ export function TopicPage({
                             )}
                           </td>
                           <td className="font-mono-data">
-                            {d.agreementPct !== null ? `${d.agreementPct.toFixed(1)}%` : (
+                            {d.agreementPct !== null ? percent(d.agreementPct / 100, 1) : (
                               <span className="text-[var(--ink-muted)]">Not comparable</span>
                             )}
                           </td>

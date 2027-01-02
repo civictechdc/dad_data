@@ -99,7 +99,7 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
   assert.match(html, /replace 52 with official counts/);
   assert.match(html, /update 65 others with clearer explanations while keeping them out of rates/);
   assert.match(html, /we put 50 made-up mistakes into a copy of the survey on December 26, 2026\. The checks caught 39\. That says how good the checks are/);
-  assert.match(html, /we put 50 made-up mistakes into a copy of the survey\. In the newest test \(December 26, 2026\), the checks caught 39\./);
+  assert.match(html, /Our checks miss some mistakes\.<\/strong> To test our checks, we put 50 made-up mistakes into a copy of the survey on December 26, 2026\. The checks caught 39\. That says how good the checks are, not how many numbers/);
   assert.match(html, /Documented issues in the records/);
   assert.match(html, /Have another record or an explanation\? Send it to us\./);
   assert.match(html, /Why it is marked/);
@@ -131,11 +131,37 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
     },
   };
   const upgradedHtml = renderAt(<MethodPage initialData={upgraded} />, '/how-we-know', '/how-we-know');
-  assert.match(upgradedHtml, /we put 60 made-up mistakes into a copy of the survey on January 1, 2027\. The checks caught 47 \(78\.3% unweighted, 84\.2% weighted by registered voters\), and falsely flagged 1 of 6 realistic policy shifts \(16\.7%\)\. That says how good the checks are/);
-  assert.match(upgradedHtml, /That is 78\.3% unweighted and 84\.2% weighted by registered voters across 37 survey check rules \(seed 20270101, rules eb3383e2\)\./);
-  assert.match(upgradedHtml, /We also tested 6 realistic policy shifts where counts stayed internally consistent/);
-  assert.match(upgradedHtml, /our checks falsely flagged 1 of 6 \(16\.7%\)\./);
-  assert.doesNotMatch(upgradedHtml, /\bNaN\b/);
+  assert.match(
+    upgradedHtml,
+    /we put 60 made-up mistakes into a copy of the survey on January 1, 2027\. The checks caught 47 \(78\.3% of the mistakes, covering 84\.2% of the registered voters at those offices\)\. We also made up 6 changes that can really happen, such as a state(?:'|&#x27;)s switch to voting by mail\. The checks took 1 of them for a mistake\. That says how good the checks are/,
+  );
+  assert.match(
+    upgradedHtml,
+    /run_check_tests\.py"[^>]*>our script<\/a>, its starting number 20270101 \(the “seed”\) and <a href="[^"]*\/tree\/eb3383e2\/sources"[^>]*>the 37 rules of that day<\/a>\./,
+  );
+  assert.doesNotMatch(upgradedHtml, /If each made-up mistake counts|16\.7%|\bNaN\b/);
+
+  // Partial provenance fields render cleanly without requiring both seed and git_sha.
+  const rulesOnlyHtml = renderAt(
+    <MethodPage initialData={{ ...payload, checkTest: { date: '2027-01-01', planted: '60', caught: '47', rules_checked: '37' } }} />,
+    '/how-we-know',
+    '/how-we-know',
+  );
+  assert.match(rulesOnlyHtml, /You can repeat the test with <a [^>]*run_check_tests\.py"[^>]*>our script<\/a> and the 37 rules\./);
+
+  const shaOnlyHtml = renderAt(
+    <MethodPage initialData={{ ...payload, checkTest: { date: '2027-01-01', planted: '60', caught: '47', rules_checked: '37', git_sha: 'eb3383e2' } }} />,
+    '/how-we-know',
+    '/how-we-know',
+  );
+  assert.match(shaOnlyHtml, /run_check_tests\.py"[^>]*>our script<\/a> and <a href="[^"]*\/tree\/eb3383e2\/sources"[^>]*>the 37 rules of that day<\/a>\./);
+
+  const seedOnlyHtml = renderAt(
+    <MethodPage initialData={{ ...payload, checkTest: { date: '2027-01-01', planted: '60', caught: '47', seed: '20270101' } }} />,
+    '/how-we-know',
+    '/how-we-know',
+  );
+  assert.match(seedOnlyHtml, /run_check_tests\.py"[^>]*>our script<\/a> and its starting number 20270101 \(the “seed”\)\./);
 });
 
 test('ExplorePage heads the range column by what it holds, and shows adjusted and raw rates together', () => {
