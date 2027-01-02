@@ -16,7 +16,7 @@ import { MOST_VOTERS, officeCoverageSize, partialShare, provisionalOutcomes, uns
 import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
 import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type OtherYears } from './compared.js';
-import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
+import { loadExploreCsv, loadExploreData, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, peerGroupFields, peerWords, similarCounties } from './peers.js';
 import { applyUnanswered, boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredByReason } from './changed-numbers.js';
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
@@ -30,7 +30,7 @@ import { lawEventSource, rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { loadMailReasonRows, partitionMailReasonsByCounty } from './mail-reasons.js';
-import { amongStates, loadRepeats, statesHighByRepeats, tellRepeats } from './repeat-ballots.js';
+import { amongStates, tellRepeats, withRepeatMapNote } from './repeat-ballots.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES, MUNICIPALITY_EAVS_STATES,
@@ -1654,9 +1654,7 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
     })
     .sort((a, b) => a.stateName.localeCompare(b.stateName));
 
-  const tileMap = buildStateTileMap(store, year, measureKey, await exploreUnusualSet(store, 'state', measureKey, year));
-  const repeatsNote = await statesHighByRepeats(store, year, measureKey);
-  if (repeatsNote) tileMap.note = [tileMap.note, repeatsNote].filter(Boolean).join(' ');
+  const tileMap = await withRepeatMapNote(buildStateTileMap(store, year, measureKey, await exploreUnusualSet(store, 'state', measureKey, year)), store, year, measureKey);
 
   return {
     year,
@@ -2507,20 +2505,12 @@ async function exploreUnusualSet(
 
 export async function getExploreData(params: ExploreQueryParams): Promise<ExploreResponse> {
   const store = await getCoreStore();
-  const { level, measureKey, year } = resolveExploreTarget(store, params);
-  const unusual = await exploreUnusualSet(store, level, measureKey, year);
-  const stateUnusual = level === 'state' ? unusual : await exploreUnusualSet(store, 'state', measureKey, year);
-  const repeats = measureKey === 'mail_rejection_rate' ? await loadRepeats(year) : undefined;
-  const answer = exploreData(store, params, unusual, stateUnusual, repeats);
-  const note = [answer.stateMapNote, await statesHighByRepeats(store, year, measureKey)].filter(Boolean).join(' ');
-  return note ? { ...answer, stateMapNote: note } : answer;
+  return loadExploreData(store, params, (level, measureKey, year) => exploreUnusualSet(store, level, measureKey, year));
 }
 
 export async function exportExploreCsv(params: ExploreQueryParams): Promise<{ filename: string; csv: string }> {
   const store = await getCoreStore();
-  const { level, measureKey, year } = resolveExploreTarget(store, params);
-  const repeats = measureKey === 'mail_rejection_rate' ? await loadRepeats(year) : undefined;
-  return exploreCsv(store, params, await exploreUnusualSet(store, level, measureKey, year), repeats);
+  return loadExploreCsv(store, params, (level, measureKey, year) => exploreUnusualSet(store, level, measureKey, year));
 }
 
 export { exportPostReleaseReviewsCsv, getPostReleaseReviews } from './post-release-reviews.js';

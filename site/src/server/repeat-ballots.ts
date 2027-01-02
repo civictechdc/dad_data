@@ -117,8 +117,9 @@ export async function loadRepeats(year: number): Promise<RepeatIndex> {
 
 /**
  * The repeats among the ballots that a place's rate counts, from the same offices. Fails closed (`null`) when:
- * - the counted offices don't add up to `rejected`,
+ * - the counted offices are empty or don't add up to `rejected`,
  * - `mail_rej_othcounted` is blanked in `corrections.csv` (row or total) or flagged unusual,
+ * - `rejected === 0` and any counted office is missing a genuine `0` in `mail_rej_othcounted` (e.g. `-88`/`-99`),
  * - any counted office with `mailRejected > 0` is missing `mail_rej_othcounted` (never coerced to 0), or
  * - any counted office reports `mail_rej_othcounted > mail_rej_tot` (never silently clamped).
  */
@@ -130,11 +131,11 @@ export function repeatsIn(
   areaId?: string | null,
   year?: number,
 ): number | null {
-  if (!rejected || rejected <= 0) return null;
+  if (rejected === null || !Number.isFinite(rejected) || rejected < 0) return null;
   const targetYear = year ?? offices[0]?.year;
   if (areaId && targetYear !== undefined && data.isBlankedInTotal(targetYear, areaId)) return null;
   const counted = offices.filter((o) => whyUnusable(o, RATE, heldIn(o, area), o.rejected, o) === null);
-  if (addUp(counted, RATE, area).numerator !== rejected) return null;
+  if (!counted.length || addUp(counted, RATE, area).numerator !== rejected) return null;
   let sum = 0;
   for (const o of counted) {
     const officeRej = o.mailRejected ?? 0;
@@ -144,7 +145,7 @@ export function repeatsIn(
     }
     const rep = data.byRow.get(o.surveyRow);
     if (rep === undefined) {
-      if (officeRej > 0) return null;
+      if (rejected === 0 || officeRej > 0) return null;
       continue;
     }
     if (!Number.isFinite(rep) || rep < 0 || rep > officeRej) return null;
@@ -170,7 +171,7 @@ export function withoutRepeats(
   { numerator, denominator }: Pick<Metric, 'numerator' | 'denominator'>,
   repeats: number | null,
   compare: Compare,
-): { rate: number; status: PeerStatus; onlyByRepeats: boolean } | null {
+): { rate: number; status: PeerStatus; label: string; onlyByRepeats: boolean } | null {
   if (
     numerator === null || denominator === null || repeats === null ||
     !Number.isFinite(numerator) || !Number.isFinite(denominator) || !Number.isFinite(repeats) ||
@@ -184,6 +185,7 @@ export function withoutRepeats(
   return {
     rate: without,
     status: cmpWithout.status,
+    label: cmpWithout.label,
     onlyByRepeats: compare(rate).status === 'higher' && cmpWithout.status !== 'higher',
   };
 }
@@ -207,7 +209,7 @@ export function formatRateDrop(without: number, orig: number): string {
 export function noteRepeats(m: Pick<Metric, 'value' | 'numerator' | 'denominator'>, repeats: number | null, compare: Compare): string | null {
   const without = m.value === null ? null : withoutRepeats(m.value, m, repeats, compare);
   if (!without) return null;
-  const standing = without.status === 'no_comparison' ? '' : `, ${compare(without.rate).label.toLowerCase()}`;
+  const standing = without.status === 'no_comparison' ? '' : `, ${without.label.toLowerCase()}`;
   return `Without ${repeats!.toLocaleString('en-US')} ballots from voters who already had another ballot accepted: ${formatMeasureValue(without.rate, 'percent')}${standing}`;
 }
 
@@ -243,7 +245,7 @@ export async function tellRepeats<T extends { measures: StateMeasureCompare[] }>
   areaId?: string | null,
 ): Promise<T> {
   const rate = told.measures.find((m) => m.key === RATE);
-  if (!rate?.numerator) return told;
+  if (!rate?.numerator || rate.numerator <= 0) return told;
   const said = sayRepeats(rate, repeatsIn(offices, area, rate.numerator, await loadRepeats(year), areaId, year), compare);
   return { ...told, measures: told.measures.map((m) => (m === rate ? said : m)) };
 }
@@ -280,4 +282,20 @@ export async function statesHighByRepeats(store: CoreStore, year: number, measur
     return without?.onlyByRepeats ? [{ name, rate: rate.value, without: without.rate, status: without.status }] : [];
   });
   return formatStatesHighByRepeats(states);
+}
+
+/** Loads the repeat-ballot index for `mail_rejection_rate`, or `undefined` for other measures. */
+export async function loadExploreRepeats(measureKey: string, year: number): Promise<RepeatIndex | undefined> {
+  return measureKey === RATE ? loadRepeats(year) : undefined;
+}
+
+/** Appends the repeat-ballot map note to a tile map when any state is high only by repeats. */
+export async function withRepeatMapNote<T extends { note?: string }>(
+  tileMap: T,
+  store: CoreStore,
+  year: number,
+  measureKey: string,
+): Promise<T> {
+  const repeatsNote = await statesHighByRepeats(store, year, measureKey);
+  return repeatsNote ? { ...tileMap, note: [tileMap.note, repeatsNote].filter(Boolean).join(' ') } : tileMap;
 }

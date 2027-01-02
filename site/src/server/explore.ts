@@ -1,5 +1,5 @@
 // "Chart and compare": one measure for every county, state or town, ranked, filtered and downloadable. Pure functions
-// over the loaded store. `data-service.ts` loads it and calls these.
+// over the loaded store plus async loaders (`loadExploreData`, `loadExploreCsv`) called by `data-service.ts`.
 
 import { UNUSUAL } from '../inconsistent.js';
 import { comparisonGroupFor, isWithinState } from '../within-state.js';
@@ -35,7 +35,7 @@ import { erratumAppliesTo } from './held-back.js';
 import { partialNote, showMetric } from './missing.js';
 import type { Metric, Office } from './offices.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates } from './peers.js';
-import { noteRepeats, repeatsIn, type RepeatIndex } from './repeat-ballots.js';
+import { loadExploreRepeats, noteRepeats, repeatsIn, statesHighByRepeats, type RepeatIndex } from './repeat-ballots.js';
 import { adjustedValue, typicalCounty } from './small-counties.js';
 import { partialShare } from './state-rate-math.js';
 import { isRoughMeasure } from './survey-estimates.js';
@@ -602,4 +602,33 @@ export function exploreCsv(
   ]);
   const filename = `data-and-democracy_${measureKey}_${level}_${year}.csv`;
   return { filename, csv: toCsv(headers, rows) };
+}
+
+type UnusualLoader = (level: ExploreLevel, measureKey: string, year: number) => Promise<ReadonlySet<string>>;
+
+export async function loadExploreData(
+  store: CoreStore,
+  params: ExploreQueryParams,
+  unusualFor: UnusualLoader,
+): Promise<ExploreResponse> {
+  const { level, measureKey, year } = resolveExploreTarget(store, params);
+  const [unusual, stateUnusual, repeats, repeatsNote] = await Promise.all([
+    unusualFor(level, measureKey, year),
+    level === 'state' ? Promise.resolve<ReadonlySet<string> | undefined>(undefined) : unusualFor('state', measureKey, year),
+    loadExploreRepeats(measureKey, year),
+    statesHighByRepeats(store, year, measureKey),
+  ]);
+  const answer = exploreData(store, params, unusual, stateUnusual ?? unusual, repeats);
+  const stateMapNote = [answer.stateMapNote, repeatsNote].filter(Boolean).join(' ');
+  return stateMapNote ? { ...answer, stateMapNote } : answer;
+}
+
+export async function loadExploreCsv(
+  store: CoreStore,
+  params: ExploreQueryParams,
+  unusualFor: UnusualLoader,
+): Promise<{ filename: string; csv: string }> {
+  const { level, measureKey, year } = resolveExploreTarget(store, params);
+  const [unusual, repeats] = await Promise.all([unusualFor(level, measureKey, year), loadExploreRepeats(measureKey, year)]);
+  return exploreCsv(store, params, unusual, repeats);
 }
