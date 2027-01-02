@@ -705,7 +705,7 @@
     {"row": {"n_asked": 31, "n_reported": 26, "reported_share": 0.8387096774193549}, "wrong": {"n_asked": -1, "n_reported": -1, "reported_share": 0.0}}
   ],
   "transparency_scorecard_jurisdiction.scorecard-jur-applicable-conservation": [
-    {"row": {"n_asked": 31, "n_applicable": 0, "n_not_applicable": 29, "n_valid_skip": 1, "n_blank": 1, "n_blank_other": 1}, "wrong": {"n_asked": -1, "n_applicable": 1, "n_not_applicable": -1, "n_valid_skip": -1, "n_blank": 0, "n_blank_other": 0}}
+    {"row": {"n_asked": 31, "n_applicable": 0, "n_not_applicable": 29, "n_valid_skip": 1, "n_blank": 1, "n_blank_other": 1, "n_filled_in": 0}, "wrong": {"n_asked": -1, "n_applicable": 1, "n_not_applicable": -1, "n_valid_skip": -1, "n_blank": 0, "n_blank_other": 0, "n_filled_in": 30}}
   ],
   "transparency_scorecard_jurisdiction.scorecard-jur-asked-conservation": [
     {"row": {"n_asked": 31, "n_reported": 0, "n_not_available": 0, "n_not_applicable": 30, "n_valid_skip": 1, "n_blank": 0}, "wrong": {"n_asked": -1, "n_reported": -1, "n_not_available": -1, "n_not_applicable": 3, "n_valid_skip": -1, "n_blank": -1}}
@@ -732,7 +732,7 @@
     {"row": {"reported": 12, "asked_cells": 37, "reported_share": 0.32432432432432434}, "wrong": {"reported": -1, "asked_cells": 1000, "reported_share": 1.0}}
   ],
   "transparency_scorecard_state.scorecard-state-applicable-cells": [
-    {"row": {"not_applicable": 0, "valid_skip": 0, "asked_cells": 37, "blank": 2, "blank_other": 1, "applicable_cells": 36}, "wrong": {"not_applicable": -1, "valid_skip": -1, "asked_cells": -1, "blank": 0, "blank_other": 0, "applicable_cells": 37}}
+    {"row": {"not_applicable": 0, "valid_skip": 0, "asked_cells": 37, "blank": 2, "blank_other": 1, "filled_in": 0, "applicable_cells": 36}, "wrong": {"not_applicable": -1, "valid_skip": -1, "asked_cells": -1, "blank": 0, "blank_other": 0, "filled_in": 1, "applicable_cells": 37}}
   ],
   "transparency_scorecard_state.scorecard-state-asked-cells": [
     {"row": {"total_cells": 42, "not_asked": 0, "asked_cells": 42}, "wrong": {"total_cells": -1, "not_asked": -1, "asked_cells": -1}}
@@ -766,7 +766,7 @@
     {"row": {"total_cells": 42612, "reported": 22246, "not_available": 9296, "not_applicable": 3152, "valid_skip": 3825, "not_asked": 0, "negative_anomaly": 0, "blank": 4093}, "wrong": {"total_cells": 42613, "reported": 22247, "not_available": 9297, "not_applicable": 3153, "valid_skip": 3826, "not_asked": 1, "negative_anomaly": 1, "blank": 4094}}
   ],
   "transparency_trend_state.trend-parts-fit": [
-    {"row": {"Year": 2024, "questions": 268, "main_questions": 31, "reported": 22246, "main_reported": 3416, "applicable_cells": 31978, "main_applicable_cells": 4114, "not_available": 9296, "not_available_after_number": 2143, "not_available_after_zero": 1314, "blank": 4093, "blank_other": 3657}, "wrong": {"Year": 2020, "questions": 30, "main_questions": 269, "reported": 3415, "main_reported": 4115, "applicable_cells": 4113, "main_applicable_cells": 3415, "not_available": 3000, "not_available_after_number": 8000, "not_available_after_zero": 8000, "blank": 3000, "blank_other": 4094}}
+    {"row": {"Year": 2024, "questions": 268, "main_questions": 31, "reported": 22246, "main_reported": 3416, "applicable_cells": 31978, "main_applicable_cells": 4114, "not_available": 9296, "not_available_after_number": 2143, "not_available_after_zero": 1314, "blank": 4093, "blank_other": 3657, "not_applicable": 5, "filled_in": 0}, "wrong": {"Year": 2020, "questions": 30, "main_questions": 269, "reported": 3415, "main_reported": 4115, "applicable_cells": 4113, "main_applicable_cells": 3415, "not_available": 3000, "not_available_after_number": 8000, "not_available_after_zero": 8000, "blank": 3000, "blank_other": 4094, "not_applicable": -1, "filled_in": 6}}
   ],
   "transparency_trend_state.trend-total-cells": [
     {"row": {"questions": 268, "jurisdictions": 159, "total_cells": 42612}, "wrong": {"questions": 267, "jurisdictions": 160, "total_cells": 0}}

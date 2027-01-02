@@ -267,7 +267,8 @@ def broken_rules(folder: Path, **asked_too: int) -> set[str]:
             con.read_parquet(str(file)).create_view(name)
     con.execute(f"""CREATE TABLE scorecard_questions AS {duck_sql("scorecard_questions")};
         CREATE TABLE timeseries_codes AS {duck_sql("timeseries_codes")};
-        CREATE TABLE lost_answer_errors ("Year" BIGINT, "State_Abbr" VARCHAR, variable VARCHAR)""")
+        CREATE TABLE lost_answer_errors ("Year" BIGINT, "State_Abbr" VARCHAR, variable VARCHAR);
+        CREATE TABLE filled_in_answers (eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, variable VARCHAR)""")
     file = folder / "trend.parquet"
     con.sql(duck_sql(TREND)).write_parquet(str(file))
     contract = json.loads(answers.CONTRACTS[TREND].read_text(encoding="utf-8"))["schema"][0]

@@ -1410,6 +1410,7 @@
       "Later surveys ask more of these questions, so a lower share isn't always a step back.",
       "A missing answer can be a state's doing. In some states the state fills in the survey, not the local office.",
       "The survey has a row for \"other\" provisional ballots that most offices leave empty. It doesn't count as a missing answer. Earlier releases counted it, which put most states 2 to 3 points too low in 2022 and 2024.",
+      "In 2024 the survey's form filled in \"not available\" for Kalawao County, whose elections Maui County runs, and for military and overseas ballots in Maine's towns, which the state counts. Those don't count as missing. Earlier releases counted them.",
       "An answer counts even if it is wrong."
     ],
     "publishers": [
@@ -1430,6 +1431,7 @@
   },
   "transparency_trend_state": {
     "limitations": [
+      "In 2024 the survey's form filled in \"not available\" for Kalawao County, whose elections Maui County runs, and for military and overseas ballots in Maine's towns, which the state counts. Those don't count as missing. Earlier releases counted them.",
       "An answer counts even if it is wrong.",
       "The survey has rows for \"other\" kinds that most offices leave empty. Those don't count as missing here, because the federal file marked them in another way in 2020 than it does now.",
       "An office that says a number isn't available after it gave zero may only have changed how it says that it has none, so those are counted apart."
@@ -1443,6 +1445,7 @@
       "Later surveys ask more of these questions, so a lower share isn't always a step back. To compare years, use the table that keeps newer questions apart (transparency_trend_state).",
       "Some questions don't apply in every state, so a perfect score isn't always possible.",
       "The survey has a row for \"other\" provisional ballots that most offices leave empty. It doesn't count as a missing answer. Earlier releases counted it, which put most states 2 to 3 points too low in 2022 and 2024.",
+      "In 2024 the survey's form filled in \"not available\" for Kalawao County, whose elections Maui County runs, and for military and overseas ballots in Maine's towns, which the state counts. Those don't count as missing. Earlier releases counted them.",
       "An answer counts even if it is wrong."
     ],
     "publishers": [

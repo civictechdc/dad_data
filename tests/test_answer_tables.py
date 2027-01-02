@@ -557,7 +557,8 @@ def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
                  0 AS negative_anomaly, 1 AS blank
           FROM scorecard_questions;
         CREATE TABLE lost_answer_errors AS
-          SELECT 2024 AS "Year", 'IN' AS "State_Abbr", 'office' AS eavs_row_id, unnest(['turnout_tot', 'precinct_tot']) AS variable""")
+          SELECT 2024 AS "Year", 'IN' AS "State_Abbr", 'office' AS eavs_row_id, unnest(['turnout_tot', 'precinct_tot']) AS variable;
+        CREATE TABLE filled_in_answers (eavs_row_id VARCHAR, "State_Abbr" VARCHAR, "Year" BIGINT, variable VARCHAR)""")
     assert "precinct_tot" not in questions
     # The office's -2 can't be a count, so it stands with the blanks and the counts still add up.
     for table, columns in {

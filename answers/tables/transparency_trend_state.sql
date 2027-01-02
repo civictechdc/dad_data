@@ -3,6 +3,7 @@
 -- the questions that the same surveys asked (`asked_in`), so a group never gains or loses one from year to year.
 -- The survey has rows for "other" kinds, which most offices have nothing to put in. The file marks an empty one as
 -- skipped in 2020 and leaves it blank from 2022 on, so here it counts as skipped in every year.
+-- An answer that the survey's own form filled in (`filled_in`) counts as a question that doesn't apply.
 WITH asked AS (
   -- A survey asked a question when at least 100 offices gave a number or said that they have none.
   SELECT variable, "Year"
@@ -42,18 +43,23 @@ WITH asked AS (
   -- "Not available" (-99, or -99999 in some files) where the office gave a number before.
   SELECT "Year", "State_Abbr", variable, count(*) FILTER (WHERE most > 0) AS after_number, count(*) FILTER (WHERE most = 0) AS after_zero
   FROM (
-    SELECT eavs_row_id, "Year", "State_Abbr", variable, max(number_before) AS most
-    FROM pairs WHERE code IN (-99, -99999) AND number_before >= 0
-    GROUP BY eavs_row_id, "Year", "State_Abbr", variable
+    SELECT p.eavs_row_id, p."Year", p."State_Abbr", p.variable, max(p.number_before) AS most
+    FROM pairs p
+    LEFT JOIN filled_in_answers f ON f.eavs_row_id = p.eavs_row_id AND f.variable = p.variable
+    WHERE p.code IN (-99, -99999) AND p.number_before >= 0 AND f.variable IS NULL
+    GROUP BY p.eavs_row_id, p."Year", p."State_Abbr", p.variable
   ) found
   GROUP BY "Year", "State_Abbr", variable
 ), lost AS (
   -- An answer that the federal file lost counts as not asked, because the office may have given it.
   SELECT "Year", "State_Abbr", variable, count(*) AS n_lost FROM lost_answer_errors GROUP BY "Year", "State_Abbr", variable
+), filled AS (
+  SELECT "Year", "State_Abbr", variable, count(*) AS filled_in FROM filled_in_answers GROUP BY "Year", "State_Abbr", variable
 ), cells AS (
   -- The answers of one state to one question. The scorecards count only the survey's main questions.
-  SELECT m."Year", m."State_Abbr", g.asked_in, g.question_group, q.variable IS NOT NULL AS is_main, m.total_jurisdictions, m.reported, m.not_available,
-         m.not_applicable, m.valid_skip, m.negative_anomaly, m.not_asked + coalesce(l.n_lost, 0) AS not_asked, m.blank - coalesce(l.n_lost, 0) AS blank,
+  SELECT m."Year", m."State_Abbr", g.asked_in, g.question_group, q.variable IS NOT NULL AS is_main, m.total_jurisdictions, m.reported,
+         m.not_available - coalesce(f.filled_in, 0) AS not_available, m.not_applicable + coalesce(f.filled_in, 0) AS not_applicable,
+         coalesce(f.filled_in, 0) AS filled_in, m.valid_skip, m.negative_anomaly, m.not_asked + coalesce(l.n_lost, 0) AS not_asked, m.blank - coalesce(l.n_lost, 0) AS blank,
          CASE WHEN regexp_like(m.variable, '_oth[0-9]*$') THEN m.blank - coalesce(l.n_lost, 0) ELSE 0 END AS blank_other,
          CASE WHEN k.variable IS NOT NULL THEN coalesce(s.after_number, 0) END AS after_number,
          CASE WHEN k.variable IS NOT NULL THEN coalesce(s.after_zero, 0) END AS after_zero
@@ -63,6 +69,7 @@ WITH asked AS (
   LEFT JOIN scorecard_questions q ON q.variable = m.variable
   LEFT JOIN listed k ON k.variable = m.variable
   LEFT JOIN lost l ON l."Year" = m."Year" AND l."State_Abbr" = m."State_Abbr" AND l.variable = m.variable
+  LEFT JOIN filled f ON f."Year" = m."Year" AND f."State_Abbr" = m."State_Abbr" AND f.variable = m.variable
   LEFT JOIN stopped s ON s."Year" = m."Year" AND s."State_Abbr" = m."State_Abbr" AND s.variable = m.variable
 ), counted AS (
   SELECT *, total_jurisdictions - not_asked - not_applicable - valid_skip - blank_other AS applicable FROM cells
@@ -70,7 +77,7 @@ WITH asked AS (
   SELECT "Year", "State_Abbr", asked_in, question_group, count(*) AS questions, max(total_jurisdictions) AS jurisdictions,
          sum(total_jurisdictions) AS total_cells, sum(reported) AS reported, sum(not_available) AS not_available,
          sum(not_applicable) AS not_applicable, sum(valid_skip) AS valid_skip, sum(not_asked) AS not_asked,
-         sum(negative_anomaly) AS negative_anomaly, sum(blank) AS blank, sum(blank_other) AS blank_other, sum(applicable) AS applicable_cells,
+         sum(negative_anomaly) AS negative_anomaly, sum(blank) AS blank, sum(blank_other) AS blank_other, sum(filled_in) AS filled_in, sum(applicable) AS applicable_cells,
          -- Nobody can tell who stopped answering a question that `sources.json` doesn't list. An empty number stops the
          -- build, where a 0 would say that nobody did. Add the question to `timeseries_other_answers`.
          CASE WHEN count(after_number) = count(*) THEN sum(after_number) END AS not_available_after_number,

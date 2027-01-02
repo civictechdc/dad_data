@@ -1,10 +1,11 @@
-"""Focused unit tests for `prov_oth` blank-other exclusion in both transparency scorecards.
+"""Focused unit tests for answers that don't count as missing in both transparency scorecards.
 
-Covers DuckDB execution and DocSpec DataFusion parity across all four edge cases:
+Covers DuckDB execution and DocSpec DataFusion parity across all five edge cases:
 1. `prov_oth` genuinely blank (`t.prov_oth IS NULL AND s.prov_oth IS NULL`)
 2. `prov_oth = -77` (2020 valid skip)
 3. `prov_oth = -5` (Wave 1A preserved negative anomaly in `timeseries`)
 4. `lost_answer_errors` containing `variable = 'prov_oth'` (no double subtraction)
+5. `filled_in_answers`: "not available" that the survey's own form filled in for a town of Maine
 """
 
 from collections import Counter
@@ -70,11 +71,12 @@ QUESTIONS = (
 SENTINELS = {-99999: "not_available", -99: "not_available", -88: "not_applicable"}
 SENTINELS |= {-77: "valid_skip", -66: "not_asked"}
 
-# Four offices in distinct (Year, State_Abbr) pairs so both jurisdiction and state tables isolate each case:
+# Five offices in distinct (Year, State_Abbr) pairs so both jurisdiction and state tables isolate each case:
 # - (2022, WY): genuinely blank `prov_oth` + one other blank (`turnout_tot`)
 # - (2020, WY): 2020 valid skip (`prov_oth = -77`)
 # - (2022, ND): Wave 1A preserved negative anomaly (`prov_oth = -5`)
 # - (2024, SD): genuinely blank `prov_oth` + `turnout_tot` blank, with `prov_oth` in `lost_answer_errors`
+# - (2024, ME): three times "not available", two of them filled in by the form, and a count next to those two
 CASES = (
     (
         "blank_other",
@@ -96,11 +98,20 @@ CASES = (
         "46001",
         {"turnout_tot": None, "prov_oth": None},
     ),
+    (
+        "filled_in",
+        2024,
+        "ME",
+        "Maine",
+        "2300102060",
+        "23001",
+        {"pworker_tot": -99, "trans_tot": -99, "rej_tot": -99, "fpca_rej_tot": 0},
+    ),
 )
 
 
 def _write_synthetic_inputs(folder: Path) -> Path:
-    """Write minimal parquet inputs + synthetic `upstream_errata.parquet` for all four cases."""
+    """Write minimal parquet inputs + synthetic `upstream_errata.parquet` for all five cases."""
     external = folder / "external"
     external.mkdir(parents=True, exist_ok=True)
 
@@ -200,7 +211,18 @@ def _write_synthetic_inputs(folder: Path) -> Path:
             "basis": "contradiction",
             "affected_columns": "prov_oth",
             "evidence_summary": "Synthetic test erratum for lost prov_oth.",
-        }
+        },
+        {
+            "erratum_id": "ME_2024_FILLED_IN",
+            "state_abbr": "ME",
+            "years": "2024",
+            "scope": "statewide",
+            "places": None,
+            "marks": "filled_in",
+            "basis": "contradiction",
+            "affected_columns": "trans_*;rej_*;fpca_*",
+            "evidence_summary": "Synthetic test erratum for answers that the form filled in.",
+        },
     ]
     pq.write_table(pa.Table.from_pylist(errata_rows), errata_path)
     return errata_path
@@ -211,6 +233,7 @@ def _build_duckdb(folder: Path, errata_path: Path) -> dict[str, dict[tuple[int, 
     add_functions(con, "proportion", "completeness_tier")
     con.execute("CREATE MACRO array_has(arr, val) AS list_contains(arr, val)")
     con.execute("CREATE MACRO string_to_array(text, sep) AS string_split(text, sep)")
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
     external = folder / "external"
     for source in (
         "timeseries",
@@ -221,7 +244,12 @@ def _build_duckdb(folder: Path, errata_path: Path) -> dict[str, dict[tuple[int, 
         con.read_parquet(str(external / f"{source}.parquet")).create_view(source)
     con.read_parquet(str(errata_path)).create_view("upstream_errata")
 
-    for helper in ("scorecard_questions", "timeseries_codes", "lost_answer_errors"):
+    for helper in (
+        "scorecard_questions",
+        "timeseries_codes",
+        "lost_answer_errors",
+        "filled_in_answers",
+    ):
         con.execute(f"CREATE TABLE {helper} AS {_duck_answer_sql(helper)}")
     for table in SCORECARD_TABLES:
         con.execute(f"CREATE TABLE {table} AS {_duck_answer_sql(table)}")
@@ -375,6 +403,27 @@ def _assert_scorecard_expectations(built: dict[str, dict[tuple[int, str], dict]]
     assert s["blank_and_anomaly_share"] == pytest.approx(1 / 41)
     assert s["blank_and_anomaly_of_applicable_share"] == pytest.approx(1 / 41)
     assert s["reported_of_applicable_share"] == pytest.approx(40 / 41)
+
+    # Case (e): the two answers that the form filled in don't apply. The office's own "not available" still counts.
+    j = jur[2024, "ME"]
+    assert (
+        j["n_reported"],
+        j["n_not_available"],
+        j["n_not_applicable"],
+        j["n_filled_in"],
+        j["n_applicable"],
+    ) == (39, 1, 2, 2, 40)
+    assert j["reported_of_applicable_share"] == pytest.approx(39 / 40)
+    s = state[2024, "ME"]
+    assert (
+        s["reported"],
+        s["not_available"],
+        s["not_applicable"],
+        s["filled_in"],
+        s["applicable_cells"],
+    ) == (39, 1, 2, 2, 40)
+    assert s["reported_of_applicable_share"] == pytest.approx(39 / 40)
+    assert {built_row["n_filled_in"] for key, built_row in jur.items() if key[1] != "ME"} == {0}
 
 
 def test_scorecards_blank_other_duckdb(tmp_path: Path) -> None:
