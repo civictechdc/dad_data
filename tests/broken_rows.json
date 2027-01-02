@@ -50,6 +50,10 @@
   "county_polling_shock_features.eavs_inperson_ed_share_2024:fits_counts": [
     {"row": {"eavs_turnout_tot_2024": 114.0, "eavs_turnout_ed_2024": 20.0, "eavs_inperson_ed_share_2024": 0.17543859649122806}, "wrong": {"eavs_turnout_tot_2024": 1.0, "eavs_turnout_ed_2024": 0.0, "eavs_inperson_ed_share_2024": 0.0}}
   ],
+  "county_polling_shock_features.eavs_pollplace_change_may_be_precincts:no_comparison": [
+    {"row": {"eavs_pollplace_change_may_be_precincts": true, "eavs_site_load_pct_change_2020_2024": null}, "wrong": {"eavs_site_load_pct_change_2020_2024": 0.25}},
+    {"row": {"eavs_pollplace_change_may_be_precincts": false, "eavs_site_load_pct_change_2020_2024": 0.25}, "wrong": {"eavs_pollplace_change_may_be_precincts": true}}
+  ],
   "county_polling_shock_features.precincts_per_ed_site_2024:fits_counts": [
     {"row": {"eavs_pollplace_ed_2024": 1.0, "eavs_precinct_tot_2024": 1.0, "precincts_per_ed_site_2024": 1.0}, "wrong": {"eavs_pollplace_ed_2024": 0.01, "eavs_precinct_tot_2024": 2.0, "precincts_per_ed_site_2024": 0.01}}
   ],

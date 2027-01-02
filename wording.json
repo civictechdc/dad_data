@@ -143,6 +143,7 @@
       "The change in distance to vote is estimated from the size of a county and its number of polling places. It isn't measured from voters' homes.",
       "An empty cell means nothing was recorded. It doesn't mean nothing changed.",
       "More voters per polling place doesn't prove longer lines.",
+      "Some offices filed precincts as polling places, as nearly all of Pennsylvania did in 2020. Where only the larger 2020 or 2024 count equals precincts, counting may have changed, so we leave the comparison blank. Earlier releases showed it.",
       "Connecticut's survey figures were moved from its old counties to the new planning regions, so they are estimates."
     ],
     "publishers": [
@@ -751,7 +752,8 @@
       "More voters per polling place doesn't prove longer lines.",
       "In some cities the list of polling places covers only the city, not the whole county.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence.",
-      "Where one of a county's offices gave a number that we mark as wrong, the county's rate is worked out without it. It can then differ from the counts in the same row."
+      "Where one of a county's offices gave a number that we mark as wrong, the county's rate is worked out without it. It can then differ from the counts in the same row.",
+      "2020-to-2024 polling-place comparisons are left blank where only the larger count equals precincts, because the office may have changed how it counted."
     ],
     "publishers": [
       "eavs",

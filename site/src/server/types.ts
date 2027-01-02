@@ -321,6 +321,8 @@ export interface DataPanel {
   /** What the numbers leave out. */
   note?: string;
   link?: { label: string; to: string };
+  /** A document on another site that the note is about. */
+  source?: { label: string; href: string };
 }
 
 export interface TopicCardData {

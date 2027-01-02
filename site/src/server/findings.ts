@@ -68,6 +68,7 @@ import {
 } from './narrative.js';
 import { buildPatternFindings } from './pattern-findings.js';
 import { fixRuleSentence, notAskedYet } from './place-notes.js';
+import { mayBePrecincts, precinctsThen } from './polling-places.js';
 import { adjustedValue, isAdjustable, lowEnd, typicalCounty } from './small-counties.js';
 import { MIN_FULL_STATE_COVERAGE, partialShare } from './state-rate-math.js';
 import { isSameKindOfElection, kindOfElection } from './election-kind.js';
@@ -719,20 +720,20 @@ function pollingRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
         {
           id: 'fewer-places',
           source: 'Federal election survey, number of polling places',
-          plainSummary: `The county had ${countOf(now, 'polling place')}, ${now < then ? 'down from' : now === then ? 'the same as' : 'up from'} ${then.toLocaleString('en-US')} in ${before.year}.`,
+          plainSummary: `The county had ${countOf(now, 'polling place')}, ${now < then ? 'down from' : now === then ? 'the same as' : 'up from'} ${then.toLocaleString('en-US')} in ${before.year}.${now < then && mayBePrecincts(store, before, c) ? ` ${precinctsThen(before.year)}` : ''}`,
           technicalDetail: `eavs_pollplace_ed: ${then} (${before.year}), ${now} (${c.year}).`,
         },
       ];
     },
     context: ({ c }) => [
       ...waitNote(store, c),
-      ...(c.voteCenters
+      ...(c.sharedPlaces
         ? [
             {
-              id: 'vote-centers',
-              source: 'Vote centers',
-              plainSummary: 'This county appears to use vote centers. Those are larger, and each one is meant to serve more people.',
-              technicalDetail: 'vote_center_indicator=true (many precincts for each polling place).',
+              id: 'shared-places',
+              source: 'Federal election survey, precincts',
+              plainSummary: 'The county had more than two precincts for each polling place. Several precincts may share a building, or the county may have vote centers, where any voter in the county can vote.',
+              technicalDetail: 'vote_center_indicator=true (fewer than half as many polling places as precincts).',
             },
           ]
         : []),

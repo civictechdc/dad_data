@@ -358,6 +358,109 @@ def test_polling_guards_follow_the_measure_and_year(engine: str, tmp_path: Path)
         assert rows[fips]["ces_effective_n"] == 8
 
 
+def test_precincts_filed_as_polling_places_are_not_closures(engine: str, tmp_path: Path) -> None:
+    """Nearly all of Pennsylvania filed its precincts as polling places in 2020, and few there did in 2024."""
+    inputs = _polling()
+    filed = inputs["county_polling_places"].to_pylist()
+    places = {
+        "01001": (
+            20.0,
+            4.0,
+        ),  # 20 precincts in both years, so only 2020 has the number of precincts.
+        "01009": (4.0, 20.0),  # The same the other way around.
+        "06001": (20.0, 20.0),  # Nothing changed.
+        "08001": (10.0, 4.0),  # Neither number is the number of precincts.
+    }
+    for row in filed:
+        if row["county_fips_2022"] in places:
+            row["sites"] = places[row["county_fips_2022"]][row["Year"] == 2024]
+            row["active_per_site"] = row["active"] / row["sites"]
+    inputs["county_polling_places"] = pa.Table.from_pylist(filed)
+    rows = {r["county_fips_2022"]: r for r in _published(engine, tmp_path, inputs, SHOCKS)}
+    assert {f: rows[f]["eavs_pollplace_change_may_be_precincts"] for f in places} == {
+        "01001": True,
+        "01009": True,
+        "06001": False,
+        "08001": False,
+    }
+    for fips in ("01001", "01009"):
+        row = rows[fips]
+        assert row["eavs_site_load_pct_change_2020_2024"] is None
+        assert row["catchment_radius_jump_miles"] is None
+        assert row["consolidation_load_spike_gt100pct"] is None
+        # Both numbers stay as filed.
+        assert row["eavs_pollplace_ed_2020"] == places[fips][0]
+        assert row["eavs_pollplace_ed_2024"] == places[fips][1]
+        assert row["eavs_precinct_tot_2020"] == row["eavs_precinct_tot_2024"] == 20
+    assert rows["08001"]["eavs_site_load_pct_change_2020_2024"] == 200
+    assert rows["08001"]["catchment_radius_jump_miles"] > 0
+
+
+def test_precincts_flag_edge_cases_and_publici_fallback(engine: str, tmp_path: Path) -> None:
+    """Verify 0/NULL site guards, NULL-precinct asymmetry, non-flagged cases, and PublicI fallback."""
+    inputs = _polling()
+    filed = inputs["county_polling_places"].to_pylist()
+    cases: dict[
+        str, tuple[tuple[float | None, float | None], tuple[float | None, float | None]]
+    ] = {
+        "01001": ((20.0, 4.0), (20.0, 20.0)),  # Flagged + has PublicI moves row below.
+        "01003": ((20.0, 15.0), (20.0, 15.0)),  # Both years equal precincts when counts differ.
+        "01009": ((25.0, 20.0), (30.0, 20.0)),  # Only the smaller year equals precincts.
+        "04001": ((20.0, 4.0), (20.0, None)),  # NULL precincts on smaller year -> True.
+        "06001": ((20.0, 4.0), (None, 4.0)),  # NULL precincts on larger year -> False.
+        "08001": ((20.0, 0.0), (20.0, 20.0)),  # 0 sites in 2024 -> None.
+        "25001": ((None, 20.0), (20.0, 20.0)),  # NULL sites in 2020 -> None.
+    }
+    for row in filed:
+        fips = row["county_fips_2022"]
+        if fips in cases:
+            idx = int(row["Year"] == 2024)
+            sites = cases[fips][0][idx]
+            row["sites"] = sites
+            row["precincts"] = cases[fips][1][idx]
+            row["active_per_site"] = row["active"] / sites if sites else None
+            row["voters_per_site"] = row["election_day"] / sites if sites else None
+    inputs["county_polling_places"] = pa.Table.from_pylist(filed)
+    moves = inputs["polling_place_moves"].to_pylist()
+    moves.append(
+        {
+            "county_fips_2022": "01001",
+            "elections": 3,
+            "latest_sites": 5,
+            "sites_closed_pct": 20.0,
+            "precincts_per_site_jump_pct": 10.0,
+            "load_jump_pct": 150.0,
+            "radius_jump_miles": 0.5,
+            "precincts_moved_share": 0.1,
+            "precincts_zip_changed_share": 0.2,
+        }
+    )
+    inputs["polling_place_moves"] = pa.Table.from_pylist(moves)
+
+    rows = {r["county_fips_2022"]: r for r in _published(engine, tmp_path, inputs, SHOCKS)}
+    assert {f: rows[f]["eavs_pollplace_change_may_be_precincts"] for f in cases} == {
+        "01001": True,
+        "01003": False,
+        "01009": False,
+        "04001": True,
+        "06001": False,
+        "08001": None,
+        "25001": None,
+    }
+    # Flagged county with PublicI retains PublicI shock metrics while EAVS comparison stays blank.
+    pub = rows["01001"]
+    assert pub["eavs_site_load_pct_change_2020_2024"] is None
+    assert pub["site_load_spike_pct"] == 150.0
+    assert pub["catchment_radius_jump_miles"] == 0.5
+    assert pub["consolidation_load_spike_gt100pct"] is True
+    assert pub["consolidation_shock_source"] == "publici_2012_2020"
+    # Non-flagged positive-site counties keep EAVS comparison; flagged/0/NULL-site rows do not.
+    for fips in ("01003", "01009", "06001"):
+        assert rows[fips]["eavs_site_load_pct_change_2020_2024"] is not None
+    for fips in ("04001", "08001", "25001"):
+        assert rows[fips]["eavs_site_load_pct_change_2020_2024"] is None
+
+
 def test_official_ballots_require_every_office_after_blanking(engine: str, tmp_path: Path) -> None:
     # Supply the post-blanking rows directly. The small office accounts for only 5% of voters.
     columns = (

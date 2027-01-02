@@ -281,8 +281,19 @@ test('findings about provisional ballots and vote centers claim only what the nu
   for (const card of await getFindingsList()) {
     const text = JSON.stringify(await getFindingById(card.id));
     if (card.id.startsWith('provisional')) assert.doesNotMatch(card.title, /as often/, card.title);
-    assert.doesNotMatch(text, /could go to any polling place/);
+    assert.doesNotMatch(text, /could go to any polling place|appears to use vote centers/);
   }
+});
+
+test('a county that filed its precincts as polling places is not on the list of drops, but on its own', async () => {
+  const [drops, unsure] = (await getTopicDetail('polling-places'))!.panels;
+  const counties = (p: typeof drops) => p!.table!.rows.map((r) => r[0]!.text);
+  assert.ok(counties(drops).includes('Cook County, IL') && !counties(drops).includes('Allegheny County, PA'));
+  assert.ok(counties(unsure).includes('Allegheny County, PA'));
+  assert.match(unsure!.note!, /For Pennsylvania, the survey has 9,155 polling places in 2020 and the list has 7,919\./);
+  const placesOf = async (abbr: string, year: number) => (await getStateDetail(abbr, year))!.measures.find((m) => m.key === 'voters_per_polling_place')!.plainSentence;
+  assert.match(await placesOf('PA', 2020), /the same number for polling places as for precincts/);
+  assert.doesNotMatch(await placesOf('PA', 2024), /precincts/);
 });
 
 test('the provisional ballot counts say what they count, and agree with each other', async () => {

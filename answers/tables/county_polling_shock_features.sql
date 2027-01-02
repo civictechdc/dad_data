@@ -33,10 +33,17 @@ WITH offices AS (
   GROUP BY j.county_fips_2022
 ), surveys AS (
   -- Keep the counts that Mart 4 reports. Only the EAVS load comparison uses both voter rolls.
-  SELECT p.county_fips_2022, d."State_Abbr", n.* EXCEPT ("Year", county_fips_2022), o.active AS active_2020, o.sites AS sites_2020,
+  -- Some offices give their precincts as their polling places, as nearly all of Pennsylvania did in 2020. Where the
+  -- larger of the two numbers is the number of precincts and the other isn't, maybe only the way of counting changed.
+  SELECT p.county_fips_2022, d."State_Abbr", n.* EXCEPT ("Year", county_fips_2022), o.active AS active_2020, o.sites AS sites_2020, o.precincts AS precincts_2020,
          s.turnout_error IS TRUE OR e.turnout_error IS TRUE AS turnout_error,
+         CASE WHEN n.sites > 0 AND o.sites > 0 THEN
+                CASE WHEN n.sites < o.sites THEN (o.sites = o.precincts) IS TRUE AND (n.sites = n.precincts) IS NOT TRUE
+                     WHEN n.sites > o.sites THEN (n.sites = n.precincts) IS TRUE AND (o.sites = o.precincts) IS NOT TRUE
+                     ELSE false END
+              END AS may_be_precincts,
          unless(b.registration_error IS TRUE OR e.registration_error IS TRUE,
-                100.0 * (n.active_per_site - o.active_per_site) / nullif(o.active_per_site, 0.0)) AS eavs_jump
+                100.0 * (n.active_per_site - o.active_per_site) / nullif(o.active_per_site, 0.0)) AS filed_jump
   FROM places p
   JOIN dim_state d ON d.state_fips = left(p.county_fips_2022, 2) AND NOT d.is_territory
   LEFT JOIN county_polling_places n ON n.county_fips_2022 = p.county_fips_2022 AND n."Year" = 2024
@@ -45,13 +52,13 @@ WITH offices AS (
   LEFT JOIN county_errors e ON e."Year" = 2024 AND e."State_Abbr" = d."State_Abbr" AND e.county_fips_2022 = p.county_fips_2022
   LEFT JOIN county_errors b ON b."Year" = 2020 AND b."State_Abbr" = d."State_Abbr" AND b.county_fips_2022 = p.county_fips_2022
 ), counties AS (
-  SELECT p.* EXCEPT (turnout_error, modes_add_up, voters_per_site),
+  SELECT p.* EXCEPT (turnout_error, modes_add_up, voters_per_site, filed_jump), unless(p.may_be_precincts IS TRUE, p.filed_jump) AS eavs_jump,
          p.modes_add_up AND NOT p.turnout_error AS use_modes,
          unless(p.turnout_error, p.voters_per_site) AS voters_per_site,
          m.* EXCEPT (county_fips_2022), greatest(m.precincts_per_site_jump_pct, m.load_jump_pct) AS list_jump,
          s.area_sqmi, s.e_totpop, share(s.e_totpop, s.area_sqmi) AS density, c.resident_workers, c.workers_at_jobs_in_county, c.jobs_to_resident_workers,
          c.work_outside_county_share, c.commute_in_share,
-         greatest(m.radius_jump_miles, CASE WHEN s.area_sqmi > 0 AND p.sites_2020 >= 2 AND p.sites >= 1
+         greatest(m.radius_jump_miles, CASE WHEN s.area_sqmi > 0 AND p.sites_2020 >= 2 AND p.sites >= 1 AND p.may_be_precincts IS NOT TRUE
            THEN greatest(0.0, sqrt(s.area_sqmi / (pi() * p.sites)) - sqrt(s.area_sqmi / (pi() * p.sites_2020))) END) AS radius_jump
   FROM surveys p
   LEFT JOIN polling_place_moves m ON m.county_fips_2022 = p.county_fips_2022
@@ -64,6 +71,7 @@ SELECT 2024 AS "Year", c."State_Abbr", c.county_fips_2022, c.active AS eavs_acti
        CASE WHEN c.use_modes AND c.early IS NOT NULL THEN least(c.early / c.turnout, 1.0) END AS eavs_early_ev_share_2024,
        CASE WHEN c.use_modes AND c.mail IS NOT NULL THEN least(c.mail / c.turnout, 1.0) END AS eavs_mail_share_2024,
        c.sites AS eavs_pollplace_ed_2024, c.sites_2020 AS eavs_pollplace_ed_2020, c.early_sites AS eavs_pollplace_ev_2024, c.precincts AS eavs_precinct_tot_2024,
+       c.precincts_2020 AS eavs_precinct_tot_2020, c.may_be_precincts AS eavs_pollplace_change_may_be_precincts,
        c.workers AS eavs_pworker_tot_2024, share(c.precincts, c.sites) AS precincts_per_ed_site_2024,
        CASE WHEN c.sites > 0 AND c.precincts > 0 THEN c.sites < 0.5 * c.precincts END AS vote_center_indicator, c.voters_per_site AS inperson_ed_voters_per_site,
        c.eavs_jump AS eavs_site_load_pct_change_2020_2024, c.elections AS publici_cycles_observed, c.latest_sites AS publici_latest_site_count,
