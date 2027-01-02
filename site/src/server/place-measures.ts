@@ -45,20 +45,22 @@ export function describeMeasure(
   cmp: PeerComparison,
   level: keyof typeof TYPICAL,
 ): string {
+  const none = value === 0 ? spec.none : undefined;
   const say = (v: number, short = false): string => {
+    if (short && v === 0 && spec.none) return 'none';
     switch (spec.unit) {
       case 'percent':
-        return short ? perHundredNextTo(v, value) : `${capitalize(shareOf(v, spec.nounPlural, cmp.peerMedian))} ${spec.said}`;
+        return short ? perHundredNextTo(v, value) : `${shareOf(v, spec.nounPlural, cmp.peerMedian)} ${spec.said}`;
       case 'score':
-        return short ? perHundredShort(v) : `${capitalize(shareOf(v, 'questions'))} answered`;
+        return short ? perHundredShort(v) : `${shareOf(v, 'questions')} answered`;
       case 'per1k':
-        return short ? perMany(v) : `${capitalize(perMany(v))} for every 1,000 votes`;
+        return short ? perMany(v) : `${perMany(v)} for every 1,000 votes`;
       case 'minutes':
         return short ? `${Math.round(v)}` : `About ${Math.round(v)} minutes`;
       case 'dollars':
         return short ? formatMeasureValue(v, 'dollars') : `${formatMeasureValue(v, 'dollars')} a year per active registered voter`;
       case 'per100k':
-        return short ? perMany(v) : `${capitalize(perMany(v))} for every 100,000 active voters`;
+        return short ? perMany(v) : `${perMany(v)} for every 100,000 active voters`;
       case 'points':
         return short
           ? formatMeasureValue(v, 'points')
@@ -72,8 +74,8 @@ export function describeMeasure(
   const typical =
     cmp.peerMedian === null
       ? ''
-      : ` ${typicalLabel}: ${say(cmp.peerMedian, true)}, from ${cmp.peerCount.toLocaleString('en-US')} with a number.`;
-  return `${say(value)}.${typical}`;
+      : ` ${typicalLabel}: ${say(cmp.peerMedian, !none || cmp.peerMedian === 0)}, from ${cmp.peerCount.toLocaleString('en-US')} with a number.`;
+  return `${capitalize(none ?? say(value))}.${typical}`;
 }
 
 /** The inconsistent numbers that a rate would be worked out from, as "14,029 for ballots cast". */

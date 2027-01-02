@@ -9,10 +9,10 @@ import { formatMeasureValue } from './analytics.js';
 import { buildCoreStoreFromTables, getCountyDetail, getStateDetail, withCoreStoreForTest } from './data-service.js';
 import { exploreCsv, exploreData, resolveExploreTarget } from './explore.js';
 import { lateByDistance, type DeadlineDistanceCell } from './mail-essay-act1.js';
-import { computeStateMetric, MIN_TOWN_BASE } from './core-store.js';
+import { computeStateMetric, MEASURE_SPECS, MIN_TOWN_BASE } from './core-store.js';
 import { timesAs } from './narrative.js';
 import type { Metric } from './offices.js';
-import { measureLine, stateUnusualSensitivity } from './place-measures.js';
+import { describeMeasure, measureLine, stateUnusualSensitivity } from './place-measures.js';
 import { answeredWords, areaOfStatewideReport, perMany, sayYears, stateSummary, summaryOf, tooFewToCompare, townSummarySentence } from './place-words.js';
 import { provisionalSentence, type Totals } from './question-pages.js';
 import type { PeerComparison, StateMeasureCompare } from './types.js';
@@ -255,6 +255,54 @@ test('a county with fewer than 30 mail ballots has no comparison on County, Stat
   assert.equal(rowFor(nullFips)[idx('uses_unusual_number')], 'false');
   assert.equal(rowFor(enoughFips)[idx('uses_unusual_number')], 'true');
   assert.equal(rowFor(tinyFips)[idx('status')], 'Too few to compare');
+});
+
+test('a count of zero is said in words, not as "0.0 for every 1,000 votes"', () => {
+  const say = (key: string, value: number, peerMedian: number | null) =>
+    describeMeasure(MEASURE_SPECS[key]!, value, { peerMedian, peerCount: 500 } as PeerComparison, 'county');
+  assert.equal(
+    say('dropboxes_per_100k', 0, 17.6),
+    'No drop boxes were open before Election Day. The typical similar county: 17.6 for every 100,000 active voters, from 500 with a number.',
+  );
+  assert.equal(
+    say('provisional_rejection_per_1k', 0, 0.02),
+    'No provisional ballots were rejected. The typical similar county: fewer than 0.1 for every 1,000 votes, from 500 with a number.',
+  );
+  assert.equal(say('provisional_rejection_per_1k', 0, 0), 'No provisional ballots were rejected. The typical similar county: none, from 500 with a number.');
+  assert.equal(say('provisional_rejection_per_1k', 1.25, 0), '1.3 for every 1,000 votes. The typical similar county: none, from 500 with a number.');
+  assert.equal(say('provisional_rejection_per_1k', 0.01, null), 'Fewer than 0.1 for every 1,000 votes.');
+});
+
+test('a single-measure summary avoids echoing plain-word zero sentences while keeping non-zero labels', () => {
+  const mk = (key: string, value: number, peerMedian: number, status: StateMeasureCompare['status']): StateMeasureCompare => ({
+    ...measure(key, MEASURE_SPECS[key]!.label, status),
+    unit: MEASURE_SPECS[key]!.unit,
+    value,
+    peerMedian,
+    plainSentence: describeMeasure(MEASURE_SPECS[key]!, value, { peerMedian, peerCount: 500 } as PeerComparison, 'county'),
+  });
+  const said = (m: StateMeasureCompare) => summaryOf('Test County', 2024, 'similar counties', [m], new Set(), '');
+
+  assert.equal(
+    said(mk('dropboxes_per_100k', 0, 17.6, 'lower')),
+    'In 2024, Test County was lower than most similar counties on one measure: no drop boxes were open before Election Day. The typical similar county: 17.6 for every 100,000 active voters.',
+  );
+  assert.equal(
+    said(mk('provisional_rejection_per_1k', 0, 1.5, 'lower')),
+    'In 2024, Test County was lower than most similar counties on one measure: no provisional ballots were rejected. The typical similar county: 1.5 for every 1,000 votes.',
+  );
+  assert.equal(
+    said(mk('dropboxes_per_100k', 2.5, 17.6, 'lower')),
+    'In 2024, Test County was lower than most similar counties on drop boxes open before Election Day: 2.5 for every 100,000 active voters. The typical similar county: 17.6.',
+  );
+  assert.equal(
+    said(mk('provisional_rejection_per_1k', 7.2, 1.5, 'higher')),
+    'In 2024, Test County was higher than most similar counties on rejected provisional ballots: 7.2 for every 1,000 votes. The typical similar county: 1.5.',
+  );
+  assert.equal(
+    said(mk('wait_minutes', 0, 10, 'lower')),
+    'In 2024, Test County was lower than most similar counties on time waiting to vote: about 0 minutes. The typical similar county: 10.',
+  );
 });
 
 test('small per100k rates never round to 0.0 and provisionalSentence fallback stays valid', () => {

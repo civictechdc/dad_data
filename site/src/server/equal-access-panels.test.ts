@@ -96,7 +96,7 @@ test('equalAccessOverview and equalAccessPanels reconcile language counts and so
   const langPanel = panels.find((p) => p.id === 'languages')!;
   assert.equal(
     langPanel.note,
-    '9 of the 11 named languages appear below, along with a grouped entry for other American Indian tribes. The other 2 named languages are on the list for 2 places or fewer.',
+    '9 of the 11 named languages appear above, along with one entry for all other American Indian languages. The other 2 named languages are on the list for 2 places or fewer.',
   );
 
   const tribalPanel = panels.find((p) => p.id === 'tribal-land')!;
